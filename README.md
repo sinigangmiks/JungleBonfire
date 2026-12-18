@@ -29,7 +29,5 @@ Required GitHub repository secrets:
 - `ANDROID_KEY_ALIAS`
 - `ANDROID_KEY_PASS`
 
-## Manual In-App Updater Note
-`Updater.gd` queries `https://api.github.com/repos/sinigangmiks/JungleBonfire/releases/latest` only when triggered manually from **Settings → Check for Updates**.
-
-Because this repository is **private**, unauthenticated requests to the GitHub Releases API return `HTTP 404`. To enable in-app updates without embedding a token in the APK, either switch the repository to **public** or host release APKs/metadata at a public endpoint.
+## Manual In-App Updater
+`Updater.gd` queries `https://api.github.com/repos/sinigangmiks/JungleBonfire/releases/latest` only when triggered manually from **Settings → Check for Updates**, compares semver against `GameConstants.APP_VERSION`, and launches the latest signed ARM64-v8a `.apk` asset via `OS.shell_open()`.

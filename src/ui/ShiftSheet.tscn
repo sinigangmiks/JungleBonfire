@@ -1,0 +1,241 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://src/ui/ShiftSheet.gd" id="1_shift_sheet"]
+
+[node name="ShiftSheet" type="Control"]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+script = ExtResource("1_shift_sheet")
+
+[node name="Dimmer" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.03, 0.05, 0.04, 0.68)
+
+[node name="Center" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Panel" type="PanelContainer" parent="Center"]
+custom_minimum_size = Vector2(1080, 560)
+layout_mode = 2
+
+[node name="Margin" type="MarginContainer" parent="Center/Panel"]
+layout_mode = 2
+theme_override_constants/margin_left = 18
+theme_override_constants/margin_top = 14
+theme_override_constants/margin_right = 18
+theme_override_constants/margin_bottom = 14
+
+[node name="RootVBox" type="VBoxContainer" parent="Center/Panel/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="HeaderRow" type="HBoxContainer" parent="Center/Panel/Margin/RootVBox"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="TitleLabel" type="Label" parent="Center/Panel/Margin/RootVBox/HeaderRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 22
+text = "Camp Management"
+vertical_alignment = 1
+
+[node name="TabShiftsBtn" type="Button" parent="Center/Panel/Margin/RootVBox/HeaderRow"]
+custom_minimum_size = Vector2(116, 44)
+layout_mode = 2
+text = "Shifts"
+
+[node name="TabCraftBtn" type="Button" parent="Center/Panel/Margin/RootVBox/HeaderRow"]
+custom_minimum_size = Vector2(116, 44)
+layout_mode = 2
+text = "Crafting"
+
+[node name="TabExpeditionBtn" type="Button" parent="Center/Panel/Margin/RootVBox/HeaderRow"]
+custom_minimum_size = Vector2(126, 44)
+layout_mode = 2
+text = "Expedition"
+
+[node name="CloseBtn" type="Button" parent="Center/Panel/Margin/RootVBox/HeaderRow"]
+custom_minimum_size = Vector2(96, 44)
+layout_mode = 2
+text = "Close"
+
+[node name="ShiftsSection" type="VBoxContainer" parent="Center/Panel/Margin/RootVBox"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 8
+
+[node name="PresetRow" type="HBoxContainer" parent="Center/Panel/Margin/RootVBox/ShiftsSection"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="PresetGatherBtn" type="Button" parent="Center/Panel/Margin/RootVBox/ShiftsSection/PresetRow"]
+custom_minimum_size = Vector2(170, 44)
+layout_mode = 2
+text = "All Gather Day"
+
+[node name="PresetGuardBtn" type="Button" parent="Center/Panel/Margin/RootVBox/ShiftsSection/PresetRow"]
+custom_minimum_size = Vector2(180, 44)
+layout_mode = 2
+text = "Half Guard Night"
+
+[node name="PresetRestBtn" type="Button" parent="Center/Panel/Margin/RootVBox/ShiftsSection/PresetRow"]
+custom_minimum_size = Vector2(165, 44)
+layout_mode = 2
+text = "Rest Wounded"
+
+[node name="ShiftsHint" type="Label" parent="Center/Panel/Margin/RootVBox/ShiftsSection/PresetRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 13
+text = "Assign day/night roles and guard doctrines."
+horizontal_alignment = 2
+vertical_alignment = 1
+
+[node name="ShiftsScroll" type="ScrollContainer" parent="Center/Panel/Margin/RootVBox/ShiftsSection"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="VillagerRows" type="VBoxContainer" parent="Center/Panel/Margin/RootVBox/ShiftsSection/ShiftsScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 6
+
+[node name="CraftSection" type="HBoxContainer" parent="Center/Panel/Margin/RootVBox"]
+visible = false
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 12
+
+[node name="RecipesCol" type="VBoxContainer" parent="Center/Panel/Margin/RootVBox/CraftSection"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 6
+
+[node name="RecipesTitle" type="Label" parent="Center/Panel/Margin/RootVBox/CraftSection/RecipesCol"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "RECIPES & GEAR"
+
+[node name="RecipesScroll" type="ScrollContainer" parent="Center/Panel/Margin/RootVBox/CraftSection/RecipesCol"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="RecipesList" type="VBoxContainer" parent="Center/Panel/Margin/RootVBox/CraftSection/RecipesCol/RecipesScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 6
+
+[node name="QueueCol" type="VBoxContainer" parent="Center/Panel/Margin/RootVBox/CraftSection"]
+custom_minimum_size = Vector2(360, 0)
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="QueueTitle" type="Label" parent="Center/Panel/Margin/RootVBox/CraftSection/QueueCol"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "CRAFTING QUEUE"
+
+[node name="QueueScroll" type="ScrollContainer" parent="Center/Panel/Margin/RootVBox/CraftSection/QueueCol"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="QueueList" type="VBoxContainer" parent="Center/Panel/Margin/RootVBox/CraftSection/QueueCol/QueueScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 6
+
+[node name="ExpeditionSection" type="VBoxContainer" parent="Center/Panel/Margin/RootVBox"]
+visible = false
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 10
+
+[node name="SiteRow" type="HBoxContainer" parent="Center/Panel/Margin/RootVBox/ExpeditionSection"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="SiteLabel" type="Label" parent="Center/Panel/Margin/RootVBox/ExpeditionSection/SiteRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "Destination:"
+vertical_alignment = 1
+
+[node name="SiteOption" type="OptionButton" parent="Center/Panel/Margin/RootVBox/ExpeditionSection/SiteRow"]
+custom_minimum_size = Vector2(280, 44)
+layout_mode = 2
+
+[node name="CrewLabel" type="Label" parent="Center/Panel/Margin/RootVBox/ExpeditionSection/SiteRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 13
+text = "Crew: 2 healthiest villagers"
+horizontal_alignment = 2
+vertical_alignment = 1
+
+[node name="PlanCard" type="PanelContainer" parent="Center/Panel/Margin/RootVBox/ExpeditionSection"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="PlanVBox" type="VBoxContainer" parent="Center/Panel/Margin/RootVBox/ExpeditionSection/PlanCard"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="PlanStatsLabel" type="Label" parent="Center/Panel/Margin/RootVBox/ExpeditionSection/PlanCard/PlanVBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "Calculating expedition plan..."
+autowrap_mode = 2
+
+[node name="PlanRewardsLabel" type="Label" parent="Center/Panel/Margin/RootVBox/ExpeditionSection/PlanCard/PlanVBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = ""
+autowrap_mode = 2
+
+[node name="PlanBlockerLabel" type="Label" parent="Center/Panel/Margin/RootVBox/ExpeditionSection/PlanCard/PlanVBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = ""
+autowrap_mode = 2
+
+[node name="ActiveExpLabel" type="Label" parent="Center/Panel/Margin/RootVBox/ExpeditionSection/PlanCard/PlanVBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "No active expedition."
+autowrap_mode = 2
+
+[node name="ExpActionRow" type="HBoxContainer" parent="Center/Panel/Margin/RootVBox/ExpeditionSection"]
+layout_mode = 2
+theme_override_constants/separation = 12
+alignment = 2
+
+[node name="AbortExpBtn" type="Button" parent="Center/Panel/Margin/RootVBox/ExpeditionSection/ExpActionRow"]
+custom_minimum_size = Vector2(210, 48)
+layout_mode = 2
+text = "Abort / Return Early"
+
+[node name="LaunchExpBtn" type="Button" parent="Center/Panel/Margin/RootVBox/ExpeditionSection/ExpActionRow"]
+custom_minimum_size = Vector2(200, 48)
+layout_mode = 2
+text = "Launch Expedition"

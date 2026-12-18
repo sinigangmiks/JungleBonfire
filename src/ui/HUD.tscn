@@ -1,0 +1,162 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://src/ui/HUD.gd" id="1_hud"]
+
+[node name="HUD" type="Control"]
+layout_mode = 3
+anchors_preset = 10
+anchor_right = 1.0
+offset_bottom = 96.0
+grow_horizontal = 2
+mouse_filter = 2
+script = ExtResource("1_hud")
+
+[node name="TopBarPanel" type="PanelContainer" parent="."]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_left = 8.0
+offset_top = 6.0
+offset_right = -8.0
+offset_bottom = 94.0
+grow_horizontal = 2
+mouse_filter = 0
+
+[node name="Margin" type="MarginContainer" parent="TopBarPanel"]
+layout_mode = 2
+theme_override_constants/margin_left = 10
+theme_override_constants/margin_top = 6
+theme_override_constants/margin_right = 10
+theme_override_constants/margin_bottom = 6
+
+[node name="RootVBox" type="VBoxContainer" parent="TopBarPanel/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="ControlsRow" type="HBoxContainer" parent="TopBarPanel/Margin/RootVBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="DayPhaseLabel" type="Label" parent="TopBarPanel/Margin/RootVBox/ControlsRow"]
+custom_minimum_size = Vector2(132, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "Day 1 • DAY"
+vertical_alignment = 1
+
+[node name="WeatherBadge" type="Label" parent="TopBarPanel/Margin/RootVBox/ControlsRow"]
+custom_minimum_size = Vector2(92, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "CLEAR"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="ClockBar" type="ProgressBar" parent="TopBarPanel/Margin/RootVBox/ControlsRow"]
+custom_minimum_size = Vector2(130, 14)
+layout_mode = 2
+size_flags_vertical = 4
+max_value = 1.0
+value = 0.25
+show_percentage = false
+
+[node name="MutationLabel" type="Label" parent="TopBarPanel/Margin/RootVBox/ControlsRow"]
+custom_minimum_size = Vector2(104, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "Mut: 22%"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Spacer" type="Control" parent="TopBarPanel/Margin/RootVBox/ControlsRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="SpeedPauseBtn" type="Button" parent="TopBarPanel/Margin/RootVBox/ControlsRow"]
+custom_minimum_size = Vector2(52, 44)
+layout_mode = 2
+text = "0x"
+
+[node name="Speed1xBtn" type="Button" parent="TopBarPanel/Margin/RootVBox/ControlsRow"]
+custom_minimum_size = Vector2(52, 44)
+layout_mode = 2
+text = "1x"
+
+[node name="Speed2xBtn" type="Button" parent="TopBarPanel/Margin/RootVBox/ControlsRow"]
+custom_minimum_size = Vector2(52, 44)
+layout_mode = 2
+text = "2x"
+
+[node name="ShiftsBtn" type="Button" parent="TopBarPanel/Margin/RootVBox/ControlsRow"]
+custom_minimum_size = Vector2(88, 44)
+layout_mode = 2
+text = "Shifts"
+
+[node name="ExpeditionBtn" type="Button" parent="TopBarPanel/Margin/RootVBox/ControlsRow"]
+custom_minimum_size = Vector2(108, 44)
+layout_mode = 2
+text = "Expedition"
+
+[node name="SettingsBtn" type="Button" parent="TopBarPanel/Margin/RootVBox/ControlsRow"]
+custom_minimum_size = Vector2(92, 44)
+layout_mode = 2
+text = "Settings"
+
+[node name="ResourcesRow" type="HBoxContainer" parent="TopBarPanel/Margin/RootVBox"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="WoodLabel" type="Label" parent="TopBarPanel/Margin/RootVBox/ResourcesRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "Wood: 0"
+
+[node name="VinesLabel" type="Label" parent="TopBarPanel/Margin/RootVBox/ResourcesRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "Vines: 0"
+
+[node name="ClayLabel" type="Label" parent="TopBarPanel/Margin/RootVBox/ResourcesRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "Clay: 0"
+
+[node name="FishLabel" type="Label" parent="TopBarPanel/Margin/RootVBox/ResourcesRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "Fish: 0"
+
+[node name="HerbsLabel" type="Label" parent="TopBarPanel/Margin/RootVBox/ResourcesRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "Herbs: 0"
+
+[node name="WaterLabel" type="Label" parent="TopBarPanel/Margin/RootVBox/ResourcesRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "Water: 0"
+
+[node name="RationLabel" type="Label" parent="TopBarPanel/Margin/RootVBox/ResourcesRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "Ration: 0"
+
+[node name="SalveLabel" type="Label" parent="TopBarPanel/Margin/RootVBox/ResourcesRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "Salve: 0"
+
+[node name="BioLabel" type="Label" parent="TopBarPanel/Margin/RootVBox/ResourcesRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "Bio: 0"
+
+[node name="ResSpacer" type="Control" parent="TopBarPanel/Margin/RootVBox/ResourcesRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="FpsLabel" type="Label" parent="TopBarPanel/Margin/RootVBox/ResourcesRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "FPS: 60"
+horizontal_alignment = 2

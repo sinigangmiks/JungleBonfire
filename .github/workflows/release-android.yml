@@ -1,0 +1,281 @@
+name: Release Android APK
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional version to validate (e.g. 0.1.0). Defaults to APP_VERSION in GameConstants.gd."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: "4.8-stable"
+  GODOT_TEMPLATE_DIR: "4.8.stable"
+  ANDROID_COMPILE_SDK: "35"
+  ANDROID_BUILD_TOOLS: "35.0.0"
+  ANDROID_NDK_VERSION: "27.0.12077973"
+  EXPORT_PRESET_NAME: "Android"
+  APK_PREFIX: "jungle-bonfire"
+
+jobs:
+  build-and-release:
+    name: Build & Release ARM64 APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate version against GameConstants.gd
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_VERSION=$(grep -Eo 'APP_VERSION\s*:\s*String\s*=\s*"[^"]+"' src/autoload/GameConstants.gd | sed -E 's/.*"([^"]+)"/\1/')
+          if [ -z "$APP_VERSION" ]; then
+            echo "::error::Could not extract APP_VERSION from src/autoload/GameConstants.gd"
+            exit 1
+          fi
+
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+            TAG_VERSION="${TAG_NAME#v}"
+            if [ "$TAG_VERSION" != "$APP_VERSION" ]; then
+              echo "::error::Tag version ($TAG_VERSION) does not match GameConstants.APP_VERSION ($APP_VERSION)"
+              exit 1
+            fi
+            VERSION="$TAG_VERSION"
+            SHOULD_RELEASE="true"
+          else
+            INPUT_VERSION="${{ inputs.version }}"
+            if [ -n "$INPUT_VERSION" ] && [ "${INPUT_VERSION#v}" != "$APP_VERSION" ]; then
+              echo "::error::Requested version ($INPUT_VERSION) does not match GameConstants.APP_VERSION ($APP_VERSION)"
+              exit 1
+            fi
+            VERSION="$APP_VERSION"
+            TAG_NAME="v${VERSION}"
+            SHOULD_RELEASE="false"
+          fi
+
+          if ! echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Version ($VERSION) must follow strict MAJOR.MINOR.PATCH semver format"
+            exit 1
+          fi
+
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION"
+          VERSION_CODE=$((MAJOR * 10000 + MINOR * 100 + PATCH))
+          if [ "$VERSION_CODE" -lt 1 ]; then
+            VERSION_CODE=1
+          fi
+
+          APK_NAME="${APK_PREFIX}-v${VERSION}.apk"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
+          echo "Validated version ${VERSION} (versionCode=${VERSION_CODE}, apk=${APK_NAME})"
+
+      - name: Sync version metadata in export_presets.cfg and project.godot
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          VERSION_CODE="${{ steps.version.outputs.version_code }}"
+          sed -i -E "s|^version/name=\"[^\"]*\"|version/name=\"${VERSION}\"|" export_presets.cfg
+          sed -i -E "s|^version/code=[0-9]+|version/code=${VERSION_CODE}|" export_presets.cfg
+          sed -i -E "s|^config/version=\"[^\"]*\"|config/version=\"${VERSION}\"|" project.godot
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Set up Android SDK, build-tools, and NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.0.12077973"
+
+      - name: Cache Godot binary and export templates
+        id: cache-godot
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.tool_cache }}/godot-${{ env.GODOT_VERSION }}
+            ~/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATE_DIR }}
+          key: godot-${{ env.GODOT_VERSION }}-android-templates-v1
+
+      - name: Install Godot 4.8 stable and export templates
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          GODOT_CACHE="${{ runner.tool_cache }}/godot-${GODOT_VERSION}"
+          TEMPLATES_DIR="$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
+          mkdir -p "$GODOT_CACHE" "$TEMPLATES_DIR"
+
+          echo "Downloading Godot ${GODOT_VERSION} headless Linux binary..."
+          curl -fsSL -o /tmp/godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q /tmp/godot.zip -d "$GODOT_CACHE"
+          chmod +x "$GODOT_CACHE/Godot_v${GODOT_VERSION}_linux.x86_64"
+          rm -f /tmp/godot.zip
+
+          echo "Downloading Godot ${GODOT_VERSION} export templates..."
+          curl -fsSL -o /tmp/godot_templates.tpz \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          unzip -q /tmp/godot_templates.tpz -d /tmp/godot_templates_extract
+          mv /tmp/godot_templates_extract/templates/* "$TEMPLATES_DIR/"
+          rm -rf /tmp/godot_templates.tpz /tmp/godot_templates_extract
+
+      - name: Expose Godot binary on PATH
+        shell: bash
+        run: |
+          set -euo pipefail
+          GODOT_BIN="${{ runner.tool_cache }}/godot-${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64"
+          sudo ln -sf "$GODOT_BIN" /usr/local/bin/godot
+          godot --version
+
+      - name: Install Android Gradle build template
+        shell: bash
+        run: |
+          set -euo pipefail
+          TEMPLATES_DIR="$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
+          if [ ! -f "android/build/build.gradle" ]; then
+            mkdir -p android/build
+            unzip -q -o "${TEMPLATES_DIR}/android_source.zip" -d android/build
+            printf "%s\n" "${GODOT_TEMPLATE_DIR}" > android/.build_version
+          fi
+
+      - name: Decode persistent release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for var_name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASS ANDROID_KEY_ALIAS ANDROID_KEY_PASS; do
+            if [ -z "${!var_name}" ]; then
+              echo "::error::Missing required secret: ${var_name}"
+              exit 1
+            fi
+          done
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+          echo "Decoded keystore to $RUNNER_TEMP/release.keystore"
+
+      - name: Export signed ARM64-v8a APK
+        env:
+          GODOT_ANDROID_KEYSTORE_RELEASE_PATH: ${{ runner.temp }}/release.keystore
+          GODOT_ANDROID_KEYSTORE_RELEASE_USER: ${{ secrets.ANDROID_KEY_ALIAS }}
+          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [ -z "$SDK_ROOT" ]; then
+            echo "::error::ANDROID_SDK_ROOT / ANDROID_HOME is not set"
+            exit 1
+          fi
+          export ANDROID_HOME="$SDK_ROOT"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+
+          APK_NAME="${{ steps.version.outputs.apk_name }}"
+          OUT_DIR="build/android"
+          RAW_APK="${OUT_DIR}/${APK_NAME}"
+          mkdir -p "$OUT_DIR"
+
+          godot --headless --path . --import || true
+          godot --headless --path . --export-release "${EXPORT_PRESET_NAME}" "${RAW_APK}"
+
+          if [ ! -f "$RAW_APK" ]; then
+            echo "::error::Expected APK not produced at ${RAW_APK}"
+            exit 1
+          fi
+
+          APKSIGNER="${SDK_ROOT}/build-tools/${ANDROID_BUILD_TOOLS}/apksigner"
+          if [ "$ANDROID_KEY_PASS" != "$ANDROID_KEYSTORE_PASS" ]; then
+            echo "Re-signing APK with distinct key password..."
+            "$APKSIGNER" sign \
+              --ks "$RUNNER_TEMP/release.keystore" \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass "env:ANDROID_KEYSTORE_PASS" \
+              --key-pass "env:ANDROID_KEY_PASS" \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              "$RAW_APK"
+          fi
+
+          echo "Verifying APK signature..."
+          "$APKSIGNER" verify --print-certs "$RAW_APK"
+          ls -lh "$RAW_APK"
+
+      - name: Generate SHA-256 checksum and release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          TAG_NAME="${{ steps.version.outputs.tag_name }}"
+          APK_NAME="${{ steps.version.outputs.apk_name }}"
+          APK_PATH="build/android/${APK_NAME}"
+          CHECKSUM_PATH="${APK_PATH}.sha256"
+
+          (cd build/android && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
+          SHA256=$(cut -d ' ' -f1 "$CHECKSUM_PATH")
+          SIZE_BYTES=$(stat -c%s "$APK_PATH")
+          SIZE_MB=$(awk "BEGIN {printf \"%.2f\", ${SIZE_BYTES}/1048576}")
+
+          {
+            echo "## Jungle Bonfire ${TAG_NAME}"
+            echo ""
+            echo "### Android Release (ARM64-v8a)"
+            echo "- **APK:** \`${APK_NAME}\` (${SIZE_MB} MB)"
+            echo "- **Package:** \`com.junglebonfire.game\`"
+            echo "- **Version:** \`${VERSION}\`"
+            echo "- **SHA-256:** \`${SHA256}\`"
+            echo ""
+            echo "### Installation / Update"
+            echo "Download \`${APK_NAME}\` on your Android device (ARM64-v8a, Android 7.0+ / API 24+) and install over your existing copy. Signed with the persistent release keystore so save data is preserved."
+          } > build/android/release-notes.md
+
+          cat build/android/release-notes.md
+
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.apk_name }}
+          path: |
+            build/android/${{ steps.version.outputs.apk_name }}
+            build/android/${{ steps.version.outputs.apk_name }}.sha256
+            build/android/release-notes.md
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: steps.version.outputs.should_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag_name }}
+          name: "Jungle Bonfire ${{ steps.version.outputs.tag_name }}"
+          body_path: build/android/release-notes.md
+          draft: false
+          prerelease: false
+          files: |
+            build/android/${{ steps.version.outputs.apk_name }}
+            build/android/${{ steps.version.outputs.apk_name }}.sha256
+
+      - name: Clean up keystore
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/release.keystore"

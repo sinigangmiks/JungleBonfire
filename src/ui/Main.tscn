@@ -1,0 +1,161 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://src/ui/Main.gd" id="1_main"]
+[ext_resource type="Script" path="res://src/ui/WorldRenderer.gd" id="2_world_renderer"]
+[ext_resource type="PackedScene" path="res://src/ui/HUD.tscn" id="3_hud"]
+[ext_resource type="PackedScene" path="res://src/ui/InspectorSheet.tscn" id="4_inspector"]
+[ext_resource type="PackedScene" path="res://src/ui/ShiftSheet.tscn" id="5_shift"]
+[ext_resource type="PackedScene" path="res://src/ui/UpdateModal.tscn" id="6_update"]
+
+[node name="Main" type="Node2D"]
+script = ExtResource("1_main")
+
+[node name="WorldCanvas" type="Node2D" parent="."]
+
+[node name="AmbientTint" type="CanvasModulate" parent="WorldCanvas"]
+color = Color(1, 0.96, 0.9, 1)
+
+[node name="WorldRenderer" type="Node2D" parent="WorldCanvas"]
+script = ExtResource("2_world_renderer")
+
+[node name="Camera" type="Camera2D" parent="WorldCanvas"]
+position = Vector2(640, 640)
+zoom = Vector2(1.2, 1.2)
+position_smoothing_enabled = true
+position_smoothing_speed = 9.0
+
+[node name="HUDLayer" type="CanvasLayer" parent="."]
+layer = 10
+
+[node name="HUD" parent="HUDLayer" instance=ExtResource("3_hud")]
+
+[node name="TelegraphBanner" type="PanelContainer" parent="HUDLayer"]
+visible = false
+layout_mode = 3
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -280.0
+offset_top = 104.0
+offset_right = 280.0
+offset_bottom = 148.0
+grow_horizontal = 2
+mouse_filter = 2
+
+[node name="TelegraphLabel" type="Label" parent="HUDLayer/TelegraphBanner"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "The canopy falls silent..."
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="ToastStrip" type="PanelContainer" parent="HUDLayer"]
+visible = false
+layout_mode = 3
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 12.0
+offset_top = -278.0
+offset_right = 492.0
+offset_bottom = -236.0
+grow_vertical = 0
+mouse_filter = 2
+
+[node name="ToastLabel" type="Label" parent="HUDLayer/ToastStrip"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = ""
+vertical_alignment = 1
+autowrap_mode = 2
+
+[node name="InspectorSheet" parent="HUDLayer" instance=ExtResource("4_inspector")]
+
+[node name="ShiftSheet" parent="HUDLayer" instance=ExtResource("5_shift")]
+
+[node name="SettingsPanel" type="Control" parent="HUDLayer"]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+
+[node name="Dimmer" type="ColorRect" parent="HUDLayer/SettingsPanel"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.03, 0.05, 0.04, 0.58)
+
+[node name="Center" type="CenterContainer" parent="HUDLayer/SettingsPanel"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="MenuCard" type="PanelContainer" parent="HUDLayer/SettingsPanel/Center"]
+custom_minimum_size = Vector2(360, 0)
+layout_mode = 2
+
+[node name="Margin" type="MarginContainer" parent="HUDLayer/SettingsPanel/Center/MenuCard"]
+layout_mode = 2
+theme_override_constants/margin_left = 20
+theme_override_constants/margin_top = 18
+theme_override_constants/margin_right = 20
+theme_override_constants/margin_bottom = 18
+
+[node name="VBox" type="VBoxContainer" parent="HUDLayer/SettingsPanel/Center/MenuCard/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="SettingsTitle" type="Label" parent="HUDLayer/SettingsPanel/Center/MenuCard/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+text = "Settings & Camp Menu"
+horizontal_alignment = 1
+
+[node name="VersionLabel" type="Label" parent="HUDLayer/SettingsPanel/Center/MenuCard/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "Jungle Bonfire v0.1.0"
+horizontal_alignment = 1
+
+[node name="CheckUpdatesBtn" type="Button" parent="HUDLayer/SettingsPanel/Center/MenuCard/Margin/VBox"]
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+text = "Check for Updates"
+
+[node name="SaveBtn" type="Button" parent="HUDLayer/SettingsPanel/Center/MenuCard/Margin/VBox"]
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+text = "Save Game"
+
+[node name="LoadBtn" type="Button" parent="HUDLayer/SettingsPanel/Center/MenuCard/Margin/VBox"]
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+text = "Load Game"
+
+[node name="OpenShiftsBtn" type="Button" parent="HUDLayer/SettingsPanel/Center/MenuCard/Margin/VBox"]
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+text = "Shifts & Crafting"
+
+[node name="ToggleFpsBtn" type="Button" parent="HUDLayer/SettingsPanel/Center/MenuCard/Margin/VBox"]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+text = "Toggle FPS Counter"
+
+[node name="CloseSettingsBtn" type="Button" parent="HUDLayer/SettingsPanel/Center/MenuCard/Margin/VBox"]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+text = "Resume"
+
+[node name="UpdateModal" parent="HUDLayer" instance=ExtResource("6_update")]

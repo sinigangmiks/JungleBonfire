@@ -1,0 +1,24 @@
+# Godot 4 cache and generated files
+.godot/
+.import/
+*.translation
+export.cfg
+
+# Build outputs
+build/
+android/build/
+android/.build_version
+*.apk
+*.aab
+
+# Signing secrets (never commit keystores)
+*.keystore
+*.jks
+*.p12
+*.env
+
+# OS / editor metadata
+.DS_Store
+Thumbs.db
+*.tmp
+*.bak

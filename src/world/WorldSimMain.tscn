@@ -17,8 +17,8 @@ color = Color(1, 0.98, 0.94, 1)
 script = ExtResource("2_rend")
 
 [node name="Camera" type="Camera2D" parent="WorldCanvas"]
-position = Vector2(640, 640)
-zoom = Vector2(0.95, 0.95)
+position = Vector2(2560, 2560)
+zoom = Vector2(0.65, 0.65)
 position_smoothing_enabled = true
 position_smoothing_speed = 8.0
 
@@ -86,10 +86,10 @@ layout_mode = 2
 text = "Menu"
 
 [node name="FpsLabel" type="Label" parent="HUDLayer/Root/TopBar/Row"]
-custom_minimum_size = Vector2(50, 0)
+custom_minimum_size = Vector2(98, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
-text = "60 FPS"
+text = "-- FPS · --ms"
 horizontal_alignment = 2
 
 [node name="BottomBar" type="PanelContainer" parent="HUDLayer/Root"]
@@ -313,7 +313,7 @@ theme_override_constants/separation = 7
 [node name="MenuTitle" type="Label" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 18
-text = "Living Realms v3.0.0"
+text = "Living Realms v4.0.0"
 horizontal_alignment = 1
 
 [node name="NewWorldBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
@@ -392,7 +392,7 @@ horizontal_alignment = 1
 [node name="SubLbl" type="Label" parent="HUDLayer/Root/TitleOverlay/BottomCard/Card/Margin/VBox"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 12
-text = "Illustrated Pixel Atlas · Autonomous Multi-Race World · v3.0.0"
+text = "Living Continent · Proportionate Pixel World · v4.0.0"
 horizontal_alignment = 1
 
 [node name="BtnRow" type="HBoxContainer" parent="HUDLayer/Root/TitleOverlay/BottomCard/Card/Margin/VBox"]

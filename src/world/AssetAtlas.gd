@@ -1,21 +1,24 @@
 class_name AssetAtlas
 extends RefCounted
 
-## Living Realms v3.0.0 — Unified Real Pixel-Art Asset Atlas & Animation Registry.
+## Living Realms v4.0.0 — Unified Real Pixel-Art Asset Atlas & Animation Registry.
 ## Loads all staged PNG assets ONCE on boot (TEXTURE_FILTER_NEAREST) with verified
-## grid bounds (including shorter row-3 idle strips so zero blank frames ever flicker).
-## Zero external dependencies, zero per-frame allocations!
+## grid bounds and ETC2 decompress()+RGBA8 safety. Zero per-frame allocations!
 
 var _baked: bool = false
 var _bld_cache: Dictionary = {}       # filename -> Texture2D
 var _tree_cache: Dictionary = {}      # int prop_id -> Texture2D
-var _tree_img_cache: Dictionary = {}  # int prop_id -> Image (tiny 12x12..16x16 atlas stamps!)
+var _tree_img_cache: Dictionary = {}  # int prop_id -> Image (atlas stamps!)
 var _rock_cache: Array[Texture2D] = []
-var _blight_cache: Dictionary = {}    # key -> Texture2D
 var _ocean_cache: Dictionary = {}     # key -> Texture2D
-var _tile_imgs: Dictionary = {}       # "cobble"/"slate"/"ruin"/"bridge_h"/"bridge_v" -> Image
+var _ruin_cache: Dictionary = {}      # key -> Texture2D
+var _bridge_cache: Dictionary = {}    # "style_dir" -> Texture2D
+var _tile_imgs: Dictionary = {}       # key -> 8x8 Image
+var _tuft_imgs: Array[Image] = []     # tuft_0..5 micro-detail stamps
+var _npc_texs: Array[AtlasTexture] = [] # 64 unique 32x32 RPG villagers (8x8)
+var _leader_texs: Dictionary = {}     # int race -> Texture2D
 var _ui_icons: Dictionary = {}        # key -> Texture2D
-var _anims: Dictionary = {}           # key -> {rows, cols_per_row, fps, size, is_farm}
+var _anims: Dictionary = {}           # key -> {rows, fps, size, is_farm, row_count}
 var _fx_strips: Dictionary = {}       # key -> Array[AtlasTexture]
 var _banner_cache: Dictionary = {}    # int key -> ImageTexture
 
@@ -69,6 +72,14 @@ const PROP_FILES := {
 	40: "blight/blight_rock.png",
 	41: "blight/bones.png",
 	42: "blight/spike_plant.png",
+	43: "trees/palm_tree2.png",
+	44: "trees/palm_tree4.png",
+	45: "trees/jungle_tree3.png",
+	46: "trees/moss_tree3.png",
+	47: "trees/fruit_tree2.png",
+	48: "trees/flower_tree2.png",
+	49: "trees/luminous_tree2.png",
+	50: "trees/willow2.png",
 }
 
 const OCEAN_FILES := {
@@ -94,6 +105,16 @@ const OCEAN_FILES := {
 	"statue1": "ocean/statue1.png",
 	"statue2": "ocean/statue2.png",
 }
+
+const RUIN_FILES := {
+	"arch1": "ruins/arch1.png",
+	"arch2": "ruins/arch2.png",
+	"pillar1": "ruins/pillar1.png",
+	"statue_marble": "ruins/statue_marble.png",
+}
+
+const BRIDGE_STYLES: Array[String] = ["wood", "stone", "rope", "blight"]
+const BRIDGE_DIRS: Array[String] = ["h", "v"]
 
 const UI_ICON_FILES := {
 	"fire": "ui/ic_fire.png",
@@ -128,10 +149,14 @@ func bake_all() -> void:
 
 	_bake_badges()
 	_load_tiles()
+	_load_tufts()
+	_load_bridges()
 	_load_props()
 	_load_rocks()
 	_load_ocean()
+	_load_ruins()
 	_load_ui_icons()
+	_load_rpg_npcs()
 	_load_animations()
 	_load_fx_strips()
 
@@ -143,31 +168,64 @@ func _load_tex(rel: String) -> Texture2D:
 	return null
 
 
+func _ensure_rgba8(im: Image) -> Image:
+	if im == null or im.is_empty():
+		return null
+	if im.is_compressed():
+		im.decompress()
+	if im.get_format() != Image.FORMAT_RGBA8:
+		im.convert(Image.FORMAT_RGBA8)
+	return im
+
+
 func _load_img(rel: String) -> Image:
 	var tex: Texture2D = _load_tex(rel)
 	if tex != null:
-		var im: Image = tex.get_image()
-		if im != null and not im.is_empty():
-			if im.is_compressed():
-				im.decompress()
-			if im.get_format() != Image.FORMAT_RGBA8:
-				im.convert(Image.FORMAT_RGBA8)
-			return im
+		return _ensure_rgba8(tex.get_image())
 	return null
 
 
 func _load_tiles() -> void:
+	# 5 race-specific road tiles (road0=Ashveil, road1=Sylvan, road2=Ironkin, road3=Blight/Ruins, road4=Humans)
+	for i in range(5):
+		var rim: Image = _load_img("tiles/roads/road%d_fill.png" % i)
+		if rim != null:
+			rim.resize(8, 8, Image.INTERPOLATE_NEAREST)
+			_tile_imgs["road%d" % i] = rim
+
 	for pair: Array in [
 		["cobble", "tiles/cobble_fill.png"],
 		["slate", "tiles/slate_fill.png"],
 		["ruin", "tiles/ruin_fill.png"],
-		["bridge_h", "bridges/bridge_h.png"],
-		["bridge_v", "bridges/bridge_v.png"],
 	]:
 		var im: Image = _load_img(str(pair[1]))
 		if im != null:
 			im.resize(8, 8, Image.INTERPOLATE_NEAREST)
 			_tile_imgs[str(pair[0])] = im
+
+
+func _load_tufts() -> void:
+	_tuft_imgs.clear()
+	for i in range(6):
+		var im: Image = _load_img("tiles/details/tuft_%d.png" % i)
+		if im != null:
+			var dup: Image = im.duplicate() as Image
+			var maxd: int = maxi(dup.get_width(), dup.get_height())
+			if maxd > 8:
+				var nw: int = maxi(2, int(round(float(dup.get_width()) * 8.0 / float(maxd))))
+				var nh: int = maxi(2, int(round(float(dup.get_height()) * 8.0 / float(maxd))))
+				dup.resize(nw, nh, Image.INTERPOLATE_NEAREST)
+			_tuft_imgs.append(dup)
+
+
+func _load_bridges() -> void:
+	_bridge_cache.clear()
+	for style: String in BRIDGE_STYLES:
+		for d: String in BRIDGE_DIRS:
+			var key: String = "%s_%s" % [style, d]
+			var t: Texture2D = _load_tex("bridges/%s.png" % key)
+			if t != null:
+				_bridge_cache[key] = t
 
 
 func _load_props() -> void:
@@ -177,13 +235,9 @@ func _load_props() -> void:
 		var tex: Texture2D = _load_tex(rel)
 		if tex != null:
 			_tree_cache[pid] = tex
-			var im: Image = tex.get_image()
-			if im != null and not im.is_empty():
-				if im.is_compressed():
-					im.decompress()
-				if im.get_format() != Image.FORMAT_RGBA8:
-					im.convert(Image.FORMAT_RGBA8)
-				var stamp_sz: int = 18 if (pid == 25 or pid == 26) else (15 if pid <= 16 or pid >= 27 else 12)
+			var im: Image = _ensure_rgba8(tex.get_image())
+			if im != null:
+				var stamp_sz: int = 22 if (pid == 25 or pid == 26) else (16 if pid <= 16 or (pid >= 27 and pid <= 32) or pid >= 43 else 13)
 				var s_im: Image = im.duplicate() as Image
 				var w: int = s_im.get_width()
 				var h: int = s_im.get_height()
@@ -211,6 +265,14 @@ func _load_ocean() -> void:
 			_ocean_cache[key] = t
 
 
+func _load_ruins() -> void:
+	for key_var in RUIN_FILES.keys():
+		var key: String = str(key_var)
+		var t: Texture2D = _load_tex(str(RUIN_FILES[key_var]))
+		if t != null:
+			_ruin_cache[key] = t
+
+
 func _load_ui_icons() -> void:
 	for key_var in UI_ICON_FILES.keys():
 		var key: String = str(key_var)
@@ -219,26 +281,44 @@ func _load_ui_icons() -> void:
 			_ui_icons[key] = t
 
 
+func _load_rpg_npcs() -> void:
+	_npc_texs.clear()
+	var tex: Texture2D = _load_tex("npcs/rpg_npcs.png")
+	if tex == null:
+		return
+	# Verified 256x256 -> 8x8 @ 32x32 (64 unique non-empty villagers!)
+	const CW: int = 32
+	const CH: int = 32
+	for r in range(8):
+		for c in range(8):
+			var at := AtlasTexture.new()
+			at.atlas = tex
+			at.region = Rect2(float(c * CW), float(r * CH), float(CW), float(CH))
+			at.filter_clip = true
+			_npc_texs.append(at)
+
+
 func _load_animations() -> void:
-	# Swordsman lvl 1..3 (verified: 0=Down, 1=Left, 2=Right, 3=Up; Idle row 3 has 4 frames!)
-	for lvl in range(1, 4):
-		_reg_anim("sw%d_walk" % lvl, "races/swordsman_lvl%d_walk.png" % lvl, 6, 4, 64, 64, 8.0, [6, 6, 6, 6], false)
-		_reg_anim("sw%d_idle" % lvl, "races/swordsman_lvl%d_idle.png" % lvl, 12, 4, 64, 64, 6.0, [12, 12, 12, 4], false)
-		_reg_anim("sw%d_atk" % lvl, "races/swordsman_lvl%d_attack.png" % lvl, 8, 4, 64, 64, 12.0, [8, 8, 8, 8], false)
-		_reg_anim("sw%d_run" % lvl, "races/swordsman_lvl%d_run.png" % lvl, 8, 4, 64, 64, 10.0, [8, 8, 8, 8], false)
+	# Faction leaders leader_r0..3.png (verified 192x128 -> 6x4 @ 32x32, 0=Down, 1=Left, 2=Right, 3=Up)
+	for r_i in range(4):
+		var key: String = "leader_r%d" % r_i
+		_reg_anim(key, "races/leader_r%d.png" % r_i, 6, 4, 32, 32, 7.0, [6, 6, 6, 6], false)
+		if _anims.has(key):
+			var rows: Array = (_anims[key] as Dictionary)["rows"]
+			if not rows.is_empty() and not (rows[0] as Array).is_empty():
+				_leader_texs[r_i] = (rows[0] as Array)[0] as Texture2D
 
-	_reg_anim("sword_walk", "races/sword_walk.png", 6, 4, 64, 64, 8.0, [6, 6, 6, 6], false)
-	_reg_anim("sword_atk", "races/sword_attack.png", 8, 4, 64, 64, 12.0, [8, 8, 8, 8], false)
-	_reg_anim("unarmed_walk", "races/unarmed_walk.png", 6, 4, 64, 64, 7.0, [6, 6, 6, 6], false)
-	_reg_anim("unarmed_idle", "races/unarmed_idle.png", 12, 4, 64, 64, 5.0, [12, 12, 12, 4], false)
+	# Armored race champions champ_r0..3 (verified 64x64; Idle row 3 has 4 frames!)
+	for r_i in range(4):
+		_reg_anim("champ_r%d_walk" % r_i, "races/champ_r%d_walk.png" % r_i, 6, 4, 64, 64, 8.0, [6, 6, 6, 6], false)
+		_reg_anim("champ_r%d_idle" % r_i, "races/champ_r%d_idle.png" % r_i, 12, 4, 64, 64, 6.0, [12, 12, 12, 4], false)
+		_reg_anim("champ_r%d_atk" % r_i, "races/champ_r%d_atk.png" % r_i, 8, 4, 64, 64, 12.0, [8, 8, 8, 8], false)
 
-	# Cultist 1..6 (verified: 0=Down, 1=Left, 2=Right, 3=Up; Idle row 3 has 6 frames!)
-	for c_i in range(1, 7):
+	# Ashveil Cultists 2..6 ONLY (verified clean, zero baked shadow disc; Idle row 3 has 6 frames!)
+	for c_i in range(2, 7):
 		_reg_anim("cult%d_walk" % c_i, "races/cultist%d_walk.png" % c_i, 6, 4, 32, 32, 7.0, [6, 6, 6, 6], false)
 		_reg_anim("cult%d_idle" % c_i, "races/cultist%d_idle.png" % c_i, 12, 4, 32, 32, 5.0, [12, 12, 12, 6], false)
 		_reg_anim("cult%d_pray" % c_i, "races/cultist%d_pray.png" % c_i, 12, 4, 32, 32, 6.0, [12, 12, 12, 12], false)
-
-	_reg_anim("discoverer_walk", "races/discoverer2_walk.png", 5, 2, 32, 32, 6.0, [5, 5], false)
 
 	# Farm animals (verified: 6x8 grid -> rows 0=Up, 1=Down, 2=Left, 3=Right!)
 	_reg_anim("farm_bull", "farm/bull.png", 6, 4, 64, 64, 5.0, [6, 6, 6, 6], true)
@@ -272,24 +352,26 @@ func _reg_anim(key: String, rel: String, cols: int, rows: int, cw: int, ch: int,
 func _load_fx_strips() -> void:
 	for spec: Array in [
 		["fire", "fx/brazier_fire_strip.png", 12, 36, 36],
+		["smoke", "fx/smoke_strip.png", 6, 32, 32],
 		["ghost", "fx/ghost_strip.png", 16, 48, 64],
 		["bird", "fx/bird_strip.png", 7, 24, 24],
 		["cat", "fx/cat_strip.png", 6, 24, 24],
 	]:
-		var tex: Texture2D = _load_tex(str(spec[1]))
-		if tex == null:
-			continue
-		var frames: Array[AtlasTexture] = []
-		var cnt: int = int(spec[2])
-		var cw: int = int(spec[3])
-		var ch: int = int(spec[4])
-		for i in range(cnt):
-			var at := AtlasTexture.new()
-			at.atlas = tex
-			at.region = Rect2(float(i * cw), 0.0, float(cw), float(ch))
-			at.filter_clip = true
-			frames.append(at)
-		_fx_strips[str(spec[0])] = frames
+		_reg_fx_strip(str(spec[0]), str(spec[1]), int(spec[2]), int(spec[3]), int(spec[4]))
+
+
+func _reg_fx_strip(key: String, rel: String, cnt: int, cw: int, ch: int) -> void:
+	var tex: Texture2D = _load_tex(rel)
+	if tex == null:
+		return
+	var frames: Array[AtlasTexture] = []
+	for i in range(cnt):
+		var at := AtlasTexture.new()
+		at.atlas = tex
+		at.region = Rect2(float(i * cw), 0.0, float(cw), float(ch))
+		at.filter_clip = true
+		frames.append(at)
+	_fx_strips[key] = frames
 
 
 func _bake_badges() -> void:
@@ -359,6 +441,58 @@ func get_tile_image(key: String) -> Image:
 	return null
 
 
+func get_road_image(road_kind: int) -> Image:
+	# road_kind 1..5 -> road0..road4 (Ashveil, Sylvan, Ironkin, Blight/Ruins, Humans)
+	var rk: String = "road%d" % clampi(road_kind - 1, 0, 4)
+	if _tile_imgs.has(rk):
+		return _tile_imgs[rk] as Image
+	if road_kind == 4 and _tile_imgs.has("ruin"):
+		return _tile_imgs["ruin"] as Image
+	if road_kind == 3 and _tile_imgs.has("slate"):
+		return _tile_imgs["slate"] as Image
+	if _tile_imgs.has("cobble"):
+		return _tile_imgs["cobble"] as Image
+	return null
+
+
+func get_tuft_count() -> int:
+	return _tuft_imgs.size()
+
+
+func get_tuft_image(idx: int) -> Image:
+	if _tuft_imgs.is_empty():
+		return null
+	return _tuft_imgs[posmod(idx, _tuft_imgs.size())]
+
+
+func get_bridge_tex(style: String, dir: String) -> Texture2D:
+	var key: String = "%s_%s" % [style, dir]
+	if _bridge_cache.has(key):
+		return _bridge_cache[key] as Texture2D
+	var fb: String = "wood_%s" % ("v" if dir == "v" else "h")
+	if _bridge_cache.has(fb):
+		return _bridge_cache[fb] as Texture2D
+	return null
+
+
+func get_ruin_tex(key: String) -> Texture2D:
+	if _ruin_cache.has(key):
+		return _ruin_cache[key] as Texture2D
+	return null
+
+
+func get_rpg_npc_tex(idx: int) -> Texture2D:
+	if _npc_texs.is_empty():
+		return null
+	return _npc_texs[posmod(idx, _npc_texs.size())]
+
+
+func get_leader_tex(race: int) -> Texture2D:
+	if _leader_texs.has(race):
+		return _leader_texs[race] as Texture2D
+	return null
+
+
 func get_prop_tex(pid: int) -> Texture2D:
 	if _tree_cache.has(pid):
 		return _tree_cache[pid] as Texture2D
@@ -380,6 +514,8 @@ func get_rock_tex(idx: int) -> Texture2D:
 func get_ocean_tex(key: String) -> Texture2D:
 	if _ocean_cache.has(key):
 		return _ocean_cache[key] as Texture2D
+	if _ruin_cache.has(key):
+		return _ruin_cache[key] as Texture2D
 	return null
 
 
@@ -404,7 +540,7 @@ func get_fx_frame(kind: String, time_s: float, fps: float, offset_idx: int) -> T
 	var arr: Array = _fx_strips[kind]
 	if arr.is_empty():
 		return null
-	var idx: int = int(floor(time_s * fps + float(offset_idx))) % arr.size()
+	var idx: int = posmod(int(floor(time_s * fps + float(offset_idx))), arr.size())
 	return arr[idx] as Texture2D
 
 
@@ -424,7 +560,7 @@ func get_anim_frame(key: String, facing: Vector2, time_s: float, seed_id: int) -
 			else:
 				r = 1 if facing.y >= 0.0 else 0
 		else:
-			# Swordsman/Cultist/Unarmed verified: 0=Down, 1=Left, 2=Right, 3=Up
+			# Cultist/Champion verified: 0=Down, 1=Left, 2=Right, 3=Up
 			if absf(facing.x) >= absf(facing.y):
 				r = 2 if facing.x >= 0.0 else 1
 			else:
@@ -433,7 +569,7 @@ func get_anim_frame(key: String, facing: Vector2, time_s: float, seed_id: int) -
 	if frames.is_empty():
 		return null
 	var fps: float = float(an["fps"])
-	var fi: int = int(floor(time_s * fps + float(seed_id) * 0.7)) % frames.size()
+	var fi: int = posmod(int(floor(time_s * fps + float(seed_id) * 0.7)), frames.size())
 	return frames[fi] as Texture2D
 
 
@@ -442,21 +578,19 @@ func get_banner_tex(kid: int, col: Color) -> ImageTexture:
 		return _banner_cache[kid] as ImageTexture
 	var im := Image.create(10, 16, false, Image.FORMAT_RGBA8)
 	im.fill(Color(0, 0, 0, 0))
-	# Wooden pole + gold finial
 	for y in range(2, 15):
 		im.set_pixel(1, y, Color(0.54, 0.36, 0.18))
 	im.set_pixel(1, 1, Color(1.0, 0.86, 0.30))
-	# Flag cloth with simple heraldic stripe/chevron pattern
 	var pat: int = posmod(kid, 3)
 	var accent: Color = col.lightened(0.45)
 	for y in range(2, 8):
 		for x in range(2, 9):
 			if x == 8 and (y == 4 or y == 5):
-				continue # swallowtail notch!
+				continue
 			var c: Color = col
 			if pat == 0 and y == 4:
 				c = accent
-			elif pat == 1 and (x == 5):
+			elif pat == 1 and x == 5:
 				c = accent
 			elif pat == 2 and ((x + y) % 3 == 0):
 				c = col.darkened(0.25)

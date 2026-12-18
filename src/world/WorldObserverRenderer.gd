@@ -1,39 +1,57 @@
 class_name WorldObserverRenderer
 extends Node2D
 
-## Living Realms v3.0.0 — Full Real-Asset Layered Pixel Renderer.
-## Renders real 80x80 Pixel-Deck cities from ALL zoom levels (zero procedural blob cities!),
-## full-res Ocean/Land Wonders, farm herds, moving trade wagons & riverboats, clean
-## Swordsman/Cultist/Unarmed/Discoverer animations (idle/walk/attack/pray), flickering
-## brazier/siege fires, rising ghosts, village cats, soaring birds, weather rain/snow,
-## and seasonal CanvasModulate tint — all viewport-culled for locked 60 FPS!
+## Living Realms v4.0.0 — Chunked Proportionate Pixel Renderer.
+## Renders a 5120x5120 continent via a 10x10 lazy-uploaded chunked terrain pool
+## (100 Sprite2Ds, max 2 visible dirty chunk uploads per 0.25s real-time),
+## full-span bank-to-bank bridges, chunk-bucketed 4x4/3x3 buildings with chimney
+## smoke wisps, crisp landmarks, diverse rpg_npcs citizens with walk-bob,
+## race-themed leader/champ heroes, Ashveil cultists (cult2..6), weather, and
+## cached Sprite2D writes for uncapped high-FPS performance!
 
 signal world_tapped(world_pos: Vector2, tile: Vector2i)
 signal user_interacted()
 
 enum Lens { POLITICAL, BIOMES, WARS_TRADE, DENSITY }
 
-const MAX_BLD_SPRITES: int = 190
-const MAX_LANDMARK_SPRITES: int = 60
-const MAX_PROP_SPRITES: int = 160
-const MAX_AGENT_SPRITES: int = 200
-const MAX_CARAVAN_SPRITES: int = 24
-const MAX_FIRE_SPRITES: int = 26
-const MAX_GHOST_SPRITES: int = 16
-const MAX_BIRD_SPRITES: int = 14
-const MAX_CAT_SPRITES: int = 14
-const MAX_BADGE_SPRITES: int = 24
-const MAX_CITY_LABELS: int = 38
-const MAX_DOT_INSTANCES: int = 320
-const MAX_SHADOW_INSTANCES: int = 260
-const MAX_FX_INSTANCES: int = 180
+const CHUNK_COUNT: int = RealmWorldGen.CHUNKS_PER_SIDE * RealmWorldGen.CHUNKS_PER_SIDE
+const DIRTY_UPLOAD_INTERVAL: float = 0.25
+const MAX_DIRTY_UPLOADS_PER_BATCH: int = 2
 
-const ZOOM_MIN: float = 0.55
-const ZOOM_MAX: float = 6.0
+const MAX_BLD_SPRITES: int = 260
+const MAX_BRIDGE_SPRITES: int = 48
+const MAX_LANDMARK_SPRITES: int = 140
+const MAX_PROP_SPRITES: int = 260
+const MAX_AGENT_SPRITES: int = 260
+const MAX_CARAVAN_SPRITES: int = 24
+const MAX_FIRE_SPRITES: int = 32
+const MAX_SMOKE_SPRITES: int = 40
+const MAX_GHOST_SPRITES: int = 16
+const MAX_BIRD_SPRITES: int = 16
+const MAX_CAT_SPRITES: int = 16
+const MAX_BADGE_SPRITES: int = 40
+const MAX_CITY_LABELS: int = 56
+const MAX_DOT_INSTANCES: int = 480
+const MAX_SHADOW_INSTANCES: int = 360
+const MAX_FX_INSTANCES: int = 200
+
+const ZOOM_MIN: float = 0.25
+const ZOOM_MAX: float = 4.0
+const DEFAULT_START_ZOOM: float = 0.65
 const TAP_DRAG_THRESHOLD: float = 14.0
-const PROP_ZOOM_THRESHOLD: float = 1.75
-const DISTRICT_ZOOM_THRESHOLD: float = 1.15
-const AGENT_SPRITE_ZOOM: float = 1.10
+const PROP_ZOOM_THRESHOLD: float = 1.05
+const DISTRICT_ZOOM_THRESHOLD: float = 0.45
+const AGENT_SPRITE_ZOOM: float = 0.55
+const LABEL_ZOOM_THRESHOLD: float = 0.42
+const SMOKE_ZOOM_THRESHOLD: float = 0.45
+
+const SMOKE_SPRITES: Dictionary = {
+	"bakery.png": true,
+	"blacksmith_house.png": true,
+	"workshop_house.png": true,
+	"small_wooden_cottage.png": true,
+	"tavern.png": true,
+}
 
 var sim: RealmWorldSim = null
 var camera: Camera2D = null
@@ -45,8 +63,14 @@ var show_war_lines: bool = true
 var follow_kingdom_id: int = -1
 
 var _atlas: AssetAtlas = null
-var _terrain_sprite: Sprite2D = null
-var _terrain_tex: ImageTexture = null
+var _chunk_root: Node2D = null
+var _chunk_sprites: Array[Sprite2D] = []
+var _chunk_textures: Array[ImageTexture] = []
+var _chunk_rects: Array[Rect2] = []
+var _chunk_vis: PackedByteArray = PackedByteArray()
+var _dirty_upload_timer: float = 0.0
+var _visible_chunks: Array[int] = []
+
 var _border_sprite: Sprite2D = null
 var _border_tex: ImageTexture = null
 var _last_border_ver: int = -1
@@ -56,6 +80,7 @@ var _dots_mm: MultiMeshInstance2D = null
 var _fx_mm: MultiMeshInstance2D = null
 var _war_overlay: _DiplomacyOverlay = null
 
+var _bridge_pool: Array[Sprite2D] = []
 var _bld_pool: Array[Sprite2D] = []
 var _landmark_pool: Array[Sprite2D] = []
 var _prop_pool: Array[Sprite2D] = []
@@ -63,6 +88,7 @@ var _agent_pool: Array[Sprite2D] = []
 var _caravan_pool: Array[Sprite2D] = []
 var _cat_pool: Array[Sprite2D] = []
 var _fire_pool: Array[Sprite2D] = []
+var _smoke_pool: Array[Sprite2D] = []
 var _ghost_pool: Array[Sprite2D] = []
 var _bird_pool: Array[Sprite2D] = []
 var _crown_pool: Array[Sprite2D] = []
@@ -94,15 +120,32 @@ func _ready() -> void:
 
 
 func _build_layers() -> void:
-	# Layer 0: Single 1280x1280 illustrated terrain ImageTexture (1 draw call!)
-	_terrain_sprite = Sprite2D.new()
-	_terrain_sprite.name = "TerrainMap"
-	_terrain_sprite.centered = false
-	var tscale: float = float(RealmWorldGen.TILE_PX) / float(RealmWorldGen.TEX_SCALE)
-	_terrain_sprite.scale = Vector2(tscale, tscale)
-	_terrain_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	_terrain_sprite.z_index = 0
-	add_child(_terrain_sprite)
+	# Layer 0: 10x10 Chunked Terrain Pool (lazy GPU upload + visibility culling)
+	_chunk_root = Node2D.new()
+	_chunk_root.name = "TerrainChunks"
+	_chunk_root.z_index = 0
+	_chunk_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	add_child(_chunk_root)
+
+	var cscale: float = float(RealmWorldGen.CHUNK_WORLD_PX) / float(RealmWorldGen.CHUNK_TEX_PX)
+	var cw: float = float(RealmWorldGen.CHUNK_WORLD_PX)
+	var per_side: int = RealmWorldGen.CHUNKS_PER_SIDE
+	_chunk_vis.resize(CHUNK_COUNT)
+	_chunk_vis.fill(0)
+	for cy in range(per_side):
+		for cx in range(per_side):
+			var sp := Sprite2D.new()
+			sp.name = "Chunk_%d_%d" % [cx, cy]
+			sp.centered = false
+			sp.visible = false
+			sp.scale = Vector2(cscale, cscale)
+			var pos := Vector2(float(cx) * cw, float(cy) * cw)
+			sp.position = pos
+			sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			_chunk_root.add_child(sp)
+			_chunk_sprites.append(sp)
+			_chunk_textures.append(null)
+			_chunk_rects.append(Rect2(pos, Vector2(cw, cw)))
 
 	# Layer 1: Kingdom border overlay (1 draw call!)
 	_border_sprite = Sprite2D.new()
@@ -113,12 +156,19 @@ func _build_layers() -> void:
 	_border_sprite.z_index = 1
 	add_child(_border_sprite)
 
-	# Layer 2: Soft contact shadows (1 draw call!)
-	_shadow_mm = _make_mm("Shadows", MAX_SHADOW_INSTANCES, 2, true)
-	# Layer 3: MultiMesh agent dots fallback (1 draw call!)
+	# Layer 2: Full-span bank-to-bank river bridges!
+	var bridge_root := Node2D.new()
+	bridge_root.name = "Bridges"
+	bridge_root.z_index = 2
+	bridge_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	add_child(bridge_root)
+	_fill_pool(bridge_root, _bridge_pool, MAX_BRIDGE_SPRITES)
+
+	# Layer 3: Soft contact shadows & far-zoom MultiMesh agent dots
+	_shadow_mm = _make_mm("Shadows", MAX_SHADOW_INSTANCES, 3, true)
 	_dots_mm = _make_mm("AgentDots", MAX_DOT_INSTANCES, 3, true)
 
-	# Layer 4: Unified Y-sorted real pixel sprites!
+	# Layer 4: Unified Y-sorted real pixel sprites
 	var objs := Node2D.new()
 	objs.name = "WorldObjects"
 	objs.y_sort_enabled = true
@@ -133,19 +183,20 @@ func _build_layers() -> void:
 	_fill_pool(objs, _cat_pool, MAX_CAT_SPRITES)
 	_fill_pool(objs, _agent_pool, MAX_AGENT_SPRITES)
 
-	# Layer 5: Animated fires, ghosts, banners, crowns & siege swords
+	# Layer 5: Animated chimney smoke, fires, ghosts, banners, crowns & siege swords
 	var fx_sp := Node2D.new()
 	fx_sp.name = "AnimatedFX"
 	fx_sp.z_index = 5
 	fx_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	add_child(fx_sp)
+	_fill_pool(fx_sp, _smoke_pool, MAX_SMOKE_SPRITES)
 	_fill_pool(fx_sp, _fire_pool, MAX_FIRE_SPRITES)
 	_fill_pool(fx_sp, _ghost_pool, MAX_GHOST_SPRITES)
 	_fill_pool(fx_sp, _banner_pool, MAX_BADGE_SPRITES)
 	_fill_pool(fx_sp, _crown_pool, MAX_BADGE_SPRITES)
 	_fill_pool(fx_sp, _siege_pool, MAX_BADGE_SPRITES)
 
-	# Layer 6: MultiMesh projectiles, ocean glints, fireflies, rain & snow (1 draw call!)
+	# Layer 6: MultiMesh projectiles, ocean glints, fireflies, rain & snow
 	_fx_mm = _make_mm("WeatherAndFX", MAX_FX_INSTANCES, 6, true)
 
 	# Layer 7: Soaring birds high above the map
@@ -162,7 +213,7 @@ func _build_layers() -> void:
 	_war_overlay.z_index = 8
 	add_child(_war_overlay)
 
-	# Layer 9: Cached city nameplates (zero theme-cache thrash!)
+	# Layer 9: Cached city nameplates
 	var lbl_root := Node2D.new()
 	lbl_root.name = "CityLabels"
 	lbl_root.z_index = 9
@@ -207,6 +258,41 @@ func _make_mm(n: String, count: int, z: int, use_col: bool) -> MultiMeshInstance
 	return mmi
 
 
+func _apply_sp(
+	sp: Sprite2D,
+	tex: Texture2D,
+	pos: Vector2,
+	sc: Vector2,
+	off: Vector2,
+	mod_c: Color = Color.WHITE,
+	flp: bool = false,
+	rot: float = 0.0
+) -> void:
+	if not sp.visible:
+		sp.visible = true
+	if sp.texture != tex:
+		sp.texture = tex
+	if sp.scale != sc:
+		sp.scale = sc
+	if sp.offset != off:
+		sp.offset = off
+	if sp.position != pos:
+		sp.position = pos
+	if sp.flip_h != flp:
+		sp.flip_h = flp
+	if sp.rotation != rot:
+		sp.rotation = rot
+	if sp.modulate != mod_c:
+		sp.modulate = mod_c
+
+
+func _hide_from(pool: Array[Sprite2D], start_idx: int) -> void:
+	for i in range(start_idx, pool.size()):
+		var sp: Sprite2D = pool[i]
+		if sp.visible:
+			sp.visible = false
+
+
 func attach_sim(world_sim: RealmWorldSim) -> void:
 	sim = world_sim
 	if sim != null:
@@ -227,13 +313,20 @@ func attach_sim(world_sim: RealmWorldSim) -> void:
 func sync_textures_full() -> void:
 	if sim == null:
 		return
-	if sim.world.terrain_image != null:
-		_terrain_tex = ImageTexture.create_from_image(sim.world.terrain_image)
-		_terrain_sprite.texture = _terrain_tex
-		sim.world.terrain_dirty = false
+	# Clear chunk textures so only currently visible chunks allocate GPU textures lazily!
+	for i in range(CHUNK_COUNT):
+		_chunk_textures[i] = null
+		var sp: Sprite2D = _chunk_sprites[i]
+		if sp.texture != null:
+			sp.texture = null
+		if sp.visible:
+			sp.visible = false
+		_chunk_vis[i] = 0
+	_dirty_upload_timer = 0.0
 	if sim.border_image != null:
 		_border_tex = ImageTexture.create_from_image(sim.border_image)
-		_border_sprite.texture = _border_tex
+		if _border_sprite.texture != _border_tex:
+			_border_sprite.texture = _border_tex
 		_last_border_ver = sim.border_version
 
 
@@ -241,15 +334,44 @@ func focus_center() -> void:
 	if camera == null:
 		return
 	follow_kingdom_id = -1
-	camera.position = Vector2(float(RealmWorldGen.WORLD_PX) * 0.5, float(RealmWorldGen.WORLD_PX) * 0.5)
-	camera.zoom = Vector2(0.95, 0.95)
+	var mid := Vector2(float(RealmWorldGen.WORLD_PX) * 0.5, float(RealmWorldGen.WORLD_PX) * 0.5)
+	var target: Vector2 = mid
+	if sim != null and not sim.cities.is_empty():
+		var best_score: float = 999999.0
+		for c: Dictionary in sim.cities:
+			if not bool(c.get("is_capital", false)):
+				continue
+			var ct: Vector2i = c["tile"]
+			var wp: Vector2 = sim.world.tile_to_world(ct.x, ct.y)
+			var dist: float = wp.distance_to(mid)
+			var coastal: bool = _is_near_water(ct.x, ct.y)
+			var score: float = dist - (900.0 if coastal else 0.0)
+			if score < best_score:
+				best_score = score
+				target = wp
+	camera.position = target
+	camera.zoom = Vector2(DEFAULT_START_ZOOM, DEFAULT_START_ZOOM)
+	_clamp_camera()
 
 
-func focus_world_pos(wp: Vector2, zoom_val: float = 2.2) -> void:
+func _is_near_water(tx: int, ty: int) -> bool:
+	if sim == null:
+		return false
+	for dy in [-12, -6, 0, 6, 12]:
+		for dx in [-12, -6, 0, 6, 12]:
+			var nx: int = tx + dx
+			var ny: int = ty + dy
+			if sim.world.in_bounds(nx, ny) and sim.world.is_water(nx, ny):
+				return true
+	return false
+
+
+func focus_world_pos(wp: Vector2, zoom_val: float = 1.4) -> void:
 	if camera == null:
 		return
 	camera.position = wp
-	camera.zoom = Vector2(clampf(zoom_val, ZOOM_MIN, ZOOM_MAX), clampf(zoom_val, ZOOM_MIN, ZOOM_MAX))
+	var cz: float = clampf(zoom_val, ZOOM_MIN, ZOOM_MAX)
+	camera.zoom = Vector2(cz, cz)
 	_clamp_camera()
 
 
@@ -271,9 +393,9 @@ func render_frame(delta: float, alpha: float) -> void:
 		elif sim.weather == 2:
 			target_tint = Color(0.84, 0.90, 1.0)
 		elif sim.month >= 7 and sim.month <= 9:
-			target_tint = Color(1.0, 0.93, 0.84) # golden autumn
+			target_tint = Color(1.0, 0.93, 0.84)
 		elif sim.month >= 10 or sim.month <= 2:
-			target_tint = Color(0.90, 0.94, 1.0) # crisp winter
+			target_tint = Color(0.90, 0.94, 1.0)
 		mod_tint.color = mod_tint.color.lerp(target_tint, clampf(delta * 1.4, 0.0, 1.0))
 
 	if follow_kingdom_id >= 0 and camera != null and sim.capital_pos_map.has(follow_kingdom_id):
@@ -287,22 +409,22 @@ func render_frame(delta: float, alpha: float) -> void:
 		elif camera.offset != Vector2.ZERO:
 			camera.offset = Vector2.ZERO
 
-	if sim.world.terrain_dirty and _terrain_tex != null and sim.world.terrain_image != null:
-		_terrain_tex.update(sim.world.terrain_image)
-		sim.world.terrain_dirty = false
+	var vp: Rect2 = _get_view_rect()
+	var z: float = camera.zoom.x if camera != null else DEFAULT_START_ZOOM
+
+	_update_terrain_chunks(vp, delta)
 
 	var show_b: bool = show_borders and lens != Lens.BIOMES
-	_border_sprite.visible = show_b
+	if _border_sprite.visible != show_b:
+		_border_sprite.visible = show_b
 	if show_b and _border_tex != null and sim.border_image != null and _last_border_ver != sim.border_version:
 		_border_tex.update(sim.border_image)
 		_last_border_ver = sim.border_version
 
-	var vp: Rect2 = _get_view_rect()
-	var z: float = camera.zoom.x if camera != null else 1.0
-
 	var sh_idx: int = 0
+	_update_bridges(vp)
 	sh_idx = _update_landmarks(vp, z, sh_idx)
-	sh_idx = _update_buildings(vp, z, sh_idx)
+	sh_idx = _update_buildings_and_smoke(vp, z, sh_idx)
 	_update_props(vp, z)
 	sh_idx = _update_caravans(vp, alpha, z, sh_idx)
 	_update_cats(vp, z)
@@ -319,100 +441,215 @@ func render_frame(delta: float, alpha: float) -> void:
 		_war_overlay.queue_redraw()
 
 
+func _update_terrain_chunks(vp: Rect2, delta: float) -> void:
+	_visible_chunks.clear()
+	var imgs: Array[Image] = sim.world.chunk_images
+	if imgs.size() < CHUNK_COUNT:
+		return
+	for i in range(CHUNK_COUNT):
+		var is_vis: bool = _chunk_rects[i].intersects(vp)
+		var sp: Sprite2D = _chunk_sprites[i]
+		if is_vis:
+			_visible_chunks.append(i)
+			if _chunk_textures[i] == null:
+				var img: Image = imgs[i]
+				if img != null:
+					var ntex: ImageTexture = ImageTexture.create_from_image(img)
+					_chunk_textures[i] = ntex
+					sp.texture = ntex
+					if sim.world.dirty_chunks.has(i):
+						sim.world.dirty_chunks.erase(i)
+			if _chunk_vis[i] == 0:
+				sp.visible = true
+				_chunk_vis[i] = 1
+		else:
+			if _chunk_vis[i] == 1:
+				sp.visible = false
+				_chunk_vis[i] = 0
+
+	# Rate-limit GPU uploads of dirty chunks: max 2 visible chunks per 0.25s real-time!
+	_dirty_upload_timer = minf(_dirty_upload_timer + delta, DIRTY_UPLOAD_INTERVAL + 0.1)
+	if _dirty_upload_timer >= DIRTY_UPLOAD_INTERVAL and not sim.world.dirty_chunks.is_empty():
+		_dirty_upload_timer = 0.0
+		var uploaded: int = 0
+		for cidx: int in _visible_chunks:
+			if uploaded >= MAX_DIRTY_UPLOADS_PER_BATCH:
+				break
+			if not sim.world.dirty_chunks.has(cidx):
+				continue
+			var tex: ImageTexture = _chunk_textures[cidx]
+			var img: Image = imgs[cidx]
+			if tex != null and img != null:
+				tex.update(img)
+				sim.world.dirty_chunks.erase(cidx)
+				uploaded += 1
+
+
 func _get_view_rect() -> Rect2:
 	var vs: Vector2 = get_viewport_rect().size
 	if camera == null:
 		return Rect2(0, 0, vs.x, vs.y)
 	var z: float = maxf(camera.zoom.x, 0.1)
-	var half: Vector2 = (vs * 0.5) / z + Vector2(48.0, 48.0)
+	var half: Vector2 = (vs * 0.5) / z + Vector2(64.0, 64.0)
 	return Rect2(camera.get_screen_center_position() - half, half * 2.0)
 
 
-func _update_landmarks(vp: Rect2, z: float, sh_idx: int) -> int:
+func _update_bridges(vp: Rect2) -> void:
 	var idx: int = 0
+	var padded: Rect2 = vp.grow(64.0)
+	var tile_px: float = float(RealmWorldGen.TILE_PX)
+	for br: Dictionary in sim.world.bridges:
+		if idx >= _bridge_pool.size():
+			break
+		var center_wp: Vector2 = br.get("center_wp", Vector2.ZERO) as Vector2
+		if not padded.has_point(center_wp):
+			continue
+		var style: String = str(br.get("style", "wood"))
+		var dir: String = str(br.get("dir", "h"))
+		var tex: Texture2D = _atlas.get_bridge_tex(style, dir)
+		if tex == null:
+			continue
+		var span_tiles: float = float(maxi(int(br.get("span", 3)), 1))
+		var tw: float = maxf(float(tex.get_width()), 1.0)
+		var th: float = maxf(float(tex.get_height()), 1.0)
+		var span_px: float = (span_tiles + 0.55) * tile_px
+		var sc: Vector2
+		if dir == "h":
+			var target_h: float = clampf(span_px * (th / tw), 22.0, 46.0)
+			sc = Vector2(span_px / tw, target_h / th)
+		else:
+			var target_w: float = clampf(span_px * (tw / th), 22.0, 44.0)
+			sc = Vector2(target_w / tw, span_px / th)
+		_apply_sp(_bridge_pool[idx], tex, center_wp, sc, Vector2.ZERO)
+		idx += 1
+	_hide_from(_bridge_pool, idx)
+
+
+func _update_landmarks(vp: Rect2, _z: float, sh_idx: int) -> int:
+	var idx: int = 0
+	var padded: Rect2 = vp.grow(48.0)
 	var sh_mm: MultiMesh = _shadow_mm.multimesh if _shadow_mm != null else null
 	for lm: Dictionary in sim.world.landmarks:
 		if idx >= _landmark_pool.size():
 			break
 		var lt: Vector2i = lm["tile"]
 		var wp: Vector2 = sim.world.tile_to_world(lt.x, lt.y)
-		if not vp.has_point(wp):
+		if not padded.has_point(wp):
 			continue
+		var kind: String = str(lm.get("kind", ""))
 		var prop_id: int = int(lm.get("prop_id", -1))
-		var tex: Texture2D = _atlas.get_prop_tex(prop_id) if prop_id > 0 else _atlas.get_ocean_tex(str(lm["kind"]))
+		var tex: Texture2D = _atlas.get_prop_tex(prop_id) if prop_id > 0 else _atlas.get_ocean_tex(kind)
 		if tex == null:
 			continue
 		var is_wonder: bool = bool(lm.get("is_wonder", false))
-		var sp: Sprite2D = _landmark_pool[idx]
-		sp.visible = true
-		sp.texture = tex
-		var base_sc: float = 0.34 if is_wonder else (0.36 if str(lm["kind"]) == "shipwreck" else 0.28)
-		var adapt: float = clampf(1.25 / maxf(z, 0.72), 0.75, 1.35)
-		sp.scale = Vector2(base_sc * adapt, base_sc * adapt)
-		sp.position = wp
-		sp.offset = Vector2(0.0, -float(tex.get_height()) * 0.32)
-		sp.modulate = Color.WHITE
+		var th: float = maxf(float(tex.get_height()), 1.0)
+		var target_px: float = 28.0
+		var is_flat: bool = false
+		if is_wonder:
+			target_px = 62.0
+		elif kind == "shipwreck" or kind == "mermaid_house" or kind == "dragon_bones" or kind == "mega_tree":
+			target_px = 48.0
+		elif kind == "statue1" or kind == "statue2" or kind == "statue_marble" or kind == "arch1" or kind == "arch2":
+			target_px = 40.0
+		elif kind == "pillar1" or kind.begins_with("reef") or kind.begins_with("coral") or kind == "fish_bones":
+			target_px = 26.0
+			is_flat = (kind != "pillar1")
+		elif kind == "boat":
+			target_px = 30.0
+			is_flat = true
+		elif kind.begins_with("starfish") or kind == "crab" or kind.begins_with("shell") or kind == "anchor" or kind == "turtle_shell":
+			target_px = 18.0
+			is_flat = true
+		var sc_f: float = clampf(target_px / th, 0.35, 1.5)
+		var off: Vector2 = Vector2.ZERO if is_flat else Vector2(0.0, -th * 0.32)
+		_apply_sp(_landmark_pool[idx], tex, wp, Vector2(sc_f, sc_f), off)
 		idx += 1
-		if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES and is_wonder:
-			sh_mm.set_instance_transform_2d(sh_idx, Transform2D(0.0, Vector2(20.0 * adapt, 8.0 * adapt), 0.0, wp + Vector2(0.0, 4.0)))
-			sh_mm.set_instance_color(sh_idx, Color(0.02, 0.02, 0.04, 0.32))
+		if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES and (is_wonder or kind == "mega_tree" or kind == "statue1" or kind == "statue2" or kind == "mermaid_house"):
+			var sw: float = target_px * 0.56
+			sh_mm.set_instance_transform_2d(sh_idx, Transform2D(0.0, Vector2(sw, sw * 0.40), 0.0, wp + Vector2(0.0, 4.0)))
+			sh_mm.set_instance_color(sh_idx, Color(0.02, 0.02, 0.04, 0.30))
 			sh_idx += 1
-	for i in range(idx, _landmark_pool.size()):
-		if _landmark_pool[i].visible:
-			_landmark_pool[i].visible = false
+	_hide_from(_landmark_pool, idx)
 	return sh_idx
 
 
-func _update_buildings(vp: Rect2, z: float, sh_idx: int) -> int:
-	var idx: int = 0
+func _update_buildings_and_smoke(vp: Rect2, z: float, sh_idx: int) -> int:
+	var b_idx: int = 0
+	var sm_idx: int = 0
 	var show_all_districts: bool = z >= DISTRICT_ZOOM_THRESHOLD
-	var adapt: float = clampf(1.30 / maxf(z, 0.70), 0.85, 1.55)
+	var show_smoke: bool = z >= SMOKE_ZOOM_THRESHOLD
+	var padded: Rect2 = vp.grow(48.0)
 	var sh_mm: MultiMesh = _shadow_mm.multimesh if _shadow_mm != null else null
+	var buckets: Array = sim.chunk_buildings
+	var bucket_count: int = buckets.size()
 
-	# ALWAYS render real 80x80 Pixel-Deck buildings! Centers at every zoom, districts at >= 1.15x!
-	for b: Dictionary in sim.buildings:
-		if idx >= _bld_pool.size():
+	# Chunk-bucketed building iteration: ONLY visible chunks!
+	for cidx: int in _visible_chunks:
+		if cidx >= bucket_count:
+			continue
+		var bucket: Array = buckets[cidx]
+		for b_var in bucket:
+			if b_idx >= _bld_pool.size():
+				break
+			var b: Dictionary = b_var as Dictionary
+			var is_c: bool = bool(b["is_center"])
+			if not is_c and not show_all_districts:
+				continue
+			var pos: Vector2 = b["pos"] as Vector2
+			if not padded.has_point(pos):
+				continue
+			var tex: Texture2D = b.get("tex_ref", null) as Texture2D
+			var spr_name: String = str(b["sprite"])
+			if tex == null:
+				tex = _atlas.get_building_tex(spr_name)
+			if tex == null:
+				continue
+			# Proportionate sizing: 80x80 -> 0.80 (64x64 = 4x4) for centers, 0.60 (48x48 = 3x3) for houses/shops
+			var target_px: float = 64.0 if is_c else 48.0
+			var tw: float = maxf(float(tex.get_width()), 1.0)
+			var th: float = maxf(float(tex.get_height()), 1.0)
+			var sc_f: float = target_px / tw
+			_apply_sp(_bld_pool[b_idx], tex, pos, Vector2(sc_f, sc_f), Vector2(0.0, -th * 0.34))
+			b_idx += 1
+
+			if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES:
+				var sw: float = 38.0 if is_c else 26.0
+				sh_mm.set_instance_transform_2d(sh_idx, Transform2D(0.0, Vector2(sw, sw * 0.42), 0.0, pos + Vector2(0.0, 3.5)))
+				sh_mm.set_instance_color(sh_idx, Color(0.03, 0.02, 0.04, 0.34))
+				sh_idx += 1
+
+			if show_smoke and sm_idx < _smoke_pool.size() and SMOKE_SPRITES.has(spr_name):
+				var bid: int = int(b.get("id", sm_idx))
+				var stex: Texture2D = _atlas.get_fx_frame("smoke", _anim_time, 6.0, bid)
+				if stex != null:
+					var sway: float = sin(_anim_time * 1.1 + float(bid) * 0.9) * 3.0
+					var drift_y: float = fmod(_anim_time * 4.5 + float(bid) * 2.7, 7.0)
+					var s_sc: float = 0.65
+					var s_pos: Vector2 = pos + Vector2(9.0 + sway, -32.0 - drift_y)
+					_apply_sp(_smoke_pool[sm_idx], stex, s_pos, Vector2(s_sc, s_sc), Vector2(0.0, -16.0), Color(1.0, 1.0, 1.0, 0.62))
+					sm_idx += 1
+		if b_idx >= _bld_pool.size():
 			break
-		var is_c: bool = bool(b["is_center"])
-		if not is_c and not show_all_districts:
-			continue
-		var pos: Vector2 = b["pos"]
-		if not vp.has_point(pos):
-			continue
-		var tex: Texture2D = _atlas.get_building_tex(str(b["sprite"]))
-		if tex == null:
-			continue
-		var sp: Sprite2D = _bld_pool[idx]
-		sp.visible = true
-		sp.texture = tex
-		var sc: float = (0.34 if is_c else 0.23) * (adapt if is_c else clampf(adapt, 0.88, 1.15))
-		sp.scale = Vector2(sc, sc)
-		sp.position = pos
-		sp.offset = Vector2(0.0, -24.0)
-		sp.modulate = Color.WHITE
-		idx += 1
-		if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES and (is_c or z >= 1.6):
-			var sw: float = (22.0 if is_c else 14.0) * (adapt if is_c else 1.0)
-			sh_mm.set_instance_transform_2d(sh_idx, Transform2D(0.0, Vector2(sw, sw * 0.42), 0.0, pos + Vector2(0.0, 2.5)))
-			sh_mm.set_instance_color(sh_idx, Color(0.03, 0.02, 0.04, 0.34))
-			sh_idx += 1
-	for i in range(idx, _bld_pool.size()):
-		if _bld_pool[i].visible:
-			_bld_pool[i].visible = false
+
+	_hide_from(_bld_pool, b_idx)
+	_hide_from(_smoke_pool, sm_idx)
 	return sh_idx
 
 
 func _update_props(vp: Rect2, z: float) -> void:
 	var idx: int = 0
-	# Far zoom uses crisp baked PNG stamps inside TerrainMap (0 draw calls!).
-	# Close/mid zoom pops in full-resolution Y-sorted real trees/rocks/alien blight flora!
 	if z >= PROP_ZOOM_THRESHOLD:
-		var t_min: Vector2i = sim.world.world_to_tile(vp.position)
-		var t_max: Vector2i = sim.world.world_to_tile(vp.position + vp.size)
-		var step: int = 1 if z >= 2.8 else 2
-		for ty in range(t_min.y, t_max.y + 1, step):
+		var max_t: int = RealmWorldGen.MAP_SIZE - 1
+		var t_min_raw: Vector2i = sim.world.world_to_tile(vp.position)
+		var t_max_raw: Vector2i = sim.world.world_to_tile(vp.position + vp.size)
+		var x0: int = clampi(t_min_raw.x, 0, max_t)
+		var y0: int = clampi(t_min_raw.y, 0, max_t)
+		var x1: int = clampi(t_max_raw.x, 0, max_t)
+		var y1: int = clampi(t_max_raw.y, 0, max_t)
+		var step: int = 1 if z >= 1.55 else 2
+		for ty in range(y0, y1 + 1, step):
 			var row: int = ty * RealmWorldGen.MAP_SIZE
-			for tx in range(t_min.x, t_max.x + 1, step):
+			for tx in range(x0, x1 + 1, step):
 				if idx >= _prop_pool.size():
 					break
 				var pid: int = sim.world.prop_grid[row + tx]
@@ -421,19 +658,21 @@ func _update_props(vp: Rect2, z: float) -> void:
 				var tex: Texture2D = _atlas.get_rock_tex(pid - 100) if pid >= 100 else _atlas.get_prop_tex(pid)
 				if tex == null:
 					continue
-				var sp: Sprite2D = _prop_pool[idx]
-				sp.visible = true
-				sp.texture = tex
-				var tw: float = float(tex.get_width())
-				var sc: float = 0.24 if pid >= 100 else (0.19 if tw >= 96.0 else 0.28)
-				sp.scale = Vector2(sc, sc)
-				sp.position = sim.world.tile_to_world(tx, ty)
-				sp.offset = Vector2(0.0, -float(tex.get_height()) * 0.34)
-				sp.modulate = Color.WHITE
+				var th: float = maxf(float(tex.get_height()), 1.0)
+				var h_var: float = 0.88 + float((tx * 31 + ty * 17) & 7) * 0.04
+				var target_h: float = (22.0 if pid >= 100 else 48.0) * h_var
+				var sc_f: float = clampf(target_h / th, 0.28, 1.15)
+				_apply_sp(
+					_prop_pool[idx],
+					tex,
+					sim.world.tile_to_world(tx, ty),
+					Vector2(sc_f, sc_f),
+					Vector2(0.0, -th * 0.34)
+				)
 				idx += 1
-	for i in range(idx, _prop_pool.size()):
-		if _prop_pool[i].visible:
-			_prop_pool[i].visible = false
+			if idx >= _prop_pool.size():
+				break
+	_hide_from(_prop_pool, idx)
 
 
 func _update_caravans(vp: Rect2, alpha: float, z: float, sh_idx: int) -> int:
@@ -449,47 +688,34 @@ func _update_caravans(vp: Rect2, alpha: float, z: float, sh_idx: int) -> int:
 		var tex: Texture2D = _atlas.get_ocean_tex("boat") if is_boat else _atlas.caravan_tex
 		if tex == null:
 			continue
-		var sp: Sprite2D = _caravan_pool[idx]
-		sp.visible = true
-		sp.texture = tex
-		var sc: float = (0.30 if is_boat else 0.90) * clampf(1.2 / maxf(z, 0.8), 0.72, 1.35)
-		sp.scale = Vector2(sc, sc)
-		sp.position = pos + Vector2(0.0, sin(_anim_time * 3.0 + float(idx)) * (1.2 if is_boat else 0.4))
-		sp.flip_h = (cv["facing"] as Vector2).x < -0.1
-		sp.modulate = Color.WHITE
+		var sc_f: float = (0.52 if is_boat else 1.0) * clampf(1.05 / maxf(z, 0.65), 0.78, 1.28)
+		var draw_pos: Vector2 = pos + Vector2(0.0, sin(_anim_time * 3.0 + float(idx)) * (1.2 if is_boat else 0.4))
+		var flp: bool = (cv["facing"] as Vector2).x < -0.1
+		_apply_sp(_caravan_pool[idx], tex, draw_pos, Vector2(sc_f, sc_f), Vector2.ZERO, Color.WHITE, flp)
 		idx += 1
 		if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES:
-			sh_mm.set_instance_transform_2d(sh_idx, Transform2D(0.0, Vector2(10.0, 4.2), 0.0, pos + Vector2(0.0, 3.0)))
+			sh_mm.set_instance_transform_2d(sh_idx, Transform2D(0.0, Vector2(14.0, 5.5), 0.0, pos + Vector2(0.0, 3.0)))
 			sh_mm.set_instance_color(sh_idx, Color(0.02, 0.04, 0.08, 0.28))
 			sh_idx += 1
-	for i in range(idx, _caravan_pool.size()):
-		if _caravan_pool[i].visible:
-			_caravan_pool[i].visible = false
+	_hide_from(_caravan_pool, idx)
 	return sh_idx
 
 
 func _update_cats(vp: Rect2, z: float) -> void:
 	var idx: int = 0
-	if z >= 1.8:
+	if z >= 1.15:
 		for ct: Dictionary in sim.cats:
 			if idx >= _cat_pool.size():
 				break
-			var p: Vector2 = ct["pos"]
+			var p: Vector2 = ct["pos"] as Vector2
 			if not vp.has_point(p):
 				continue
 			var tex: Texture2D = _atlas.get_fx_frame("cat", _anim_time, 5.0, int(ct["id"]))
 			if tex == null:
 				continue
-			var sp: Sprite2D = _cat_pool[idx]
-			sp.visible = true
-			sp.texture = tex
-			sp.scale = Vector2(0.38, 0.38)
-			sp.position = p
-			sp.offset = Vector2(0.0, -6.0)
+			_apply_sp(_cat_pool[idx], tex, p, Vector2(0.42, 0.42), Vector2(0.0, -6.0))
 			idx += 1
-	for i in range(idx, _cat_pool.size()):
-		if _cat_pool[i].visible:
-			_cat_pool[i].visible = false
+	_hide_from(_cat_pool, idx)
 
 
 func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int) -> int:
@@ -513,68 +739,109 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int) -> int:
 			col = Color.WHITE
 
 		if (use_sprites or is_hero) and sp_idx < _agent_pool.size():
-			var facing: Vector2 = a["facing"]
+			var aid: int = int(a["id"])
+			var facing: Vector2 = a["facing"] as Vector2
 			var state: String = str(a.get("anim_state", "walk"))
-			var tex: Texture2D = _resolve_agent_tex(sp_id, state, facing, int(a["id"]))
+			var npc_idx: int = int(a.get("npc_idx", -1))
+			var use_rpg_npc: bool = (npc_idx >= 0) and (not is_hero) and (not sp_id.begins_with("leader_")) and (not sp_id.begins_with("champ_")) and (not sp_id.begins_with("cult")) and (not _is_blight_species(sp_id))
+			var tex: Texture2D = null
+			var sc_f: float = 0.66
+			var off: Vector2 = Vector2(0.0, -10.0)
+			var flp: bool = false
+			var rot: float = 0.0
+			var draw_pos: Vector2 = pos
+
+			if use_rpg_npc:
+				tex = _atlas.get_rpg_npc_tex(npc_idx)
+				if tex != null:
+					var nh: float = maxf(float(tex.get_height()), 1.0)
+					sc_f = clampf(24.0 / nh, 0.55, 0.85)
+					off = Vector2(0.0, -nh * 0.44)
+					flp = facing.x < -0.1
+					if state == "walk":
+						var phase: float = _anim_time * 10.5 + float(aid) * 1.7
+						draw_pos = pos + Vector2(0.0, -absf(sin(phase)) * 1.6)
+						rot = sin(phase) * deg_to_rad(4.0)
+			else:
+				tex = _resolve_agent_tex(sp_id, state, facing, aid)
+				if tex != null:
+					var th: float = maxf(float(tex.get_height()), 1.0)
+					var target_h: float = 28.0 if is_hero else 24.0
+					var off_y: float = -th * 0.36
+					if sp_id.begins_with("champ_"):
+						target_h = 62.0 if is_hero else 54.0
+						off_y = -th * 0.20
+					elif sp_id.begins_with("leader_"):
+						target_h = 29.0
+						off_y = -th * 0.44
+					elif sp_id.begins_with("cult"):
+						target_h = 26.0
+						off_y = -th * 0.34
+					elif sp_id == "apex_alpha":
+						target_h = 46.0
+					elif role == "farm":
+						target_h = 18.0
+					if z < AGENT_SPRITE_ZOOM and is_hero:
+						target_h *= 1.35
+					sc_f = clampf(target_h / th, 0.25, 1.45)
+					off = Vector2(0.0, off_y)
+					flp = (not _is_4dir_sheet(sp_id)) and facing.x < -0.1
+					if state == "attack" and is_hero:
+						draw_pos = pos + facing.normalized() * 3.0
+
 			if tex != null:
-				var sp: Sprite2D = _agent_pool[sp_idx]
-				sp.visible = true
-				sp.texture = tex
-				var tw: float = float(tex.get_width())
-				var sc: float = (0.34 if is_hero else 0.25) if tw >= 48.0 else (0.56 if is_hero else 0.36)
-				if sp_id == "apex_alpha":
-					sc = 0.85
-				elif role == "farm":
-					sc = 0.24 if tw >= 48.0 else (0.52 if tw <= 18.0 else 0.34)
-				elif z < AGENT_SPRITE_ZOOM and is_hero:
-					sc *= 1.45
-				sp.scale = Vector2(sc, sc)
-				sp.position = pos
-				sp.offset = Vector2(0.0, -8.0)
-				sp.flip_h = (not _is_4dir_sheet(sp_id)) and facing.x < -0.1
-				sp.modulate = Color(1.0, 0.55, 0.55) if hit_flash else Color.WHITE
+				var mod_c: Color = Color(1.0, 0.55, 0.55) if hit_flash else Color.WHITE
+				_apply_sp(_agent_pool[sp_idx], tex, draw_pos, Vector2(sc_f, sc_f), off, mod_c, flp, rot)
 				sp_idx += 1
 				if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES:
-					var ss: float = 8.5 if is_hero else 5.0
-					sh_mm.set_instance_transform_2d(sh_idx, Transform2D(0.0, Vector2(ss, ss * 0.42), 0.0, pos + Vector2(0.0, 1.8)))
+					var ss: float = 9.0 if is_hero else (13.0 if sp_id == "apex_alpha" else 6.0)
+					sh_mm.set_instance_transform_2d(sh_idx, Transform2D(0.0, Vector2(ss, ss * 0.42), 0.0, pos + Vector2(0.0, 2.0)))
 					sh_mm.set_instance_color(sh_idx, Color(0.02, 0.02, 0.04, 0.30))
 					sh_idx += 1
 				continue
 
 		if dot_idx < MAX_DOT_INSTANCES:
-			var dsz: float = 5.0 if is_hero else (3.6 if role == "soldier" else (2.8 if role == "farm" else 2.3))
+			var dsz: float = 6.5 if is_hero else (4.4 if role == "soldier" else (3.4 if role == "farm" else 2.8))
 			mm.set_instance_transform_2d(dot_idx, Transform2D(0.0, Vector2(dsz, dsz), 0.0, pos))
 			mm.set_instance_color(dot_idx, Color(0.96, 0.90, 0.72) if role == "farm" else col)
 			dot_idx += 1
 
 	mm.visible_instance_count = dot_idx
-	for i in range(sp_idx, _agent_pool.size()):
-		if _agent_pool[i].visible:
-			_agent_pool[i].visible = false
+	_hide_from(_agent_pool, sp_idx)
 	return sh_idx
 
 
+func _is_blight_species(sp_id: String) -> bool:
+	return sp_id == "boar" or sp_id == "jaguar" or sp_id == "swarm" or sp_id == "apex_alpha" or sp_id == "spore_boar" or sp_id == "stalker_jaguar" or sp_id == "acid_spitter" or sp_id == "armored_ape" or sp_id == "viper"
+
+
 func _is_4dir_sheet(sp_id: String) -> bool:
-	return sp_id.begins_with("sw") or sp_id.begins_with("cult") or sp_id.begins_with("farm_") or sp_id == "unarmed" or sp_id == "sword" or sp_id == "boar" or sp_id == "deer" or sp_id == "jaguar" or sp_id == "swarm"
+	return sp_id.begins_with("leader_") or sp_id.begins_with("champ_") or sp_id.begins_with("sw") or sp_id.begins_with("cult") or sp_id.begins_with("farm_") or sp_id == "boar" or sp_id == "deer" or sp_id == "jaguar" or sp_id == "swarm"
 
 
 func _resolve_agent_tex(sp_id: String, state: String, facing: Vector2, aid: int) -> Texture2D:
-	# Clean Swordsman lvl 1..3
+	# Race-themed leaders (leader_r0..3)
+	if sp_id.begins_with("leader_"):
+		var lt: Texture2D = _atlas.get_anim_frame(sp_id, facing, _anim_time, aid)
+		if lt != null:
+			return lt
+	# Race-themed champions (champ_r0..3_walk/idle/atk)
+	if sp_id.begins_with("champ_"):
+		var csuf: String = "atk" if state == "attack" else ("idle" if state == "idle" else "walk")
+		var cht: Texture2D = _atlas.get_anim_frame("%s_%s" % [sp_id, csuf], facing, _anim_time, aid)
+		if cht != null:
+			return cht
+	# Legacy swordsman fallback
 	if sp_id == "sw1" or sp_id == "sw2" or sp_id == "sw3":
 		var suffix: String = "atk" if state == "attack" else ("idle" if state == "idle" else "walk")
 		var t: Texture2D = _atlas.get_anim_frame("%s_%s" % [sp_id, suffix], facing, _anim_time, aid)
 		if t != null:
 			return t
-	# Sword militia
-	if sp_id == "sword":
-		return _atlas.get_anim_frame("sword_atk" if state == "attack" else "sword_walk", facing, _anim_time, aid)
-	# Unarmed peasants
-	if sp_id == "unarmed":
-		return _atlas.get_anim_frame("unarmed_idle" if state == "idle" else "unarmed_walk", facing, _anim_time, aid)
-	# Cultists 1..6 (Idle / Pray / Walk!)
+	# Ashveil cultists 2..6 (without shadow!)
 	if sp_id.begins_with("cult"):
-		var csuf: String = "pray" if state == "pray" else ("idle" if state == "idle" else "walk")
-		var ct: Texture2D = _atlas.get_anim_frame("%s_%s" % [sp_id, csuf], facing, _anim_time, aid)
+		var cult_id: String = "cult2" if sp_id == "cult1" else sp_id
+		var ksuf: String = "pray" if state == "pray" else ("idle" if state == "idle" else "walk")
+		var ct: Texture2D = _atlas.get_anim_frame("%s_%s" % [cult_id, ksuf], facing, _anim_time, aid)
 		if ct != null:
 			return ct
 	if sp_id == "discoverer":
@@ -593,72 +860,53 @@ func _update_badges_and_fires(vp: Rect2, z: float) -> void:
 	var bn_idx: int = 0
 	var sw_idx: int = 0
 	var fr_idx: int = 0
-	var bob: float = sin(_anim_time * 3.0) * 1.6
-	var pulse: float = 1.0 + 0.18 * sin(_anim_time * 8.0)
+	var bob: float = sin(_anim_time * 3.0) * 1.8
+	var pulse: float = 1.0 + 0.16 * sin(_anim_time * 8.0)
+	var padded: Rect2 = vp.grow(48.0)
 
 	for c: Dictionary in sim.cities:
 		var ct: Vector2i = c["tile"]
 		var wp: Vector2 = sim.world.tile_to_world(ct.x, ct.y)
-		if not vp.has_point(wp):
+		if not padded.has_point(wp):
 			continue
 		var kid: int = int(c["kingdom_id"])
 		var is_cap: bool = bool(c["is_capital"])
 		var kcol: Color = sim.kingdom_color_map.get(kid, Color.GOLD) as Color
-		var bsc: float = clampf(1.15 / maxf(z, 0.72), 0.72, 1.38)
+		var bsc: float = clampf(1.15 / maxf(z, 0.55), 0.85, 1.85)
+		var top_y: float = -42.0 if is_cap else -32.0
 
-		# Kingdom heraldic fluttering banner beside every city!
+		# Kingdom heraldic fluttering banner beside every city
 		if bn_idx < _banner_pool.size():
-			var bsp: Sprite2D = _banner_pool[bn_idx]
-			bsp.visible = true
-			bsp.texture = _atlas.get_banner_tex(kid, kcol)
-			bsp.scale = Vector2(bsc * 0.9, bsc * 0.9)
-			bsp.position = wp + Vector2(12.0 * bsc, -10.0 * bsc)
-			bn_idx += 1
+			var btex: Texture2D = _atlas.get_banner_tex(kid, kcol)
+			if btex != null:
+				_apply_sp(_banner_pool[bn_idx], btex, wp + Vector2(22.0 if is_cap else 16.0, -18.0), Vector2(bsc * 0.9, bsc * 0.9), Vector2.ZERO)
+				bn_idx += 1
 
-		# Floating golden crown above capitals!
+		# Floating golden crown above capitals
 		if is_cap and cr_idx < _crown_pool.size() and _atlas.crown_tex != null:
-			var csp: Sprite2D = _crown_pool[cr_idx]
-			csp.visible = true
-			csp.texture = _atlas.crown_tex
-			csp.scale = Vector2(bsc, bsc)
-			csp.position = wp + Vector2(0.0, -25.0 * bsc + bob)
+			_apply_sp(_crown_pool[cr_idx], _atlas.crown_tex, wp + Vector2(0.0, top_y + bob), Vector2(bsc, bsc), Vector2.ZERO)
 			cr_idx += 1
 
-		# Pulsing crossed swords + blazing animated fire over sieged cities!
+		# Pulsing crossed swords + blazing animated fire over sieged cities
 		if bool(c["under_siege"]):
 			if sw_idx < _siege_pool.size() and _atlas.swords_tex != null:
-				var ssp: Sprite2D = _siege_pool[sw_idx]
-				ssp.visible = true
-				ssp.texture = _atlas.swords_tex
-				ssp.scale = Vector2(bsc * pulse, bsc * pulse)
-				ssp.position = wp + Vector2(0.0, -34.0 * bsc if is_cap else -20.0 * bsc)
+				_apply_sp(_siege_pool[sw_idx], _atlas.swords_tex, wp + Vector2(0.0, top_y - 18.0), Vector2(bsc * pulse, bsc * pulse), Vector2.ZERO)
 				sw_idx += 1
 			if fr_idx < _fire_pool.size():
 				var ftex: Texture2D = _atlas.get_fx_frame("fire", _anim_time, 10.0, int(c["id"]))
 				if ftex != null:
-					var fsp: Sprite2D = _fire_pool[fr_idx]
-					fsp.visible = true
-					fsp.texture = ftex
-					fsp.scale = Vector2(0.55 * bsc, 0.55 * bsc)
-					fsp.position = wp + Vector2(-9.0 * bsc, -4.0)
-					fsp.modulate = Color(1.0, 0.86, 0.60, 0.92)
+					_apply_sp(_fire_pool[fr_idx], ftex, wp + Vector2(-14.0, -6.0), Vector2(0.68, 0.68), Vector2.ZERO, Color(1.0, 0.86, 0.60, 0.92))
 					fr_idx += 1
-		elif is_cap and z >= 1.3 and fr_idx < _fire_pool.size():
-			# Cozy lit hearth fire beside capitals
+		elif is_cap and z >= 0.60 and fr_idx < _fire_pool.size():
 			var htex: Texture2D = _atlas.get_fx_frame("fire", _anim_time, 8.0, int(c["id"]))
 			if htex != null:
-				var hsp: Sprite2D = _fire_pool[fr_idx]
-				hsp.visible = true
-				hsp.texture = htex
-				hsp.scale = Vector2(0.32, 0.32)
-				hsp.position = wp + Vector2(-11.0, 3.0)
-				hsp.modulate = Color(1.0, 0.92, 0.72, 0.88)
+				_apply_sp(_fire_pool[fr_idx], htex, wp + Vector2(-18.0, 6.0), Vector2(0.42, 0.42), Vector2.ZERO, Color(1.0, 0.92, 0.72, 0.88))
 				fr_idx += 1
 
-	for i in range(cr_idx, _crown_pool.size()): _crown_pool[i].visible = false
-	for i in range(bn_idx, _banner_pool.size()): _banner_pool[i].visible = false
-	for i in range(sw_idx, _siege_pool.size()): _siege_pool[i].visible = false
-	for i in range(fr_idx, _fire_pool.size()): _fire_pool[i].visible = false
+	_hide_from(_crown_pool, cr_idx)
+	_hide_from(_banner_pool, bn_idx)
+	_hide_from(_siege_pool, sw_idx)
+	_hide_from(_fire_pool, fr_idx)
 
 
 func _update_ghosts(vp: Rect2) -> void:
@@ -666,23 +914,16 @@ func _update_ghosts(vp: Rect2) -> void:
 	for g: Dictionary in sim.ghosts:
 		if idx >= _ghost_pool.size():
 			break
-		var p: Vector2 = g["pos"]
+		var p: Vector2 = g["pos"] as Vector2
 		if not vp.has_point(p):
 			continue
 		var t: float = clampf(float(g["age"]) / maxf(float(g["ttl"]), 0.1), 0.0, 1.0)
 		var tex: Texture2D = _atlas.get_fx_frame("ghost", t * 1.5, 10.0, idx)
 		if tex == null:
 			continue
-		var sp: Sprite2D = _ghost_pool[idx]
-		sp.visible = true
-		sp.texture = tex
-		sp.scale = Vector2(0.34, 0.34)
-		sp.position = p
-		sp.modulate = Color(0.84, 0.92, 1.0, (1.0 - t) * 0.85)
+		_apply_sp(_ghost_pool[idx], tex, p, Vector2(0.42, 0.42), Vector2.ZERO, Color(0.84, 0.92, 1.0, (1.0 - t) * 0.85))
 		idx += 1
-	for i in range(idx, _ghost_pool.size()):
-		if _ghost_pool[i].visible:
-			_ghost_pool[i].visible = false
+	_hide_from(_ghost_pool, idx)
 
 
 func _update_birds(vp: Rect2, sh_idx: int) -> int:
@@ -691,28 +932,21 @@ func _update_birds(vp: Rect2, sh_idx: int) -> int:
 	for b: Dictionary in sim.birds:
 		if idx >= _bird_pool.size():
 			break
-		var p: Vector2 = b["pos"]
+		var p: Vector2 = b["pos"] as Vector2
 		if not vp.has_point(p):
 			continue
 		var tex: Texture2D = _atlas.get_fx_frame("bird", _anim_time, 9.0, int(b["id"]))
 		if tex == null:
 			continue
 		var alt: float = float(b["alt"])
-		var sp: Sprite2D = _bird_pool[idx]
-		sp.visible = true
-		sp.texture = tex
-		sp.scale = Vector2(0.55, 0.55)
-		sp.position = p + Vector2(0.0, -alt)
-		sp.flip_h = (b["vel"] as Vector2).x < 0.0
-		sp.modulate = Color(1.0, 0.98, 0.92, 0.92)
+		var flp: bool = (b["vel"] as Vector2).x < 0.0
+		_apply_sp(_bird_pool[idx], tex, p + Vector2(0.0, -alt), Vector2(0.68, 0.68), Vector2.ZERO, Color(1.0, 0.98, 0.92, 0.92), flp)
 		idx += 1
 		if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES:
-			sh_mm.set_instance_transform_2d(sh_idx, Transform2D(0.0, Vector2(5.5, 2.2), 0.0, p))
+			sh_mm.set_instance_transform_2d(sh_idx, Transform2D(0.0, Vector2(6.5, 2.5), 0.0, p))
 			sh_mm.set_instance_color(sh_idx, Color(0.02, 0.03, 0.06, 0.20))
 			sh_idx += 1
-	for i in range(idx, _bird_pool.size()):
-		if _bird_pool[i].visible:
-			_bird_pool[i].visible = false
+	_hide_from(_bird_pool, idx)
 	return sh_idx
 
 
@@ -722,50 +956,52 @@ func _update_fx(vp: Rect2) -> void:
 	for pr: Dictionary in sim.projectiles:
 		if idx >= MAX_FX_INSTANCES:
 			break
-		var pos: Vector2 = pr["pos"]
+		var pos: Vector2 = pr["pos"] as Vector2
 		if not vp.has_point(pos):
 			continue
-		var vel: Vector2 = pr["vel"]
-		mm.set_instance_transform_2d(idx, Transform2D(vel.angle(), Vector2(6.5, 2.0), 0.0, pos))
+		var vel: Vector2 = pr["vel"] as Vector2
+		mm.set_instance_transform_2d(idx, Transform2D(vel.angle(), Vector2(8.0, 2.4), 0.0, pos))
 		mm.set_instance_color(idx, pr["color"] as Color)
 		idx += 1
 
 	# Ocean wave glints
-	var glints: int = mini(26, MAX_FX_INSTANCES - idx)
+	var glints: int = mini(30, MAX_FX_INSTANCES - idx)
+	var vw: float = maxf(vp.size.x, 1.0)
+	var vh: float = maxf(vp.size.y, 1.0)
 	for g in range(glints):
-		var gx: float = vp.position.x + fmod(float(g * 227 + 43), maxf(vp.size.x, 1.0))
-		var gy: float = vp.position.y + fmod(float(g * 163 + 89), maxf(vp.size.y, 1.0))
+		var gx: float = vp.position.x + fmod(float(g * 227 + 43), vw)
+		var gy: float = vp.position.y + fmod(float(g * 163 + 89), vh)
 		var gt: Vector2i = sim.world.world_to_tile(Vector2(gx, gy))
 		if sim.world.is_water(gt.x, gt.y):
 			var wave: float = 0.5 + 0.5 * sin(_anim_time * 2.4 + float(g) * 1.7)
 			if wave > 0.35:
-				mm.set_instance_transform_2d(idx, Transform2D(0.0, Vector2(5.5 * wave, 1.4), 0.0, Vector2(gx, gy)))
+				mm.set_instance_transform_2d(idx, Transform2D(0.0, Vector2(7.5 * wave, 1.8), 0.0, Vector2(gx, gy)))
 				mm.set_instance_color(idx, Color(0.86, 0.97, 1.0, 0.35 * wave))
 				idx += 1
 
 	# Seasonal rain streaks / snow flurries / sunlit fireflies
 	if sim.weather == 1:
-		var drops: int = mini(36, MAX_FX_INSTANCES - idx)
+		var drops: int = mini(40, MAX_FX_INSTANCES - idx)
 		for d in range(drops):
-			var rx: float = vp.position.x + fmod(float(d * 179) + _anim_time * 95.0, maxf(vp.size.x, 1.0))
-			var ry: float = vp.position.y + fmod(float(d * 137) + _anim_time * 260.0, maxf(vp.size.y, 1.0))
-			mm.set_instance_transform_2d(idx, Transform2D(1.25, Vector2(9.0, 1.0), 0.0, Vector2(rx, ry)))
+			var rx: float = vp.position.x + fmod(float(d * 179) + _anim_time * 95.0, vw)
+			var ry: float = vp.position.y + fmod(float(d * 137) + _anim_time * 260.0, vh)
+			mm.set_instance_transform_2d(idx, Transform2D(1.25, Vector2(10.0, 1.2), 0.0, Vector2(rx, ry)))
 			mm.set_instance_color(idx, Color(0.72, 0.86, 1.0, 0.42))
 			idx += 1
 	elif sim.weather == 2:
-		var flakes: int = mini(32, MAX_FX_INSTANCES - idx)
+		var flakes: int = mini(36, MAX_FX_INSTANCES - idx)
 		for f in range(flakes):
-			var fx: float = vp.position.x + fmod(float(f * 193) + sin(_anim_time + float(f)) * 18.0, maxf(vp.size.x, 1.0))
-			var fy: float = vp.position.y + fmod(float(f * 149) + _anim_time * 32.0, maxf(vp.size.y, 1.0))
-			mm.set_instance_transform_2d(idx, Transform2D(0.0, Vector2(2.2, 2.2), 0.0, Vector2(fx, fy)))
+			var fx: float = vp.position.x + fmod(float(f * 193) + sin(_anim_time + float(f)) * 18.0, vw)
+			var fy: float = vp.position.y + fmod(float(f * 149) + _anim_time * 32.0, vh)
+			mm.set_instance_transform_2d(idx, Transform2D(0.0, Vector2(2.6, 2.6), 0.0, Vector2(fx, fy)))
 			mm.set_instance_color(idx, Color(0.94, 0.97, 1.0, 0.65))
 			idx += 1
 	else:
-		var sparks: int = mini(14, MAX_FX_INSTANCES - idx)
+		var sparks: int = mini(16, MAX_FX_INSTANCES - idx)
 		for s in range(sparks):
-			var sx: float = vp.position.x + fmod(float(s * 197 + 31), maxf(vp.size.x, 1.0)) + sin(_anim_time * 1.1 + float(s)) * 12.0
-			var sy: float = vp.position.y + fmod(float(s * 131 + 73), maxf(vp.size.y, 1.0)) + cos(_anim_time * 0.9 + float(s) * 1.4) * 10.0
-			var sz: float = 1.6 + 0.9 * sin(_anim_time * 3.0 + float(s) * 2.1)
+			var sx: float = vp.position.x + fmod(float(s * 197 + 31), vw) + sin(_anim_time * 1.1 + float(s)) * 12.0
+			var sy: float = vp.position.y + fmod(float(s * 131 + 73), vh) + cos(_anim_time * 0.9 + float(s) * 1.4) * 10.0
+			var sz: float = 2.0 + 1.0 * sin(_anim_time * 3.0 + float(s) * 2.1)
 			mm.set_instance_transform_2d(idx, Transform2D(0.0, Vector2(sz, sz), 0.0, Vector2(sx, sy)))
 			mm.set_instance_color(idx, Color(1.0, 0.92, 0.56, 0.42))
 			idx += 1
@@ -774,7 +1010,7 @@ func _update_fx(vp: Rect2) -> void:
 
 func _update_city_labels(vp: Rect2, z: float) -> void:
 	var idx: int = 0
-	if show_labels and z >= 0.72:
+	if show_labels and z >= LABEL_ZOOM_THRESHOLD:
 		for c: Dictionary in sim.cities:
 			if idx >= _city_label_pool.size():
 				break
@@ -786,14 +1022,17 @@ func _update_city_labels(vp: Rect2, z: float) -> void:
 			var col: Color = (sim.kingdom_color_map.get(kid, Color.WHITE) as Color).lightened(0.32)
 			var txt: String = "%s · %d" % [str(c["name"]), int(c["pop"])]
 			var l: Label = _city_label_pool[idx]
-			l.visible = true
+			if not l.visible:
+				l.visible = true
 			if _last_lbl_text[idx] != txt:
 				l.text = txt
 				_last_lbl_text[idx] = txt
 			if _last_lbl_col[idx] != col:
 				l.add_theme_color_override("font_color", col)
 				_last_lbl_col[idx] = col
-			l.position = wp + Vector2(-34.0, -38.0 if bool(c["is_capital"]) else -26.0)
+			var target_p: Vector2 = wp + Vector2(-42.0, -60.0 if bool(c["is_capital"]) else -44.0)
+			if l.position != target_p:
+				l.position = target_p
 			idx += 1
 	for i in range(idx, _city_label_pool.size()):
 		if _city_label_pool[i].visible:
@@ -841,7 +1080,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if _touches.size() == 2:
 				var ks: Array = _touches.keys()
 				_pinch_dist = maxf((_touches[ks[0]]["pos"] as Vector2).distance_to(_touches[ks[1]]["pos"] as Vector2), 1.0)
-				_pinch_zoom = camera.zoom.x if camera != null else 1.0
+				_pinch_zoom = camera.zoom.x if camera != null else DEFAULT_START_ZOOM
 				_touches[ks[0]]["moved"] = true
 				_touches[ks[1]]["moved"] = true
 				follow_kingdom_id = -1
@@ -937,4 +1176,4 @@ class _DiplomacyOverlay extends Node2D:
 						continue
 				var pb: Vector2 = s.capital_pos_map[idb] as Vector2
 				var col: Color = Color(0.98, 0.28, 0.22, 0.42) if rel == RealmWorldSim.Relation.WAR else (Color(0.32, 0.96, 0.56, 0.34) if rel == RealmWorldSim.Relation.ALLIANCE else Color(1.0, 0.84, 0.30, 0.28))
-				draw_line(pa, pb, col, 1.8 if rel == RealmWorldSim.Relation.WAR else 1.2)
+				draw_line(pa, pb, col, 2.2 if rel == RealmWorldSim.Relation.WAR else 1.5)

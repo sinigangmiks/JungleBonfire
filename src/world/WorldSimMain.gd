@@ -1,17 +1,21 @@
 extends Node2D
 
-## Living Realms v3.0.0 — Illustrated Pixel Atlas & Autonomous World Observer!
+## Living Realms v4.0.0 — Epic Chunked Continent & Uncapped Autonomous Observer!
 ## Features:
+## - Time-sliced 8x frame-budget governor (4.5 ms cap) + real-time 1.5s border rebuilds
+## - Dirty-gated DiploDrawer (zero 0.65s rebuild thrash!)
 ## - Warm gilded-brass PixelTheme + pixel UI icons from AssetAtlas
-## - Frameless live orbiting title screen (zero murky dimming!)
-## - Clickable Chronicle cards (tap any event to swoop camera there!)
-## - Smart Cinematic Auto-Director + clickable live MinimapWidget
-## - Map Lenses (Political / Biomes / Wars & Trade) + optional collapsed Events drawer
-## - Empires & Wars tabbed drawer (Rankings + Active Named Wars + World Wonders!)
+## - Frameless live orbiting title screen across the 5120x5120 continent
+## - Clickable Chronicle cards + Smart Auto-Director + clickable live MinimapWidget
+## - Map Lenses (Political / Biomes / Wars & Trade) + Events drawer + UpdateModal
 ## - Reuses SimManager.audio (zero OpenSL/AAudio stream race crashes!)
 
 const TICK_DT: float = 0.1
 const MAX_FRAME_DELTA: float = 0.05
+const SIM_BUDGET_USEC: int = 4500
+const BORDER_REBUILD_INTERVAL: float = 1.5
+const DIPLO_REFRESH_CAP: float = 2.5
+const WORLD_CENTER: Vector2 = Vector2(2560.0, 2560.0)
 
 var sim: RealmWorldSim = RealmWorldSim.new()
 var director: AutoDirector = AutoDirector.new()
@@ -21,6 +25,12 @@ var is_paused: bool = false
 var _accum: float = 0.0
 var _hud_timer: float = 0.0
 var _fps_timer: float = 0.0
+var _frame_ms_avg: float = 16.6
+var _border_timer: float = 0.0
+var _diplo_elapsed: float = 0.0
+var _diplo_last_refresh_t: float = -10.0
+var _diplo_last_tab: int = -1
+var _diplo_dirty: bool = true
 var _title_orbit_t: float = 0.0
 var _inspected_kingdom_id: int = -1
 var _last_era_txt: String = ""
@@ -101,13 +111,17 @@ func _ready() -> void:
 		_dir_btn.text = "Cam"
 		_dir_btn.modulate = Color.WHITE
 		_renderer.follow_kingdom_id = -1
-		_renderer.focus_world_pos(wp, maxf(_camera.zoom.x, 1.4))
+		_renderer.focus_world_pos(wp, maxf(_camera.zoom.x, 0.9))
 	)
 
 	_build_speed_buttons()
 	_build_lens_buttons()
 	_build_event_buttons()
 
+	_diplo_tabs.tab_changed.connect(func(_tab: int) -> void:
+		if _diplo_drawer.visible:
+			_refresh_diplo()
+	)
 	_dir_btn.pressed.connect(func() -> void:
 		var on: bool = director.toggle()
 		_dir_btn.text = "Cam: ON" if on else "Cam"
@@ -224,8 +238,9 @@ func _build_event_buttons() -> void:
 		btn.custom_minimum_size = Vector2(0, 38)
 		var kind: String = str(e[1])
 		btn.pressed.connect(func() -> void:
-			var center_p: Vector2 = _camera.get_screen_center_position() if _camera != null else Vector2(640, 640)
+			var center_p: Vector2 = _camera.get_screen_center_position() if _camera != null else WORLD_CENTER
 			sim.trigger_world_event(kind, center_p)
+			_diplo_dirty = true
 			_events_panel.visible = false
 		)
 		_ev_vbox.add_child(btn)
@@ -242,6 +257,7 @@ func _generate_new_world() -> void:
 	for ch: Node in _chronicle_vbox.get_children():
 		ch.queue_free()
 	_refresh_hud()
+	_diplo_dirty = true
 	if _diplo_drawer.visible:
 		_refresh_diplo()
 	if audio != null:
@@ -275,10 +291,10 @@ func _process(delta: float) -> void:
 		)
 
 	if _title_overlay.visible and _camera != null:
-		_title_orbit_t += delta * 0.14
+		_title_orbit_t += delta * 0.10
 		var center: float = float(RealmWorldGen.WORLD_PX) * 0.5
-		_camera.position = Vector2(center + cos(_title_orbit_t) * 160.0, center + sin(_title_orbit_t * 0.72) * 100.0)
-		_camera.zoom = Vector2(1.18, 1.18)
+		_camera.position = Vector2(center + cos(_title_orbit_t) * 420.0, center + sin(_title_orbit_t * 0.72) * 280.0)
+		_camera.zoom = Vector2(0.70, 0.70)
 	elif director.enabled:
 		director.update(delta, sim, _camera)
 
@@ -287,25 +303,54 @@ func _process(delta: float) -> void:
 		_accum += clamped * speed_mult
 		if _accum > TICK_DT * 8.0:
 			_accum = TICK_DT * 8.0
-		while _accum >= TICK_DT:
-			_accum -= TICK_DT
-			sim.step(TICK_DT)
+		var sim_start_usec: int = Time.get_ticks_usec()
+		if speed_mult >= 4.0:
+			var steps_run: int = 0
+			while _accum >= TICK_DT and steps_run < 2:
+				var pending_ticks: float = _accum / TICK_DT
+				var batch_mult: float = clampf(pending_ticks * 0.5 if steps_run == 0 else pending_ticks, 1.0, 2.5 if steps_run == 0 else 2.0)
+				var consume: float = minf(TICK_DT * batch_mult, _accum)
+				var step_dt: float = consume
+				_accum -= consume
+				sim.step_fast(step_dt, true)
+				steps_run += 1
+				if (Time.get_ticks_usec() - sim_start_usec) >= SIM_BUDGET_USEC:
+					break
+		else:
+			var normal_steps: int = 0
+			while _accum >= TICK_DT and normal_steps < 4:
+				_accum -= TICK_DT
+				sim.step_fast(TICK_DT, false)
+				normal_steps += 1
+				if (Time.get_ticks_usec() - sim_start_usec) >= SIM_BUDGET_USEC:
+					break
+
+	_border_timer += delta
+	if _border_timer >= BORDER_REBUILD_INTERVAL:
+		_border_timer = 0.0
+		sim.rebuild_border_if_dirty()
 
 	var alpha: float = clampf(_accum / TICK_DT, 0.0, 1.0)
 	_renderer.render_frame(delta, alpha)
 	_minimap.refresh(delta)
 
+	_diplo_elapsed += delta
+	if _diplo_drawer.visible:
+		if _diplo_tabs.current_tab != _diplo_last_tab:
+			_refresh_diplo()
+		elif _diplo_dirty and (_diplo_elapsed - _diplo_last_refresh_t) >= DIPLO_REFRESH_CAP:
+			_refresh_diplo()
+
 	_hud_timer += delta
 	if _hud_timer >= 0.65:
 		_hud_timer = 0.0
 		_refresh_hud()
-		if _diplo_drawer.visible:
-			_refresh_diplo()
 
+	_frame_ms_avg = lerpf(_frame_ms_avg, delta * 1000.0, 0.12)
 	_fps_timer += delta
 	if _fps_timer >= 0.5:
 		_fps_timer = 0.0
-		_fps_lbl.text = "%d FPS" % Engine.get_frames_per_second()
+		_fps_lbl.text = "%d FPS · %.1fms" % [Engine.get_frames_per_second(), _frame_ms_avg]
 
 
 func _refresh_hud() -> void:
@@ -326,6 +371,7 @@ func _refresh_hud() -> void:
 
 
 func _on_chronicle_added(entry: Dictionary) -> void:
+	_diplo_dirty = true
 	var btn := Button.new()
 	btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	btn.custom_minimum_size = Vector2(0, 26)
@@ -336,12 +382,12 @@ func _on_chronicle_added(entry: Dictionary) -> void:
 	var itex: Texture2D = sim.atlas.get_ui_icon(icon_key)
 	if itex != null:
 		btn.icon = itex
-	var wp: Vector2 = entry.get("pos", Vector2(640.0, 640.0)) as Vector2
+	var wp: Vector2 = entry.get("pos", WORLD_CENTER) as Vector2
 	btn.pressed.connect(func() -> void:
 		director.disable()
 		_dir_btn.text = "Cam"
 		_renderer.follow_kingdom_id = -1
-		_renderer.focus_world_pos(wp, 2.2)
+		_renderer.focus_world_pos(wp, 1.5)
 	)
 	_chronicle_vbox.add_child(btn)
 	_chronicle_vbox.move_child(btn, 0)
@@ -409,6 +455,9 @@ func _on_world_tapped(_wp: Vector2, tile: Vector2i) -> void:
 
 
 func _refresh_diplo() -> void:
+	_diplo_dirty = false
+	_diplo_last_refresh_t = _diplo_elapsed
+	_diplo_last_tab = _diplo_tabs.current_tab
 	for ch: Node in _emp_vbox.get_children(): ch.queue_free()
 	for ch: Node in _war_vbox.get_children(): ch.queue_free()
 	for ch: Node in _won_vbox.get_children(): ch.queue_free()
@@ -438,7 +487,7 @@ func _refresh_diplo() -> void:
 				var ct: Vector2i = cap["tile"]
 				director.disable()
 				_dir_btn.text = "Cam"
-				_renderer.focus_world_pos(sim.world.tile_to_world(ct.x, ct.y), 2.3)
+				_renderer.focus_world_pos(sim.world.tile_to_world(ct.x, ct.y), 1.6)
 				_renderer.follow_kingdom_id = kid
 				_diplo_drawer.visible = false
 		)
@@ -462,9 +511,9 @@ func _refresh_diplo() -> void:
 				str(wd["name"]), int(wd["start_year"]),
 				str(ka.get("name", "?")), str(kb.get("name", "?")), int(wd["casualties"]),
 			]
-			var target_p: Vector2 = sim.capital_pos_map.get(int(wd["a"]), Vector2(640, 640)) as Vector2
+			var target_p: Vector2 = sim.capital_pos_map.get(int(wd["a"]), WORLD_CENTER) as Vector2
 			wb.pressed.connect(func() -> void:
-				_renderer.focus_world_pos(target_p, 1.9)
+				_renderer.focus_world_pos(target_p, 1.35)
 				_diplo_drawer.visible = false
 			)
 			_war_vbox.add_child(wb)
@@ -482,7 +531,7 @@ func _refresh_diplo() -> void:
 		lbtn.text = "%s (+%s) — %s" % [str(lm["name"]), str(lm["bonus"]), str(ok["name"]) if not ok.is_empty() else "Unclaimed"]
 		var lt: Vector2i = lm["tile"]
 		lbtn.pressed.connect(func() -> void:
-			_renderer.focus_world_pos(sim.world.tile_to_world(lt.x, lt.y), 2.5)
+			_renderer.focus_world_pos(sim.world.tile_to_world(lt.x, lt.y), 1.65)
 			_diplo_drawer.visible = false
 		)
 		_won_vbox.add_child(lbtn)

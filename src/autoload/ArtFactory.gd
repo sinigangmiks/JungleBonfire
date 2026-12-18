@@ -18,6 +18,8 @@ const DIR_ROCKS: String = "res://assets/rocks/"
 const DIR_ANIMALS: String = "res://assets/animals/"
 const PATH_RUIN_STONE: String = "res://assets/tiles/ruin_stone_sheet.png"
 const PATH_SLATE_STONE: String = "res://assets/tiles/slate_road_sheet.png"
+const PATH_BRIDGE_H: String = "res://assets/bridges/bridge_h.png"
+const PATH_BRIDGE_V: String = "res://assets/bridges/bridge_v.png"
 
 const OUTLINE_DARK := Color(0.06, 0.05, 0.08, 1.0)
 const OUTLINE_MUTATED := Color(0.07, 0.14, 0.06, 1.0)
@@ -48,6 +50,8 @@ var ironwood_tree_textures: Array[Texture2D] = []
 var palm_tree_textures: Array[Texture2D] = []
 var canopy_tree_textures: Array[Texture2D] = []
 var ruin_rock_textures: Array[Texture2D] = []
+var bridge_h_image: Image = null
+var bridge_v_image: Image = null
 
 # CraftPix 4-dir animated wildlife: species_id -> { "frames": [row0[], row1[], row2[], row3[]], "cols": int }
 var _enemy_anims: Dictionary = {}
@@ -331,6 +335,13 @@ func _load_trees_and_rocks() -> void:
 		var t: Texture2D = _load_texture(DIR_ROCKS + fn)
 		if t != null:
 			ruin_rock_textures.append(t)
+
+	bridge_h_image = _load_image_rgba8(PATH_BRIDGE_H)
+	bridge_v_image = _load_image_rgba8(PATH_BRIDGE_V)
+
+
+func get_bridge_image(horizontal: bool) -> Image:
+	return bridge_h_image if horizontal else bridge_v_image
 
 
 # --- Low-level pixel drawing helpers (startup only) ---

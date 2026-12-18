@@ -27,7 +27,7 @@ const COL_BUILD := Color(1.0, 0.86, 0.30, 1.0)
 const COL_CORPSE_NORM := Color(0.95, 0.68, 0.24, 1.0)
 
 const ZOOM_MIN := 0.55
-const ZOOM_MAX := 2.40
+const ZOOM_MAX := 3.00
 const TAP_DRAG_THRESHOLD_PX := 14.0
 
 var camera: Camera2D = null
@@ -122,7 +122,7 @@ func _ready() -> void:
 			float(GameConstants.GRID_SIZE * GameConstants.TILE_SIZE) * 0.5
 		)
 		camera.position = map_center
-		camera.zoom = Vector2(1.25, 1.25)
+		camera.zoom = Vector2(1.35, 1.35)
 
 	if SimManager != null:
 		if SimManager.has_signal("state_ticked") and not SimManager.state_ticked.is_connected(_on_sim_ticked):
@@ -1025,6 +1025,20 @@ func _stamp_deco_prop(cimg: Image, tx: int, ty: int, ox: int, oy: int, tt: int) 
 
 
 func _paint_tile_edges(grid: JungleGridMap, cimg: Image, tx: int, ty: int, ox: int, oy: int, ts: int, tt: int) -> void:
+	# CraftPix river bridge rendering on BOARDWALK tiles touching RIVER (zero runtime draw calls!)
+	if tt == GameConstants.TileType.BOARDWALK:
+		var r_left: bool = grid.get_tile(Vector2i(tx - 1, ty)) == GameConstants.TileType.RIVER
+		var r_right: bool = grid.get_tile(Vector2i(tx + 1, ty)) == GameConstants.TileType.RIVER
+		var r_up: bool = grid.get_tile(Vector2i(tx, ty - 1)) == GameConstants.TileType.RIVER
+		var r_down: bool = grid.get_tile(Vector2i(tx, ty + 1)) == GameConstants.TileType.RIVER
+		if r_left or r_right or r_up or r_down:
+			var is_horiz: bool = (r_up or r_down) and not (r_left or r_right)
+			var bridge_img: Image = ArtFactory.get_bridge_image(is_horiz)
+			if bridge_img != null and not bridge_img.is_empty():
+				var water_img: Image = ArtFactory.get_tile_image(GameConstants.TileType.RIVER, (tx + ty) & 1)
+				cimg.blit_rect(water_img, Rect2i(0, 0, ts, ts), Vector2i(ox, oy))
+				cimg.blend_rect(bridge_img, Rect2i(0, 0, bridge_img.get_width(), bridge_img.get_height()), Vector2i(ox, oy))
+		return
 	# Zero runtime cost: bake subtle canopy drop shadows & river bank foam right into chunk textures!
 	if tt == GameConstants.TileType.CLEARING or tt == GameConstants.TileType.MUD_PATH:
 		var shade := Color(0.04, 0.08, 0.04, 0.34)

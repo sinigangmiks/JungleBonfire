@@ -57,6 +57,8 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if audio != null and time_light != null:
+		audio.update_ambience(time_light.phase, time_light.weather, delta)
 	if is_game_over:
 		return
 	var clamped_delta: float = minf(delta, MAX_FRAME_DELTA)
@@ -398,6 +400,44 @@ func _tick_villagers(dt: float) -> void:
 			elif economy.consume_resource("fish", 1):
 				v.hunger = minf(100.0, v.hunger + 20.0)
 				fed_any = true
+
+		# Autonomous self-preservation & camp care (smart independent villagers!):
+		# 1) Auto-use salve during fever crisis (infection >= 50)
+		if v.infection >= GameConstants.FEVER_INFECTION_THRESHOLD and economy.get_count("salve") >= 1:
+			if economy.consume_resource("salve", 1):
+				v.cure_infection(45.0)
+				v.poison_timer = 0.0
+				fed_any = true
+				log_message.emit("%s used a salve to fight off fever." % v.display_name, "good")
+
+		# 2) Auto-refuel nearby starving fire sources (<30% fuel) when wood is available
+		if v.active_role != GameConstants.Role.GUARD and economy.get_count("wood") >= 2:
+			for fb in buildings:
+				if fb != null and fb.built and fb.max_fuel > 0.0 and fb.get_fuel_ratio() < 0.30 and v.tile_pos.distance_to(fb.tile_pos) <= 2.2:
+					if economy.consume_resource("wood", 2):
+						if fb.add_fuel(35.0):
+							time_light.mark_light_dirty()
+						fed_any = true
+						break
+
+		# 3) Auto-seek quarantine bed if seriously infected (>=35) and not guarding
+		if v.infection >= 35.0 and v.active_role != GameConstants.Role.GUARD and v.state != GameConstants.VillagerState.HEAL:
+			for qb in buildings:
+				if qb != null and qb.built and qb.type == GameConstants.BuildingType.QUARANTINE_BED:
+					v.state = GameConstants.VillagerState.HEAL
+					v.update_path(grid, qb.tile_pos, false)
+					v.step_along_path(dt, grid)
+					break
+
+		# 4) Auto-harvest safe mutated corpse during DAY if VENOM_RESISTANT or camp has salves
+		if time_light.phase == GameConstants.DayPhase.DAY and v.active_role == GameConstants.Role.GATHER and combat != null and not combat.corpses.is_empty():
+			var can_safe: bool = v.has_trait(GameConstants.Trait.VENOM_RESISTANT) or economy.get_count("salve") >= 2
+			if can_safe:
+				for cp in combat.corpses:
+					var ctp: Vector2i = cp.get("tile_pos", Vector2i(-1, -1))
+					if ctp.x >= 0 and v.tile_pos.distance_to(ctp) <= 1.8:
+						harvest_corpse(int(cp.get("id", -1)), v.id)
+						break
 
 		# Skip movement override if CombatSystem is controlling guard/retreat this tick
 		if v.active_role == GameConstants.Role.GUARD or v.state == GameConstants.VillagerState.RETREAT:

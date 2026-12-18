@@ -7,11 +7,17 @@ extends RefCounted
 
 const SAMPLE_RATE: int = 22050
 const POOL_SIZE: int = 6
+const PATH_AMB_DAY: String = "res://assets/audio/jungle_day.wav"
+const PATH_AMB_NIGHT: String = "res://assets/audio/jungle_night.wav"
+const PATH_AMB_RAIN: String = "res://assets/audio/rain_loop.wav"
 
 var muted: bool = false
 
 var _clips: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
+var _amb_day: AudioStreamPlayer = null
+var _amb_night: AudioStreamPlayer = null
+var _amb_rain: AudioStreamPlayer = null
 var _next_player_idx: int = 0
 var _attached: bool = false
 
@@ -31,6 +37,46 @@ func attach(parent: Node) -> void:
 		p.bus = "Master"
 		parent.add_child(p)
 		_players.append(p)
+	_amb_day = _create_amb_player(parent, "AmbDay", PATH_AMB_DAY, -16.0)
+	_amb_night = _create_amb_player(parent, "AmbNight", PATH_AMB_NIGHT, -40.0)
+	_amb_rain = _create_amb_player(parent, "AmbRain", PATH_AMB_RAIN, -40.0)
+
+
+func _create_amb_player(parent: Node, n: String, path: String, vol_db: float) -> AudioStreamPlayer:
+	var p := AudioStreamPlayer.new()
+	p.name = n
+	p.bus = "Master"
+	p.volume_db = vol_db
+	if ResourceLoader.exists(path):
+		var s: AudioStream = load(path) as AudioStream
+		if s is AudioStreamWAV:
+			var wav := s as AudioStreamWAV
+			wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+			wav.loop_end = int(wav.get_length() * float(wav.mix_rate))
+		p.stream = s
+		parent.add_child(p)
+		p.play()
+	else:
+		parent.add_child(p)
+	return p
+
+
+func update_ambience(phase: int, weather: int, dt: float) -> void:
+	if muted:
+		return
+	var is_night: bool = (phase == GameConstants.DayPhase.NIGHT)
+	var is_dusk: bool = (phase == GameConstants.DayPhase.DUSK)
+	var rain_on: bool = (weather != GameConstants.Weather.CLEAR)
+	var target_day: float = -40.0 if is_night else (-20.0 if is_dusk else -15.0)
+	var target_night: float = -13.0 if is_night else (-20.0 if is_dusk else -40.0)
+	var target_rain: float = -11.0 if weather == GameConstants.Weather.MONSOON else (-17.0 if rain_on else -40.0)
+	var step: float = clampf(dt * 2.0, 0.0, 1.0)
+	if _amb_day != null:
+		_amb_day.volume_db = lerpf(_amb_day.volume_db, target_day, step)
+	if _amb_night != null:
+		_amb_night.volume_db = lerpf(_amb_night.volume_db, target_night, step)
+	if _amb_rain != null:
+		_amb_rain.volume_db = lerpf(_amb_rain.volume_db, target_rain, step)
 
 
 func set_muted(m: bool) -> void:
@@ -39,6 +85,15 @@ func set_muted(m: bool) -> void:
 		for p in _players:
 			if p != null and p.playing:
 				p.stop()
+		for ap in [_amb_day, _amb_night, _amb_rain]:
+			if ap != null:
+				ap.stream_paused = true
+	else:
+		for ap in [_amb_day, _amb_night, _amb_rain]:
+			if ap != null:
+				ap.stream_paused = false
+				if ap.stream != null and not ap.playing:
+					ap.play()
 
 
 func toggle_mute() -> bool:

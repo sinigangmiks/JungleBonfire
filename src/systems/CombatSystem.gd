@@ -362,8 +362,23 @@ func _tick_enemy_ai(
 				nearest_v_dist_tiles = d_t
 		e.update_camouflage(light_val, nearest_v_dist_tiles)
 
-		# Boss roar rallies nearby fauna
+		# Boss roar rallies nearby fauna + dynamic phase minion summons (70% & 35% HP!)
 		if e.is_boss and e.species_id == "apex_alpha":
+			var hp_ratio: float = e.hp / maxf(e.max_hp, 1.0)
+			if hp_ratio <= 0.70 and hp_ratio > 0.35 and not bool(e.drop_table.get("_summon_70", false)):
+				e.drop_table["_summon_70"] = true
+				for _sm in range(2):
+					var mn: JungleEnemy = pool.acquire_enemy()
+					if mn != null:
+						mn.init_from_species(mn.id, "spore_boar" if _sm == 0 else "stalker_jaguar", e.tile_pos, 1.0)
+				events.append({"type": "boss_roar", "enemy_id": e.id, "rallied": 2})
+			elif hp_ratio <= 0.35 and not bool(e.drop_table.get("_summon_35", false)):
+				e.drop_table["_summon_35"] = true
+				for _sm in range(2):
+					var mn2: JungleEnemy = pool.acquire_enemy()
+					if mn2 != null:
+						mn2.init_from_species(mn2.id, "acid_spitter" if _sm == 0 else "swarm", e.tile_pos, 1.0)
+				events.append({"type": "boss_roar", "enemy_id": e.id, "rallied": 2})
 			if e.roar_cooldown <= 0.0:
 				e.roar_cooldown = e.roar_interval if e.roar_interval > 0.0 else 12.0
 				var rallied: int = 0
@@ -421,6 +436,33 @@ func _tick_enemy_ai(
 
 		var dist_tiles: float = e.pos.distance_to(dest_pos) / TILE_PX
 		var range_tiles: float = maxf(1.15, e.attack_range_tiles)
+
+		# Smart independent fauna tactics:
+		# 1) Stalker Jaguar retreats into darkness (<50% HP while exposed) to re-cloak and ambush again!
+		if e.species_id == "stalker_jaguar" and light_val > 0 and (e.hp / maxf(e.max_hp, 1.0)) < 0.50:
+			var away_dir: Vector2 = (e.pos - dest_pos).normalized()
+			if away_dir.length_squared() < 0.01:
+				away_dir = Vector2.LEFT
+			var flee_tile: Vector2i = grid.world_to_tile(e.pos + away_dir * TILE_PX * 3.0)
+			flee_tile.x = clampi(flee_tile.x, 1, GameConstants.GRID_SIZE - 2)
+			flee_tile.y = clampi(flee_tile.y, 1, GameConstants.GRID_SIZE - 2)
+			e.state = GameConstants.EnemyState.FLEE
+			e.update_path(grid, flee_tile, false)
+			e.step_along_path(dt, grid, light_val)
+			continue
+
+		# 2) Acid Spitter kites backward if a villager closes within 2.2 tiles!
+		if e.species_id == "acid_spitter" and target_villager != null and dist_tiles < 2.2:
+			var kdir: Vector2 = (e.pos - target_villager.pos).normalized()
+			var kite_tile: Vector2i = grid.world_to_tile(e.pos + kdir * TILE_PX * 2.5)
+			kite_tile.x = clampi(kite_tile.x, 1, GameConstants.GRID_SIZE - 2)
+			kite_tile.y = clampi(kite_tile.y, 1, GameConstants.GRID_SIZE - 2)
+			if grid.is_walkable(kite_tile):
+				e.update_path(grid, kite_tile, false)
+				e.step_along_path(dt, grid, light_val)
+				if e.attack_cooldown <= 0.0:
+					_enemy_execute_attack(e, target_villager, target_building, dest_pos, grid, pool, events)
+				continue
 
 		if dist_tiles <= range_tiles:
 			e.state = GameConstants.EnemyState.ATTACK

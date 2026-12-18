@@ -222,8 +222,8 @@ func generate(seed_val: int = -1) -> void:
 
 	# 6. Starter mud path leading from campfire to dock candidate + short spurs
 	_carve_starter_path(center, dock_candidate_tile)
-	for offset in [Vector2i(-3, 0), Vector2i(3, 0), Vector2i(0, -3)]:
-		var spur := center + offset
+	for offset: Vector2i in [Vector2i(-3, 0), Vector2i(3, 0), Vector2i(0, -3)]:
+		var spur: Vector2i = center + offset
 		if in_bounds(spur) and get_tile(spur) != GameConstants.TileType.RIVER:
 			_carve_starter_path(center, spur)
 

@@ -190,10 +190,11 @@ func _init_layers() -> void:
 		corpse_root.add_child(sp)
 		_corpse_pool.append(sp)
 
-	# 6. Buildings pool
+	# 6. Buildings pool (Y-sorted for natural top-down overlap)
 	var bld_root := Node2D.new()
 	bld_root.name = "BuildingPool"
 	bld_root.z_index = 5
+	bld_root.y_sort_enabled = true
 	bld_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	add_child(bld_root)
 	for i in range(BUILDING_POOL_SIZE):
@@ -203,10 +204,11 @@ func _init_layers() -> void:
 		bld_root.add_child(sp)
 		_building_pool.append(sp)
 
-	# 7. Villagers + carry dot pools
+	# 7. Villagers + carry dot pools (Y-sorted)
 	var vil_root := Node2D.new()
 	vil_root.name = "VillagerPool"
 	vil_root.z_index = 6
+	vil_root.y_sort_enabled = true
 	vil_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	add_child(vil_root)
 	for i in range(VILLAGER_POOL_SIZE):
@@ -219,14 +221,16 @@ func _init_layers() -> void:
 		var cd := Sprite2D.new()
 		cd.texture = ArtFactory.carry_dot_tex
 		cd.visible = false
+		cd.z_index = 1
 		cd.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		vil_root.add_child(cd)
 		_carry_pool.append(cd)
 
-	# 8. Enemies pool (matches POOL_ENEMIES = 60)
+	# 8. Enemies pool (matches POOL_ENEMIES = 60, Y-sorted)
 	var en_root := Node2D.new()
 	en_root.name = "EnemyPool"
 	en_root.z_index = 7
+	en_root.y_sort_enabled = true
 	en_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	add_child(en_root)
 	for i in range(GameConstants.POOL_ENEMIES):
@@ -339,6 +343,7 @@ func _rebake_all_chunks(grid: JungleGridMap) -> void:
 					var variant: int = (tx * 7 + ty * 13) & 1
 					var tile_img: Image = ArtFactory.get_tile_image(tt, variant)
 					cimg.blit_rect(tile_img, src_rect, Vector2i(lx * ts, ly * ts))
+					_stamp_deco_prop(cimg, tx, ty, lx * ts, ly * ts, tt)
 					_paint_tile_edges(grid, cimg, tx, ty, lx * ts, ly * ts, ts, tt)
 			_chunk_textures[cidx].update(cimg)
 
@@ -374,6 +379,7 @@ func _flush_dirty_tiles(grid: JungleGridMap) -> void:
 		var variant: int = (tp.x * 7 + tp.y * 13) & 1
 		var tile_img: Image = ArtFactory.get_tile_image(tt, variant)
 		_chunk_images[cidx].blit_rect(tile_img, src_rect, Vector2i(lx * ts, ly * ts))
+		_stamp_deco_prop(_chunk_images[cidx], tp.x, tp.y, lx * ts, ly * ts, tt)
 		_paint_tile_edges(grid, _chunk_images[cidx], tp.x, tp.y, lx * ts, ly * ts, ts, tt)
 		touched_chunks[cidx] = true
 
@@ -584,21 +590,29 @@ func _update_buildings(view_rect: Rect2) -> void:
 		if not view_rect.has_point(pos):
 			continue
 		var is_lit: bool = (b.max_fuel <= 0.0) or (b.fuel > 0.0)
+		var is_large: bool = ArtFactory.is_large_building(b.type)
 		var sp: Sprite2D = _building_pool[idx]
 		sp.visible = true
-		sp.texture = ArtFactory.get_building_texture(b.type, is_lit, alt_flame)
-		sp.position = pos
+		sp.texture = ArtFactory.get_building_variant_texture(b.type, b.id, is_lit, alt_flame)
+		if is_large:
+			sp.scale = Vector2(0.60, 0.60)
+			sp.position = pos + Vector2(0.0, -8.0)
+		else:
+			sp.scale = Vector2.ONE
+			sp.position = pos
 		sp.modulate = Color(1.0, 1.0, 1.0, 1.0 if b.built else 0.62)
 		if b.built and b.type != GameConstants.BuildingType.SPIKE_TRAP:
-			_push_shadow(pos + Vector2(0.0, 10.0), 1.15)
+			_push_shadow(pos + Vector2(0.0, 11.0 if is_large else 10.0), 1.55 if is_large else 1.15)
 		if b.built and is_lit and (b.type == GameConstants.BuildingType.CAMPFIRE or b.type == GameConstants.BuildingType.BRAZIER):
 			_fire_positions.append(pos)
 
+		var bar_y: float = -30.0 if is_large else -16.0
+		var bar_w: float = 28.0 if is_large else 24.0
 		if not b.built:
-			_push_bar(pos + Vector2(-12.0, -16.0), 24.0, 3.0, clampf(b.build_progress, 0.0, 1.0), COL_BUILD)
+			_push_bar(pos + Vector2(-bar_w * 0.5, bar_y), bar_w, 3.0, clampf(b.build_progress, 0.0, 1.0), COL_BUILD)
 		elif b.max_hp > 0.0 and b.hp < b.max_hp:
 			var hpr: float = clampf(b.hp / b.max_hp, 0.0, 1.0)
-			_push_bar(pos + Vector2(-12.0, -16.0), 24.0, 3.0, hpr, COL_HP_GOOD if hpr > 0.4 else COL_HP_LOW)
+			_push_bar(pos + Vector2(-bar_w * 0.5, bar_y), bar_w, 3.0, hpr, COL_HP_GOOD if hpr > 0.4 else COL_HP_LOW)
 
 		if b.max_fuel > 0.0:
 			var fr: float = clampf(b.fuel / b.max_fuel, 0.0, 1.0)
@@ -624,8 +638,9 @@ func _update_villagers(view_rect: Rect2, alpha: float) -> void:
 
 		var sp: Sprite2D = _villager_pool[idx]
 		sp.visible = true
-		sp.texture = ArtFactory.get_villager_texture(v.active_role)
-		sp.position = p + Vector2(0.0, bob_y - 2.0)
+		sp.texture = ArtFactory.get_villager_variant_texture(v.active_role, v.id)
+		sp.scale = Vector2(0.88, 0.88)
+		sp.position = p + Vector2(0.0, bob_y - 3.0)
 		sp.flip_h = v.facing.x < -0.1
 		_push_shadow(p + Vector2(0.0, 8.0), 0.72)
 
@@ -668,13 +683,29 @@ func _update_enemies(view_rect: Rect2, alpha: float) -> void:
 			var sp: Sprite2D = _enemy_pool[idx]
 			sp.visible = true
 			sp.texture = ArtFactory.get_enemy_texture(e.species_id)
+			var escale: float = 0.90
+			var y_off: float = 1.0
+			var sh_scale: float = 0.92
+			var sh_y: float = 9.0
+			if e.is_boss:
+				escale = 1.65
+				y_off = 10.0
+				sh_scale = 1.85
+				sh_y = 14.0
+			elif e.is_mutated:
+				escale = 1.05
+				y_off = 2.0
+				sh_scale = 1.02
+			elif e.species_id == "viper":
+				escale = 1.0
+			sp.scale = Vector2(escale, escale)
 			var bob_y: float = -absf(sin(_anim_time * 9.0 + float(e.id))) * (2.5 if not e.is_boss else 1.5)
-			sp.position = p + Vector2(0.0, bob_y - (6.0 if e.is_boss else 1.0))
+			sp.position = p + Vector2(0.0, bob_y - y_off)
 			sp.flip_h = e.facing.x < -0.1
 
 			var vis_a: float = 0.20 if e.camouflaged else 1.0
 			if not e.camouflaged:
-				_push_shadow(p + Vector2(0.0, 13.0 if e.is_boss else 9.0), 1.65 if e.is_boss else 0.92)
+				_push_shadow(p + Vector2(0.0, sh_y), sh_scale)
 			if float(e.hurt_flash) > 0.0:
 				sp.modulate = Color(1.0, 0.50, 0.50, vis_a)
 			elif e.is_boss:
@@ -685,8 +716,8 @@ func _update_enemies(view_rect: Rect2, alpha: float) -> void:
 				sp.modulate = Color(1.0, 1.0, 1.0, vis_a)
 
 			if not e.camouflaged and e.max_hp > 0.0 and (e.hp < e.max_hp or e.is_boss):
-				var bw: float = 34.0 if e.is_boss else 18.0
-				var by: float = -30.0 if e.is_boss else -17.0
+				var bw: float = 38.0 if e.is_boss else (20.0 if e.is_mutated else 18.0)
+				var by: float = -34.0 if e.is_boss else (-20.0 if e.is_mutated else -17.0)
 				var hpr: float = clampf(e.hp / e.max_hp, 0.0, 1.0)
 				_push_bar(p + Vector2(-bw * 0.5, by), bw, 3.2 if e.is_boss else 2.5, hpr, COL_TOXIC if e.is_mutated else COL_HP_LOW)
 			idx += 1
@@ -805,6 +836,32 @@ func _push_shadow(pos: Vector2, scale_x: float) -> void:
 	sh.position = pos
 	sh.scale = Vector2(scale_x, scale_x * 0.85)
 	_shadow_cursor += 1
+
+
+func _stamp_deco_prop(cimg: Image, tx: int, ty: int, ox: int, oy: int, tt: int) -> void:
+	# Zero runtime draw calls: alpha-blend handcrafted 32x32 props directly into chunk Images.
+	# Never clutter MUD_PATH, BOARDWALK, or RIVER so walkable routes stay crystal clear.
+	if tt == GameConstants.TileType.MUD_PATH or tt == GameConstants.TileType.BOARDWALK or tt == GameConstants.TileType.RIVER:
+		return
+	var h: int = (tx * 374761393 + ty * 668265263 + tt * 1442695041) & 0x7FFFFFFF
+	h = ((h ^ (h >> 13)) * 1274126177) & 0x7FFFFFFF
+	var roll: int = h % 100
+	var chance: int = 0
+	match tt:
+		GameConstants.TileType.CLEARING:
+			chance = 36
+		GameConstants.TileType.OVERGROWTH:
+			chance = 85
+		GameConstants.TileType.IRONWOOD:
+			chance = 80
+		GameConstants.TileType.RUIN:
+			chance = 78
+	if roll >= chance:
+		return
+	var prop: Image = ArtFactory.get_deco_image(tt, h >> 7)
+	if prop == null or prop.is_empty():
+		return
+	cimg.blend_rect(prop, Rect2i(0, 0, prop.get_width(), prop.get_height()), Vector2i(ox, oy))
 
 
 func _paint_tile_edges(grid: JungleGridMap, cimg: Image, tx: int, ty: int, ox: int, oy: int, ts: int, tt: int) -> void:

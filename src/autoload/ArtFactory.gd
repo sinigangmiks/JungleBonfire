@@ -1,9 +1,18 @@
 extends Node
 
-## Procedural startup pixel-art baker (autoload singleton).
-## Generates and caches EVERY tile, building, villager, enemy, light, spore cloud,
-## corpse, projectile, and UI bracket ImageTexture ONCE on boot.
+## Hybrid pixel-art loader & procedural fallback baker (autoload singleton).
+## Loads handcrafted 256x256 (8x8x32) PNG spritesheets via shared AtlasTextures
+## and curated 80x80 building PNGs, baking cached 32x32 deco props once on boot.
+## Falls back cleanly to procedural art if any asset file is missing.
 ## Never call Image.new() or ImageTexture.create_from_image() inside _process() or _draw().
+
+const SHEET_CELL_SIZE: int = 32
+const PATH_SHEET_NPCS: String = "res://assets/sheets/rpg_npcs.png"
+const PATH_SHEET_ANIMALS: String = "res://assets/sheets/animals.png"
+const PATH_SHEET_MUTANTS: String = "res://assets/sheets/mutants.png"
+const PATH_SHEET_FOREST_DECO: String = "res://assets/sheets/forest_deco.png"
+const PATH_SHEET_CAVE_DECO: String = "res://assets/sheets/cave_deco.png"
+const DIR_BUILDINGS: String = "res://assets/buildings/"
 
 const OUTLINE_DARK := Color(0.06, 0.05, 0.08, 1.0)
 const OUTLINE_MUTATED := Color(0.07, 0.14, 0.06, 1.0)
@@ -11,12 +20,22 @@ const OUTLINE_BOSS := Color(0.05, 0.10, 0.09, 1.0)
 
 var tile_images: Dictionary = {}       # TileType -> Array[Image] (2 deterministic 32x32 variants)
 var tile_textures: Dictionary = {}     # TileType -> Array[ImageTexture]
-var building_textures: Dictionary = {} # BuildingType -> ImageTexture (32x32)
+var building_textures: Dictionary = {} # BuildingType -> Texture2D
+var building_variants: Dictionary = {} # BuildingType -> Array[Texture2D]
 var building_lit_b_textures: Dictionary = {} # Alternate flame flicker frame
-var building_unlit_textures: Dictionary = {} # BuildingType -> ImageTexture (32x32)
-var villager_textures: Dictionary = {} # Role -> ImageTexture (24x24)
-var enemy_textures: Dictionary = {}    # species_id -> ImageTexture (32x32, apex_alpha 48x48)
-var projectile_textures: Dictionary = {} # kind -> ImageTexture (16x16)
+var building_unlit_textures: Dictionary = {} # BuildingType -> Texture2D
+var villager_textures: Dictionary = {} # Role -> Texture2D
+var villager_variants: Dictionary = {} # Role -> Array[Texture2D]
+var enemy_textures: Dictionary = {}    # species_id -> Texture2D
+var projectile_textures: Dictionary = {} # kind -> Texture2D
+
+# Cached 32x32 RGBA8 deco prop Images blitted onto static terrain chunks once.
+var deco_overgrowth: Array[Image] = []
+var deco_ironwood: Array[Image] = []
+var deco_clearing: Array[Image] = []
+var deco_ruin: Array[Image] = []
+
+var _large_building_types: Dictionary = {} # BuildingType -> bool (80x80 PNG)
 
 var light_tex: ImageTexture = null
 var spore_cloud_tex: ImageTexture = null
@@ -41,6 +60,7 @@ func bake_all() -> void:
 	_baked = true
 	_bake_utility()
 	_bake_tiles()
+	_load_deco_props()
 	_bake_buildings()
 	_bake_villagers()
 	_bake_enemies()
@@ -58,24 +78,153 @@ func get_tile_image(tile_type: int, variant_idx: int) -> Image:
 	return arr[posmod(variant_idx, arr.size())] as Image
 
 
-func get_building_texture(building_type: int, is_lit: bool = true, alt_frame: bool = false) -> ImageTexture:
+func get_deco_image(tile_type: int, hash_seed: int) -> Image:
+	var pool: Array[Image] = []
+	match tile_type:
+		GameConstants.TileType.OVERGROWTH:
+			pool = deco_overgrowth
+		GameConstants.TileType.IRONWOOD:
+			pool = deco_ironwood
+		GameConstants.TileType.CLEARING:
+			pool = deco_clearing
+		GameConstants.TileType.RUIN:
+			pool = deco_ruin
+		_:
+			return null
+	if pool.is_empty():
+		return null
+	return pool[posmod(hash_seed, pool.size())]
+
+
+func is_large_building(building_type: int) -> bool:
+	return bool(_large_building_types.get(building_type, false))
+
+
+func get_building_texture(building_type: int, is_lit: bool = true, alt_frame: bool = false) -> Texture2D:
 	if not is_lit and building_unlit_textures.has(building_type):
-		return building_unlit_textures[building_type] as ImageTexture
+		return building_unlit_textures[building_type] as Texture2D
 	if alt_frame and building_lit_b_textures.has(building_type):
-		return building_lit_b_textures[building_type] as ImageTexture
-	return building_textures.get(building_type, null) as ImageTexture
+		return building_lit_b_textures[building_type] as Texture2D
+	return building_textures.get(building_type, null) as Texture2D
 
 
-func get_villager_texture(role: int) -> ImageTexture:
-	return villager_textures.get(role, villager_textures.get(GameConstants.Role.GATHER, null)) as ImageTexture
+func get_building_variant_texture(building_type: int, variant_seed: int, is_lit: bool = true, alt_frame: bool = false) -> Texture2D:
+	if not is_lit and building_unlit_textures.has(building_type):
+		return building_unlit_textures[building_type] as Texture2D
+	if alt_frame and building_lit_b_textures.has(building_type):
+		return building_lit_b_textures[building_type] as Texture2D
+	if building_variants.has(building_type):
+		var arr: Array = building_variants[building_type]
+		if not arr.is_empty():
+			return arr[posmod(variant_seed, arr.size())] as Texture2D
+	return get_building_texture(building_type, is_lit, alt_frame)
 
 
-func get_enemy_texture(species_id: String) -> ImageTexture:
-	return enemy_textures.get(species_id, enemy_textures.get("boar", null)) as ImageTexture
+func get_villager_texture(role: int) -> Texture2D:
+	return villager_textures.get(role, villager_textures.get(GameConstants.Role.GATHER, null)) as Texture2D
 
 
-func get_projectile_texture(kind: String) -> ImageTexture:
-	return projectile_textures.get(kind, projectile_textures.get("bolt", null)) as ImageTexture
+func get_villager_variant_texture(role: int, villager_id: int) -> Texture2D:
+	if villager_variants.has(role):
+		var arr: Array = villager_variants[role]
+		if not arr.is_empty():
+			return arr[posmod(villager_id, arr.size())] as Texture2D
+	return get_villager_texture(role)
+
+
+func get_enemy_texture(species_id: String) -> Texture2D:
+	return enemy_textures.get(species_id, enemy_textures.get("boar", null)) as Texture2D
+
+
+func get_projectile_texture(kind: String) -> Texture2D:
+	return projectile_textures.get(kind, projectile_textures.get("bolt", null)) as Texture2D
+
+
+# --- Asset loading helpers (startup only) ---
+
+func _load_texture(path: String) -> Texture2D:
+	if not ResourceLoader.exists(path):
+		return null
+	return load(path) as Texture2D
+
+
+func _load_image_rgba8(path: String) -> Image:
+	var tex: Texture2D = _load_texture(path)
+	if tex == null:
+		return null
+	var img: Image = tex.get_image()
+	if img == null or img.is_empty():
+		return null
+	if img.is_compressed():
+		img.decompress()
+	if img.get_format() != Image.FORMAT_RGBA8:
+		img.convert(Image.FORMAT_RGBA8)
+	return img
+
+
+func _make_atlas_cell(sheet: Texture2D, cell: Vector2i) -> AtlasTexture:
+	var atlas := AtlasTexture.new()
+	atlas.atlas = sheet
+	atlas.region = Rect2(
+		float(cell.x * SHEET_CELL_SIZE),
+		float(cell.y * SHEET_CELL_SIZE),
+		float(SHEET_CELL_SIZE),
+		float(SHEET_CELL_SIZE)
+	)
+	atlas.filter_clip = true
+	return atlas
+
+
+func _slice_image_cells(sheet_img: Image, cells: Array[Vector2i], out_arr: Array[Image]) -> void:
+	if sheet_img == null:
+		return
+	var sw: int = sheet_img.get_width()
+	var sh: int = sheet_img.get_height()
+	for cell: Vector2i in cells:
+		var rx: int = cell.x * SHEET_CELL_SIZE
+		var ry: int = cell.y * SHEET_CELL_SIZE
+		if rx + SHEET_CELL_SIZE <= sw and ry + SHEET_CELL_SIZE <= sh:
+			var sub: Image = sheet_img.get_region(Rect2i(rx, ry, SHEET_CELL_SIZE, SHEET_CELL_SIZE))
+			out_arr.append(sub)
+
+
+func _load_deco_props() -> void:
+	deco_overgrowth.clear()
+	deco_ironwood.clear()
+	deco_clearing.clear()
+	deco_ruin.clear()
+
+	var forest_img: Image = _load_image_rgba8(PATH_SHEET_FOREST_DECO)
+	var cave_img: Image = _load_image_rgba8(PATH_SHEET_CAVE_DECO)
+
+	var overgrowth_cells: Array[Vector2i] = [
+		Vector2i(4, 0), Vector2i(7, 0), Vector2i(3, 3), Vector2i(3, 4),
+		Vector2i(5, 4), Vector2i(3, 6), Vector2i(5, 7),
+	]
+	_slice_image_cells(forest_img, overgrowth_cells, deco_overgrowth)
+
+	var ironwood_forest_cells: Array[Vector2i] = [
+		Vector2i(3, 0), Vector2i(1, 2), Vector2i(0, 4), Vector2i(0, 6), Vector2i(0, 7),
+	]
+	var ironwood_cave_cells: Array[Vector2i] = [Vector2i(7, 4)]
+	_slice_image_cells(forest_img, ironwood_forest_cells, deco_ironwood)
+	_slice_image_cells(cave_img, ironwood_cave_cells, deco_ironwood)
+
+	var clearing_cells: Array[Vector2i] = [
+		Vector2i(5, 5), Vector2i(7, 1), Vector2i(3, 2), Vector2i(7, 3),
+		Vector2i(3, 5), Vector2i(3, 7), Vector2i(2, 2), Vector2i(1, 1),
+	]
+	_slice_image_cells(forest_img, clearing_cells, deco_clearing)
+
+	var ruin_cave_cells: Array[Vector2i] = [
+		Vector2i(3, 7), Vector2i(0, 4), Vector2i(2, 4), Vector2i(3, 4),
+		Vector2i(4, 4), Vector2i(2, 3), Vector2i(3, 3), Vector2i(6, 0), Vector2i(2, 0),
+	]
+	var ruin_forest_cells: Array[Vector2i] = [
+		Vector2i(0, 0), Vector2i(0, 1), Vector2i(1, 6),
+	]
+	_slice_image_cells(cave_img, ruin_cave_cells, deco_ruin)
+	_slice_image_cells(forest_img, ruin_forest_cells, deco_ruin)
 
 
 # --- Low-level pixel drawing helpers (startup only) ---
@@ -398,22 +547,43 @@ func _bake_single_tile(tt: int, v: int, ts: int) -> Image:
 # --- Buildings (32x32 crisp pixel art with dark outlines) ---
 
 func _bake_buildings() -> void:
+	# Keep animated 2-frame CAMPFIRE/BRAZIER and compact 32x32 WALL/SPIKE_TRAP procedural.
 	building_textures[GameConstants.BuildingType.CAMPFIRE] = _to_tex(_bake_campfire(true, false))
 	building_lit_b_textures[GameConstants.BuildingType.CAMPFIRE] = _to_tex(_bake_campfire(true, true))
 	building_unlit_textures[GameConstants.BuildingType.CAMPFIRE] = _to_tex(_bake_campfire(false, false))
 	building_textures[GameConstants.BuildingType.BRAZIER] = _to_tex(_bake_brazier(true, false))
 	building_lit_b_textures[GameConstants.BuildingType.BRAZIER] = _to_tex(_bake_brazier(true, true))
 	building_unlit_textures[GameConstants.BuildingType.BRAZIER] = _to_tex(_bake_brazier(false, false))
-	building_textures[GameConstants.BuildingType.WATCHTOWER] = _to_tex(_bake_watchtower())
-	building_textures[GameConstants.BuildingType.TIMBER_CAMP] = _to_tex(_bake_timber_camp())
-	building_textures[GameConstants.BuildingType.STILL] = _to_tex(_bake_still())
 	building_textures[GameConstants.BuildingType.WALL] = _to_tex(_bake_wall())
-	building_textures[GameConstants.BuildingType.HUT] = _to_tex(_bake_hut())
-	building_textures[GameConstants.BuildingType.QUARANTINE_BED] = _to_tex(_bake_quarantine())
-	building_textures[GameConstants.BuildingType.WORKSHOP] = _to_tex(_bake_workshop())
-	building_textures[GameConstants.BuildingType.KITCHEN] = _to_tex(_bake_kitchen())
-	building_textures[GameConstants.BuildingType.DOCK] = _to_tex(_bake_dock())
 	building_textures[GameConstants.BuildingType.SPIKE_TRAP] = _to_tex(_bake_spike_trap())
+
+	# Load 80x80 handcrafted Pixel-Deck building PNGs with procedural fallbacks.
+	_large_building_types.clear()
+	building_variants.clear()
+
+	_register_building_assets(GameConstants.BuildingType.TIMBER_CAMP, ["timber_camp.png", "hunters_cabin.png"], _bake_timber_camp())
+	_register_building_assets(GameConstants.BuildingType.WATCHTOWER, ["watchtower.png", "watchtower_ruin.png"], _bake_watchtower())
+	_register_building_assets(GameConstants.BuildingType.QUARANTINE_BED, ["quarantine_bed.png", "herbalist_hut.png"], _bake_quarantine())
+	_register_building_assets(GameConstants.BuildingType.HUT, ["hut.png", "hut_farm.png"], _bake_hut())
+	_register_building_assets(GameConstants.BuildingType.WORKSHOP, ["workshop.png", "workshop_forge.png"], _bake_workshop())
+	_register_building_assets(GameConstants.BuildingType.KITCHEN, ["kitchen.png", "kitchen_tavern.png"], _bake_kitchen())
+	_register_building_assets(GameConstants.BuildingType.STILL, ["still.png", "wizard_hut.png"], _bake_still())
+	_register_building_assets(GameConstants.BuildingType.DOCK, ["dock.png"], _bake_dock())
+
+
+func _register_building_assets(btype: int, filenames: Array[String], fallback_img: Image) -> void:
+	var loaded: Array[Texture2D] = []
+	for fname: String in filenames:
+		var tex: Texture2D = _load_texture(DIR_BUILDINGS + fname)
+		if tex != null:
+			loaded.append(tex)
+	if not loaded.is_empty():
+		building_textures[btype] = loaded[0]
+		building_variants[btype] = loaded
+		_large_building_types[btype] = true
+	else:
+		building_textures[btype] = _to_tex(fallback_img)
+		_large_building_types[btype] = false
 
 
 func _bake_campfire(lit: bool, alt: bool = false) -> Image:
@@ -606,24 +776,41 @@ func _bake_spike_trap() -> Image:
 # --- Villagers (24x24 pixel-art RPG characters inspired by uploaded Villagers/NPC packs) ---
 
 func _bake_villagers() -> void:
-	villager_textures[GameConstants.Role.GATHER] = _to_tex(_bake_villager(
-		Color(0.28, 0.56, 0.26), Color(0.38, 0.26, 0.16), Color(0.90, 0.68, 0.49), Color(0.34, 0.23, 0.14), "leaf_hat"
-	))
-	villager_textures[GameConstants.Role.BUILD] = _to_tex(_bake_villager(
-		Color(0.84, 0.56, 0.20), Color(0.46, 0.30, 0.18), Color(0.88, 0.65, 0.46), Color(0.24, 0.16, 0.11), "bandana"
-	))
-	villager_textures[GameConstants.Role.CRAFT] = _to_tex(_bake_villager(
-		Color(0.38, 0.48, 0.68), Color(0.52, 0.29, 0.18), Color(0.85, 0.62, 0.44), Color(0.78, 0.78, 0.80), "apron"
-	))
-	villager_textures[GameConstants.Role.HEAL] = _to_tex(_bake_villager(
-		Color(0.90, 0.92, 0.88), Color(0.76, 0.24, 0.24), Color(0.92, 0.72, 0.54), Color(0.48, 0.32, 0.18), "hood"
-	))
-	villager_textures[GameConstants.Role.GUARD] = _to_tex(_bake_villager(
-		Color(0.76, 0.22, 0.22), Color(0.32, 0.28, 0.30), Color(0.88, 0.66, 0.48), Color(0.22, 0.18, 0.16), "spear"
-	))
-	villager_textures[GameConstants.Role.REST] = _to_tex(_bake_villager(
-		Color(0.52, 0.46, 0.68), Color(0.42, 0.34, 0.28), Color(0.90, 0.69, 0.50), Color(0.58, 0.40, 0.24), "cap"
-	))
+	villager_variants.clear()
+	var npc_sheet: Texture2D = _load_texture(PATH_SHEET_NPCS)
+
+	_register_villager_role(GameConstants.Role.GATHER, npc_sheet,
+		[Vector2i(0, 0), Vector2i(0, 1), Vector2i(7, 6), Vector2i(4, 4)],
+		_bake_villager(Color(0.28, 0.56, 0.26), Color(0.38, 0.26, 0.16), Color(0.90, 0.68, 0.49), Color(0.34, 0.23, 0.14), "leaf_hat"))
+	_register_villager_role(GameConstants.Role.BUILD, npc_sheet,
+		[Vector2i(1, 1), Vector2i(2, 1), Vector2i(6, 6)],
+		_bake_villager(Color(0.84, 0.56, 0.20), Color(0.46, 0.30, 0.18), Color(0.88, 0.65, 0.46), Color(0.24, 0.16, 0.11), "bandana"))
+	_register_villager_role(GameConstants.Role.CRAFT, npc_sheet,
+		[Vector2i(1, 0), Vector2i(5, 6), Vector2i(4, 6)],
+		_bake_villager(Color(0.38, 0.48, 0.68), Color(0.52, 0.29, 0.18), Color(0.85, 0.62, 0.44), Color(0.78, 0.78, 0.80), "apron"))
+	_register_villager_role(GameConstants.Role.HEAL, npc_sheet,
+		[Vector2i(2, 2), Vector2i(0, 2), Vector2i(3, 7)],
+		_bake_villager(Color(0.90, 0.92, 0.88), Color(0.76, 0.24, 0.24), Color(0.92, 0.72, 0.54), Color(0.48, 0.32, 0.18), "hood"))
+	_register_villager_role(GameConstants.Role.GUARD, npc_sheet,
+		[Vector2i(3, 0), Vector2i(1, 7), Vector2i(2, 6), Vector2i(0, 7)],
+		_bake_villager(Color(0.76, 0.22, 0.22), Color(0.32, 0.28, 0.30), Color(0.88, 0.66, 0.48), Color(0.22, 0.18, 0.16), "spear"))
+	_register_villager_role(GameConstants.Role.REST, npc_sheet,
+		[Vector2i(4, 1), Vector2i(6, 5), Vector2i(7, 1), Vector2i(5, 1)],
+		_bake_villager(Color(0.52, 0.46, 0.68), Color(0.42, 0.34, 0.28), Color(0.90, 0.69, 0.50), Color(0.58, 0.40, 0.24), "cap"))
+
+
+func _register_villager_role(role: int, sheet: Texture2D, cells: Array[Vector2i], fallback_img: Image) -> void:
+	if sheet != null:
+		var list: Array[Texture2D] = []
+		for cell: Vector2i in cells:
+			list.append(_make_atlas_cell(sheet, cell))
+		villager_variants[role] = list
+		villager_textures[role] = list[0]
+	else:
+		var fb: ImageTexture = _to_tex(fallback_img)
+		villager_textures[role] = fb
+		var fb_list: Array[Texture2D] = [fb]
+		villager_variants[role] = fb_list
 
 
 func _bake_villager(tunic: Color, accent: Color, skin: Color, hair: Color, gear: String) -> Image:
@@ -680,15 +867,21 @@ func _bake_villager(tunic: Color, accent: Color, skin: Color, hair: Color, gear:
 # --- Enemies (32x32 normal/mutated, 48x48 Apex Alpha boss — modeled on uploaded images 4-9) ---
 
 func _bake_enemies() -> void:
-	enemy_textures["boar"] = _to_tex(_bake_boar(false))
-	enemy_textures["jaguar"] = _to_tex(_bake_jaguar())
+	var animals_sheet: Texture2D = _load_texture(PATH_SHEET_ANIMALS)
+	var mutants_sheet: Texture2D = _load_texture(PATH_SHEET_MUTANTS)
+
+	# Normal fauna (animals.png 32x32 AtlasTextures; keep procedural emerald viper)
+	enemy_textures["boar"] = _make_atlas_cell(animals_sheet, Vector2i(1, 3)) if animals_sheet != null else _to_tex(_bake_boar(false))
+	enemy_textures["jaguar"] = _make_atlas_cell(animals_sheet, Vector2i(4, 6)) if animals_sheet != null else _to_tex(_bake_jaguar())
 	enemy_textures["viper"] = _to_tex(_bake_viper())
-	enemy_textures["swarm"] = _to_tex(_bake_swarm())
-	enemy_textures["spore_boar"] = _to_tex(_bake_boar(true))
-	enemy_textures["stalker_jaguar"] = _to_tex(_bake_stalker_jaguar())
-	enemy_textures["acid_spitter"] = _to_tex(_bake_acid_spitter())
-	enemy_textures["armored_ape"] = _to_tex(_bake_armored_ape())
-	enemy_textures["apex_alpha"] = _to_tex(_bake_apex_alpha())
+	enemy_textures["swarm"] = _make_atlas_cell(animals_sheet, Vector2i(7, 6)) if animals_sheet != null else _to_tex(_bake_swarm())
+
+	# Mutated fauna & Apex Alpha boss (mutants.png 32x32 AtlasTextures)
+	enemy_textures["spore_boar"] = _make_atlas_cell(mutants_sheet, Vector2i(6, 7)) if mutants_sheet != null else _to_tex(_bake_boar(true))
+	enemy_textures["stalker_jaguar"] = _make_atlas_cell(mutants_sheet, Vector2i(1, 4)) if mutants_sheet != null else _to_tex(_bake_stalker_jaguar())
+	enemy_textures["acid_spitter"] = _make_atlas_cell(mutants_sheet, Vector2i(3, 5)) if mutants_sheet != null else _to_tex(_bake_acid_spitter())
+	enemy_textures["armored_ape"] = _make_atlas_cell(mutants_sheet, Vector2i(3, 7)) if mutants_sheet != null else _to_tex(_bake_armored_ape())
+	enemy_textures["apex_alpha"] = _make_atlas_cell(mutants_sheet, Vector2i(7, 7)) if mutants_sheet != null else _to_tex(_bake_apex_alpha())
 
 
 func _bake_boar(mutated: bool) -> Image:

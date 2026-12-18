@@ -31,3 +31,7 @@ Required GitHub repository secrets:
 
 ## Manual In-App Updater
 `Updater.gd` queries `https://api.github.com/repos/sinigangmiks/JungleBonfire/releases/latest` only when triggered manually from **Settings → Check for Updates**, compares semver against `GameConstants.APP_VERSION`, and launches the latest signed ARM64-v8a `.apk` asset via `OS.shell_open()`.
+
+## Credits
+- Pixel Art Assets by Pixel-Deck.com (Tiny Top-Down Village by Pixel-Deck)
+- Pixel World Essentials by JedimeisterX

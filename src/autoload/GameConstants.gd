@@ -1,7 +1,7 @@
 extends Node
 
 ## App & release metadata (validated against git tags by release-android.yml).
-const APP_VERSION: String = "0.1.0"
+const APP_VERSION: String = "0.2.0"
 const GITHUB_OWNER: String = "sinigangmiks"
 const GITHUB_REPO: String = "JungleBonfire"
 
@@ -24,7 +24,8 @@ const ENCROACH_MONSOON: float = 0.25
 ## Pre-allocated object pool caps (zero runtime instantiate/queue_free during combat waves).
 const POOL_ENEMIES: int = 60
 const POOL_PROJECTILES: int = 40
-const POOL_LABELS: int = 30
+const POOL_LABELS: int = 24
+const MAX_PATHS_PER_TICK: int = 6
 
 ## Combat, disease, and pacing constants.
 const CORPSE_TTL_SECONDS: float = 45.0
@@ -36,7 +37,7 @@ const BOSS_NIGHT_INTERVAL: int = 7
 const FEVER_INFECTION_THRESHOLD: float = 50.0
 const LETHAL_INFECTION_THRESHOLD: float = 100.0
 const RETREAT_HP_RATIO: float = 0.30
-const PATH_RECALC_INTERVAL: float = 0.5
+const PATH_RECALC_INTERVAL: float = 0.4
 const HOLD_PERIMETER_RADIUS_TILES: int = 3
 const LIGHT_MAX_LEVEL: int = 10
 

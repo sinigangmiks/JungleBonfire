@@ -3,32 +3,21 @@ extends Node2D
 
 signal tile_tapped(world_pos: Vector2, tile_pos: Vector2i)
 
-const TILE_COLORS := {
-	GameConstants.TileType.CLEARING: Color(0.24, 0.34, 0.19, 1.0),
-	GameConstants.TileType.OVERGROWTH: Color(0.09, 0.18, 0.10, 1.0),
-	GameConstants.TileType.IRONWOOD: Color(0.14, 0.21, 0.13, 1.0),
-	GameConstants.TileType.RIVER: Color(0.13, 0.34, 0.48, 1.0),
-	GameConstants.TileType.MUD_PATH: Color(0.39, 0.29, 0.19, 1.0),
-	GameConstants.TileType.BOARDWALK: Color(0.49, 0.36, 0.22, 1.0),
-	GameConstants.TileType.RUIN: Color(0.34, 0.34, 0.31, 1.0),
-}
+const CHUNK_TILES: int = 10
+const CHUNKS_PER_AXIS: int = 4 # 4x4 chunks of 10x10 = 40x40 map
+const BUILDING_POOL_SIZE: int = 64
+const VILLAGER_POOL_SIZE: int = 32
+const LIGHT_POOL_SIZE: int = 32
+const MAX_RIVER_SHIMMERS: int = 240
+const MAX_WEATHER_STREAKS: int = 48
 
-const ROLE_COLORS := {
-	GameConstants.Role.GATHER: Color(0.42, 0.78, 0.40, 1.0),
-	GameConstants.Role.BUILD: Color(0.88, 0.67, 0.28, 1.0),
-	GameConstants.Role.CRAFT: Color(0.55, 0.68, 0.90, 1.0),
-	GameConstants.Role.HEAL: Color(0.92, 0.94, 0.92, 1.0),
-	GameConstants.Role.GUARD: Color(0.88, 0.38, 0.32, 1.0),
-	GameConstants.Role.REST: Color(0.62, 0.56, 0.76, 1.0),
-}
-
-const COL_SELECTION := Color(1.0, 0.84, 0.30, 0.95)
-const COL_TOXIC := Color(0.55, 1.0, 0.18, 1.0)
-const COL_FEVER := Color(0.95, 0.30, 0.28, 0.85)
-const COL_HP_BG := Color(0.08, 0.08, 0.08, 0.82)
-const COL_HP_GOOD := Color(0.30, 0.82, 0.42, 1.0)
-const COL_HP_LOW := Color(0.92, 0.30, 0.26, 1.0)
-const COL_FUEL := Color(0.96, 0.60, 0.18, 1.0)
+const COL_HP_BG := Color(0.06, 0.06, 0.08, 0.85)
+const COL_HP_GOOD := Color(0.30, 0.86, 0.42, 1.0)
+const COL_HP_LOW := Color(0.94, 0.28, 0.26, 1.0)
+const COL_TOXIC := Color(0.55, 1.0, 0.20, 1.0)
+const COL_FUEL := Color(0.98, 0.62, 0.18, 1.0)
+const COL_BUILD := Color(1.0, 0.86, 0.30, 1.0)
+const COL_CORPSE_NORM := Color(0.95, 0.68, 0.24, 1.0)
 
 const ZOOM_MIN := 0.55
 const ZOOM_MAX := 2.40
@@ -37,15 +26,45 @@ const TAP_DRAG_THRESHOLD_PX := 14.0
 var camera: Camera2D = null
 var ambient_tint: CanvasModulate = null
 
-var _light_tex: GradientTexture2D = null
-var _light_layer: _LightOverlay = null
 var _anim_time: float = 0.0
 var _interp_accum: float = 0.0
 var _last_tint: Color = Color.WHITE
+var _last_world_seed: int = -1
+var _last_grid_ref: JungleGridMap = null
+var _chunks_ready: bool = false
 
 var _selected_kind: String = ""
 var _selected_id: int = -1
 var _selected_tile: Vector2i = Vector2i(-1, -1)
+
+# Layer containers (strictly batched, zero per-frame node churn)
+var _chunk_images: Array[Image] = []
+var _chunk_textures: Array[ImageTexture] = []
+var _chunk_sprites: Array[Sprite2D] = []
+var _chunk_rects: Array[Rect2] = []
+
+var _river_mm: MultiMeshInstance2D = null
+var _river_tiles: Array[Vector2i] = []
+
+var _selection_sprite: Sprite2D = null
+
+var _spore_pool: Array[Sprite2D] = []
+var _corpse_pool: Array[Sprite2D] = []
+var _building_pool: Array[Sprite2D] = []
+var _villager_pool: Array[Sprite2D] = []
+var _carry_pool: Array[Sprite2D] = []
+var _enemy_pool: Array[Sprite2D] = []
+var _projectile_pool: Array[Sprite2D] = []
+var _light_pool: Array[Sprite2D] = []
+var _label_pool: Array[Label] = []
+
+var _bars_overlay: _BarsOverlay = null
+var _weather_mm: MultiMeshInstance2D = null
+
+# Cached visible frame data for _BarsOverlay (zero allocation per frame)
+var _bar_rects_bg: Array[Rect2] = []
+var _bar_rects_fg: Array[Rect2] = []
+var _bar_colors: Array[Color] = []
 
 # Touch & pointer state
 var _touches: Dictionary = {}
@@ -58,22 +77,15 @@ var _last_pan_pos: Vector2 = Vector2.ZERO
 
 
 func _ready() -> void:
-	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	_light_tex = _create_radial_light_texture()
-
-	_light_layer = _LightOverlay.new()
-	_light_layer.name = "LightOverlay"
-	_light_layer.renderer = self
-	var add_mat := CanvasItemMaterial.new()
-	add_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
-	_light_layer.material = add_mat
-	_light_layer.z_index = 4
-	add_child(_light_layer)
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	ArtFactory.bake_all()
 
 	if camera == null:
 		camera = get_node_or_null("../Camera") as Camera2D
 	if ambient_tint == null:
 		ambient_tint = get_node_or_null("../AmbientTint") as CanvasModulate
+
+	_init_layers()
 
 	if camera != null:
 		var map_center := Vector2(
@@ -81,33 +93,270 @@ func _ready() -> void:
 			float(GameConstants.GRID_SIZE * GameConstants.TILE_SIZE) * 0.5
 		)
 		camera.position = map_center
-		camera.zoom = Vector2(1.2, 1.2)
+		camera.zoom = Vector2(1.25, 1.25)
 
 	if SimManager != null:
 		if SimManager.has_signal("state_ticked") and not SimManager.state_ticked.is_connected(_on_sim_ticked):
 			SimManager.state_ticked.connect(_on_sim_ticked)
 		if SimManager.has_signal("selection_changed") and not SimManager.selection_changed.is_connected(_on_selection_changed):
 			SimManager.selection_changed.connect(_on_selection_changed)
+		if SimManager.grid != null:
+			_rebake_all_chunks(SimManager.grid)
 
 
-func _create_radial_light_texture() -> GradientTexture2D:
-	var grad := Gradient.new()
-	grad.colors = PackedColorArray([
-		Color(1.0, 0.94, 0.78, 0.85),
-		Color(1.0, 0.72, 0.34, 0.42),
-		Color(1.0, 0.52, 0.18, 0.12),
-		Color(1.0, 0.45, 0.12, 0.0),
-	])
-	grad.offsets = PackedFloat32Array([0.0, 0.35, 0.70, 1.0])
+func _init_layers() -> void:
+	var ts: int = GameConstants.TILE_SIZE
+	var chunk_px: int = CHUNK_TILES * ts
 
-	var tex := GradientTexture2D.new()
-	tex.gradient = grad
-	tex.width = 128
-	tex.height = 128
-	tex.fill = GradientTexture2D.FILL_RADIAL
-	tex.fill_from = Vector2(0.5, 0.5)
-	tex.fill_to = Vector2(0.5, 0.0)
-	return tex
+	# 1. Chunked terrain sprites (16 cached 320x320 textures -> ~4 visible draw calls!)
+	var terrain_root := Node2D.new()
+	terrain_root.name = "TerrainChunks"
+	terrain_root.z_index = 0
+	terrain_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	add_child(terrain_root)
+
+	for cy in range(CHUNKS_PER_AXIS):
+		for cx in range(CHUNKS_PER_AXIS):
+			var img: Image = Image.create(chunk_px, chunk_px, false, Image.FORMAT_RGBA8)
+			var tex: ImageTexture = ImageTexture.create_from_image(img)
+			var sp := Sprite2D.new()
+			sp.centered = false
+			sp.position = Vector2(float(cx * chunk_px), float(cy * chunk_px))
+			sp.texture = tex
+			sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			terrain_root.add_child(sp)
+			_chunk_images.append(img)
+			_chunk_textures.append(tex)
+			_chunk_sprites.append(sp)
+			_chunk_rects.append(Rect2(sp.position, Vector2(float(chunk_px), float(chunk_px))))
+
+	# 2. River shimmer MultiMeshInstance2D (1 draw call total!)
+	_river_mm = _create_multimesh_layer("RiverShimmers", MAX_RIVER_SHIMMERS, 1)
+	_river_mm.modulate = Color(0.60, 0.88, 1.0, 0.30)
+
+	# 3. Spore clouds pool (96x96 single-texture 3x3 toxic mist)
+	var spore_root := Node2D.new()
+	spore_root.name = "SporePool"
+	spore_root.z_index = 2
+	add_child(spore_root)
+	for i in range(EntityPool.POOL_SPORE_CLOUDS):
+		var sp := Sprite2D.new()
+		sp.texture = ArtFactory.spore_cloud_tex
+		sp.visible = false
+		sp.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		spore_root.add_child(sp)
+		_spore_pool.append(sp)
+
+	# 4. Selection tile bracket
+	_selection_sprite = Sprite2D.new()
+	_selection_sprite.name = "SelectionBracket"
+	_selection_sprite.texture = ArtFactory.selection_tex
+	_selection_sprite.centered = false
+	_selection_sprite.z_index = 3
+	_selection_sprite.visible = false
+	_selection_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	add_child(_selection_sprite)
+
+	# 5. Corpses pool
+	var corpse_root := Node2D.new()
+	corpse_root.name = "CorpsePool"
+	corpse_root.z_index = 4
+	corpse_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	add_child(corpse_root)
+	for i in range(EntityPool.POOL_CORPSES):
+		var sp := Sprite2D.new()
+		sp.visible = false
+		sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		corpse_root.add_child(sp)
+		_corpse_pool.append(sp)
+
+	# 6. Buildings pool
+	var bld_root := Node2D.new()
+	bld_root.name = "BuildingPool"
+	bld_root.z_index = 5
+	bld_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	add_child(bld_root)
+	for i in range(BUILDING_POOL_SIZE):
+		var sp := Sprite2D.new()
+		sp.visible = false
+		sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		bld_root.add_child(sp)
+		_building_pool.append(sp)
+
+	# 7. Villagers + carry dot pools
+	var vil_root := Node2D.new()
+	vil_root.name = "VillagerPool"
+	vil_root.z_index = 6
+	vil_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	add_child(vil_root)
+	for i in range(VILLAGER_POOL_SIZE):
+		var sp := Sprite2D.new()
+		sp.visible = false
+		sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		vil_root.add_child(sp)
+		_villager_pool.append(sp)
+
+		var cd := Sprite2D.new()
+		cd.texture = ArtFactory.carry_dot_tex
+		cd.visible = false
+		cd.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		vil_root.add_child(cd)
+		_carry_pool.append(cd)
+
+	# 8. Enemies pool (matches POOL_ENEMIES = 60)
+	var en_root := Node2D.new()
+	en_root.name = "EnemyPool"
+	en_root.z_index = 7
+	en_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	add_child(en_root)
+	for i in range(GameConstants.POOL_ENEMIES):
+		var sp := Sprite2D.new()
+		sp.visible = false
+		sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		en_root.add_child(sp)
+		_enemy_pool.append(sp)
+
+	# 9. Projectiles pool (matches POOL_PROJECTILES = 40)
+	var proj_root := Node2D.new()
+	proj_root.name = "ProjectilePool"
+	proj_root.z_index = 8
+	proj_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	add_child(proj_root)
+	for i in range(GameConstants.POOL_PROJECTILES):
+		var sp := Sprite2D.new()
+		sp.visible = false
+		sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		proj_root.add_child(sp)
+		_projectile_pool.append(sp)
+
+	# 10. Pooled additive firelight sprites (128x128 baked radial texture)
+	var light_root := Node2D.new()
+	light_root.name = "LightPool"
+	light_root.z_index = 9
+	var add_mat := CanvasItemMaterial.new()
+	add_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	light_root.material = add_mat
+	add_child(light_root)
+	for i in range(LIGHT_POOL_SIZE):
+		var sp := Sprite2D.new()
+		sp.texture = ArtFactory.light_tex
+		sp.visible = false
+		sp.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		light_root.add_child(sp)
+		_light_pool.append(sp)
+
+	# 11. Tiny culled rect-only HP/fuel/TTL bars overlay
+	_bars_overlay = _BarsOverlay.new()
+	_bars_overlay.name = "BarsOverlay"
+	_bars_overlay.renderer = self
+	_bars_overlay.z_index = 10
+	add_child(_bars_overlay)
+
+	# 12. Pooled floating damage Labels (matches POOL_LABELS = 24, zero draw_string!)
+	var lbl_root := Node2D.new()
+	lbl_root.name = "LabelPool"
+	lbl_root.z_index = 11
+	add_child(lbl_root)
+	for i in range(GameConstants.POOL_LABELS):
+		var lbl := Label.new()
+		lbl.visible = false
+		lbl.add_theme_font_size_override("font_size", 12)
+		lbl.add_theme_color_override("font_outline_color", Color(0.04, 0.04, 0.06, 0.92))
+		lbl.add_theme_constant_override("outline_size", 3)
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lbl_root.add_child(lbl)
+		_label_pool.append(lbl)
+
+	# 13. Culled weather MultiMeshInstance2D (1 draw call for rain/monsoon!)
+	_weather_mm = _create_multimesh_layer("WeatherStreaks", MAX_WEATHER_STREAKS, 12)
+	_weather_mm.visible = false
+
+
+func _create_multimesh_layer(node_name: String, max_instances: int, z: int) -> MultiMeshInstance2D:
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.0, 1.0)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_2D
+	mm.use_colors = false
+	mm.mesh = quad
+	mm.instance_count = max_instances
+	mm.visible_instance_count = 0
+	var mmi := MultiMeshInstance2D.new()
+	mmi.name = node_name
+	mmi.multimesh = mm
+	mmi.texture = ArtFactory.white_pixel_tex
+	mmi.z_index = z
+	add_child(mmi)
+	return mmi
+
+
+# --- Terrain Chunk Baking (startup + single-tile dirty updates only) ---
+
+func _rebake_all_chunks(grid: JungleGridMap) -> void:
+	var ts: int = GameConstants.TILE_SIZE
+	var src_rect := Rect2i(0, 0, ts, ts)
+	_river_tiles.clear()
+
+	for cy in range(CHUNKS_PER_AXIS):
+		for cx in range(CHUNKS_PER_AXIS):
+			var cidx: int = cy * CHUNKS_PER_AXIS + cx
+			var cimg: Image = _chunk_images[cidx]
+			for ly in range(CHUNK_TILES):
+				var ty: int = cy * CHUNK_TILES + ly
+				for lx in range(CHUNK_TILES):
+					var tx: int = cx * CHUNK_TILES + lx
+					var tt: int = grid.get_tile(Vector2i(tx, ty))
+					if tt == GameConstants.TileType.RIVER:
+						_river_tiles.append(Vector2i(tx, ty))
+					var variant: int = (tx * 7 + ty * 13) & 1
+					var tile_img: Image = ArtFactory.get_tile_image(tt, variant)
+					cimg.blit_rect(tile_img, src_rect, Vector2i(lx * ts, ly * ts))
+			_chunk_textures[cidx].update(cimg)
+
+	# Clear any queued dirty tiles now that the whole map is fresh.
+	grid.consume_dirty_tiles()
+	_last_grid_ref = grid
+	_last_world_seed = int(SimManager.world_seed) if SimManager != null else -1
+	_chunks_ready = true
+
+
+func _flush_dirty_tiles(grid: JungleGridMap) -> void:
+	var dirty: Array[Vector2i] = grid.consume_dirty_tiles()
+	if dirty.is_empty():
+		return
+	var ts: int = GameConstants.TILE_SIZE
+	var src_rect := Rect2i(0, 0, ts, ts)
+	var touched_chunks: Dictionary = {}
+	var river_changed: bool = false
+
+	for tp: Vector2i in dirty:
+		if not grid.in_bounds(tp):
+			continue
+		var cx: int = tp.x / CHUNK_TILES
+		var cy: int = tp.y / CHUNK_TILES
+		if cx < 0 or cy < 0 or cx >= CHUNKS_PER_AXIS or cy >= CHUNKS_PER_AXIS:
+			continue
+		var cidx: int = cy * CHUNKS_PER_AXIS + cx
+		var lx: int = tp.x % CHUNK_TILES
+		var ly: int = tp.y % CHUNK_TILES
+		var tt: int = grid.get_tile(tp)
+		if tt == GameConstants.TileType.RIVER:
+			river_changed = true
+		var variant: int = (tp.x * 7 + tp.y * 13) & 1
+		var tile_img: Image = ArtFactory.get_tile_image(tt, variant)
+		_chunk_images[cidx].blit_rect(tile_img, src_rect, Vector2i(lx * ts, ly * ts))
+		touched_chunks[cidx] = true
+
+	for cidx_var in touched_chunks.keys():
+		var cidx: int = int(cidx_var)
+		_chunk_textures[cidx].update(_chunk_images[cidx])
+
+	if river_changed:
+		_river_tiles.clear()
+		for y in range(GameConstants.GRID_SIZE):
+			for x in range(GameConstants.GRID_SIZE):
+				if grid.get_tile(Vector2i(x, y)) == GameConstants.TileType.RIVER:
+					_river_tiles.append(Vector2i(x, y))
 
 
 func _on_sim_ticked(_sim_time: float) -> void:
@@ -123,24 +372,9 @@ func _on_selection_changed(kind: String, id: int, tile: Vector2i) -> void:
 func focus_tile(tile: Vector2i) -> void:
 	if camera == null:
 		return
-	var ts := float(GameConstants.TILE_SIZE)
+	var ts: float = float(GameConstants.TILE_SIZE)
 	camera.position = Vector2((float(tile.x) + 0.5) * ts, (float(tile.y) + 0.5) * ts)
 	_clamp_camera()
-
-
-func _process(delta: float) -> void:
-	_anim_time += delta
-	if SimManager != null:
-		var spd: float = float(SimManager.get("sim_speed")) if "sim_speed" in SimManager else 1.0
-		_interp_accum += delta * spd
-		if ambient_tint != null and SimManager.time_light != null:
-			var target_tint: Color = SimManager.time_light.get_ambient_tint()
-			_last_tint = _last_tint.lerp(target_tint, clampf(delta * 2.5, 0.0, 1.0))
-			ambient_tint.color = _last_tint
-
-	queue_redraw()
-	if _light_layer != null:
-		_light_layer.queue_redraw()
 
 
 func _get_interp_alpha() -> float:
@@ -148,6 +382,380 @@ func _get_interp_alpha() -> float:
 		return clampf(float(SimManager.tick_alpha), 0.0, 1.0)
 	return clampf(_interp_accum / GameConstants.TICK_DT, 0.0, 1.0)
 
+
+func _get_visible_world_rect() -> Rect2:
+	var ts: float = float(GameConstants.TILE_SIZE)
+	var vp_size: Vector2 = get_viewport_rect().size
+	if camera == null:
+		return Rect2(-ts, -ts, vp_size.x + ts * 2.0, vp_size.y + ts * 2.0)
+	var z: float = maxf(camera.zoom.x, 0.1)
+	var half_size: Vector2 = (vp_size * 0.5) / z + Vector2(ts, ts) # +1 tile culling margin
+	var center: Vector2 = camera.get_screen_center_position()
+	return Rect2(center - half_size, half_size * 2.0)
+
+
+func _process(delta: float) -> void:
+	if SimManager == null or SimManager.grid == null:
+		return
+
+	_anim_time += delta
+	var spd: float = float(SimManager.sim_speed)
+	_interp_accum += delta * spd
+
+	# Smooth day/dusk/night/monsoon CanvasModulate tint
+	if ambient_tint != null and SimManager.time_light != null:
+		var target_tint: Color = SimManager.time_light.get_ambient_tint()
+		_last_tint = _last_tint.lerp(target_tint, clampf(delta * 2.5, 0.0, 1.0))
+		ambient_tint.color = _last_tint
+
+	# Rebuild chunks ONLY on new game/load, else patch dirty tiles only
+	if not _chunks_ready or _last_grid_ref != SimManager.grid or _last_world_seed != int(SimManager.world_seed):
+		_rebake_all_chunks(SimManager.grid)
+	else:
+		_flush_dirty_tiles(SimManager.grid)
+
+	var view_rect: Rect2 = _get_visible_world_rect()
+	var alpha: float = _get_interp_alpha()
+
+	_bar_rects_bg.clear()
+	_bar_rects_fg.clear()
+	_bar_colors.clear()
+
+	_update_terrain_culling(view_rect)
+	_update_river_shimmers(view_rect)
+	_update_selection_bracket(view_rect)
+	_update_spore_clouds(view_rect)
+	_update_corpses(view_rect)
+	_update_buildings(view_rect)
+	_update_villagers(view_rect, alpha)
+	_update_enemies(view_rect, alpha)
+	_update_projectiles(view_rect)
+	_update_lights(view_rect)
+	_update_labels(view_rect)
+	_update_weather(view_rect)
+
+	if _bars_overlay != null:
+		_bars_overlay.queue_redraw()
+
+
+func _update_terrain_culling(view_rect: Rect2) -> void:
+	for i in range(_chunk_sprites.size()):
+		_chunk_sprites[i].visible = view_rect.intersects(_chunk_rects[i])
+
+
+func _update_river_shimmers(view_rect: Rect2) -> void:
+	var mm: MultiMesh = _river_mm.multimesh
+	var ts: float = float(GameConstants.TILE_SIZE)
+	var count: int = 0
+	for tp: Vector2i in _river_tiles:
+		if count >= MAX_RIVER_SHIMMERS:
+			break
+		var wx: float = float(tp.x) * ts
+		var wy: float = float(tp.y) * ts
+		if not view_rect.has_point(Vector2(wx + 16.0, wy + 16.0)):
+			continue
+		var phase: float = _anim_time * 1.9 + float(tp.x) * 0.8 + float(tp.y) * 0.6
+		var sx: float = wx + 10.0 + fmod(phase * 7.0, 12.0)
+		var sy: float = wy + 10.0 + float((tp.x * 5 + tp.y * 3) % 14)
+		var len_x: float = 9.0 + 4.0 * sin(phase)
+		var xf := Transform2D(0.0, Vector2(len_x, 1.5), 0.0, Vector2(sx, sy))
+		mm.set_instance_transform_2d(count, xf)
+		count += 1
+	mm.visible_instance_count = count
+
+
+func _update_selection_bracket(view_rect: Rect2) -> void:
+	if _selected_tile.x < 0 or _selected_tile.y < 0:
+		_selection_sprite.visible = false
+		return
+	var ts: float = float(GameConstants.TILE_SIZE)
+	var pos := Vector2(float(_selected_tile.x) * ts, float(_selected_tile.y) * ts)
+	if not view_rect.intersects(Rect2(pos, Vector2(ts, ts))):
+		_selection_sprite.visible = false
+		return
+	_selection_sprite.visible = true
+	_selection_sprite.position = pos
+	var pulse: float = 0.72 + 0.28 * sin(_anim_time * 5.0)
+	_selection_sprite.modulate = Color(1.0, 1.0, 1.0, pulse)
+
+
+func _update_spore_clouds(view_rect: Rect2) -> void:
+	var idx: int = 0
+	if SimManager.combat != null:
+		var ts: float = float(GameConstants.TILE_SIZE)
+		var pulse: float = 0.94 + 0.08 * sin(_anim_time * 3.8)
+		for cloud in SimManager.combat.spore_clouds:
+			if idx >= _spore_pool.size():
+				break
+			var ct: Vector2i = cloud.get("center_tile", Vector2i.ZERO)
+			var wpos := Vector2((float(ct.x) + 0.5) * ts, (float(ct.y) + 0.5) * ts)
+			if not view_rect.intersects(Rect2(wpos - Vector2(48.0, 48.0), Vector2(96.0, 96.0))):
+				continue
+			var life: float = float(cloud.get("remaining", cloud.get("life", 0.0)))
+			var max_life: float = maxf(float(cloud.get("max_duration", cloud.get("max_life", 6.0))), 0.1)
+			var sp: Sprite2D = _spore_pool[idx]
+			sp.visible = true
+			sp.position = wpos
+			sp.scale = Vector2(pulse, pulse)
+			sp.modulate = Color(1.0, 1.0, 1.0, clampf(life / max_life, 0.2, 1.0))
+			idx += 1
+	for i in range(idx, _spore_pool.size()):
+		_spore_pool[i].visible = false
+
+
+func _update_corpses(view_rect: Rect2) -> void:
+	var idx: int = 0
+	if SimManager.combat != null:
+		var ts: float = float(GameConstants.TILE_SIZE)
+		var pulse: float = 0.85 + 0.15 * sin(_anim_time * 4.5)
+		for corpse in SimManager.combat.corpses:
+			if idx >= _corpse_pool.size():
+				break
+			var pos: Vector2 = corpse.get("pos", Vector2.ZERO)
+			if pos == Vector2.ZERO and corpse.has("tile_pos"):
+				var tp: Vector2i = corpse["tile_pos"]
+				pos = Vector2((float(tp.x) + 0.5) * ts, (float(tp.y) + 0.5) * ts)
+			if not view_rect.has_point(pos):
+				continue
+			var is_mut: bool = bool(corpse.get("is_mutated", false))
+			var sp: Sprite2D = _corpse_pool[idx]
+			sp.visible = true
+			sp.texture = ArtFactory.corpse_mutated_tex if is_mut else ArtFactory.corpse_normal_tex
+			sp.position = pos
+			sp.modulate = Color(1.0, 1.0, 1.0, pulse if is_mut else 0.92)
+			var ttl: float = float(corpse.get("remaining", corpse.get("ttl", 0.0)))
+			var max_ttl: float = maxf(float(corpse.get("max_ttl", 45.0)), 1.0)
+			_push_bar(pos + Vector2(-10.0, 11.0), 20.0, 2.5, clampf(ttl / max_ttl, 0.0, 1.0), COL_TOXIC if is_mut else COL_CORPSE_NORM)
+			idx += 1
+	for i in range(idx, _corpse_pool.size()):
+		_corpse_pool[i].visible = false
+
+
+func _update_buildings(view_rect: Rect2) -> void:
+	var idx: int = 0
+	var ts: float = float(GameConstants.TILE_SIZE)
+	for b in SimManager.buildings:
+		if idx >= _building_pool.size():
+			break
+		if b == null:
+			continue
+		var pos := Vector2((float(b.tile_pos.x) + 0.5) * ts, (float(b.tile_pos.y) + 0.5) * ts)
+		if not view_rect.has_point(pos):
+			continue
+		var is_lit: bool = (b.max_fuel <= 0.0) or (b.fuel > 0.0)
+		var sp: Sprite2D = _building_pool[idx]
+		sp.visible = true
+		sp.texture = ArtFactory.get_building_texture(b.type, is_lit)
+		sp.position = pos
+		sp.modulate = Color(1.0, 1.0, 1.0, 1.0 if b.built else 0.62)
+
+		if not b.built:
+			_push_bar(pos + Vector2(-12.0, -16.0), 24.0, 3.0, clampf(b.build_progress, 0.0, 1.0), COL_BUILD)
+		elif b.max_hp > 0.0 and b.hp < b.max_hp:
+			var hpr: float = clampf(b.hp / b.max_hp, 0.0, 1.0)
+			_push_bar(pos + Vector2(-12.0, -16.0), 24.0, 3.0, hpr, COL_HP_GOOD if hpr > 0.4 else COL_HP_LOW)
+
+		if b.max_fuel > 0.0:
+			var fr: float = clampf(b.fuel / b.max_fuel, 0.0, 1.0)
+			_push_bar(pos + Vector2(-12.0, 13.0), 24.0, 2.5, fr, COL_FUEL)
+		idx += 1
+	for i in range(idx, _building_pool.size()):
+		_building_pool[i].visible = false
+
+
+func _update_villagers(view_rect: Rect2, alpha: float) -> void:
+	var idx: int = 0
+	var fever_pulse: float = 0.55 + 0.45 * sin(_anim_time * 6.5)
+	for v in SimManager.villagers:
+		if idx >= _villager_pool.size():
+			break
+		if v == null or v.state == GameConstants.VillagerState.DEAD:
+			continue
+		var p: Vector2 = v.prev_pos.lerp(v.pos, alpha)
+		if not view_rect.has_point(p):
+			continue
+		var moving: bool = v.prev_pos.distance_squared_to(v.pos) > 0.5
+		var bob_y: float = -absf(sin(_anim_time * 10.0 + float(v.id))) * 2.0 if moving else 0.0
+
+		var sp: Sprite2D = _villager_pool[idx]
+		sp.visible = true
+		sp.texture = ArtFactory.get_villager_texture(v.active_role)
+		sp.position = p + Vector2(0.0, bob_y - 2.0)
+		sp.flip_h = v.facing.x < -0.1
+
+		if float(v.hurt_flash) > 0.0:
+			sp.modulate = Color(1.0, 0.45, 0.45, 1.0)
+		elif float(v.infection) >= GameConstants.FEVER_INFECTION_THRESHOLD:
+			sp.modulate = Color(1.0, 0.65 + 0.25 * fever_pulse, 0.65, 1.0)
+		else:
+			sp.modulate = Color.WHITE
+
+		var cd: Sprite2D = _carry_pool[idx]
+		if int(v.carry_amount) > 0 and not str(v.carry_resource).is_empty():
+			cd.visible = true
+			cd.position = p + Vector2(7.0, -10.0 + bob_y)
+		else:
+			cd.visible = false
+
+		if v.max_health > 0.0 and v.health < v.max_health:
+			var hpr: float = clampf(v.health / v.max_health, 0.0, 1.0)
+			_push_bar(p + Vector2(-9.0, -16.0), 18.0, 2.8, hpr, COL_HP_GOOD if hpr > 0.4 else COL_HP_LOW)
+		idx += 1
+	for i in range(idx, _villager_pool.size()):
+		_villager_pool[i].visible = false
+		_carry_pool[i].visible = false
+
+
+func _update_enemies(view_rect: Rect2, alpha: float) -> void:
+	var idx: int = 0
+	if SimManager.pool != null:
+		var pulse: float = 0.85 + 0.15 * sin(_anim_time * 6.0)
+		# Direct zero-allocation loop over pre-allocated pool
+		for e in SimManager.pool.enemies:
+			if idx >= _enemy_pool.size():
+				break
+			if e == null or not e.active:
+				continue
+			var p: Vector2 = e.prev_pos.lerp(e.pos, alpha)
+			if not view_rect.has_point(p):
+				continue
+			var sp: Sprite2D = _enemy_pool[idx]
+			sp.visible = true
+			sp.texture = ArtFactory.get_enemy_texture(e.species_id)
+			var bob_y: float = -absf(sin(_anim_time * 9.0 + float(e.id))) * (2.5 if not e.is_boss else 1.5)
+			sp.position = p + Vector2(0.0, bob_y - (6.0 if e.is_boss else 1.0))
+			sp.flip_h = e.facing.x < -0.1
+
+			var vis_a: float = 0.20 if e.camouflaged else 1.0
+			if float(e.hurt_flash) > 0.0:
+				sp.modulate = Color(1.0, 0.50, 0.50, vis_a)
+			elif e.is_boss:
+				sp.modulate = Color(pulse + 0.15, 1.0, pulse + 0.15, 1.0)
+			elif e.is_mutated:
+				sp.modulate = Color(0.95, 1.0, 0.90, vis_a)
+			else:
+				sp.modulate = Color(1.0, 1.0, 1.0, vis_a)
+
+			if not e.camouflaged and e.max_hp > 0.0 and (e.hp < e.max_hp or e.is_boss):
+				var bw: float = 34.0 if e.is_boss else 18.0
+				var by: float = -30.0 if e.is_boss else -17.0
+				var hpr: float = clampf(e.hp / e.max_hp, 0.0, 1.0)
+				_push_bar(p + Vector2(-bw * 0.5, by), bw, 3.2 if e.is_boss else 2.5, hpr, COL_TOXIC if e.is_mutated else COL_HP_LOW)
+			idx += 1
+	for i in range(idx, _enemy_pool.size()):
+		_enemy_pool[i].visible = false
+
+
+func _update_projectiles(view_rect: Rect2) -> void:
+	var idx: int = 0
+	if SimManager.pool != null:
+		for pr in SimManager.pool.projectiles:
+			if idx >= _projectile_pool.size():
+				break
+			if not bool(pr["active"]):
+				continue
+			var pos: Vector2 = pr["pos"]
+			if not view_rect.has_point(pos):
+				continue
+			var vel: Vector2 = pr["vel"]
+			var kind: String = str(pr["kind"])
+			if bool(pr["fire"]) and kind == "bolt":
+				kind = "fire"
+			var sp: Sprite2D = _projectile_pool[idx]
+			sp.visible = true
+			sp.texture = ArtFactory.get_projectile_texture(kind)
+			sp.position = pos
+			sp.rotation = vel.angle() if vel.length_squared() > 0.01 else 0.0
+			idx += 1
+	for i in range(idx, _projectile_pool.size()):
+		_projectile_pool[i].visible = false
+
+
+func _update_lights(view_rect: Rect2) -> void:
+	var idx: int = 0
+	var ts: float = float(GameConstants.TILE_SIZE)
+	var flicker: float = 0.94 + 0.06 * sin(_anim_time * 7.5)
+	for b in SimManager.buildings:
+		if idx >= _light_pool.size():
+			break
+		if b == null or not b.built or b.light_radius <= 0:
+			continue
+		if b.max_fuel > 0.0 and b.fuel <= 0.0:
+			continue
+		var fuel_ratio: float = 1.0
+		if b.max_fuel > 0.0:
+			fuel_ratio = clampf(b.fuel / b.max_fuel, 0.25, 1.0)
+		var radius_px: float = float(b.light_radius) * ts * (0.85 + 0.35 * fuel_ratio) * flicker
+		var center := Vector2((float(b.tile_pos.x) + 0.5) * ts, (float(b.tile_pos.y) + 0.5) * ts)
+		if not view_rect.intersects(Rect2(center - Vector2(radius_px, radius_px), Vector2(radius_px * 2.0, radius_px * 2.0))):
+			continue
+		var sp: Sprite2D = _light_pool[idx]
+		sp.visible = true
+		sp.position = center
+		var s: float = (radius_px * 2.0) / 128.0
+		sp.scale = Vector2(s, s)
+		var a: float = 0.44 * fuel_ratio
+		sp.modulate = Color(1.0, 0.90, 0.62, a * 0.85) if b.type == GameConstants.BuildingType.WATCHTOWER else Color(1.0, 0.78, 0.44, a)
+		idx += 1
+	for i in range(idx, _light_pool.size()):
+		_light_pool[i].visible = false
+
+
+func _update_labels(view_rect: Rect2) -> void:
+	var idx: int = 0
+	if SimManager.pool != null:
+		for ldata in SimManager.pool.labels:
+			if idx >= _label_pool.size():
+				break
+			if not bool(ldata["active"]):
+				continue
+			var pos: Vector2 = ldata["pos"]
+			if not view_rect.has_point(pos):
+				continue
+			var life: float = float(ldata["life"])
+			var max_life: float = maxf(float(ldata["max_life"]), 0.1)
+			var col: Color = ldata["color"]
+			col.a = clampf(life / max_life, 0.0, 1.0)
+			var lbl: Label = _label_pool[idx]
+			lbl.visible = true
+			lbl.text = str(ldata["text"])
+			lbl.position = pos + Vector2(-18.0, -8.0)
+			lbl.modulate = col
+			idx += 1
+	for i in range(idx, _label_pool.size()):
+		_label_pool[i].visible = false
+
+
+func _update_weather(view_rect: Rect2) -> void:
+	if SimManager.time_light == null:
+		_weather_mm.visible = false
+		return
+	var weather: int = int(SimManager.time_light.weather)
+	if weather == GameConstants.Weather.CLEAR:
+		_weather_mm.visible = false
+		return
+	_weather_mm.visible = true
+	var is_monsoon: bool = weather == GameConstants.Weather.MONSOON
+	var count: int = MAX_WEATHER_STREAKS if is_monsoon else 22
+	var mm: MultiMesh = _weather_mm.multimesh
+	_weather_mm.modulate = Color(0.70, 0.86, 0.98, 0.28 if is_monsoon else 0.16)
+	var vw: float = maxf(view_rect.size.x, 1.0)
+	var vh: float = maxf(view_rect.size.y, 1.0)
+	var rot: float = 0.28 if is_monsoon else 0.18
+	for i in range(count):
+		var sx: float = view_rect.position.x + fmod(float(i * 173) + _anim_time * (220.0 if is_monsoon else 140.0), vw)
+		var sy: float = view_rect.position.y + fmod(float(i * 251) + _anim_time * (520.0 if is_monsoon else 360.0), vh)
+		mm.set_instance_transform_2d(i, Transform2D(rot, Vector2(1.4, 18.0), 0.0, Vector2(sx, sy)))
+	mm.visible_instance_count = count
+
+
+func _push_bar(pos: Vector2, w: float, h: float, ratio: float, col: Color) -> void:
+	_bar_rects_bg.append(Rect2(pos, Vector2(w, h)))
+	_bar_rects_fg.append(Rect2(pos, Vector2(w * ratio, h)))
+	_bar_colors.append(col)
+
+
+# --- Touch, Pinch Zoom & Mouse Controls ---
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
@@ -172,23 +780,17 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
 		if _mouse_dragging and _touches.size() < 2:
-			var total_dist := mm.position.distance_to(_drag_start_screen)
-			if total_dist > TAP_DRAG_THRESHOLD_PX:
+			if mm.position.distance_to(_drag_start_screen) > TAP_DRAG_THRESHOLD_PX:
 				_drag_moved = true
 			if _drag_moved:
-				var pan_delta := mm.position - _last_pan_pos
-				_pan_by_screen_delta(pan_delta)
+				_pan_by_screen_delta(mm.position - _last_pan_pos)
 			_last_pan_pos = mm.position
 	elif event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
 		if st.pressed:
-			_touches[st.index] = {
-				"pos": st.position,
-				"start": st.position,
-				"moved": false,
-			}
+			_touches[st.index] = {"pos": st.position, "start": st.position, "moved": false}
 			if _touches.size() == 2:
-				var keys := _touches.keys()
+				var keys: Array = _touches.keys()
 				var p0: Vector2 = _touches[keys[0]]["pos"]
 				var p1: Vector2 = _touches[keys[1]]["pos"]
 				_pinch_start_dist = maxf(p0.distance_to(p1), 1.0)
@@ -198,7 +800,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			if _touches.has(st.index):
 				var info: Dictionary = _touches[st.index]
-				var was_single := _touches.size() == 1
+				var was_single: bool = _touches.size() == 1
 				_touches.erase(st.index)
 				if was_single and not bool(info["moved"]):
 					_handle_tap(st.position)
@@ -215,12 +817,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				if bool(_touches[sd.index]["moved"]):
 					_pan_by_screen_delta(sd.position - prev_pos)
 			elif _touches.size() == 2 and camera != null and _pinch_start_dist > 1.0:
-				var keys := _touches.keys()
+				var keys: Array = _touches.keys()
 				var p0: Vector2 = _touches[keys[0]]["pos"]
 				var p1: Vector2 = _touches[keys[1]]["pos"]
-				var cur_dist := maxf(p0.distance_to(p1), 1.0)
-				var target_zoom := clampf(_pinch_start_zoom * (cur_dist / _pinch_start_dist), ZOOM_MIN, ZOOM_MAX)
-				camera.zoom = Vector2(target_zoom, target_zoom)
+				var cur_dist: float = maxf(p0.distance_to(p1), 1.0)
+				var nz: float = clampf(_pinch_start_zoom * (cur_dist / _pinch_start_dist), ZOOM_MIN, ZOOM_MAX)
+				camera.zoom = Vector2(nz, nz)
 				_pan_by_screen_delta(sd.relative * 0.5)
 				_clamp_camera()
 
@@ -228,7 +830,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _pan_by_screen_delta(screen_delta: Vector2) -> void:
 	if camera == null:
 		return
-	var z := maxf(camera.zoom.x, 0.01)
+	var z: float = maxf(camera.zoom.x, 0.01)
 	camera.position -= screen_delta / z
 	_clamp_camera()
 
@@ -236,10 +838,10 @@ func _pan_by_screen_delta(screen_delta: Vector2) -> void:
 func _apply_zoom_factor(factor: float, screen_pivot: Vector2) -> void:
 	if camera == null:
 		return
-	var before := _screen_to_world(screen_pivot)
-	var nz := clampf(camera.zoom.x * factor, ZOOM_MIN, ZOOM_MAX)
+	var before: Vector2 = _screen_to_world(screen_pivot)
+	var nz: float = clampf(camera.zoom.x * factor, ZOOM_MIN, ZOOM_MAX)
 	camera.zoom = Vector2(nz, nz)
-	var after := _screen_to_world(screen_pivot)
+	var after: Vector2 = _screen_to_world(screen_pivot)
 	camera.position += (before - after)
 	_clamp_camera()
 
@@ -247,7 +849,7 @@ func _apply_zoom_factor(factor: float, screen_pivot: Vector2) -> void:
 func _clamp_camera() -> void:
 	if camera == null:
 		return
-	var max_w := float(GameConstants.GRID_SIZE * GameConstants.TILE_SIZE)
+	var max_w: float = float(GameConstants.GRID_SIZE * GameConstants.TILE_SIZE)
 	camera.position.x = clampf(camera.position.x, -64.0, max_w + 64.0)
 	camera.position.y = clampf(camera.position.y, -64.0, max_w + 64.0)
 
@@ -257,459 +859,22 @@ func _screen_to_world(screen_pos: Vector2) -> Vector2:
 
 
 func _handle_tap(screen_pos: Vector2) -> void:
-	var world_pos := _screen_to_world(screen_pos)
-	var ts := float(GameConstants.TILE_SIZE)
+	var world_pos: Vector2 = _screen_to_world(screen_pos)
+	var ts: float = float(GameConstants.TILE_SIZE)
 	var tile_pos := Vector2i(int(floor(world_pos.x / ts)), int(floor(world_pos.y / ts)))
 	if tile_pos.x < 0 or tile_pos.y < 0 or tile_pos.x >= GameConstants.GRID_SIZE or tile_pos.y >= GameConstants.GRID_SIZE:
 		return
 	tile_tapped.emit(world_pos, tile_pos)
 
 
-func _draw() -> void:
-	if SimManager == null or SimManager.grid == null:
-		return
-
-	var alpha := _get_interp_alpha()
-	_draw_tiles()
-	_draw_spore_clouds()
-	_draw_corpses()
-	_draw_selection_tile()
-	_draw_buildings()
-	_draw_villagers(alpha)
-	_draw_enemies(alpha)
-	_draw_projectiles()
-	_draw_labels()
-	_draw_weather_overlay()
-
-
-func _draw_tiles() -> void:
-	var grid := SimManager.grid
-	var ts := float(GameConstants.TILE_SIZE)
-	var gsize := GameConstants.GRID_SIZE
-	var shimmer := 0.5 + 0.5 * sin(_anim_time * 2.2)
-
-	for y in range(gsize):
-		for x in range(gsize):
-			var tile := grid.get_tile(Vector2i(x, y))
-			var rect := Rect2(float(x) * ts, float(y) * ts, ts, ts)
-			var base_col: Color = TILE_COLORS.get(tile, Color(0.15, 0.22, 0.14, 1.0))
-
-			# Subtle deterministic checker variation so tiles read cleanly.
-			var checker := ((x + y) & 1) == 0
-			if checker:
-				base_col = base_col.lightened(0.03)
-			draw_rect(rect, base_col)
-
-			match tile:
-				GameConstants.TileType.OVERGROWTH:
-					var pad := 4.0 + float((x * 7 + y * 13) % 3)
-					draw_circle(rect.position + Vector2(ts * 0.35, ts * 0.38), 7.5 - pad * 0.25, Color(0.06, 0.14, 0.07, 0.9))
-					draw_circle(rect.position + Vector2(ts * 0.66, ts * 0.60), 6.8, Color(0.13, 0.25, 0.12, 0.85))
-				GameConstants.TileType.IRONWOOD:
-					var center := rect.position + Vector2(ts * 0.5, ts * 0.5)
-					draw_circle(center, 10.5, Color(0.09, 0.15, 0.09, 0.95))
-					draw_circle(center + Vector2(-1.5, -1.5), 6.0, Color(0.24, 0.31, 0.18, 0.95))
-					draw_rect(Rect2(center.x - 2.0, center.y + 4.0, 4.0, 7.0), Color(0.32, 0.22, 0.15, 1.0))
-				GameConstants.TileType.RIVER:
-					var wave_y := rect.position.y + 8.0 + float((x * 5 + y * 3) % 14)
-					var wave_shift := sin(_anim_time * 1.8 + float(x) * 0.7 + float(y) * 0.5) * 3.0
-					var w_col := Color(0.38, 0.68, 0.84, 0.22 + 0.16 * shimmer)
-					draw_line(
-						Vector2(rect.position.x + 4.0 + wave_shift, wave_y),
-						Vector2(rect.position.x + ts - 6.0 + wave_shift * 0.5, wave_y),
-						w_col,
-						1.5
-					)
-				GameConstants.TileType.MUD_PATH:
-					draw_rect(rect.grow(-2.0), Color(0.45, 0.34, 0.22, 0.55))
-					draw_circle(rect.position + Vector2(9.0, 12.0), 1.6, Color(0.28, 0.20, 0.13, 0.5))
-					draw_circle(rect.position + Vector2(22.0, 20.0), 1.4, Color(0.28, 0.20, 0.13, 0.5))
-				GameConstants.TileType.BOARDWALK:
-					for p in range(4):
-						var py := rect.position.y + 2.0 + float(p) * 7.5
-						draw_rect(Rect2(rect.position.x + 2.0, py, ts - 4.0, 5.5), Color(0.56, 0.42, 0.25, 0.92))
-					draw_line(rect.position + Vector2(4.0, 2.0), rect.position + Vector2(4.0, ts - 2.0), Color(0.30, 0.21, 0.12, 0.8), 1.5)
-					draw_line(rect.position + Vector2(ts - 4.0, 2.0), rect.position + Vector2(ts - 4.0, ts - 2.0), Color(0.30, 0.21, 0.12, 0.8), 1.5)
-				GameConstants.TileType.RUIN:
-					draw_rect(rect.grow(-3.0), Color(0.46, 0.45, 0.40, 0.72), false, 2.0)
-					draw_line(rect.position + Vector2(6.0, 10.0), rect.position + Vector2(24.0, 22.0), Color(0.22, 0.22, 0.20, 0.65), 1.5)
-					draw_rect(Rect2(rect.position.x + 12.0, rect.position.y + 12.0, 8.0, 8.0), Color(0.52, 0.50, 0.44, 0.75))
-
-			# Faint grid line for tactical clarity.
-			draw_rect(rect, Color(0.0, 0.0, 0.0, 0.08), false, 1.0)
-
-
-func _draw_selection_tile() -> void:
-	if _selected_tile.x < 0 or _selected_tile.y < 0:
-		return
-	var ts := float(GameConstants.TILE_SIZE)
-	var rect := Rect2(float(_selected_tile.x) * ts, float(_selected_tile.y) * ts, ts, ts)
-	var pulse := 0.75 + 0.25 * sin(_anim_time * 5.0)
-	var col := Color(COL_SELECTION.r, COL_SELECTION.g, COL_SELECTION.b, pulse)
-	draw_rect(rect.grow(-1.0), col, false, 2.5)
-
-
-func _draw_spore_clouds() -> void:
-	if SimManager.combat == null or not ("spore_clouds" in SimManager.combat):
-		return
-	var ts := float(GameConstants.TILE_SIZE)
-	var pulse := 0.5 + 0.5 * sin(_anim_time * 4.0)
-	for cloud in SimManager.combat.spore_clouds:
-		var center_tile: Vector2i = cloud.get("center_tile", cloud.get("center", Vector2i.ZERO))
-		var radius: int = int(cloud.get("radius", 1))
-		var life: float = float(cloud.get("remaining", cloud.get("life", 0.0)))
-		var max_life: float = maxf(float(cloud.get("max_duration", cloud.get("max_life", 6.0))), 0.1)
-		var fade := clampf(life / max_life, 0.2, 1.0)
-		for dy in range(-radius, radius + 1):
-			for dx in range(-radius, radius + 1):
-				var tx := center_tile.x + dx
-				var ty := center_tile.y + dy
-				var r := Rect2(float(tx) * ts, float(ty) * ts, ts, ts)
-				draw_rect(r, Color(0.45, 0.96, 0.20, (0.20 + 0.12 * pulse) * fade))
-				draw_circle(
-					r.position + Vector2(ts * 0.5, ts * 0.5),
-					6.0 + 4.0 * pulse,
-					Color(0.65, 1.0, 0.30, 0.22 * fade)
-				)
-
-
-func _draw_corpses() -> void:
-	if SimManager.combat == null or not ("corpses" in SimManager.combat):
-		return
-	var ts := float(GameConstants.TILE_SIZE)
-	var pulse := 0.5 + 0.5 * sin(_anim_time * 4.5)
-	for corpse in SimManager.combat.corpses:
-		var pos: Vector2 = corpse.get("pos", Vector2.ZERO)
-		if pos == Vector2.ZERO and corpse.has("tile_pos"):
-			var tp: Vector2i = corpse["tile_pos"]
-			pos = Vector2((float(tp.x) + 0.5) * ts, (float(tp.y) + 0.5) * ts)
-		var ttl: float = float(corpse.get("remaining", corpse.get("ttl", 0.0)))
-		var max_ttl: float = maxf(float(corpse.get("max_ttl", 45.0)), 1.0)
-		var is_mutated: bool = bool(corpse.get("is_mutated", false))
-		var marker_col := Color(0.95, 0.66, 0.20, 0.95) if not is_mutated else Color(0.75, 0.98, 0.22, 0.95)
-
-		draw_circle(pos, 10.0 + pulse * 2.5, Color(marker_col.r, marker_col.g, marker_col.b, 0.22))
-		draw_circle(pos, 6.5, Color(0.28, 0.22, 0.18, 0.95))
-		draw_arc(pos, 8.5, 0.0, TAU, 16, marker_col, 1.8)
-		# Small cross/bio mark
-		draw_line(pos + Vector2(-3.0, 0.0), pos + Vector2(3.0, 0.0), marker_col, 1.5)
-		draw_line(pos + Vector2(0.0, -3.0), pos + Vector2(0.0, 3.0), marker_col, 1.5)
-		# Remaining TTL bar
-		var bar_w := 22.0
-		var ratio := clampf(ttl / max_ttl, 0.0, 1.0)
-		var bar_pos := pos + Vector2(-bar_w * 0.5, 11.0)
-		draw_rect(Rect2(bar_pos, Vector2(bar_w, 3.0)), COL_HP_BG)
-		draw_rect(Rect2(bar_pos, Vector2(bar_w * ratio, 3.0)), marker_col)
-
-
-func _draw_buildings() -> void:
-	if SimManager.buildings == null:
-		return
-	var ts := float(GameConstants.TILE_SIZE)
-	var flicker := 0.5 + 0.5 * sin(_anim_time * 9.0)
-
-	for b in SimManager.buildings:
-		if b == null:
-			continue
-		var tp: Vector2i = b.tile_pos
-		var rect := Rect2(float(tp.x) * ts, float(tp.y) * ts, ts, ts)
-		var center := rect.position + Vector2(ts * 0.5, ts * 0.5)
-		var is_sel := (_selected_kind == "building" and _selected_id == b.id)
-
-		if is_sel:
-			draw_rect(rect.grow(1.5), COL_SELECTION, false, 2.5)
-
-		match b.type:
-			GameConstants.BuildingType.CAMPFIRE:
-				draw_circle(center, 11.0, Color(0.28, 0.22, 0.18, 0.95))
-				draw_circle(center, 7.0 + flicker * 1.4, Color(0.96, 0.45, 0.12, 0.95) if b.fuel > 0.0 else Color(0.22, 0.20, 0.20, 0.9))
-				if b.fuel > 0.0:
-					draw_circle(center, 3.8 + flicker * 0.9, Color(1.0, 0.86, 0.32, 1.0))
-			GameConstants.BuildingType.BRAZIER:
-				draw_circle(center, 8.5, Color(0.24, 0.24, 0.26, 1.0))
-				draw_circle(center, 5.2 + flicker * 0.8, Color(0.98, 0.56, 0.18, 1.0) if b.fuel > 0.0 else Color(0.18, 0.18, 0.18, 1.0))
-			GameConstants.BuildingType.WATCHTOWER:
-				draw_rect(rect.grow(-4.0), Color(0.38, 0.28, 0.18, 1.0))
-				draw_rect(rect.grow(-8.0), Color(0.62, 0.48, 0.30, 1.0))
-				draw_circle(center, 3.5, Color(0.98, 0.84, 0.40, 0.95))
-			GameConstants.BuildingType.TIMBER_CAMP:
-				draw_rect(Rect2(rect.position.x + 3.0, rect.position.y + 5.0, ts - 6.0, 12.0), Color(0.45, 0.30, 0.16, 1.0))
-				draw_rect(Rect2(rect.position.x + 5.0, rect.position.y + 19.0, ts - 10.0, 7.0), Color(0.58, 0.39, 0.20, 1.0))
-			GameConstants.BuildingType.STILL:
-				draw_circle(center, 10.0, Color(0.24, 0.42, 0.56, 1.0))
-				draw_circle(center, 5.5, Color(0.45, 0.78, 0.94, 0.95))
-			GameConstants.BuildingType.WALL:
-				draw_rect(rect.grow(-2.0), Color(0.42, 0.30, 0.19, 1.0))
-				draw_rect(rect.grow(-2.0), Color(0.24, 0.16, 0.10, 1.0), false, 2.0)
-			GameConstants.BuildingType.HUT:
-				var pts := PackedVector2Array([
-					center + Vector2(-12.0, 2.0),
-					center + Vector2(0.0, -12.0),
-					center + Vector2(12.0, 2.0),
-					center + Vector2(10.0, 12.0),
-					center + Vector2(-10.0, 12.0),
-				])
-				draw_colored_polygon(pts, Color(0.56, 0.44, 0.26, 1.0))
-				draw_rect(Rect2(center.x - 3.0, center.y + 3.0, 6.0, 9.0), Color(0.20, 0.14, 0.10, 1.0))
-			GameConstants.BuildingType.QUARANTINE_BED:
-				draw_rect(rect.grow(-4.0), Color(0.84, 0.88, 0.84, 1.0))
-				draw_rect(Rect2(center.x - 2.0, center.y - 6.0, 4.0, 12.0), Color(0.86, 0.28, 0.26, 1.0))
-				draw_rect(Rect2(center.x - 6.0, center.y - 2.0, 12.0, 4.0), Color(0.86, 0.28, 0.26, 1.0))
-			GameConstants.BuildingType.WORKSHOP:
-				draw_rect(rect.grow(-3.0), Color(0.36, 0.38, 0.42, 1.0))
-				draw_rect(Rect2(center.x - 6.0, center.y - 3.0, 12.0, 6.0), Color(0.68, 0.72, 0.78, 1.0))
-			GameConstants.BuildingType.KITCHEN:
-				draw_rect(rect.grow(-4.0), Color(0.54, 0.34, 0.22, 1.0))
-				draw_circle(center, 5.5, Color(0.95, 0.62, 0.24, 0.95))
-			GameConstants.BuildingType.DOCK:
-				draw_rect(rect.grow(-2.0), Color(0.52, 0.38, 0.22, 1.0))
-				draw_line(rect.position + Vector2(3.0, 10.0), rect.position + Vector2(ts - 3.0, 10.0), Color(0.28, 0.20, 0.12, 1.0), 1.5)
-				draw_line(rect.position + Vector2(3.0, 20.0), rect.position + Vector2(ts - 3.0, 20.0), Color(0.28, 0.20, 0.12, 1.0), 1.5)
-			GameConstants.BuildingType.SPIKE_TRAP:
-				var diamond := PackedVector2Array([
-					center + Vector2(0.0, -10.0),
-					center + Vector2(10.0, 0.0),
-					center + Vector2(0.0, 10.0),
-					center + Vector2(-10.0, 0.0),
-				])
-				draw_colored_polygon(diamond, Color(0.46, 0.44, 0.38, 0.95))
-				draw_circle(center, 2.5, Color(0.84, 0.86, 0.88, 1.0))
-			_:
-				draw_rect(rect.grow(-4.0), Color(0.50, 0.48, 0.44, 1.0))
-
-		# Build progress arc when under construction
-		if not b.built:
-			var prog := clampf(b.build_progress, 0.0, 1.0)
-			draw_arc(center, 14.0, -PI * 0.5, -PI * 0.5 + TAU * prog, 20, Color(0.98, 0.84, 0.30, 0.95), 3.0)
-
-		# Fuel bar (for fuel-burning buildings)
-		if b.max_fuel > 0.0:
-			var fr := clampf(b.fuel / b.max_fuel, 0.0, 1.0)
-			var fbar_pos := rect.position + Vector2(3.0, ts - 4.0)
-			draw_rect(Rect2(fbar_pos, Vector2(ts - 6.0, 3.0)), COL_HP_BG)
-			draw_rect(Rect2(fbar_pos, Vector2((ts - 6.0) * fr, 3.0)), COL_FUEL)
-
-		# HP bar when damaged
-		if b.max_hp > 0.0 and b.hp < b.max_hp:
-			var hpr := clampf(b.hp / b.max_hp, 0.0, 1.0)
-			var hpos := rect.position + Vector2(3.0, 1.0)
-			draw_rect(Rect2(hpos, Vector2(ts - 6.0, 3.5)), COL_HP_BG)
-			draw_rect(Rect2(hpos, Vector2((ts - 6.0) * hpr, 3.5)), COL_HP_GOOD if hpr > 0.4 else COL_HP_LOW)
-
-		# Worker pips along bottom-left corner
-		var wcount: int = b.worker_ids.size() if b.worker_ids != null else 0
-		for wi in range(mini(wcount, 4)):
-			var px := rect.position.x + 5.0 + float(wi) * 6.0
-			var py := rect.position.y + 8.0
-			draw_circle(Vector2(px, py), 2.3, Color(0.98, 0.95, 0.72, 1.0))
-
-
-func _draw_villagers(alpha: float) -> void:
-	if SimManager.villagers == null:
-		return
-	for v in SimManager.villagers:
-		if v == null or v.state == GameConstants.VillagerState.DEAD:
-			continue
-		var p: Vector2 = v.prev_pos.lerp(v.pos, alpha)
-		var role_col: Color = ROLE_COLORS.get(v.active_role, Color(0.85, 0.85, 0.85, 1.0))
-		var is_sel := (_selected_kind == "villager" and _selected_id == v.id)
-		var has_fever := float(v.infection) >= 50.0
-
-		if is_sel:
-			draw_arc(p, 11.5, 0.0, TAU, 24, COL_SELECTION, 2.2)
-
-		if has_fever:
-			var fp := 0.6 + 0.4 * sin(_anim_time * 7.0)
-			draw_arc(p, 9.6, 0.0, TAU, 16, Color(COL_FEVER.r, COL_FEVER.g, COL_FEVER.b, fp), 2.0)
-
-		# Body silhouette
-		draw_circle(p, 7.2, Color(0.06, 0.08, 0.06, 0.85))
-		draw_circle(p, 5.8, role_col)
-
-		# Facing dot
-		var fdir: Vector2 = v.facing.normalized() if v.facing.length_squared() > 0.01 else Vector2.RIGHT
-		draw_circle(p + fdir * 4.5, 1.6, Color(1.0, 0.98, 0.88, 0.95))
-
-		# Carry resource dot
-		if int(v.carry_amount) > 0 and not str(v.carry_resource).is_empty():
-			draw_circle(p + Vector2(5.0, -5.0), 3.0, Color(0.95, 0.72, 0.24, 1.0))
-
-		# Hurt flash outline
-		if float(v.hurt_flash) > 0.0:
-			draw_circle(p, 7.6, Color(1.0, 0.25, 0.25, clampf(float(v.hurt_flash), 0.0, 0.75)))
-
-		# HP bar when hurt
-		if v.max_health > 0.0 and v.health < v.max_health:
-			var hpr := clampf(v.health / v.max_health, 0.0, 1.0)
-			var bp := p + Vector2(-9.0, -13.0)
-			draw_rect(Rect2(bp, Vector2(18.0, 3.0)), COL_HP_BG)
-			draw_rect(Rect2(bp, Vector2(18.0 * hpr, 3.0)), COL_HP_GOOD if hpr > 0.4 else COL_HP_LOW)
-
-
-func _draw_enemies(alpha: float) -> void:
-	if SimManager.pool == null or not SimManager.pool.has_method("get_active_enemies"):
-		return
-	var pulse := 0.5 + 0.5 * sin(_anim_time * 6.5)
-	for e in SimManager.pool.get_active_enemies():
-		if e == null or not e.active:
-			continue
-		var p: Vector2 = e.prev_pos.lerp(e.pos, alpha)
-		var is_mutated: bool = bool(e.is_mutated)
-		var is_boss: bool = bool(e.is_boss)
-		var camou: bool = bool(e.camouflaged)
-		var vis_alpha := 0.18 if camou else 1.0
-
-		var radius := 6.5
-		if e.species_id == "swarm":
-			radius = 4.5
-		elif e.species_id == "armored_ape":
-			radius = 10.5
-		elif is_boss:
-			radius = 16.0
-		elif is_mutated:
-			radius = 8.2
-
-		var body_col := Color(0.58, 0.26, 0.22, vis_alpha)
-		match e.species_id:
-			"boar":
-				body_col = Color(0.52, 0.34, 0.24, vis_alpha)
-			"jaguar":
-				body_col = Color(0.76, 0.54, 0.18, vis_alpha)
-			"viper":
-				body_col = Color(0.32, 0.62, 0.26, vis_alpha)
-			"swarm":
-				body_col = Color(0.28, 0.22, 0.20, vis_alpha)
-			"spore_boar":
-				body_col = Color(0.36, 0.54, 0.20, vis_alpha)
-			"stalker_jaguar":
-				body_col = Color(0.24, 0.30, 0.28, vis_alpha)
-			"acid_spitter":
-				body_col = Color(0.38, 0.72, 0.22, vis_alpha)
-			"armored_ape":
-				body_col = Color(0.30, 0.28, 0.30, vis_alpha)
-			"apex_alpha":
-				body_col = Color(0.58, 0.14, 0.24, vis_alpha)
-
-		# Mutated neon toxic pulse outline
-		if is_mutated or is_boss:
-			var glow_r := radius + 2.5 + pulse * 2.2
-			var ocol := Color(COL_TOXIC.r, COL_TOXIC.g, COL_TOXIC.b, (0.55 + 0.35 * pulse) * vis_alpha)
-			if is_boss:
-				ocol = Color(1.0, 0.28, 0.42, (0.65 + 0.30 * pulse))
-			draw_arc(p, glow_r, 0.0, TAU, 20, ocol, 2.4 if not is_boss else 3.2)
-
-		draw_circle(p, radius + 1.0, Color(0.05, 0.05, 0.05, 0.8 * vis_alpha))
-		draw_circle(p, radius, body_col)
-
-		if is_boss:
-			# Crown horns silhouette for apex_alpha
-			var left_horn := PackedVector2Array([
-				p + Vector2(-10.0, -8.0),
-				p + Vector2(-16.0, -21.0),
-				p + Vector2(-3.0, -14.0),
-			])
-			var right_horn := PackedVector2Array([
-				p + Vector2(10.0, -8.0),
-				p + Vector2(16.0, -21.0),
-				p + Vector2(3.0, -14.0),
-			])
-			draw_colored_polygon(left_horn, Color(0.95, 0.90, 0.72, 0.95))
-			draw_colored_polygon(right_horn, Color(0.95, 0.90, 0.72, 0.95))
-			draw_circle(p + Vector2(-5.0, -3.0), 2.5, COL_TOXIC)
-			draw_circle(p + Vector2(5.0, -3.0), 2.5, COL_TOXIC)
-
-		# HP bar
-		if not camou and e.max_hp > 0.0 and (e.hp < e.max_hp or is_boss):
-			var bar_w := 34.0 if is_boss else 18.0
-			var hpr := clampf(e.hp / e.max_hp, 0.0, 1.0)
-			var bp := p + Vector2(-bar_w * 0.5, -radius - 7.0)
-			draw_rect(Rect2(bp, Vector2(bar_w, 3.5 if is_boss else 2.8)), COL_HP_BG)
-			draw_rect(Rect2(bp, Vector2(bar_w * hpr, 3.5 if is_boss else 2.8)), COL_TOXIC if is_mutated else COL_HP_LOW)
-
-
-func _draw_projectiles() -> void:
-	if SimManager.pool == null or not SimManager.pool.has_method("get_active_projectiles"):
-		return
-	for pr in SimManager.pool.get_active_projectiles():
-		var pos: Vector2 = pr.get("pos", Vector2.ZERO)
-		var vel: Vector2 = pr.get("vel", Vector2.RIGHT)
-		var dir := vel.normalized() if vel.length_squared() > 0.01 else Vector2.RIGHT
-		var is_fire: bool = bool(pr.get("fire", false))
-		var from_player: bool = bool(pr.get("from_player", true))
-		var kind: String = str(pr.get("kind", "bolt"))
-
-		var col := Color(1.0, 0.92, 0.65, 1.0)
-		if kind == "acid" or not from_player:
-			col = COL_TOXIC
-		elif is_fire:
-			col = Color(1.0, 0.54, 0.14, 1.0)
-		elif kind == "dart":
-			col = Color(0.45, 0.90, 0.98, 1.0)
-
-		draw_line(pos - dir * 7.0, pos + dir * 4.0, col, 2.4)
-		draw_circle(pos + dir * 3.0, 2.0, col)
-
-
-func _draw_labels() -> void:
-	if SimManager.pool == null or not SimManager.pool.has_method("get_active_labels"):
-		return
-	var font := ThemeDB.fallback_font
-	if font == null:
-		return
-	for lbl in SimManager.pool.get_active_labels():
-		var pos: Vector2 = lbl.get("pos", Vector2.ZERO)
-		var text: String = str(lbl.get("text", ""))
-		var col: Color = lbl.get("color", Color.WHITE)
-		var life: float = float(lbl.get("life", 0.0))
-		var max_life: float = maxf(float(lbl.get("max_life", 0.8)), 0.1)
-		col.a = clampf(life / max_life, 0.0, 1.0)
-		draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_CENTER, -1, 13, col)
-
-
-func _draw_weather_overlay() -> void:
-	if SimManager.time_light == null:
-		return
-	var weather: int = int(SimManager.time_light.weather)
-	if weather == GameConstants.Weather.CLEAR:
-		return
-	var is_monsoon := weather == GameConstants.Weather.MONSOON
-	var streak_count := 46 if is_monsoon else 22
-	var map_px := float(GameConstants.GRID_SIZE * GameConstants.TILE_SIZE)
-	var col := Color(0.68, 0.84, 0.96, 0.24 if is_monsoon else 0.14)
-	for i in range(streak_count):
-		var seed_x := fmod(float(i * 197) + _anim_time * (210.0 if is_monsoon else 130.0), map_px)
-		var seed_y := fmod(float(i * 311) + _anim_time * (520.0 if is_monsoon else 360.0), map_px)
-		var slant := -7.0 if is_monsoon else -4.0
-		draw_line(Vector2(seed_x, seed_y), Vector2(seed_x + slant, seed_y + 18.0), col, 1.2)
-
-
-func _draw_lights_additive() -> void:
-	if _light_layer == null or _light_tex == null or SimManager == null or SimManager.buildings == null:
-		return
-	var ts := float(GameConstants.TILE_SIZE)
-	var flicker := 0.94 + 0.06 * sin(_anim_time * 8.0)
-
-	for b in SimManager.buildings:
-		if b == null or not b.built or b.light_radius <= 0:
-			continue
-		if b.max_fuel > 0.0 and b.fuel <= 0.0:
-			continue
-		var fuel_ratio := 1.0
-		if b.max_fuel > 0.0:
-			fuel_ratio = clampf(b.fuel / b.max_fuel, 0.25, 1.0)
-		var radius_px := float(b.light_radius) * ts * (0.85 + 0.35 * fuel_ratio) * flicker
-		var center := Vector2((float(b.tile_pos.x) + 0.5) * ts, (float(b.tile_pos.y) + 0.5) * ts)
-		var rect := Rect2(center - Vector2(radius_px, radius_px), Vector2(radius_px * 2.0, radius_px * 2.0))
-		var alpha := 0.42 * fuel_ratio
-		var tint := Color(1.0, 0.78, 0.46, alpha)
-		if b.type == GameConstants.BuildingType.WATCHTOWER:
-			tint = Color(1.0, 0.92, 0.65, alpha * 0.85)
-		_light_layer.draw_texture_rect(_light_tex, rect, false, tint)
-
-
-class _LightOverlay extends Node2D:
+class _BarsOverlay extends Node2D:
 	var renderer: WorldRenderer = null
 
 	func _draw() -> void:
-		if renderer != null:
-			renderer._draw_lights_additive()
+		if renderer == null:
+			return
+		var bg_col := WorldRenderer.COL_HP_BG
+		var count: int = renderer._bar_rects_bg.size()
+		for i in range(count):
+			draw_rect(renderer._bar_rects_bg[i], bg_col)
+			draw_rect(renderer._bar_rects_fg[i], renderer._bar_colors[i])

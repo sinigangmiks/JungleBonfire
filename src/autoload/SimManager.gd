@@ -1,7 +1,7 @@
 extends Node
 
 const TICK_DT: float = GameConstants.TICK_DT
-const MAX_FRAME_DELTA: float = 0.25
+const MAX_FRAME_DELTA: float = 0.05
 
 signal state_ticked(sim_time: float)
 signal day_phase_changed(phase: int, day_number: int)
@@ -56,9 +56,9 @@ func _process(delta: float) -> void:
 		return
 
 	_accumulator += clamped_delta * sim_speed
-	# Prevent runaway catch-up spiral if app resumes after stall
-	if _accumulator > TICK_DT * 6.0:
-		_accumulator = TICK_DT * 6.0
+	# Prevent runaway catch-up spiral if app resumes after backgrounding
+	if _accumulator > TICK_DT * 3.0:
+		_accumulator = TICK_DT * 3.0
 
 	var stepped: bool = false
 	while _accumulator >= TICK_DT:

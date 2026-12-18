@@ -1,0 +1,14 @@
+[gd_resource type="Environment" format=3]
+
+[resource]
+background_mode = 1
+background_color = Color(0.04, 0.07, 0.05, 1)
+tonemap_mode = 0
+glow_enabled = false
+ssr_enabled = false
+ssao_enabled = false
+ssil_enabled = false
+sdfgi_enabled = false
+fog_enabled = false
+volumetric_fog_enabled = false
+adjustment_enabled = false

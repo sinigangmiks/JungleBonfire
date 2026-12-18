@@ -42,6 +42,8 @@ func attach(parent: Node) -> void:
 	_amb_rain = _create_amb_player(parent, "AmbRain", PATH_AMB_RAIN, -40.0)
 
 
+static var _configured_wavs: Dictionary = {}
+
 func _create_amb_player(parent: Node, n: String, path: String, vol_db: float) -> AudioStreamPlayer:
 	var p := AudioStreamPlayer.new()
 	p.name = n
@@ -51,8 +53,11 @@ func _create_amb_player(parent: Node, n: String, path: String, vol_db: float) ->
 		var s: AudioStream = load(path) as AudioStream
 		if s is AudioStreamWAV:
 			var wav := s as AudioStreamWAV
-			wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
-			wav.loop_end = int(wav.get_length() * float(wav.mix_rate))
+			# Configure loop ONCE — never mutate a shared Resource while another AudioStreamPlayer reads it!
+			if not _configured_wavs.has(path):
+				_configured_wavs[path] = true
+				wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+				wav.loop_end = maxi(1, int(wav.get_length() * float(wav.mix_rate)))
 		p.stream = s
 		parent.add_child(p)
 		p.play()

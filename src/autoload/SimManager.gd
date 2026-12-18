@@ -53,13 +53,15 @@ var _chapter_check_timer: float = 0.0
 func _ready() -> void:
 	audio = AudioSystem.new()
 	audio.attach(self)
-	new_game(-1)
+	var main_scene: String = str(ProjectSettings.get_setting("application/run/main_scene", ""))
+	if main_scene.find("WorldSimMain") == -1:
+		new_game(-1)
 
 
 func _process(delta: float) -> void:
 	if audio != null and time_light != null:
 		audio.update_ambience(time_light.phase, time_light.weather, delta)
-	if is_game_over:
+	if is_game_over or time_light == null or grid == null:
 		return
 	var clamped_delta: float = minf(delta, MAX_FRAME_DELTA)
 	if is_paused or sim_speed <= 0.0:
@@ -1251,6 +1253,8 @@ func get_status_summary() -> Dictionary:
 # --- Save / Load ---
 
 func get_save_data() -> Dictionary:
+	if grid == null or time_light == null or economy == null:
+		return {}
 	var ser_villagers: Array[Dictionary] = []
 	for v in villagers:
 		ser_villagers.append(v.to_dict())

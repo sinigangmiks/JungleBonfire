@@ -12,7 +12,7 @@ const SAVE_SCHEMA_VERSION: int = 1
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_PAUSED:
 		var sim: Node = get_node_or_null("/root/SimManager")
-		if sim != null and sim.has_method("get_save_data"):
+		if sim != null and sim.get("grid") != null and sim.has_method("get_save_data"):
 			save_game()
 
 

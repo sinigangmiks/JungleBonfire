@@ -1,19 +1,21 @@
 extends Node2D
 
-## Living Realms v2.0 — Minimalist World Observer & Autonomous Civilization Simulator!
-## Sit back and watch multi-race empires rise, build mini-cities, ally, betray, rebel,
-## wage total siege wars, and survive wild monsters across a 160x160 unique world.
+## Living Realms v2.1.0 — Autonomous Multi-Race World Observer!
+## Reuses SimManager.audio (zero duplicate AudioSystem / OpenSL stream races),
+## runs fixed 10 Hz simulation ticks, showcases a gently orbiting live world
+## on the title screen, and provides crisp diplomacy, chronicle & update UI.
 
 const TICK_DT: float = 0.1
 const MAX_FRAME_DELTA: float = 0.05
 
 var sim: RealmWorldSim = RealmWorldSim.new()
-var audio: AudioSystem = AudioSystem.new()
+var audio: AudioSystem = null
 var speed_mult: float = 1.0
 var is_paused: bool = false
 var _accum: float = 0.0
 var _hud_timer: float = 0.0
 var _fps_timer: float = 0.0
+var _title_orbit_t: float = 0.0
 var _inspected_kingdom_id: int = -1
 
 @onready var _camera: Camera2D = $WorldCanvas/Camera
@@ -48,24 +50,26 @@ var _inspected_kingdom_id: int = -1
 
 
 func _ready() -> void:
-	# Silence legacy survival autoload so zero duplicate CPU ticks or audio players run.
+	# Reuse SimManager's single AudioSystem so Android OpenSL/AAudio never races on shared WAVs!
 	if SimManager != null:
 		SimManager.set_speed(0.0)
-		if SimManager.audio != null:
-			SimManager.audio.set_muted(true)
+		audio = SimManager.audio
+		if audio != null:
+			audio.set_muted(false)
 	_hud_root.theme = ThemeFactory.build_jungle_theme()
-	audio.attach(self)
 
 	_renderer.camera = _camera
 	_renderer.world_tapped.connect(_on_world_tapped)
 
 	sim.chronicle_added.connect(_on_chronicle_added)
-	sim.sound_cue.connect(func(sfx: String) -> void: audio.play(sfx, -10.0))
+	sim.sound_cue.connect(func(sfx: String) -> void:
+		if audio != null:
+			audio.play(sfx, -10.0)
+	)
 
 	sim.new_world(-1)
 	_renderer.attach_sim(sim)
 
-	# Wire speed buttons (0x, 1x, 2x, 4x, 8x)
 	var speeds: Array[float] = [0.0, 1.0, 2.0, 4.0, 8.0]
 	var labels: Array[String] = ["II", "1x", "2x", "4x", "8x"]
 	for i in range(speeds.size()):
@@ -91,8 +95,9 @@ func _ready() -> void:
 	_menu_btn.pressed.connect(func() -> void: _menu_panel.visible = not _menu_panel.visible)
 	_close_menu_btn.pressed.connect(func() -> void: _menu_panel.visible = false)
 	_mute_btn.pressed.connect(func() -> void:
-		var m: bool = audio.toggle_mute()
-		_mute_btn.text = "Audio: MUTED" if m else "Audio: ON"
+		if audio != null:
+			var m: bool = audio.toggle_mute()
+			_mute_btn.text = "Audio: MUTED" if m else "Audio: ON"
 	)
 	_update_btn.pressed.connect(func() -> void:
 		_menu_panel.visible = false
@@ -102,12 +107,15 @@ func _ready() -> void:
 	_insp_follow_btn.pressed.connect(func() -> void:
 		if _inspected_kingdom_id >= 0:
 			_renderer.follow_kingdom_id = _inspected_kingdom_id
-			audio.play("tap", -12.0)
+			if audio != null:
+				audio.play("tap", -12.0)
 	)
 
 	_watch_btn.pressed.connect(func() -> void:
 		_title_overlay.visible = false
-		audio.play("dawn", -8.0)
+		_renderer.focus_center()
+		if audio != null:
+			audio.play("dawn", -8.0)
 	)
 	_title_new_btn.pressed.connect(func() -> void:
 		_generate_new_world()
@@ -128,13 +136,14 @@ func _generate_new_world() -> void:
 	_refresh_hud()
 	if _diplo_drawer.visible:
 		_refresh_diplo()
-	audio.play("dawn", -8.0)
+	if audio != null:
+		audio.play("dawn", -8.0)
 
 
 func _set_speed(m: float) -> void:
 	speed_mult = m
 	is_paused = (m <= 0.0)
-	var children := _spd_row.get_children()
+	var children: Array[Node] = _spd_row.get_children()
 	var vals: Array[float] = [0.0, 1.0, 2.0, 4.0, 8.0]
 	for i in range(mini(children.size(), vals.size())):
 		var b := children[i] as Button
@@ -150,11 +159,19 @@ func _open_updates() -> void:
 
 
 func _process(delta: float) -> void:
-	audio.update_ambience(
-		GameConstants.DayPhase.NIGHT if sim.month >= 10 or sim.month <= 2 else GameConstants.DayPhase.DAY,
-		GameConstants.Weather.RAIN if sim.month >= 7 and sim.month <= 9 else GameConstants.Weather.CLEAR,
-		delta
-	)
+	if audio != null:
+		audio.update_ambience(
+			GameConstants.DayPhase.NIGHT if (sim.month >= 10 or sim.month <= 2) else GameConstants.DayPhase.DAY,
+			GameConstants.Weather.RAIN if (sim.month >= 7 and sim.month <= 9) else GameConstants.Weather.CLEAR,
+			delta
+		)
+
+	# Gentle scenic orbit over the living continent while on the Title Screen
+	if _title_overlay.visible and _camera != null:
+		_title_orbit_t += delta * 0.14
+		var center: float = float(RealmWorldGen.WORLD_PX) * 0.5
+		_camera.position = Vector2(center + cos(_title_orbit_t) * 145.0, center + sin(_title_orbit_t * 0.72) * 95.0)
+		_camera.zoom = Vector2(1.02, 1.02)
 
 	var clamped: float = minf(delta, MAX_FRAME_DELTA)
 	if not is_paused and speed_mult > 0.0:
@@ -199,17 +216,20 @@ func _on_chronicle_added(entry: Dictionary) -> void:
 	var lbl := Label.new()
 	lbl.text = str(entry["text"])
 	lbl.add_theme_font_size_override("font_size", 11)
-	lbl.add_theme_color_override("font_color", entry["color"])
+	lbl.add_theme_color_override("font_color", entry["color"] as Color)
 	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_chronicle_vbox.add_child(lbl)
 	_chronicle_vbox.move_child(lbl, 0)
 	while _chronicle_vbox.get_child_count() > 6:
-		var old := _chronicle_vbox.get_child(_chronicle_vbox.get_child_count() - 1)
+		var old: Node = _chronicle_vbox.get_child(_chronicle_vbox.get_child_count() - 1)
+		_chronicle_vbox.remove_child(old)
 		old.queue_free()
 
 
 func _on_world_tapped(_wp: Vector2, tile: Vector2i) -> void:
 	if _title_overlay.visible:
+		return
+	if not sim.world.in_bounds(tile.x, tile.y):
 		return
 	var kid: int = sim.world.owner_grid[tile.y * RealmWorldGen.MAP_SIZE + tile.x]
 	var near_city: Dictionary = {}
@@ -250,7 +270,10 @@ func _on_world_tapped(_wp: Vector2, tile: Vector2i) -> void:
 
 	_insp_title.text = str(k["name"])
 	_insp_title.add_theme_color_override("font_color", (k["color"] as Color).lightened(0.25))
-	var city_line: String = ("City: %s (%s, Pop %d)\n" % [str(near_city["name"]), RealmWorldSim.CITY_TIERS[int(near_city["tier"])], int(near_city["pop"])]) if not near_city.is_empty() else ""
+	var city_line: String = ""
+	if not near_city.is_empty():
+		var t_idx: int = clampi(int(near_city["tier"]), 0, RealmWorldSim.CITY_TIERS.size() - 1)
+		city_line = "City: %s (%s, Pop %d)\n" % [str(near_city["name"]), RealmWorldSim.CITY_TIERS[t_idx], int(near_city["pop"])]
 	_insp_body.text = "%sRace: %s • Cities: %d • Pop: %d\nFood: %d • Wood: %d • Gold: %d • Kills: %d\nAllies: %s\nWars: %s" % [
 		city_line, rname, city_cnt, sim.get_kingdom_pop(kid),
 		int(k["food"]), int(k["wood"]), int(k["gold"]), int(k["kills"]),
@@ -258,7 +281,8 @@ func _on_world_tapped(_wp: Vector2, tile: Vector2i) -> void:
 		", ".join(wars) if not wars.is_empty() else "None",
 	]
 	_inspector_panel.visible = true
-	audio.play("tap", -12.0)
+	if audio != null:
+		audio.play("tap", -12.0)
 
 
 func _refresh_diplo() -> void:
@@ -285,7 +309,7 @@ func _refresh_diplo() -> void:
 			var cap: Dictionary = sim._find_kingdom_capital(kid)
 			if not cap.is_empty():
 				var ct: Vector2i = cap["tile"]
-				_renderer.focus_world_pos(sim.world.tile_to_world(ct.x, ct.y), 2.4)
+				_renderer.focus_world_pos(sim.world.tile_to_world(ct.x, ct.y), 2.5)
 				_renderer.follow_kingdom_id = kid
 				_diplo_drawer.visible = false
 		)

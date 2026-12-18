@@ -127,26 +127,65 @@ func apply_adjacency_bonuses(grid: JungleGridMap) -> void:
 	adjacency_active = false
 	adjacency_bonus_label = ""
 
-	if grid == null:
-		return
+	if grid != null:
+		match type:
+			GameConstants.BuildingType.TIMBER_CAMP:
+				if grid.is_adjacent_to_tile(tile_pos, GameConstants.TileType.IRONWOOD, false):
+					yield_mult = 1.35
+					adjacency_active = true
+					adjacency_bonus_label = "+35% Wood"
+			GameConstants.BuildingType.STILL:
+				if grid.is_adjacent_to_tile(tile_pos, GameConstants.TileType.RIVER, false):
+					speed_mult = 1.40
+					adjacency_active = true
+					adjacency_bonus_label = "+40% Water"
+			GameConstants.BuildingType.WATCHTOWER:
+				if grid.is_chokepoint(tile_pos):
+					range_mult = 1.25
+					crit_bonus = 0.15
+					adjacency_active = true
+					adjacency_bonus_label = "+25% Rng / +15% Crit"
 
+	# Preserve upgrade level bonuses across adjacency recalculations
+	var extra_levels: int = maxi(0, level - 1)
+	if extra_levels > 0:
+		yield_mult += 0.25 * float(extra_levels)
+		speed_mult += 0.25 * float(extra_levels)
+		range_mult += 0.15 * float(extra_levels)
+		crit_bonus += 0.08 * float(extra_levels)
+
+
+func get_upgrade_cost() -> Dictionary:
+	if level >= 3:
+		return {}
+	if level == 1:
+		match type:
+			GameConstants.BuildingType.WALL, GameConstants.BuildingType.SPIKE_TRAP:
+				return {"wood": 6, "treated_wood": 1}
+			GameConstants.BuildingType.BRAZIER:
+				return {"wood": 5, "clay": 3, "charcoal": 1}
+			_:
+				return {"wood": 8, "treated_wood": 2}
+	# level == 2 -> 3
 	match type:
-		GameConstants.BuildingType.TIMBER_CAMP:
-			if grid.is_adjacent_to_tile(tile_pos, GameConstants.TileType.IRONWOOD, false):
-				yield_mult = 1.35
-				adjacency_active = true
-				adjacency_bonus_label = "+35% Wood"
-		GameConstants.BuildingType.STILL:
-			if grid.is_adjacent_to_tile(tile_pos, GameConstants.TileType.RIVER, false):
-				speed_mult = 1.40
-				adjacency_active = true
-				adjacency_bonus_label = "+40% Water"
-		GameConstants.BuildingType.WATCHTOWER:
-			if grid.is_chokepoint(tile_pos):
-				range_mult = 1.25
-				crit_bonus = 0.15
-				adjacency_active = true
-				adjacency_bonus_label = "+25% Rng / +15% Crit"
+		GameConstants.BuildingType.WALL, GameConstants.BuildingType.SPIKE_TRAP:
+			return {"treated_wood": 4, "chitin_plate": 1, "clay": 2}
+		_:
+			return {"treated_wood": 5, "chitin_plate": 2, "clay": 3}
+
+
+func upgrade(grid: JungleGridMap) -> bool:
+	if level >= 3:
+		return false
+	level += 1
+	max_hp = roundf(max_hp * 1.35)
+	hp = max_hp
+	if uses_fuel():
+		max_fuel = roundf(max_fuel * 1.25)
+		fuel = max_fuel
+		light_radius += 1
+	apply_adjacency_bonuses(grid)
+	return true
 
 
 func has_worker_slot() -> bool:

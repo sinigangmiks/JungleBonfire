@@ -27,6 +27,7 @@ var tile_images: Dictionary = {}       # TileType -> Array[Image] (2 determinist
 var tile_textures: Dictionary = {}     # TileType -> Array[ImageTexture]
 var building_textures: Dictionary = {} # BuildingType -> Texture2D
 var building_variants: Dictionary = {} # BuildingType -> Array[Texture2D]
+var building_level_textures: Dictionary = {} # BuildingType -> Dictionary(level -> Texture2D)
 var building_lit_b_textures: Dictionary = {} # Alternate flame flicker frame
 var building_unlit_textures: Dictionary = {} # BuildingType -> Texture2D
 var villager_textures: Dictionary = {} # Role -> Texture2D
@@ -60,6 +61,8 @@ var carry_dot_tex: ImageTexture = null
 var shadow_tex: ImageTexture = null
 var ember_tex: ImageTexture = null
 var white_pixel_tex: ImageTexture = null
+var fx_ring_tex: ImageTexture = null
+var edge_arrow_tex: ImageTexture = null
 
 var _baked: bool = false
 
@@ -133,6 +136,28 @@ func get_building_variant_texture(building_type: int, variant_seed: int, is_lit:
 		if not arr.is_empty():
 			return arr[posmod(variant_seed, arr.size())] as Texture2D
 	return get_building_texture(building_type, is_lit, alt_frame)
+
+
+func get_building_level_texture(building_type: int, variant_seed: int, level: int, is_lit: bool = true, alt_frame: bool = false) -> Texture2D:
+	if not is_lit and building_unlit_textures.has(building_type):
+		return building_unlit_textures[building_type] as Texture2D
+	if alt_frame and building_lit_b_textures.has(building_type):
+		return building_lit_b_textures[building_type] as Texture2D
+	if level >= 2 and building_level_textures.has(building_type):
+		var lvl_map: Dictionary = building_level_textures[building_type]
+		if lvl_map.has(level):
+			var lvl_tex: Texture2D = lvl_map[level] as Texture2D
+			if lvl_tex != null:
+				return lvl_tex
+		elif level >= 3 and lvl_map.has(2):
+			var fallback_lvl2: Texture2D = lvl_map[2] as Texture2D
+			if fallback_lvl2 != null:
+				return fallback_lvl2
+	return get_building_variant_texture(building_type, variant_seed, is_lit, alt_frame)
+
+
+func get_deer_anim_texture(facing: Vector2, anim_time: float, seed_id: int) -> Texture2D:
+	return get_enemy_anim_texture("deer", facing, anim_time, seed_id)
 
 
 func get_villager_texture(role: int) -> Texture2D:
@@ -647,6 +672,7 @@ func _bake_buildings() -> void:
 	# Load 80x80 handcrafted Pixel-Deck building PNGs with procedural fallbacks.
 	_large_building_types.clear()
 	building_variants.clear()
+	building_level_textures.clear()
 
 	_register_building_assets(GameConstants.BuildingType.TIMBER_CAMP, ["timber_camp.png", "hunters_cabin.png"], _bake_timber_camp())
 	_register_building_assets(GameConstants.BuildingType.WATCHTOWER, ["watchtower.png", "watchtower_ruin.png"], _bake_watchtower())
@@ -656,6 +682,33 @@ func _bake_buildings() -> void:
 	_register_building_assets(GameConstants.BuildingType.KITCHEN, ["kitchen.png", "kitchen_tavern.png"], _bake_kitchen())
 	_register_building_assets(GameConstants.BuildingType.STILL, ["still.png", "wizard_hut.png"], _bake_still())
 	_register_building_assets(GameConstants.BuildingType.DOCK, ["dock.png"], _bake_dock())
+
+	# Visual building level evolution (Lv.2 / Lv.3 upgraded Pixel-Deck tiers)
+	_register_building_level_texture(GameConstants.BuildingType.HUT, 2, "hut_farm.png")
+	_register_building_level_texture(GameConstants.BuildingType.HUT, 3, "town_hall.png")
+	_register_building_level_texture(GameConstants.BuildingType.TIMBER_CAMP, 2, "hunters_cabin.png")
+	_register_building_level_texture(GameConstants.BuildingType.TIMBER_CAMP, 3, "storage_house.png")
+	_register_building_level_texture(GameConstants.BuildingType.WORKSHOP, 2, "workshop_forge.png")
+	_register_building_level_texture(GameConstants.BuildingType.WORKSHOP, 3, "town_hall.png")
+	_register_building_level_texture(GameConstants.BuildingType.KITCHEN, 2, "kitchen_tavern.png")
+	_register_building_level_texture(GameConstants.BuildingType.KITCHEN, 3, "town_hall.png")
+	_register_building_level_texture(GameConstants.BuildingType.WATCHTOWER, 2, "watchtower.png")
+	_register_building_level_texture(GameConstants.BuildingType.WATCHTOWER, 3, "town_hall.png")
+	_register_building_level_texture(GameConstants.BuildingType.QUARANTINE_BED, 2, "herbalist_hut.png")
+	_register_building_level_texture(GameConstants.BuildingType.QUARANTINE_BED, 3, "town_hall.png")
+	_register_building_level_texture(GameConstants.BuildingType.STILL, 2, "wizard_hut.png")
+	_register_building_level_texture(GameConstants.BuildingType.STILL, 3, "storage_house.png")
+	_register_building_level_texture(GameConstants.BuildingType.DOCK, 2, "storage_house.png")
+	_register_building_level_texture(GameConstants.BuildingType.DOCK, 3, "town_hall.png")
+
+
+func _register_building_level_texture(btype: int, level: int, filename: String) -> void:
+	var tex: Texture2D = _load_texture(DIR_BUILDINGS + filename)
+	if tex == null:
+		return
+	var lvl_map: Dictionary = building_level_textures.get(btype, {})
+	lvl_map[level] = tex
+	building_level_textures[btype] = lvl_map
 
 
 func _register_building_assets(btype: int, filenames: Array[String], fallback_img: Image) -> void:
@@ -991,6 +1044,7 @@ func _bake_enemies() -> void:
 	_register_enemy_anim("boar", DIR_ANIMALS + "boar_run.png", 5, 9.0, 2, 3)         # row 2=LEFT, row 3=RIGHT
 	_register_enemy_anim("jaguar", DIR_ANIMALS + "fox_run.png", 6, 11.0, 3, 2)        # row 2=RIGHT, row 3=LEFT
 	_register_enemy_anim("swarm", DIR_ANIMALS + "grouse_flight.png", 6, 12.0, 2, 3)   # row 2=LEFT, row 3=RIGHT
+	_register_enemy_anim("deer", DIR_ANIMALS + "deer_run.png", 6, 8.0, 2, 3)          # row 2=LEFT, row 3=RIGHT
 
 	# Mutated fauna & Apex Alpha boss (mutants.png 32x32 AtlasTextures)
 	enemy_textures["spore_boar"] = _make_atlas_cell(mutants_sheet, Vector2i(6, 7)) if mutants_sheet != null else _to_tex(_bake_boar(true))
@@ -1291,3 +1345,24 @@ func _bake_effects() -> void:
 	_ellipse(cm, 15.0, 13.0, 2.8, 2.4, Color(0.94, 0.86, 0.24))
 	_px(cm, 12, 10, Color(0.40, 0.96, 0.92))
 	corpse_mutated_tex = _to_tex(_auto_outline(cm, OUTLINE_MUTATED))
+
+	# Expanding hit/impact FX ring (32x32 crisp ring)
+	var ring_img: Image = _new_img(32, 32, Color(0, 0, 0, 0))
+	for y in range(32):
+		for x in range(32):
+			var dx: float = float(x) + 0.5 - 16.0
+			var dy: float = float(y) + 0.5 - 16.0
+			var d: float = sqrt(dx * dx + dy * dy)
+			if d >= 10.5 and d <= 14.5:
+				var fall: float = 1.0 - absf(d - 12.5) / 2.0
+				ring_img.set_pixel(x, y, Color(1.0, 1.0, 1.0, clampf(fall, 0.0, 1.0)))
+	fx_ring_tex = _to_tex(ring_img)
+
+	# Off-screen raider warning arrow pointer (16x16 white triangle pointing right +X, tinted per threat)
+	var arrow_img: Image = _new_img(16, 16, Color(0, 0, 0, 0))
+	for y in range(2, 14):
+		var dy: float = absf(float(y) + 0.5 - 8.0)
+		var max_w: int = int(round((1.0 - dy / 6.0) * 11.0))
+		for x in range(3, 3 + max_w):
+			arrow_img.set_pixel(x, y, Color(1.0, 1.0, 1.0, 1.0))
+	edge_arrow_tex = _to_tex(_auto_outline(arrow_img, OUTLINE_DARK))

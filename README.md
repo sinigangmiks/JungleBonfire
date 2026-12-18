@@ -2,6 +2,14 @@
 
 A performance-first **Godot 4.8** (GDScript, `Compatibility` / OpenGL ES 3.0) survival settlement game inspired by *The Bonfire 2: Uncharted Shores*, set in a hostile rainforest jungle with normal and mutated fauna.
 
+## v1.0.0 — Heart of the Canopy
+- **5-Chapter Campaign & Endless Mode:** Guided progression from *First Flame* to *Purge the Apex*, with tracked stats, Victory summary, and seamless Endless continuation.
+- **Adaptive Wave Director:** Nightly raids scale dynamically with settlement defense score, day count, and weather, with dusk/night wave preview badges and off-screen raider alerts.
+- **Building Upgrades (Lv. 1–3):** Evolve huts, workshops, kitchens, watchtowers, stills, camps, and docks visually and statistically using upgraded 80×80 Pixel-Deck tiers.
+- **Tech Unlocks:** Research *Ironwood Framing*, *Refined Torches*, *Antivenom Distillation*, and *Chitin Forging* using refined goods, bio-materials, and `ruin_tech`.
+- **Procedural Audio:** Zero-asset synthesized 16-bit WAV SFX (tap, build, upgrade, hit, crit, spore burst, boss roar, dawn, dusk, victory, game over, alert) via a pooled `AudioStreamPlayer` bank with mute toggle.
+- **Animated CraftPix & Pixel-Deck Art:** 4-directional animated wildlife (`boar`, `fox`/`jaguar`, `grouse`/`swarm`, ambient `deer`), towering rainforest trees, ancient stone ruins, and a cohesive jungle-timber UI theme.
+
 ## Technical Highlights
 - **Engine:** Godot 4.8 stable, GDScript only (no C#, GDExtension, or third-party plugins)
 - **Target:** Android ARM64-v8a sideloadable APK, landscape `1280x720` (`canvas_items` + `expand`)

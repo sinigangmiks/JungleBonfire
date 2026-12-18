@@ -1,7 +1,7 @@
 extends Node
 
 ## App & release metadata (validated against git tags by release-android.yml).
-const APP_VERSION: String = "0.5.0"
+const APP_VERSION: String = "1.0.0"
 const GITHUB_OWNER: String = "sinigangmiks"
 const GITHUB_REPO: String = "JungleBonfire"
 
@@ -34,6 +34,7 @@ const SPORE_CLOUD_DURATION: float = 6.0
 const SPORE_CLOUD_INFECTION: float = 15.0
 const SPORE_CLOUD_RADIUS: int = 1
 const BOSS_NIGHT_INTERVAL: int = 7
+const BUILDING_MAX_LEVEL: int = 3
 const FEVER_INFECTION_THRESHOLD: float = 50.0
 const LETHAL_INFECTION_THRESHOLD: float = 100.0
 const RETREAT_HP_RATIO: float = 0.30
@@ -297,6 +298,52 @@ const RESOURCE_DEFS: Dictionary = {
 		"nutrition": 0.0,
 		"cure_infection": 0.0,
 		"color": Color("#e040fb"),
+	},
+	"ruin_tech": {
+		"name": "Ruin Relic",
+		"category": "relic",
+		"fuel_value": 0.0,
+		"nutrition": 0.0,
+		"cure_infection": 0.0,
+		"color": Color("#4dd0e1"),
+	},
+}
+
+## Unlockable settlement technologies (v1.0.0 Heart of the Canopy).
+const TECH_DEFS: Dictionary = {
+	"ironwood_framing": {
+		"id": "ironwood_framing",
+		"name": "Ironwood Framing",
+		"desc": "+25% building max HP",
+		"cost": {"wood": 12, "ruin_tech": 1},
+		"bonus_key": "building_hp_mult",
+		"bonus_val": 0.25,
+	},
+	"refined_torches": {
+		"id": "refined_torches",
+		"name": "Refined Torches",
+		"desc": "+20% light radius, -15% fuel drain",
+		"cost": {"charcoal": 6, "glow_gland": 1},
+		"bonus_key": "light_radius_mult",
+		"bonus_val": 0.20,
+		"fuel_reduction": 0.15,
+	},
+	"antivenom_distillation": {
+		"id": "antivenom_distillation",
+		"name": "Antivenom Distillation",
+		"desc": "+1 bonus salve per craft, -25% spore infection",
+		"cost": {"herbs": 8, "venom_sac": 1},
+		"bonus_key": "salve_bonus",
+		"bonus_val": 1.0,
+		"infection_reduction": 0.25,
+	},
+	"chitin_forging": {
+		"id": "chitin_forging",
+		"name": "Chitin Forging",
+		"desc": "+20% guard damage",
+		"cost": {"treated_wood": 6, "chitin_plate": 2},
+		"bonus_key": "guard_dmg_mult",
+		"bonus_val": 0.20,
 	},
 }
 

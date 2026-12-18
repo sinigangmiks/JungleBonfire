@@ -67,9 +67,16 @@ const EXPEDITION_SITES := [
 
 var _active_tab: String = "shifts"
 var _refresh_timer: float = 0.0
+var _tab_goals_btn: Button = null
+var _goals_section: HBoxContainer = null
+var _chapters_list: VBoxContainer = null
+var _techs_list: VBoxContainer = null
+var _stats_summary_label: Label = null
 
 
 func _ready() -> void:
+	theme = ThemeFactory.build_jungle_theme()
+	_build_goals_tab_ui()
 	_apply_styles()
 
 	for i in range(EXPEDITION_SITES.size()):
@@ -80,6 +87,8 @@ func _ready() -> void:
 	_tab_shifts_btn.pressed.connect(func() -> void: switch_tab("shifts"))
 	_tab_craft_btn.pressed.connect(func() -> void: switch_tab("craft"))
 	_tab_expedition_btn.pressed.connect(func() -> void: switch_tab("expedition"))
+	if _tab_goals_btn != null:
+		_tab_goals_btn.pressed.connect(func() -> void: switch_tab("goals"))
 	_close_btn.pressed.connect(close_sheet)
 
 	_preset_gather_btn.pressed.connect(_apply_preset_all_gather_day)
@@ -94,6 +103,8 @@ func _ready() -> void:
 			SimManager.resource_changed.connect(_on_data_changed)
 		if SimManager.has_signal("expedition_updated") and not SimManager.expedition_updated.is_connected(_on_expedition_updated):
 			SimManager.expedition_updated.connect(_on_expedition_updated)
+		if SimManager.has_signal("objective_updated") and not SimManager.objective_updated.is_connected(_on_objective_updated):
+			SimManager.objective_updated.connect(_on_objective_updated)
 
 
 func open_sheet(tab: String = "shifts") -> void:
@@ -111,10 +122,14 @@ func switch_tab(tab: String) -> void:
 	_shifts_section.visible = (tab == "shifts")
 	_craft_section.visible = (tab == "craft")
 	_expedition_section.visible = (tab == "expedition")
+	if _goals_section != null:
+		_goals_section.visible = (tab == "goals")
 
 	_style_button(_tab_shifts_btn, Color(0.55, 0.34, 0.14) if tab == "shifts" else Color(0.16, 0.22, 0.18), COL_EMBER if tab == "shifts" else COL_BORDER)
 	_style_button(_tab_craft_btn, Color(0.20, 0.38, 0.24) if tab == "craft" else Color(0.16, 0.22, 0.18), COL_GREEN if tab == "craft" else COL_BORDER)
 	_style_button(_tab_expedition_btn, Color(0.18, 0.34, 0.46) if tab == "expedition" else Color(0.16, 0.22, 0.18), COL_WATER if tab == "expedition" else COL_BORDER)
+	if _tab_goals_btn != null:
+		_style_button(_tab_goals_btn, Color(0.46, 0.34, 0.12) if tab == "goals" else Color(0.16, 0.22, 0.18), COL_WARN if tab == "goals" else COL_BORDER)
 
 	match tab:
 		"shifts":
@@ -126,6 +141,9 @@ func switch_tab(tab: String) -> void:
 		"expedition":
 			_title_label.text = "River Expeditions"
 			_refresh_expedition()
+		"goals":
+			_title_label.text = "Campaign Goals & Tech Unlocks"
+			_refresh_goals_and_tech()
 
 
 func _process(delta: float) -> void:
@@ -145,6 +163,198 @@ func _on_data_changed() -> void:
 		_refresh_crafting()
 	elif visible and _active_tab == "expedition":
 		_refresh_expedition()
+	elif visible and _active_tab == "goals":
+		_refresh_goals_and_tech()
+
+
+func _on_objective_updated() -> void:
+	if visible and _active_tab == "goals":
+		_refresh_goals_and_tech()
+
+
+func _build_goals_tab_ui() -> void:
+	var header_row := $Center/Panel/Margin/RootVBox/HeaderRow as HBoxContainer
+	var root_vbox := $Center/Panel/Margin/RootVBox as VBoxContainer
+
+	_tab_goals_btn = Button.new()
+	_tab_goals_btn.text = "Goals & Tech"
+	_tab_goals_btn.custom_minimum_size = Vector2(132, 44)
+	header_row.add_child(_tab_goals_btn)
+	header_row.move_child(_tab_goals_btn, _close_btn.get_index())
+
+	_goals_section = HBoxContainer.new()
+	_goals_section.visible = false
+	_goals_section.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_goals_section.add_theme_constant_override("separation", 12)
+	root_vbox.add_child(_goals_section)
+
+	var ch_col := VBoxContainer.new()
+	ch_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ch_col.add_theme_constant_override("separation", 6)
+	_goals_section.add_child(ch_col)
+
+	var ch_title := Label.new()
+	ch_title.text = "CAMPAIGN CHAPTERS"
+	ch_title.add_theme_font_size_override("font_size", 15)
+	ch_title.add_theme_color_override("font_color", COL_WARN)
+	ch_col.add_child(ch_title)
+
+	var ch_scroll := ScrollContainer.new()
+	ch_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	ch_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	ch_col.add_child(ch_scroll)
+
+	_chapters_list = VBoxContainer.new()
+	_chapters_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_chapters_list.add_theme_constant_override("separation", 6)
+	ch_scroll.add_child(_chapters_list)
+
+	_stats_summary_label = Label.new()
+	_stats_summary_label.add_theme_color_override("font_color", COL_MUTED)
+	_stats_summary_label.add_theme_font_size_override("font_size", 12)
+	_stats_summary_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ch_col.add_child(_stats_summary_label)
+
+	var tech_col := VBoxContainer.new()
+	tech_col.custom_minimum_size = Vector2(420, 0)
+	tech_col.add_theme_constant_override("separation", 6)
+	_goals_section.add_child(tech_col)
+
+	var tech_title := Label.new()
+	tech_title.text = "CAMP TECH UNLOCKS"
+	tech_title.add_theme_font_size_override("font_size", 15)
+	tech_title.add_theme_color_override("font_color", COL_TOXIC)
+	tech_col.add_child(tech_title)
+
+	var tech_scroll := ScrollContainer.new()
+	tech_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tech_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	tech_col.add_child(tech_scroll)
+
+	_techs_list = VBoxContainer.new()
+	_techs_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_techs_list.add_theme_constant_override("separation", 6)
+	tech_scroll.add_child(_techs_list)
+
+
+func _refresh_goals_and_tech() -> void:
+	if _chapters_list == null or _techs_list == null or SimManager == null:
+		return
+	for c in _chapters_list.get_children():
+		c.queue_free()
+	for c in _techs_list.get_children():
+		c.queue_free()
+
+	var obj: ObjectiveSystem = SimManager.objectives if "objectives" in SimManager else null
+	var active_info: Dictionary = obj.get_active_chapter() if obj != null else {}
+	var active_idx: int = int(active_info.get("index", 0))
+	var active_ratio: float = clampf(float(active_info.get("progress_ratio", 0.0)), 0.0, 1.0)
+	var active_ptxt: String = str(active_info.get("progress_text", ""))
+
+	for cid: String in ObjectiveSystem.CHAPTER_ORDER:
+		var def: Dictionary = ObjectiveSystem.CHAPTER_DEFS.get(cid, {})
+		var cidx: int = int(def.get("index", 1))
+		var done: bool = obj != null and bool(obj.completed_chapters.get(cid, false))
+		var is_cur: bool = (not done and cidx == active_idx)
+		var card := _make_card()
+		_chapters_list.add_child(card)
+		var vb := VBoxContainer.new()
+		vb.add_theme_constant_override("separation", 3)
+		card.add_child(vb)
+
+		var head := Label.new()
+		var mark: String = "[DONE]" if done else ("[ACTIVE]" if is_cur else "[LOCKED]")
+		head.text = "%s Ch.%d: %s" % [mark, cidx, str(def.get("title", cid))]
+		head.add_theme_color_override("font_color", COL_GREEN if done else (COL_WARN if is_cur else COL_MUTED))
+		vb.add_child(head)
+
+		var desc := Label.new()
+		desc.text = str(def.get("desc", ""))
+		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		desc.add_theme_font_size_override("font_size", 12)
+		desc.add_theme_color_override("font_color", COL_TEXT if is_cur else COL_MUTED)
+		vb.add_child(desc)
+
+		var rewards: Dictionary = def.get("rewards", {})
+		var gears: Dictionary = def.get("gear_rewards", {})
+		var rew_parts: PackedStringArray = []
+		if not rewards.is_empty():
+			rew_parts.append(_format_cost(rewards))
+		if not gears.is_empty():
+			rew_parts.append(_format_cost(gears))
+		var rew_lbl := Label.new()
+		rew_lbl.text = "Reward: %s" % (", ".join(rew_parts) if not rew_parts.is_empty() else "Victory")
+		rew_lbl.add_theme_font_size_override("font_size", 11)
+		rew_lbl.add_theme_color_override("font_color", COL_EMBER)
+		vb.add_child(rew_lbl)
+
+		if is_cur:
+			var pbar := ProgressBar.new()
+			pbar.max_value = 1.0
+			pbar.value = active_ratio
+			pbar.custom_minimum_size = Vector2(0, 10)
+			pbar.show_percentage = false
+			vb.add_child(pbar)
+			if not active_ptxt.is_empty():
+				var plbl := Label.new()
+				plbl.text = "Progress: %s" % active_ptxt
+				plbl.add_theme_font_size_override("font_size", 11)
+				plbl.add_theme_color_override("font_color", COL_WARN)
+				vb.add_child(plbl)
+
+	if obj != null and _stats_summary_label != null:
+		_stats_summary_label.text = "Run Stats — Best Day: %d | Beasts: %d | Mutants: %d | Harvested: %d | Expeditions: %d | Upgrades: %d" % [
+			int(obj.best_day_ever), int(obj.beasts_slain), int(obj.mutants_slain),
+			int(obj.mutants_harvested), int(obj.expeditions_completed), int(obj.buildings_upgraded)
+		]
+
+	var tech_defs: Dictionary = GameConstants.TECH_DEFS if "TECH_DEFS" in GameConstants else {}
+	for tid_var in tech_defs.keys():
+		var tid: String = str(tid_var)
+		var td: Dictionary = tech_defs[tid_var]
+		var cost: Dictionary = td.get("cost", {})
+		var unlocked: bool = obj != null and obj.has_tech(tid)
+		var can_buy: bool = (not unlocked) and SimManager.economy != null and SimManager.economy.has_cost(cost)
+		var tcard := _make_card()
+		_techs_list.add_child(tcard)
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 8)
+		tcard.add_child(hb)
+
+		var tv := VBoxContainer.new()
+		tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hb.add_child(tv)
+
+		var tname := Label.new()
+		tname.text = str(td.get("name", tid.capitalize().replace("_", " ")))
+		tname.add_theme_color_override("font_color", COL_GREEN if unlocked else COL_TEXT)
+		tv.add_child(tname)
+
+		var tdesc := Label.new()
+		tdesc.text = str(td.get("desc", td.get("description", "")))
+		tdesc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		tdesc.add_theme_font_size_override("font_size", 12)
+		tdesc.add_theme_color_override("font_color", COL_MUTED)
+		tv.add_child(tdesc)
+
+		var tcost := Label.new()
+		tcost.text = "UNLOCKED" if unlocked else ("Cost: %s" % _format_cost(cost))
+		tcost.add_theme_font_size_override("font_size", 11)
+		tcost.add_theme_color_override("font_color", COL_GREEN if unlocked else COL_WARN)
+		tv.add_child(tcost)
+
+		var btn := Button.new()
+		btn.text = "Active" if unlocked else "Unlock"
+		btn.custom_minimum_size = Vector2(96, 44)
+		btn.disabled = not can_buy
+		_style_button(btn, Color(0.18, 0.36, 0.22) if not unlocked else Color(0.15, 0.22, 0.16), COL_GREEN if can_buy else COL_BORDER)
+		var cap_id: String = tid
+		btn.pressed.connect(func() -> void:
+			if SimManager.has_method("unlock_tech"):
+				SimManager.unlock_tech(cap_id)
+			_refresh_goals_and_tech()
+		)
+		hb.add_child(btn)
 
 
 func _on_expedition_updated() -> void:

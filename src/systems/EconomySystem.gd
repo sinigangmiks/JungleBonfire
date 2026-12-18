@@ -4,7 +4,7 @@ extends RefCounted
 const RESOURCE_KEYS: Array[String] = [
 	"wood", "vines", "clay", "fish", "herbs", "water",
 	"treated_wood", "charcoal", "salve", "ration",
-	"chitin_plate", "glow_gland", "venom_sac", "spore_core",
+	"chitin_plate", "glow_gland", "venom_sac", "spore_core", "ruin_tech",
 ]
 
 const GEAR_KEYS: Array[String] = [
@@ -245,7 +245,8 @@ func tick_production(
 	villagers: Array,
 	buildings: Array,
 	grid: JungleGridMap,
-	weather: int
+	weather: int,
+	fuel_drain_mult: float = 1.0
 ) -> Array[Dictionary]:
 	var events: Array[Dictionary] = []
 
@@ -254,6 +255,7 @@ func tick_production(
 		weather_fuel_mult = 1.2
 	elif weather == GameConstants.Weather.MONSOON:
 		weather_fuel_mult = 1.35
+	weather_fuel_mult *= fuel_drain_mult
 
 	var villager_by_id: Dictionary = {}
 	var craft_power: float = 0.0

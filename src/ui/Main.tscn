@@ -36,9 +36,9 @@ anchors_preset = 5
 anchor_left = 0.5
 anchor_right = 0.5
 offset_left = -280.0
-offset_top = 104.0
+offset_top = 148.0
 offset_right = 280.0
-offset_bottom = 148.0
+offset_bottom = 192.0
 grow_horizontal = 2
 mouse_filter = 2
 
@@ -125,7 +125,7 @@ horizontal_alignment = 1
 [node name="VersionLabel" type="Label" parent="HUDLayer/SettingsPanel/Center/MenuCard/Margin/VBox"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 13
-text = "Jungle Bonfire v0.5.0"
+text = "Jungle Bonfire v1.0.0"
 horizontal_alignment = 1
 
 [node name="CheckUpdatesBtn" type="Button" parent="HUDLayer/SettingsPanel/Center/MenuCard/Margin/VBox"]
@@ -148,6 +148,11 @@ custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 text = "Shifts & Crafting"
 
+[node name="ToggleMuteBtn" type="Button" parent="HUDLayer/SettingsPanel/Center/MenuCard/Margin/VBox"]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+text = "SFX: ON"
+
 [node name="ToggleFpsBtn" type="Button" parent="HUDLayer/SettingsPanel/Center/MenuCard/Margin/VBox"]
 custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
@@ -157,5 +162,145 @@ text = "Toggle FPS Counter"
 custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 text = "Resume"
+
+[node name="TitleOverlay" type="Control" parent="HUDLayer"]
+visible = true
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+
+[node name="Dimmer" type="ColorRect" parent="HUDLayer/TitleOverlay"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.03, 0.05, 0.04, 0.44)
+
+[node name="Center" type="CenterContainer" parent="HUDLayer/TitleOverlay"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="TitleCard" type="PanelContainer" parent="HUDLayer/TitleOverlay/Center"]
+custom_minimum_size = Vector2(460, 0)
+layout_mode = 2
+
+[node name="Margin" type="MarginContainer" parent="HUDLayer/TitleOverlay/Center/TitleCard"]
+layout_mode = 2
+theme_override_constants/margin_left = 28
+theme_override_constants/margin_top = 24
+theme_override_constants/margin_right = 28
+theme_override_constants/margin_bottom = 24
+
+[node name="VBox" type="VBoxContainer" parent="HUDLayer/TitleOverlay/Center/TitleCard/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="TitleLabel" type="Label" parent="HUDLayer/TitleOverlay/Center/TitleCard/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 38
+text = "JUNGLE BONFIRE"
+horizontal_alignment = 1
+
+[node name="SubtitleLabel" type="Label" parent="HUDLayer/TitleOverlay/Center/TitleCard/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "Uncharted Canopy • v1.0.0"
+horizontal_alignment = 1
+
+[node name="PlayBtn" type="Button" parent="HUDLayer/TitleOverlay/Center/TitleCard/Margin/VBox"]
+custom_minimum_size = Vector2(0, 52)
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "PLAY"
+
+[node name="ContinueBtn" type="Button" parent="HUDLayer/TitleOverlay/Center/TitleCard/Margin/VBox"]
+visible = false
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "CONTINUE"
+
+[node name="TitleUpdatesBtn" type="Button" parent="HUDLayer/TitleOverlay/Center/TitleCard/Margin/VBox"]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+text = "CHECK UPDATES"
+
+[node name="EndModal" type="Control" parent="HUDLayer"]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+
+[node name="Dimmer" type="ColorRect" parent="HUDLayer/EndModal"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.03, 0.05, 0.04, 0.72)
+
+[node name="Center" type="CenterContainer" parent="HUDLayer/EndModal"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="EndCard" type="PanelContainer" parent="HUDLayer/EndModal/Center"]
+custom_minimum_size = Vector2(460, 0)
+layout_mode = 2
+
+[node name="Margin" type="MarginContainer" parent="HUDLayer/EndModal/Center/EndCard"]
+layout_mode = 2
+theme_override_constants/margin_left = 24
+theme_override_constants/margin_top = 20
+theme_override_constants/margin_right = 24
+theme_override_constants/margin_bottom = 20
+
+[node name="VBox" type="VBoxContainer" parent="HUDLayer/EndModal/Center/EndCard/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="EndTitleLabel" type="Label" parent="HUDLayer/EndModal/Center/EndCard/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 28
+text = "VICTORY"
+horizontal_alignment = 1
+
+[node name="EndStatsLabel" type="Label" parent="HUDLayer/EndModal/Center/EndCard/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = ""
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="EndlessBtn" type="Button" parent="HUDLayer/EndModal/Center/EndCard/Margin/VBox"]
+visible = false
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+text = "Continue Endless"
+
+[node name="NewRunBtn" type="Button" parent="HUDLayer/EndModal/Center/EndCard/Margin/VBox"]
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+text = "New Run"
 
 [node name="UpdateModal" parent="HUDLayer" instance=ExtResource("6_update")]

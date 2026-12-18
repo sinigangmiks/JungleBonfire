@@ -28,6 +28,9 @@ func reset() -> void:
 	_next_corpse_id = 1
 
 
+var _guard_dmg_mult: float = 1.0
+
+
 func tick(
 	dt: float,
 	villagers: Array,
@@ -36,8 +39,10 @@ func tick(
 	time_light: TimeLightSystem,
 	pool: EntityPool,
 	phase: int,
-	economy: EconomySystem
+	economy: EconomySystem,
+	guard_dmg_mult: float = 1.0
 ) -> Array[Dictionary]:
+	_guard_dmg_mult = guard_dmg_mult
 	var events: Array[Dictionary] = []
 
 	var living_villagers: Array = []
@@ -316,13 +321,13 @@ func _villager_attack_enemy(
 	if v.is_ranged():
 		var proj: Dictionary = pool.acquire_projectile(
 			"dart", v.pos, v.facing * 260.0, target.id,
-			v.get_ranged_damage(), is_pierce, is_fire, 1.0, 1.3, true
+			v.get_ranged_damage() * _guard_dmg_mult, is_pierce, is_fire, 1.0, 1.3, true
 		)
 		if not proj.is_empty():
 			v.attack_cooldown = 1.05
 			return
 
-	var dmg: float = v.get_melee_damage()
+	var dmg: float = v.get_melee_damage() * _guard_dmg_mult
 	_apply_damage_to_enemy(target, dmg, is_fire, is_pierce, grid, pool, events)
 	v.attack_cooldown = 0.95
 	v.gain_xp(2.0)

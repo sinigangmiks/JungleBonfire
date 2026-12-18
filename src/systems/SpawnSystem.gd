@@ -30,7 +30,7 @@ func reset() -> void:
 	_next_enemy_id = 1
 
 
-func plan_night_wave(day_number: int, weather: int, rng: RandomNumberGenerator) -> void:
+func plan_night_wave(day_number: int, weather: int, rng: RandomNumberGenerator, defense_score: float = 0.0) -> void:
 	wave_queue.clear()
 	spawn_timer = 0.5
 	wave_active = true
@@ -46,7 +46,11 @@ func plan_night_wave(day_number: int, weather: int, rng: RandomNumberGenerator) 
 		base_packs += 1
 	elif weather == GameConstants.Weather.MONSOON:
 		base_packs += 2
-	base_packs = clampi(base_packs, 2, 12)
+	# Adaptive director: stronger forts face tenser waves (always fair on Night 1)
+	if day_number >= 2 and defense_score > 0.0:
+		var bonus_packs: int = clampi(int(floor(defense_score / 40.0)), 0, 4)
+		base_packs += bonus_packs
+	base_packs = clampi(base_packs, 2, 14)
 
 	var t_cursor: float = 0.8
 	var pack_spacing: float = clampf(40.0 / float(base_packs + 1), 2.5, 8.0)
@@ -117,13 +121,14 @@ func tick(
 	grid: JungleGridMap,
 	time_light: TimeLightSystem,
 	pool: EntityPool,
-	rng: RandomNumberGenerator
+	rng: RandomNumberGenerator,
+	defense_score: float = 0.0
 ) -> Array[Dictionary]:
 	var events: Array[Dictionary] = []
 
 	# Pre-plan during dusk so HUD/telegraphs show accurate wave details.
 	if phase == GameConstants.DayPhase.DUSK and wave_planned_day != day_number:
-		plan_night_wave(day_number, weather, rng)
+		plan_night_wave(day_number, weather, rng, defense_score)
 		events.append({
 			"type": "wave_planned",
 			"day_number": day_number,
@@ -140,7 +145,7 @@ func tick(
 
 	# Ensure wave exists if game loaded straight into NIGHT.
 	if wave_planned_day != day_number:
-		plan_night_wave(day_number, weather, rng)
+		plan_night_wave(day_number, weather, rng, defense_score)
 
 	if not wave_active:
 		return events
@@ -230,6 +235,33 @@ func _pick_perimeter_spawn_tile(
 	if not fallback_candidates.is_empty():
 		return fallback_candidates[rng.randi_range(0, fallback_candidates.size() - 1)]
 	return Vector2i(2, 2)
+
+
+func get_wave_preview_text() -> String:
+	if wave_queue.is_empty():
+		return "Calm tonight"
+	var counts: Dictionary = {}
+	var mutant_count: int = 0
+	var has_boss: bool = false
+	for entry in wave_queue:
+		var sp: String = str(entry.get("species_id", ""))
+		counts[sp] = int(counts.get(sp, 0)) + 1
+		if sp == "apex_alpha":
+			has_boss = true
+		elif MUTATED_POOL.has(sp):
+			mutant_count += 1
+	if has_boss:
+		return "APEX ALPHA + %d Mutants!" % mutant_count
+	var parts: Array[String] = []
+	for sp_var in counts.keys():
+		var sp_id: String = str(sp_var)
+		var pretty: String = sp_id.replace("_", " ").capitalize()
+		parts.append("%d %s" % [int(counts[sp_var]), pretty])
+		if parts.size() >= 3:
+			break
+	if counts.size() > 3:
+		parts.append("+%d more" % (counts.size() - 3))
+	return " • ".join(parts)
 
 
 func get_wave_summary() -> Dictionary:

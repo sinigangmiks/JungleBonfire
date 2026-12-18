@@ -12,6 +12,9 @@ signal villager_updated(id: int)
 signal expedition_updated()
 signal game_over(reason: String)
 signal light_grid_updated()
+signal impact_fx(kind: String, pos: Vector2, intensity: float)
+signal objective_updated()
+signal victory_reached(stats: Dictionary)
 
 var sim_speed: float = 1.0
 var is_paused: bool = false
@@ -29,9 +32,12 @@ var economy: EconomySystem
 var combat: CombatSystem
 var spawner: SpawnSystem
 var expedition: JungleExpedition
+var objectives: ObjectiveSystem
+var audio: AudioSystem
 
 var villagers: Array[JungleVillager] = []
 var buildings: Array[JungleBuilding] = []
+var ambient_deer: Array[Dictionary] = []
 
 var selected_kind: String = ""
 var selected_id: int = -1
@@ -41,9 +47,12 @@ var _accumulator: float = 0.0
 var _next_villager_id: int = 1
 var _next_building_id: int = 1
 var _last_dusk_telegraph: String = ""
+var _chapter_check_timer: float = 0.0
 
 
 func _ready() -> void:
+	audio = AudioSystem.new()
+	audio.attach(self)
 	new_game(-1)
 
 
@@ -88,9 +97,11 @@ func new_game(seed_val: int = -1) -> void:
 	_next_villager_id = 1
 	_next_building_id = 1
 	_last_dusk_telegraph = ""
+	_chapter_check_timer = 0.0
 
 	villagers.clear()
 	buildings.clear()
+	ambient_deer.clear()
 	selected_kind = ""
 	selected_id = -1
 	selected_tile = Vector2i(-1, -1)
@@ -113,7 +124,18 @@ func new_game(seed_val: int = -1) -> void:
 
 	expedition = JungleExpedition.new()
 
+	var keep_best: bool = (objectives != null)
+	if objectives == null:
+		objectives = ObjectiveSystem.new()
+	objectives.reset(keep_best)
+
+	if audio == null:
+		audio = AudioSystem.new()
+		audio.attach(self)
+
 	_setup_starter_clearing()
+	_init_ambient_deer()
+	objectives.evaluate_chapters(time_light.day_number, buildings, villagers, economy)
 
 	time_light.rebuild_light_grid(buildings)
 	light_grid_updated.emit()
@@ -121,6 +143,7 @@ func new_game(seed_val: int = -1) -> void:
 	day_phase_changed.emit(time_light.phase, time_light.day_number)
 	selection_changed.emit(selected_kind, selected_id, selected_tile)
 	expedition_updated.emit()
+	objective_updated.emit()
 	log_message.emit("Day 1 begins. Keep the bonfire lit and prepare for dusk.", "info")
 
 
@@ -209,6 +232,9 @@ func _sim_tick(dt: float) -> void:
 			_last_dusk_telegraph = time_light.get_dusk_telegraph(time_light.day_number)
 			var sev: String = "danger" if (time_light.day_number % 7 == 0) else "warn"
 			log_message.emit(_last_dusk_telegraph, sev)
+			audio.play("dusk", -9.0)
+			if time_light.day_number % 7 == 0:
+				audio.play("alert", -6.0)
 		elif bool(time_ev.get("night_started", false)):
 			log_message.emit("Night %d descends! Keep fires burning." % time_light.day_number, "warn")
 
@@ -223,11 +249,13 @@ func _sim_tick(dt: float) -> void:
 		time_light.rebuild_light_grid(buildings)
 		light_grid_updated.emit()
 
-	# 3. Villager needs, movement, building/healing AI
+	# 3. Villager needs, movement, building/healing AI + peaceful ambient deer
 	_tick_villagers(dt)
+	_tick_ambient_deer(dt)
 
 	# 4. Economy & Fuel
-	var eco_events: Array[Dictionary] = economy.tick_production(dt, villagers, buildings, grid, time_light.weather)
+	var fuel_tech_mult: float = objectives.get_fuel_mult() if objectives != null else 1.0
+	var eco_events: Array[Dictionary] = economy.tick_production(dt, villagers, buildings, grid, time_light.weather, fuel_tech_mult)
 	var eco_dirty: bool = false
 	for ev in eco_events:
 		var t: String = str(ev.get("type", ""))
@@ -236,32 +264,47 @@ func _sim_tick(dt: float) -> void:
 				eco_dirty = true
 			"craft_complete":
 				eco_dirty = true
-				log_message.emit("Crafted %dx %s." % [int(ev["amount"]), str(ev["item_id"])], "good")
+				var crafted_id: String = str(ev["item_id"])
+				var crafted_amt: int = int(ev["amount"])
+				if crafted_id == "salve" and objectives != null and objectives.get_salve_craft_bonus() > 0:
+					var bonus_s: int = objectives.get_salve_craft_bonus()
+					economy.add_resource("salve", bonus_s)
+					crafted_amt += bonus_s
+				log_message.emit("Crafted %dx %s." % [crafted_amt, crafted_id], "good")
+				audio.play("upgrade", -11.0)
+				_check_objectives()
 			"fuel_transition":
 				time_light.mark_light_dirty()
 				if not bool(ev.get("lit", false)):
 					log_message.emit("A light source ran out of fuel!", "danger")
+					audio.play("alert", -8.0)
 			"fuel_low":
 				log_message.emit("Fuel running low (<25%%)!", "warn")
 	if eco_dirty:
 		resource_changed.emit()
 
-	# 5. Night wave spawning (uses EntityPool — zero instantiate!)
+	# 5. Night wave spawning (adaptive wave director using defense score)
 	var spawn_events: Array[Dictionary] = spawner.tick(
 		dt, time_light.phase, time_light.day_number, time_light.weather,
-		grid, time_light, pool, rng
+		grid, time_light, pool, rng, get_defense_score()
 	)
 	for sev in spawn_events:
 		if str(sev.get("type", "")) == "enemy_spawned" and bool(sev.get("is_boss", false)):
 			log_message.emit("APEX ALPHA has entered the clearing!", "danger")
+			audio.play("boss_roar", -4.0)
+			impact_fx.emit("boss_roar", grid.tile_to_world(sev.get("tile", Vector2i(20, 20))), 1.0)
 
 	# 6. Combat, AI doctrines, towers, traps, projectiles, labels, spore clouds, corpses
+	var guard_tech_mult: float = objectives.get_guard_dmg_mult() if objectives != null else 1.0
 	var combat_events: Array[Dictionary] = combat.tick(
-		dt, villagers, buildings, grid, time_light, pool, time_light.phase, economy
+		dt, villagers, buildings, grid, time_light, pool, time_light.phase, economy, guard_tech_mult
 	)
 	for cev in combat_events:
 		match str(cev.get("type", "")):
 			"building_destroyed":
+				var d_tile: Vector2i = cev.get("tile", Vector2i(20, 20))
+				impact_fx.emit("destroy", grid.tile_to_world(d_tile), 0.9)
+				audio.play("hit", -5.0)
 				_handle_building_destroyed(int(cev["building_id"]))
 			"villager_died":
 				var dead_vid: int = int(cev["villager_id"])
@@ -270,14 +313,36 @@ func _sim_tick(dt: float) -> void:
 						b.remove_worker(dead_vid)
 						b.remove_patient(dead_vid)
 				log_message.emit("%s has fallen!" % str(cev.get("name", "Villager")), "danger")
+				audio.play("alert", -6.0)
 				villager_updated.emit(dead_vid)
 			"boss_roar":
 				log_message.emit("Apex Alpha roars, rallying nearby fauna!", "danger")
+				audio.play("boss_roar", -4.0)
+				impact_fx.emit("boss_roar", Vector2(640.0, 640.0), 0.85)
 			"spore_exposure":
-				log_message.emit("A villager inhaled toxic spores (+15 infection)!", "warn")
+				if objectives != null and objectives.get_spore_infection_mult() < 1.0:
+					var sp_v: JungleVillager = get_villager_by_id(int(cev.get("villager_id", -1)))
+					if sp_v != null and sp_v.state != GameConstants.VillagerState.DEAD:
+						var refund_inf: float = float(cev.get("amount", 15.0)) * (1.0 - objectives.get_spore_infection_mult())
+						sp_v.cure_infection(refund_inf)
+				log_message.emit("A villager inhaled toxic spores!", "warn")
+			"spore_cloud_spawned":
+				var st: Vector2i = cev.get("tile", Vector2i(20, 20))
+				impact_fx.emit("spore_burst", grid.tile_to_world(st), 0.7)
+				audio.play("spore_burst", -7.0)
+			"tower_shot":
+				audio.play("hit", -14.0)
 			"enemy_killed":
-				if bool(cev.get("is_boss", false)):
+				var k_mut: bool = bool(cev.get("is_mutated", false))
+				var k_boss: bool = bool(cev.get("is_boss", false))
+				if objectives != null:
+					objectives.record_enemy_kill(k_mut, k_boss)
+				var kt: Vector2i = cev.get("tile", Vector2i(20, 20))
+				impact_fx.emit("crit" if (k_boss or k_mut) else "hit", grid.tile_to_world(kt), 1.0 if k_boss else (0.55 if k_mut else 0.3))
+				audio.play("crit" if (k_boss or k_mut) else "hit", -7.0 if k_boss else -11.0)
+				if k_boss:
 					log_message.emit("Apex Alpha defeated! Harvest the corpse for a Spore Core.", "good")
+					_check_objectives()
 
 	# 7. Active expedition tick
 	if expedition != null:
@@ -292,10 +357,17 @@ func _sim_tick(dt: float) -> void:
 		time_light.rebuild_light_grid(buildings)
 		light_grid_updated.emit()
 
+	# 8b. Periodic lightweight objective evaluation (every 2.0s)
+	_chapter_check_timer += dt
+	if _chapter_check_timer >= 2.0:
+		_chapter_check_timer = 0.0
+		_check_objectives()
+
 	# 9. Check failure condition (all villagers dead)
 	if _count_living_villagers() <= 0 and not is_game_over:
 		is_game_over = true
 		is_paused = true
+		audio.play("gameover", -5.0)
 		log_message.emit("The clearing has fallen silent. Game Over.", "danger")
 		game_over.emit("All villagers perished.")
 
@@ -377,6 +449,7 @@ func _tick_villagers(dt: float) -> void:
 
 func _handle_new_day() -> void:
 	log_message.emit("Dawn breaks on Day %d." % time_light.day_number, "good")
+	audio.play("dawn", -9.0)
 
 	# Build occupied dictionary so encroachment never overwrites buildings or villagers
 	var occupied: Dictionary = {}
@@ -391,6 +464,47 @@ func _handle_new_day() -> void:
 	)
 	if not reclaimed.is_empty():
 		log_message.emit("Jungle reclaimed %d unlit clearing tile(s)." % reclaimed.size(), "warn")
+
+	# Evaluate chapters & roll lively dawn event
+	if objectives != null:
+		_check_objectives()
+		var daily_ev: Dictionary = objectives.roll_daily_event(time_light.day_number, time_light.weather, rng)
+		if not daily_ev.is_empty():
+			log_message.emit("%s: %s" % [str(daily_ev.get("title", "Event")), str(daily_ev.get("text", ""))], str(daily_ev.get("severity", "info")))
+			if daily_ev.has("rewards") and daily_ev["rewards"] is Dictionary:
+				var r_dict: Dictionary = daily_ev["rewards"]
+				for rk in r_dict.keys():
+					economy.add_resource(str(rk), int(r_dict[rk]))
+				resource_changed.emit()
+			var morale_b: float = float(daily_ev.get("morale_bonus", 0.0))
+			if morale_b > 0.0:
+				for mv in villagers:
+					if mv.state != GameConstants.VillagerState.DEAD:
+						mv.adjust_morale(morale_b)
+
+	# Dawn wanderer recruitment if morale >= 65 and housing allows (3 + hut_count * 2, cap 16)
+	var hut_count: int = 0
+	for hb in buildings:
+		if hb.built and hb.type == GameConstants.BuildingType.HUT:
+			hut_count += 1
+	var max_pop: int = mini(16, 3 + hut_count * 2)
+	var living_now: int = _count_living_villagers()
+	var avg_morale: float = _get_average_morale()
+	if living_now < max_pop and avg_morale >= 65.0 and rng.randf() < 0.35:
+		var camp: JungleBuilding = get_campfire()
+		var spawn_center: Vector2i = camp.tile_pos if camp != null else Vector2i(20, 20)
+		var nid: int = _next_villager_id
+		_next_villager_id += 1
+		var nv: JungleVillager = JungleVillager.create_procedural(nid, rng)
+		nv.tile_pos = _find_clear_tile_near(spawn_center + Vector2i(1, 1), 3)
+		nv.pos = grid.tile_to_world(nv.tile_pos)
+		nv.prev_pos = nv.pos
+		nv.target_tile = nv.tile_pos
+		nv.set_role_for_phase(time_light.phase)
+		villagers.append(nv)
+		villager_updated.emit(nv.id)
+		audio.play("upgrade", -8.0)
+		log_message.emit("A wanderer arrived at dawn! %s joined the camp." % nv.display_name, "good")
 
 	# Daily auto-save on dawn
 	if SaveManager != null and SaveManager.has_method("save_game"):
@@ -426,6 +540,8 @@ func _handle_expedition_event(eev: Dictionary) -> void:
 			economy.add_resource(str(k), int(rewards[k]))
 		res_dirty = true
 	if str(eev.get("type", "")) == "completed":
+		if objectives != null:
+			objectives.record_expedition_completed()
 		var food_refund: int = int(eev.get("food_refund", 0))
 		var salves_refund: int = int(eev.get("salves_refund", 0))
 		if food_refund > 0:
@@ -464,6 +580,7 @@ func _handle_expedition_event(eev: Dictionary) -> void:
 				villagers.append(nv)
 				villager_updated.emit(nv.id)
 				log_message.emit("Rescued %s joined the camp!" % nv.display_name, "good")
+		_check_objectives()
 	if res_dirty:
 		resource_changed.emit()
 
@@ -612,10 +729,127 @@ func place_building(building_type: int, tile: Vector2i) -> bool:
 		time_light.rebuild_light_grid(buildings)
 		light_grid_updated.emit()
 
+	if objectives != null:
+		objectives.record_building_built()
+	audio.play("build", -7.0)
+	impact_fx.emit("build", grid.tile_to_world(tile), 0.25)
 	resource_changed.emit()
 	log_message.emit("Built structure at (%d, %d)." % [tile.x, tile.y], "good")
 	select_entity("building", b.id, tile)
+	_check_objectives()
 	return true
+
+
+func upgrade_building(building_id: int) -> bool:
+	var b: JungleBuilding = get_building_by_id(building_id)
+	if b == null or not b.built:
+		return false
+	var cost: Dictionary = b.get_upgrade_cost()
+	if cost.is_empty():
+		log_message.emit("Building is already at max level (Lv.3).", "info")
+		return false
+	if not economy.consume_cost(cost):
+		log_message.emit("Insufficient resources to upgrade.", "warn")
+		return false
+	if b.upgrade(grid):
+		if b.light_radius > 0:
+			time_light.mark_light_dirty()
+			time_light.rebuild_light_grid(buildings)
+			light_grid_updated.emit()
+		if objectives != null:
+			objectives.record_building_upgraded()
+		audio.play("upgrade", -6.0)
+		impact_fx.emit("upgrade", grid.tile_to_world(b.tile_pos), 0.35)
+		resource_changed.emit()
+		log_message.emit("Upgraded building to Lv.%d!" % b.level, "good")
+		selection_changed.emit(selected_kind, selected_id, selected_tile)
+		_check_objectives()
+		return true
+	return false
+
+
+func unlock_tech(tech_id: String) -> bool:
+	if objectives == null or objectives.has_tech(tech_id):
+		return false
+	var cost: Dictionary = {}
+	var t_name: String = tech_id.replace("_", " ").capitalize()
+	if GameConstants.TECH_DEFS.has(tech_id):
+		var tdef: Dictionary = GameConstants.TECH_DEFS[tech_id]
+		cost = tdef.get("cost", {}).duplicate()
+		t_name = str(tdef.get("name", t_name))
+	else:
+		return false
+	if not economy.consume_cost(cost):
+		log_message.emit("Not enough materials to unlock %s." % t_name, "warn")
+		return false
+	if not objectives.unlock_tech(tech_id):
+		return false
+
+	# Apply immediate building buffs for framing/torches
+	if tech_id == "ironwood_framing":
+		for b in buildings:
+			b.max_hp = roundf(b.max_hp * 1.25)
+			b.hp = minf(b.max_hp, roundf(b.hp * 1.25))
+	elif tech_id == "refined_torches":
+		for b in buildings:
+			if b.light_radius > 0:
+				b.light_radius += 1
+		time_light.mark_light_dirty()
+		time_light.rebuild_light_grid(buildings)
+		light_grid_updated.emit()
+
+	audio.play("upgrade", -5.0)
+	resource_changed.emit()
+	objective_updated.emit()
+	log_message.emit("Tech unlocked: %s!" % t_name, "good")
+	return true
+
+
+func continue_endless() -> void:
+	if objectives != null:
+		objectives.endless_mode = true
+	is_paused = false
+	sim_speed = 1.0
+	objective_updated.emit()
+	log_message.emit("Endless Canopy mode engaged. Survive as long as you can!", "info")
+
+
+func toggle_mute() -> bool:
+	if audio == null:
+		return false
+	return audio.toggle_mute()
+
+
+func get_defense_score() -> float:
+	var score: float = 0.0
+	for b in buildings:
+		if not b.built:
+			continue
+		match b.type:
+			GameConstants.BuildingType.WALL:
+				score += 8.0 * float(b.level)
+			GameConstants.BuildingType.WATCHTOWER:
+				score += 22.0 * float(b.level)
+			GameConstants.BuildingType.SPIKE_TRAP:
+				score += 10.0 * float(b.level)
+			GameConstants.BuildingType.BRAZIER:
+				score += 5.0 * float(b.level)
+	for v in villagers:
+		if v.state == GameConstants.VillagerState.DEAD:
+			continue
+		if v.day_role == GameConstants.Role.GUARD or v.night_role == GameConstants.Role.GUARD or v.active_role == GameConstants.Role.GUARD:
+			score += 14.0
+			if v.weapon != "":
+				score += 6.0
+	if objectives != null and objectives.has_tech("chitin_forging"):
+		score += 15.0
+	return score
+
+
+func get_stats_summary() -> Dictionary:
+	if objectives == null:
+		return {"days_survived": time_light.day_number, "best_day_ever": time_light.day_number}
+	return objectives.get_stats_dict(time_light.day_number)
 
 
 func destroy_building(building_id: int) -> bool:
@@ -828,9 +1062,14 @@ func cancel_craft(index: int) -> bool:
 
 
 func harvest_corpse(corpse_id: int, villager_id: int = -1) -> bool:
+	var corpse_preview: Dictionary = combat.get_corpse_by_id(corpse_id)
+	var was_mutated: bool = bool(corpse_preview.get("is_mutated", false))
+	var was_boss: bool = bool(corpse_preview.get("is_boss", false))
 	var v: JungleVillager = get_villager_by_id(villager_id) if villager_id >= 0 else _find_best_harvester()
 	var res: Dictionary = combat.harvest_corpse(corpse_id, v, economy)
 	if bool(res.get("ok", false)):
+		if objectives != null:
+			objectives.record_corpse_harvest(was_mutated, was_boss)
 		resource_changed.emit()
 		if v != null:
 			villager_updated.emit(v.id)
@@ -842,6 +1081,7 @@ func harvest_corpse(corpse_id: int, villager_id: int = -1) -> bool:
 		log_message.emit(note, "good" if float(res.get("infection_applied", 0.0)) <= 0.0 else "warn")
 		if selected_kind == "corpse" and selected_id == corpse_id:
 			clear_selection()
+		_check_objectives()
 		return true
 	return false
 
@@ -990,6 +1230,7 @@ func get_save_data() -> Dictionary:
 		"combat": combat.to_dict(),
 		"spawner": spawner.to_dict(),
 		"expedition": expedition.to_dict(),
+		"objectives": objectives.to_dict() if objectives != null else {},
 		"villagers": ser_villagers,
 		"buildings": ser_buildings,
 	}
@@ -1021,6 +1262,12 @@ func load_save_data(data: Dictionary) -> bool:
 		spawner.from_dict(data["spawner"])
 	if data.has("expedition") and data["expedition"] is Dictionary:
 		expedition.from_dict(data["expedition"])
+	if objectives == null:
+		objectives = ObjectiveSystem.new()
+	if data.has("objectives") and data["objectives"] is Dictionary:
+		objectives.from_dict(data["objectives"])
+	else:
+		objectives.reset(false)
 
 	villagers.clear()
 	if data.has("villagers") and data["villagers"] is Array:
@@ -1043,6 +1290,7 @@ func load_save_data(data: Dictionary) -> bool:
 	resource_changed.emit()
 	day_phase_changed.emit(time_light.phase, time_light.day_number)
 	expedition_updated.emit()
+	objective_updated.emit()
 	log_message.emit("Save loaded (Day %d)." % time_light.day_number, "good")
 	return true
 
@@ -1053,6 +1301,11 @@ func _create_building_internal(building_type: int, tile: Vector2i, built_now: bo
 	var bid: int = _next_building_id
 	_next_building_id += 1
 	var b: JungleBuilding = JungleBuilding.new(bid, building_type, tile, built_now)
+	if objectives != null and objectives.has_tech("ironwood_framing"):
+		b.max_hp = roundf(b.max_hp * 1.25)
+		b.hp = b.max_hp
+	if objectives != null and objectives.has_tech("refined_torches") and b.light_radius > 0:
+		b.light_radius += 1
 	if GameConstants.BUILDING_DEFS.has(building_type):
 		var def: Dictionary = GameConstants.BUILDING_DEFS[building_type]
 		var walkable: bool = bool(def.get("walkable", false))
@@ -1135,3 +1388,88 @@ func _build_crew_stats(crew_ids: Array[int]) -> Array[Dictionary]:
 				"has_tracker": v.has_trait(GameConstants.Trait.TRACKER),
 			})
 	return out
+
+
+func _check_objectives() -> void:
+	if objectives == null:
+		return
+	var completed: Array[Dictionary] = objectives.evaluate_chapters(
+		time_light.day_number, buildings, villagers, economy
+	)
+	var changed: bool = false
+	for ch in completed:
+		changed = true
+		var title: String = str(ch.get("title", "Chapter"))
+		log_message.emit("Chapter Complete: %s!" % title, "good")
+		if ch.has("rewards") and ch["rewards"] is Dictionary:
+			var r_dict: Dictionary = ch["rewards"]
+			for rk in r_dict.keys():
+				economy.add_resource(str(rk), int(r_dict[rk]))
+		if ch.has("gear_rewards") and ch["gear_rewards"] is Dictionary:
+			var g_dict: Dictionary = ch["gear_rewards"]
+			for gk in g_dict.keys():
+				economy.add_gear(str(gk), int(g_dict[gk]))
+		resource_changed.emit()
+		audio.play("victory" if bool(ch.get("triggers_victory", false)) else "upgrade", -5.0)
+		if bool(ch.get("triggers_victory", false)):
+			is_paused = true
+			sim_speed = 0.0
+			victory_reached.emit(get_stats_summary())
+	if changed or not completed.is_empty():
+		objective_updated.emit()
+
+
+func _get_average_morale() -> float:
+	var sum: float = 0.0
+	var count: int = 0
+	for v in villagers:
+		if v.state != GameConstants.VillagerState.DEAD:
+			sum += v.morale
+			count += 1
+	return (sum / float(count)) if count > 0 else 0.0
+
+
+func _init_ambient_deer() -> void:
+	ambient_deer.clear()
+	var center: Vector2i = Vector2i(GameConstants.GRID_SIZE / 2, GameConstants.GRID_SIZE / 2)
+	var offsets: Array[Vector2i] = [
+		Vector2i(-8, -6),
+		Vector2i(9, -5),
+		Vector2i(-7, 8),
+		Vector2i(8, 7),
+	]
+	for i in range(offsets.size()):
+		var tile: Vector2i = _find_clear_tile_near(center + offsets[i], 4)
+		var world_p: Vector2 = grid.tile_to_world(tile)
+		ambient_deer.append({
+			"id": i + 1,
+			"pos": world_p,
+			"prev_pos": world_p,
+			"target": world_p,
+			"facing": Vector2.RIGHT if (i % 2 == 0) else Vector2.LEFT,
+		})
+
+
+func _tick_ambient_deer(dt: float) -> void:
+	if ambient_deer.is_empty():
+		return
+	var tile_px: float = float(GameConstants.TILE_SIZE)
+	for deer in ambient_deer:
+		var pos: Vector2 = deer["pos"]
+		var target: Vector2 = deer["target"]
+		deer["prev_pos"] = pos
+		var to_t: Vector2 = target - pos
+		var dist: float = to_t.length()
+		if dist < 6.0:
+			if rng.randf() < 0.12:
+				var cur_tile: Vector2i = grid.world_to_tile(pos)
+				var nt: Vector2i = cur_tile + Vector2i(rng.randi_range(-3, 3), rng.randi_range(-3, 3))
+				if grid.in_bounds(nt) and grid.is_walkable(nt):
+					deer["target"] = grid.tile_to_world(nt)
+		else:
+			var dir: Vector2 = to_t / dist
+			var step: float = minf(dist, 26.0 * dt)
+			deer["pos"] = pos + dir * step
+			deer["facing"] = dir
+			if deer["pos"].length() > float(GameConstants.GRID_SIZE) * tile_px:
+				deer["pos"] = pos

@@ -10,7 +10,10 @@ const VILLAGER_POOL_SIZE: int = 32
 const LIGHT_POOL_SIZE: int = 32
 const TREE_POOL_SIZE: int = 220
 const ROCK_POOL_SIZE: int = 64
-const SHADOW_POOL_SIZE: int = 240 # trees + rocks + buildings + villagers + enemies
+const DEER_POOL_SIZE: int = 4
+const EDGE_ARROW_POOL_SIZE: int = 6
+const FX_RING_POOL_SIZE: int = 8
+const SHADOW_POOL_SIZE: int = 248 # trees + rocks + buildings + villagers + enemies + deer
 const MAX_RIVER_SHIMMERS: int = 240
 const MAX_AMBIENT_SPARKS: int = 40 # rising embers + dusk/night fireflies (1 draw call!)
 const MAX_WEATHER_STREAKS: int = 48
@@ -57,13 +60,24 @@ var _corpse_pool: Array[Sprite2D] = []
 var _shadow_pool: Array[Sprite2D] = []
 var _tree_pool: Array[Sprite2D] = []
 var _rock_pool: Array[Sprite2D] = []
+var _deer_pool: Array[Sprite2D] = []
 var _building_pool: Array[Sprite2D] = []
 var _villager_pool: Array[Sprite2D] = []
 var _carry_pool: Array[Sprite2D] = []
 var _enemy_pool: Array[Sprite2D] = []
 var _projectile_pool: Array[Sprite2D] = []
 var _light_pool: Array[Sprite2D] = []
+var _edge_arrow_pool: Array[Sprite2D] = []
+var _fx_ring_pool: Array[Sprite2D] = []
+var _fx_ring_data: Array[Dictionary] = []
 var _label_pool: Array[Label] = []
+
+var _shake_mag: float = 0.0
+var _shake_rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var _safe_zone_radius: float = 0.0
+var _safe_zone_center: Vector2 = Vector2.ZERO
+var _safe_zone_color: Color = Color(0.98, 0.72, 0.24, 0.65)
+var _had_safe_zone_last_frame: bool = false
 
 # Static world prop coordinates rebuilt only on map gen/dirty tiles (zero per-frame grid scan!)
 var _tree_props: Array[Dictionary] = [] # {pos: Vector2, is_ironwood: bool, seed: int, scale: float}
@@ -115,6 +129,8 @@ func _ready() -> void:
 			SimManager.state_ticked.connect(_on_sim_ticked)
 		if SimManager.has_signal("selection_changed") and not SimManager.selection_changed.is_connected(_on_selection_changed):
 			SimManager.selection_changed.connect(_on_selection_changed)
+		if SimManager.has_signal("impact_fx") and not SimManager.impact_fx.is_connected(_on_impact_fx):
+			SimManager.impact_fx.connect(_on_impact_fx)
 		if SimManager.grid != null:
 			_rebake_all_chunks(SimManager.grid)
 
@@ -218,6 +234,14 @@ func _init_layers() -> void:
 		world_objs.add_child(sp)
 		_rock_pool.append(sp)
 
+	# 5d. Peaceful ambient deer pool (inside unified Y-sort!)
+	for i in range(DEER_POOL_SIZE):
+		var sp := Sprite2D.new()
+		sp.visible = false
+		sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		world_objs.add_child(sp)
+		_deer_pool.append(sp)
+
 	# 6. Buildings pool
 	for i in range(BUILDING_POOL_SIZE):
 		var sp := Sprite2D.new()
@@ -312,6 +336,35 @@ func _init_layers() -> void:
 	# 14. Culled weather MultiMeshInstance2D (1 draw call for rain/monsoon!)
 	_weather_mm = _create_multimesh_layer("WeatherStreaks", MAX_WEATHER_STREAKS, 12)
 	_weather_mm.visible = false
+
+	# 15. Impact ring FX pool (zero runtime allocations!)
+	var fx_root := Node2D.new()
+	fx_root.name = "ImpactFxPool"
+	fx_root.z_index = 9
+	fx_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	add_child(fx_root)
+	var ring_tex: Texture2D = ArtFactory.fx_ring_tex if "fx_ring_tex" in ArtFactory else null
+	for i in range(FX_RING_POOL_SIZE):
+		var sp := Sprite2D.new()
+		sp.texture = ring_tex
+		sp.visible = false
+		fx_root.add_child(sp)
+		_fx_ring_pool.append(sp)
+		_fx_ring_data.append({"active": false, "pos": Vector2.ZERO, "life": 0.0, "max_life": 0.35, "scale": 1.0, "col": Color.WHITE})
+
+	# 16. Off-screen raider edge warning arrows pool
+	var arrow_root := Node2D.new()
+	arrow_root.name = "EdgeArrowsPool"
+	arrow_root.z_index = 12
+	arrow_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	add_child(arrow_root)
+	var arrow_tex: Texture2D = ArtFactory.edge_arrow_tex if "edge_arrow_tex" in ArtFactory else null
+	for i in range(EDGE_ARROW_POOL_SIZE):
+		var sp := Sprite2D.new()
+		sp.texture = arrow_tex
+		sp.visible = false
+		arrow_root.add_child(sp)
+		_edge_arrow_pool.append(sp)
 
 
 func _create_multimesh_layer(node_name: String, max_instances: int, z: int) -> MultiMeshInstance2D:
@@ -495,11 +548,15 @@ func _process(delta: float) -> void:
 	_update_spore_clouds(view_rect)
 	_update_corpses(view_rect)
 	_update_trees_and_rocks(view_rect)
+	_update_deer(view_rect, alpha)
 	_update_buildings(view_rect)
 	_update_villagers(view_rect, alpha)
 	_update_enemies(view_rect, alpha)
+	_update_edge_arrows(view_rect, alpha)
 	_update_projectiles(view_rect)
 	_update_lights(view_rect)
+	_update_fx_rings(delta)
+	_update_screen_shake(delta)
 	_update_ambient_sparks(view_rect)
 	_update_labels(view_rect)
 	_update_weather(view_rect)
@@ -508,10 +565,12 @@ func _process(delta: float) -> void:
 	for si in range(_shadow_cursor, _shadow_pool.size()):
 		_shadow_pool[si].visible = false
 
-	# Only redraw _BarsOverlay when bars actually exist or just cleared!
+	# Only redraw _BarsOverlay when bars or safe-zone ring actually exist or just cleared!
 	var has_bars: bool = not _bar_rects_bg.is_empty()
-	if _bars_overlay != null and (has_bars or _had_bars_last_frame):
+	var has_zone: bool = _safe_zone_radius > 0.0
+	if _bars_overlay != null and (has_bars or _had_bars_last_frame or has_zone or _had_safe_zone_last_frame):
 		_had_bars_last_frame = has_bars
+		_had_safe_zone_last_frame = has_zone
 		_bars_overlay.queue_redraw()
 
 
@@ -666,25 +725,35 @@ func _update_buildings(view_rect: Rect2) -> void:
 	var idx: int = 0
 	var ts: float = float(GameConstants.TILE_SIZE)
 	var alt_flame: bool = (int(floor(_anim_time / 0.18)) & 1) == 1
+	_safe_zone_radius = 0.0
 	for b in SimManager.buildings:
 		if idx >= _building_pool.size():
 			break
 		if b == null:
 			continue
 		var pos := Vector2((float(b.tile_pos.x) + 0.5) * ts, (float(b.tile_pos.y) + 0.5) * ts)
+		if _selected_kind == "building" and _selected_id == int(b.id) and b.light_radius > 0:
+			_safe_zone_center = pos
+			_safe_zone_radius = float(b.light_radius) * ts
+			_safe_zone_color = Color(0.45, 0.88, 1.0, 0.65) if int(b.type) == GameConstants.BuildingType.WATCHTOWER else Color(0.98, 0.72, 0.24, 0.65)
 		if not view_rect.has_point(pos):
 			continue
 		var is_lit: bool = (b.max_fuel <= 0.0) or (b.fuel > 0.0)
 		var is_large: bool = ArtFactory.is_large_building(b.type)
 		var sp: Sprite2D = _building_pool[idx]
 		sp.visible = true
-		sp.texture = ArtFactory.get_building_variant_texture(b.type, b.id, is_lit, alt_flame)
+		var blevel: int = int(b.level) if "level" in b else 1
+		if ArtFactory.has_method("get_building_level_texture"):
+			sp.texture = ArtFactory.get_building_level_texture(b.type, b.id, blevel, is_lit, alt_flame)
+		else:
+			sp.texture = ArtFactory.get_building_variant_texture(b.type, b.id, is_lit, alt_flame)
+		var lv_boost: float = 1.0 + float(maxi(0, blevel - 1)) * 0.06
 		if is_large:
-			sp.scale = Vector2(0.60, 0.60)
+			sp.scale = Vector2(0.60 * lv_boost, 0.60 * lv_boost)
 			sp.position = pos
 			sp.offset = Vector2(0.0, -13.0)
 		else:
-			sp.scale = Vector2.ONE
+			sp.scale = Vector2(lv_boost, lv_boost)
 			sp.position = pos
 			sp.offset = Vector2.ZERO
 		sp.modulate = Color(1.0, 1.0, 1.0, 1.0 if b.built else 0.62)
@@ -1143,12 +1212,171 @@ func _handle_tap(screen_pos: Vector2) -> void:
 	tile_tapped.emit(world_pos, tile_pos)
 
 
+func _on_impact_fx(kind: String, pos: Vector2, intensity: float) -> void:
+	var power: float = clampf(intensity, 0.25, 2.5)
+	var shake_add: float = 0.0
+	var ring_col := Color(1.0, 0.88, 0.45, 0.95)
+	var max_life: float = 0.30
+	var ring_scale: float = 1.0
+	match kind:
+		"crit":
+			shake_add = 3.5 * power
+			ring_col = Color(1.0, 0.72, 0.20, 1.0)
+			ring_scale = 1.25
+		"spore_burst":
+			shake_add = 4.5 * power
+			ring_col = Color(0.55, 1.0, 0.22, 0.95)
+			ring_scale = 2.6
+			max_life = 0.55
+		"boss_roar":
+			shake_add = 8.0 * power
+			ring_col = Color(1.0, 0.26, 0.36, 0.98)
+			ring_scale = 3.4
+			max_life = 0.65
+		"building_destroyed":
+			shake_add = 6.5 * power
+			ring_col = Color(1.0, 0.46, 0.16, 0.95)
+			ring_scale = 2.2
+			max_life = 0.48
+		"build", "upgrade":
+			shake_add = 1.6 * power
+			ring_col = Color(0.98, 0.88, 0.36, 0.90)
+			ring_scale = 1.6
+		_:
+			shake_add = 1.5 * power
+
+	_shake_mag = clampf(_shake_mag + shake_add, 0.0, 11.0)
+	for i in range(_fx_ring_data.size()):
+		var fd: Dictionary = _fx_ring_data[i]
+		if not bool(fd["active"]):
+			fd["active"] = true
+			fd["pos"] = pos
+			fd["life"] = max_life
+			fd["max_life"] = max_life
+			fd["scale"] = ring_scale
+			fd["col"] = ring_col
+			return
+
+
+func _update_fx_rings(delta: float) -> void:
+	for i in range(_fx_ring_data.size()):
+		var fd: Dictionary = _fx_ring_data[i]
+		var sp: Sprite2D = _fx_ring_pool[i]
+		if not bool(fd["active"]):
+			sp.visible = false
+			continue
+		var life: float = float(fd["life"]) - delta
+		if life <= 0.0 or sp.texture == null:
+			fd["active"] = false
+			sp.visible = false
+			continue
+		fd["life"] = life
+		var max_life: float = maxf(float(fd["max_life"]), 0.01)
+		var t: float = 1.0 - (life / max_life)
+		var base_s: float = float(fd["scale"])
+		var cur_s: float = (0.35 + t * 1.15) * base_s
+		var col: Color = fd["col"]
+		col.a = clampf(1.0 - t, 0.0, 1.0)
+		sp.visible = true
+		sp.position = fd["pos"]
+		sp.scale = Vector2(cur_s, cur_s)
+		sp.modulate = col
+
+
+func _update_screen_shake(delta: float) -> void:
+	if camera == null:
+		return
+	if _shake_mag > 0.08:
+		camera.offset = Vector2(
+			_shake_rng.randf_range(-_shake_mag, _shake_mag),
+			_shake_rng.randf_range(-_shake_mag, _shake_mag)
+		)
+		_shake_mag *= exp(-12.0 * delta)
+	else:
+		_shake_mag = 0.0
+		if camera.offset != Vector2.ZERO:
+			camera.offset = Vector2.ZERO
+
+
+func _update_deer(view_rect: Rect2, alpha: float) -> void:
+	var idx: int = 0
+	if SimManager != null and "ambient_deer" in SimManager and ArtFactory.has_method("get_deer_anim_texture"):
+		var deer_arr: Array = SimManager.ambient_deer
+		for d_var in deer_arr:
+			if idx >= _deer_pool.size():
+				break
+			if not (d_var is Dictionary):
+				continue
+			var d: Dictionary = d_var
+			var prev_p: Vector2 = d.get("prev_pos", d.get("pos", Vector2.ZERO))
+			var cur_p: Vector2 = d.get("pos", prev_p)
+			var p: Vector2 = prev_p.lerp(cur_p, alpha)
+			if not view_rect.has_point(p):
+				continue
+			var facing: Vector2 = d.get("facing", Vector2.RIGHT)
+			var did: int = int(d.get("id", idx))
+			var sp: Sprite2D = _deer_pool[idx]
+			sp.visible = true
+			sp.texture = ArtFactory.get_deer_anim_texture(facing, _anim_time, did)
+			sp.scale = Vector2(0.86, 0.86)
+			sp.position = p + Vector2(0.0, -3.0)
+			_push_shadow(p + Vector2(0.0, 8.0), 0.72)
+			idx += 1
+	for i in range(idx, _deer_pool.size()):
+		_deer_pool[i].visible = false
+
+
+func _update_edge_arrows(view_rect: Rect2, alpha: float) -> void:
+	var idx: int = 0
+	if SimManager != null and SimManager.pool != null and camera != null:
+		var z: float = maxf(camera.zoom.x, 0.25)
+		var inset: float = 28.0 / z
+		var inner_rect: Rect2 = view_rect.grow(-inset)
+		var center: Vector2 = view_rect.get_center()
+		var arrow_scale: float = clampf(1.15 / z, 0.75, 1.8)
+		for e in SimManager.pool.enemies:
+			if idx >= _edge_arrow_pool.size():
+				break
+			if e == null or not e.active or e.camouflaged:
+				continue
+			var p: Vector2 = e.prev_pos.lerp(e.pos, alpha)
+			if view_rect.has_point(p):
+				continue
+			var dir: Vector2 = (p - center).normalized()
+			if dir.length_squared() < 0.01:
+				continue
+			var ap: Vector2 = Vector2(
+				clampf(p.x, inner_rect.position.x, inner_rect.end.x),
+				clampf(p.y, inner_rect.position.y, inner_rect.end.y)
+			)
+			var sp: Sprite2D = _edge_arrow_pool[idx]
+			sp.visible = true
+			sp.position = ap
+			sp.rotation = dir.angle()
+			sp.scale = Vector2(arrow_scale, arrow_scale)
+			if e.is_boss:
+				sp.modulate = Color(1.0, 0.28, 0.56, 0.95)
+			elif e.is_mutated:
+				sp.modulate = COL_TOXIC
+			else:
+				sp.modulate = COL_HP_LOW
+			idx += 1
+	for i in range(idx, _edge_arrow_pool.size()):
+		_edge_arrow_pool[i].visible = false
+
+
 class _BarsOverlay extends Node2D:
 	var renderer: WorldRenderer = null
 
 	func _draw() -> void:
 		if renderer == null:
 			return
+		if renderer._safe_zone_radius > 0.0:
+			var pulse: float = 0.60 + 0.35 * sin(renderer._anim_time * 3.2)
+			var zc: Color = renderer._safe_zone_color
+			zc.a = pulse
+			draw_arc(renderer._safe_zone_center, renderer._safe_zone_radius, 0.0, TAU, 48, zc, 2.0)
+			draw_circle(renderer._safe_zone_center, renderer._safe_zone_radius, Color(zc.r, zc.g, zc.b, 0.06))
 		var bg_col := WorldRenderer.COL_HP_BG
 		var count: int = renderer._bar_rects_bg.size()
 		for i in range(count):

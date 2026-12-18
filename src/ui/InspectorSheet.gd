@@ -311,7 +311,9 @@ func _build_building_view(bid: int) -> void:
 
 	_kind_badge.text = "BUILDING"
 	_kind_badge.add_theme_color_override("font_color", COL_EMBER)
-	_title_label.text = "%s  (%d, %d)" % [_building_name(int(b.type)), b.tile_pos.x, b.tile_pos.y]
+	var blevel: int = int(b.level) if "level" in b else 1
+	var max_lv: int = int(GameConstants.BUILDING_MAX_LEVEL) if "BUILDING_MAX_LEVEL" in GameConstants else 3
+	_title_label.text = "%s  Lv.%d  (%d, %d)" % [_building_name(int(b.type)), blevel, b.tile_pos.x, b.tile_pos.y]
 	var status_txt := "Built" if b.built else "Building %.0f%%" % (float(b.build_progress) * 100.0)
 	_subtitle_label.text = status_txt
 	_subtitle_label.add_theme_color_override("font_color", COL_GREEN if b.built else COL_WARN)
@@ -388,6 +390,25 @@ func _build_building_view(bid: int) -> void:
 		var exp_btn := _make_button("Open Expedition", Color(0.16, 0.32, 0.42), COL_WATER)
 		exp_btn.pressed.connect(func() -> void: open_expedition_requested.emit())
 		av.add_child(exp_btn)
+
+	if b.built:
+		if blevel < max_lv and b.has_method("get_upgrade_cost"):
+			var up_cost: Dictionary = b.get_upgrade_cost()
+			var can_up: bool = SimManager.economy != null and not up_cost.is_empty() and SimManager.economy.has_cost(up_cost)
+			var up_btn := _make_button("Upgrade Lv.%d->%d (%s)" % [blevel, blevel + 1, _format_cost(up_cost)], Color(0.42, 0.28, 0.10), COL_WARN)
+			up_btn.disabled = not can_up
+			up_btn.pressed.connect(func() -> void:
+				if SimManager.has_method("upgrade_building"):
+					SimManager.upgrade_building(bid)
+				_rebuild()
+			)
+			av.add_child(up_btn)
+		elif blevel >= max_lv:
+			var max_lbl := Label.new()
+			max_lbl.text = "MAX LV.%d" % max_lv
+			max_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			max_lbl.add_theme_color_override("font_color", COL_WARN)
+			av.add_child(max_lbl)
 
 
 # ---------------------------------------------------------------------------
@@ -760,6 +781,7 @@ func _villager_state_name(s: int) -> String:
 
 
 func _apply_base_styles() -> void:
+	theme = ThemeFactory.build_jungle_theme()
 	var panel_sb := StyleBoxFlat.new()
 	panel_sb.bg_color = COL_BG
 	panel_sb.border_color = COL_BORDER

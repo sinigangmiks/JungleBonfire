@@ -6,7 +6,7 @@
 layout_mode = 3
 anchors_preset = 10
 anchor_right = 1.0
-offset_bottom = 96.0
+offset_bottom = 136.0
 grow_horizontal = 2
 mouse_filter = 2
 script = ExtResource("1_hud")
@@ -35,17 +35,17 @@ theme_override_constants/separation = 6
 
 [node name="ControlsRow" type="HBoxContainer" parent="TopBarPanel/Margin/RootVBox"]
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 7
 
 [node name="DayPhaseLabel" type="Label" parent="TopBarPanel/Margin/RootVBox/ControlsRow"]
-custom_minimum_size = Vector2(132, 0)
+custom_minimum_size = Vector2(126, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 15
 text = "Day 1 • DAY"
 vertical_alignment = 1
 
 [node name="WeatherBadge" type="Label" parent="TopBarPanel/Margin/RootVBox/ControlsRow"]
-custom_minimum_size = Vector2(92, 0)
+custom_minimum_size = Vector2(82, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 13
 text = "CLEAR"
@@ -53,7 +53,7 @@ horizontal_alignment = 1
 vertical_alignment = 1
 
 [node name="ClockBar" type="ProgressBar" parent="TopBarPanel/Margin/RootVBox/ControlsRow"]
-custom_minimum_size = Vector2(130, 14)
+custom_minimum_size = Vector2(110, 14)
 layout_mode = 2
 size_flags_vertical = 4
 max_value = 1.0
@@ -61,7 +61,7 @@ value = 0.25
 show_percentage = false
 
 [node name="MutationLabel" type="Label" parent="TopBarPanel/Margin/RootVBox/ControlsRow"]
-custom_minimum_size = Vector2(104, 0)
+custom_minimum_size = Vector2(92, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 13
 text = "Mut: 22%"
@@ -72,33 +72,38 @@ vertical_alignment = 1
 layout_mode = 2
 size_flags_horizontal = 3
 
+[node name="CampBtn" type="Button" parent="TopBarPanel/Margin/RootVBox/ControlsRow"]
+custom_minimum_size = Vector2(72, 44)
+layout_mode = 2
+text = "Camp"
+
 [node name="SpeedPauseBtn" type="Button" parent="TopBarPanel/Margin/RootVBox/ControlsRow"]
-custom_minimum_size = Vector2(52, 44)
+custom_minimum_size = Vector2(48, 44)
 layout_mode = 2
 text = "0x"
 
 [node name="Speed1xBtn" type="Button" parent="TopBarPanel/Margin/RootVBox/ControlsRow"]
-custom_minimum_size = Vector2(52, 44)
+custom_minimum_size = Vector2(48, 44)
 layout_mode = 2
 text = "1x"
 
 [node name="Speed2xBtn" type="Button" parent="TopBarPanel/Margin/RootVBox/ControlsRow"]
-custom_minimum_size = Vector2(52, 44)
+custom_minimum_size = Vector2(48, 44)
 layout_mode = 2
 text = "2x"
 
 [node name="ShiftsBtn" type="Button" parent="TopBarPanel/Margin/RootVBox/ControlsRow"]
-custom_minimum_size = Vector2(88, 44)
+custom_minimum_size = Vector2(82, 44)
 layout_mode = 2
 text = "Shifts"
 
 [node name="ExpeditionBtn" type="Button" parent="TopBarPanel/Margin/RootVBox/ControlsRow"]
-custom_minimum_size = Vector2(108, 44)
+custom_minimum_size = Vector2(102, 44)
 layout_mode = 2
 text = "Expedition"
 
 [node name="SettingsBtn" type="Button" parent="TopBarPanel/Margin/RootVBox/ControlsRow"]
-custom_minimum_size = Vector2(92, 44)
+custom_minimum_size = Vector2(86, 44)
 layout_mode = 2
 text = "Settings"
 
@@ -160,3 +165,38 @@ layout_mode = 2
 theme_override_font_sizes/font_size = 12
 text = "FPS: 60"
 horizontal_alignment = 2
+
+[node name="StatusRow" type="HBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_left = 10.0
+offset_top = 98.0
+offset_right = -10.0
+offset_bottom = 142.0
+grow_horizontal = 2
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="GoalChipBtn" type="Button" parent="StatusRow"]
+custom_minimum_size = Vector2(280, 44)
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "Ch.1 First Flame [0/2]"
+alignment = 0
+
+[node name="StatusSpacer" type="Control" parent="StatusRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="WavePreviewPanel" type="PanelContainer" parent="StatusRow"]
+visible = false
+layout_mode = 2
+mouse_filter = 2
+
+[node name="WavePreviewLabel" type="Label" parent="StatusRow/WavePreviewPanel"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = ""
+vertical_alignment = 1

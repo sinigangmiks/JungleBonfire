@@ -8,7 +8,9 @@ const CHUNKS_PER_AXIS: int = 4 # 4x4 chunks of 10x10 = 40x40 map
 const BUILDING_POOL_SIZE: int = 64
 const VILLAGER_POOL_SIZE: int = 32
 const LIGHT_POOL_SIZE: int = 32
+const SHADOW_POOL_SIZE: int = 156 # 64 buildings + 32 villagers + 60 enemies
 const MAX_RIVER_SHIMMERS: int = 240
+const MAX_AMBIENT_SPARKS: int = 40 # rising embers + dusk/night fireflies (1 draw call!)
 const MAX_WEATHER_STREAKS: int = 48
 
 const COL_HP_BG := Color(0.06, 0.06, 0.08, 0.85)
@@ -50,6 +52,7 @@ var _selection_sprite: Sprite2D = null
 
 var _spore_pool: Array[Sprite2D] = []
 var _corpse_pool: Array[Sprite2D] = []
+var _shadow_pool: Array[Sprite2D] = []
 var _building_pool: Array[Sprite2D] = []
 var _villager_pool: Array[Sprite2D] = []
 var _carry_pool: Array[Sprite2D] = []
@@ -59,7 +62,11 @@ var _light_pool: Array[Sprite2D] = []
 var _label_pool: Array[Label] = []
 
 var _bars_overlay: _BarsOverlay = null
+var _ambient_mm: MultiMeshInstance2D = null
 var _weather_mm: MultiMeshInstance2D = null
+var _shadow_cursor: int = 0
+var _had_bars_last_frame: bool = false
+var _fire_positions: Array[Vector2] = []
 
 # Cached visible frame data for _BarsOverlay (zero allocation per frame)
 var _bar_rects_bg: Array[Rect2] = []
@@ -156,6 +163,19 @@ func _init_layers() -> void:
 	_selection_sprite.visible = false
 	_selection_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	add_child(_selection_sprite)
+
+	# 4b. Soft oval ground contact shadows pool (huge depth boost, 1 texture batch!)
+	var sh_root := Node2D.new()
+	sh_root.name = "ShadowPool"
+	sh_root.z_index = 4
+	sh_root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	add_child(sh_root)
+	for i in range(SHADOW_POOL_SIZE):
+		var sp := Sprite2D.new()
+		sp.texture = ArtFactory.shadow_tex
+		sp.visible = false
+		sh_root.add_child(sp)
+		_shadow_pool.append(sp)
 
 	# 5. Corpses pool
 	var corpse_root := Node2D.new()
@@ -267,7 +287,15 @@ func _init_layers() -> void:
 		lbl_root.add_child(lbl)
 		_label_pool.append(lbl)
 
-	# 13. Culled weather MultiMeshInstance2D (1 draw call for rain/monsoon!)
+	# 13. Culled ambient embers & fireflies MultiMeshInstance2D (1 draw call!)
+	_ambient_mm = _create_multimesh_layer("AmbientSparks", MAX_AMBIENT_SPARKS, 9)
+	_ambient_mm.texture = ArtFactory.ember_tex
+	var amb_add := CanvasItemMaterial.new()
+	amb_add.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	_ambient_mm.material = amb_add
+	_ambient_mm.modulate = Color(1.0, 0.88, 0.45, 0.82)
+
+	# 14. Culled weather MultiMeshInstance2D (1 draw call for rain/monsoon!)
 	_weather_mm = _create_multimesh_layer("WeatherStreaks", MAX_WEATHER_STREAKS, 12)
 	_weather_mm.visible = false
 
@@ -311,6 +339,7 @@ func _rebake_all_chunks(grid: JungleGridMap) -> void:
 					var variant: int = (tx * 7 + ty * 13) & 1
 					var tile_img: Image = ArtFactory.get_tile_image(tt, variant)
 					cimg.blit_rect(tile_img, src_rect, Vector2i(lx * ts, ly * ts))
+					_paint_tile_edges(grid, cimg, tx, ty, lx * ts, ly * ts, ts, tt)
 			_chunk_textures[cidx].update(cimg)
 
 	# Clear any queued dirty tiles now that the whole map is fresh.
@@ -345,6 +374,7 @@ func _flush_dirty_tiles(grid: JungleGridMap) -> void:
 		var variant: int = (tp.x * 7 + tp.y * 13) & 1
 		var tile_img: Image = ArtFactory.get_tile_image(tt, variant)
 		_chunk_images[cidx].blit_rect(tile_img, src_rect, Vector2i(lx * ts, ly * ts))
+		_paint_tile_edges(grid, _chunk_images[cidx], tp.x, tp.y, lx * ts, ly * ts, ts, tt)
 		touched_chunks[cidx] = true
 
 	for cidx_var in touched_chunks.keys():
@@ -420,6 +450,8 @@ func _process(delta: float) -> void:
 	_bar_rects_bg.clear()
 	_bar_rects_fg.clear()
 	_bar_colors.clear()
+	_shadow_cursor = 0
+	_fire_positions.clear()
 
 	_update_terrain_culling(view_rect)
 	_update_river_shimmers(view_rect)
@@ -431,10 +463,18 @@ func _process(delta: float) -> void:
 	_update_enemies(view_rect, alpha)
 	_update_projectiles(view_rect)
 	_update_lights(view_rect)
+	_update_ambient_sparks(view_rect)
 	_update_labels(view_rect)
 	_update_weather(view_rect)
 
-	if _bars_overlay != null:
+	# Hide unused contact shadows
+	for si in range(_shadow_cursor, _shadow_pool.size()):
+		_shadow_pool[si].visible = false
+
+	# Only redraw _BarsOverlay when bars actually exist or just cleared!
+	var has_bars: bool = not _bar_rects_bg.is_empty()
+	if _bars_overlay != null and (has_bars or _had_bars_last_frame):
+		_had_bars_last_frame = has_bars
 		_bars_overlay.queue_redraw()
 
 
@@ -534,6 +574,7 @@ func _update_corpses(view_rect: Rect2) -> void:
 func _update_buildings(view_rect: Rect2) -> void:
 	var idx: int = 0
 	var ts: float = float(GameConstants.TILE_SIZE)
+	var alt_flame: bool = (int(floor(_anim_time / 0.18)) & 1) == 1
 	for b in SimManager.buildings:
 		if idx >= _building_pool.size():
 			break
@@ -545,9 +586,13 @@ func _update_buildings(view_rect: Rect2) -> void:
 		var is_lit: bool = (b.max_fuel <= 0.0) or (b.fuel > 0.0)
 		var sp: Sprite2D = _building_pool[idx]
 		sp.visible = true
-		sp.texture = ArtFactory.get_building_texture(b.type, is_lit)
+		sp.texture = ArtFactory.get_building_texture(b.type, is_lit, alt_flame)
 		sp.position = pos
 		sp.modulate = Color(1.0, 1.0, 1.0, 1.0 if b.built else 0.62)
+		if b.built and b.type != GameConstants.BuildingType.SPIKE_TRAP:
+			_push_shadow(pos + Vector2(0.0, 10.0), 1.15)
+		if b.built and is_lit and (b.type == GameConstants.BuildingType.CAMPFIRE or b.type == GameConstants.BuildingType.BRAZIER):
+			_fire_positions.append(pos)
 
 		if not b.built:
 			_push_bar(pos + Vector2(-12.0, -16.0), 24.0, 3.0, clampf(b.build_progress, 0.0, 1.0), COL_BUILD)
@@ -582,6 +627,7 @@ func _update_villagers(view_rect: Rect2, alpha: float) -> void:
 		sp.texture = ArtFactory.get_villager_texture(v.active_role)
 		sp.position = p + Vector2(0.0, bob_y - 2.0)
 		sp.flip_h = v.facing.x < -0.1
+		_push_shadow(p + Vector2(0.0, 8.0), 0.72)
 
 		if float(v.hurt_flash) > 0.0:
 			sp.modulate = Color(1.0, 0.45, 0.45, 1.0)
@@ -627,6 +673,8 @@ func _update_enemies(view_rect: Rect2, alpha: float) -> void:
 			sp.flip_h = e.facing.x < -0.1
 
 			var vis_a: float = 0.20 if e.camouflaged else 1.0
+			if not e.camouflaged:
+				_push_shadow(p + Vector2(0.0, 13.0 if e.is_boss else 9.0), 1.65 if e.is_boss else 0.92)
 			if float(e.hurt_flash) > 0.0:
 				sp.modulate = Color(1.0, 0.50, 0.50, vis_a)
 			elif e.is_boss:
@@ -746,6 +794,86 @@ func _update_weather(view_rect: Rect2) -> void:
 		var sx: float = view_rect.position.x + fmod(float(i * 173) + _anim_time * (220.0 if is_monsoon else 140.0), vw)
 		var sy: float = view_rect.position.y + fmod(float(i * 251) + _anim_time * (520.0 if is_monsoon else 360.0), vh)
 		mm.set_instance_transform_2d(i, Transform2D(rot, Vector2(1.4, 18.0), 0.0, Vector2(sx, sy)))
+	mm.visible_instance_count = count
+
+
+func _push_shadow(pos: Vector2, scale_x: float) -> void:
+	if _shadow_cursor >= _shadow_pool.size():
+		return
+	var sh: Sprite2D = _shadow_pool[_shadow_cursor]
+	sh.visible = true
+	sh.position = pos
+	sh.scale = Vector2(scale_x, scale_x * 0.85)
+	_shadow_cursor += 1
+
+
+func _paint_tile_edges(grid: JungleGridMap, cimg: Image, tx: int, ty: int, ox: int, oy: int, ts: int, tt: int) -> void:
+	# Zero runtime cost: bake subtle canopy drop shadows & river bank foam right into chunk textures!
+	if tt == GameConstants.TileType.CLEARING or tt == GameConstants.TileType.MUD_PATH:
+		var shade := Color(0.04, 0.08, 0.04, 0.34)
+		if _is_dense(grid.get_tile(Vector2i(tx, ty - 1))):
+			for y in range(4):
+				for x in range(ts):
+					_blend_px(cimg, ox + x, oy + y, Color(shade.r, shade.g, shade.b, shade.a * (1.0 - float(y) / 4.0)))
+		if _is_dense(grid.get_tile(Vector2i(tx - 1, ty))):
+			for y in range(ts):
+				for x in range(3):
+					_blend_px(cimg, ox + x, oy + y, Color(shade.r, shade.g, shade.b, shade.a * 0.7 * (1.0 - float(x) / 3.0)))
+	elif tt == GameConstants.TileType.RIVER:
+		var foam := Color(0.76, 0.92, 0.98, 0.42)
+		if grid.get_tile(Vector2i(tx, ty - 1)) != GameConstants.TileType.RIVER:
+			for x in range(ts):
+				_blend_px(cimg, ox + x, oy, foam)
+				_blend_px(cimg, ox + x, oy + 1, Color(foam.r, foam.g, foam.b, 0.22))
+		if grid.get_tile(Vector2i(tx, ty + 1)) != GameConstants.TileType.RIVER:
+			for x in range(ts):
+				_blend_px(cimg, ox + x, oy + ts - 1, foam)
+		if grid.get_tile(Vector2i(tx - 1, ty)) != GameConstants.TileType.RIVER:
+			for y in range(ts):
+				_blend_px(cimg, ox, oy + y, foam)
+		if grid.get_tile(Vector2i(tx + 1, ty)) != GameConstants.TileType.RIVER:
+			for y in range(ts):
+				_blend_px(cimg, ox + ts - 1, oy + y, foam)
+
+
+func _is_dense(t: int) -> bool:
+	return t == GameConstants.TileType.OVERGROWTH or t == GameConstants.TileType.IRONWOOD
+
+
+func _blend_px(img: Image, x: int, y: int, col: Color) -> void:
+	if x < 0 or y < 0 or x >= img.get_width() or y >= img.get_height():
+		return
+	var dst: Color = img.get_pixel(x, y)
+	var a: float = col.a
+	img.set_pixel(x, y, Color(dst.r * (1.0 - a) + col.r * a, dst.g * (1.0 - a) + col.g * a, dst.b * (1.0 - a) + col.b * a, 1.0))
+
+
+func _update_ambient_sparks(view_rect: Rect2) -> void:
+	var mm: MultiMesh = _ambient_mm.multimesh
+	var count: int = 0
+	# Rising golden embers above visible lit campfires & braziers
+	for fpos: Vector2 in _fire_positions:
+		for e in range(4):
+			if count >= MAX_AMBIENT_SPARKS:
+				break
+			var phase: float = fmod(_anim_time * 0.9 + float(e) * 0.27 + fpos.x * 0.01, 1.0)
+			var sx: float = fpos.x + sin(_anim_time * 3.0 + float(e) * 2.1) * 5.5
+			var sy: float = fpos.y - 4.0 - phase * 24.0
+			var sc: float = (1.0 - phase) * 3.8 + 1.2
+			mm.set_instance_transform_2d(count, Transform2D(0.0, Vector2(sc, sc), 0.0, Vector2(sx, sy)))
+			count += 1
+	# Gentle emerald-gold jungle fireflies at dusk & night
+	var phase_i: int = int(SimManager.time_light.phase) if SimManager.time_light != null else GameConstants.DayPhase.DAY
+	if phase_i != GameConstants.DayPhase.DAY:
+		var vw: float = maxf(view_rect.size.x, 1.0)
+		var vh: float = maxf(view_rect.size.y, 1.0)
+		var ff_count: int = mini(14, MAX_AMBIENT_SPARKS - count)
+		for f in range(ff_count):
+			var bx: float = view_rect.position.x + fmod(float(f * 211 + 83), vw) + sin(_anim_time * 1.1 + float(f) * 1.7) * 16.0
+			var by: float = view_rect.position.y + fmod(float(f * 157 + 41), vh) + cos(_anim_time * 0.9 + float(f) * 2.3) * 12.0
+			var pulse_s: float = 2.6 + 1.8 * sin(_anim_time * 3.2 + float(f) * 2.9)
+			mm.set_instance_transform_2d(count, Transform2D(0.0, Vector2(pulse_s, pulse_s), 0.0, Vector2(bx, by)))
+			count += 1
 	mm.visible_instance_count = count
 
 

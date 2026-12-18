@@ -264,8 +264,13 @@ func _sim_tick(dt: float) -> void:
 			"building_destroyed":
 				_handle_building_destroyed(int(cev["building_id"]))
 			"villager_died":
+				var dead_vid: int = int(cev["villager_id"])
+				for b in buildings:
+					if b != null:
+						b.remove_worker(dead_vid)
+						b.remove_patient(dead_vid)
 				log_message.emit("%s has fallen!" % str(cev.get("name", "Villager")), "danger")
-				villager_updated.emit(int(cev["villager_id"]))
+				villager_updated.emit(dead_vid)
 			"boss_roar":
 				log_message.emit("Apex Alpha roars, rallying nearby fauna!", "danger")
 			"spore_exposure":
@@ -299,6 +304,7 @@ func _tick_villagers(dt: float) -> void:
 	var camp: JungleBuilding = get_campfire()
 	var camp_tile: Vector2i = camp.tile_pos if camp != null else Vector2i(20, 20)
 
+	var fed_any: bool = false
 	for v in villagers:
 		if v.state == GameConstants.VillagerState.DEAD:
 			continue
@@ -316,10 +322,10 @@ func _tick_villagers(dt: float) -> void:
 		if v.hunger < 35.0:
 			if economy.consume_resource("ration", 1):
 				v.hunger = minf(100.0, v.hunger + 38.0)
-				resource_changed.emit()
+				fed_any = true
 			elif economy.consume_resource("fish", 1):
 				v.hunger = minf(100.0, v.hunger + 20.0)
-				resource_changed.emit()
+				fed_any = true
 
 		# Skip movement override if CombatSystem is controlling guard/retreat this tick
 		if v.active_role == GameConstants.Role.GUARD or v.state == GameConstants.VillagerState.RETREAT:
@@ -365,6 +371,8 @@ func _tick_villagers(dt: float) -> void:
 					if wb != null and v.tile_pos.distance_to(wb.tile_pos) > 1.8:
 						v.update_path(grid, wb.tile_pos, false)
 						v.step_along_path(dt, grid)
+	if fed_any:
+		resource_changed.emit()
 
 
 func _handle_new_day() -> void:

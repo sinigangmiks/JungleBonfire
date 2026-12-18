@@ -11,7 +11,8 @@ config_version=5
 [application]
 
 config/name="Jungle Bonfire"
-config/version="0.2.0"
+config/version="0.3.0"
+config/icon="res://icon.png"
 run/max_fps=60
 run/main_scene="res://src/ui/Main.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")

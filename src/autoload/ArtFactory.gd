@@ -12,6 +12,7 @@ const OUTLINE_BOSS := Color(0.05, 0.10, 0.09, 1.0)
 var tile_images: Dictionary = {}       # TileType -> Array[Image] (2 deterministic 32x32 variants)
 var tile_textures: Dictionary = {}     # TileType -> Array[ImageTexture]
 var building_textures: Dictionary = {} # BuildingType -> ImageTexture (32x32)
+var building_lit_b_textures: Dictionary = {} # Alternate flame flicker frame
 var building_unlit_textures: Dictionary = {} # BuildingType -> ImageTexture (32x32)
 var villager_textures: Dictionary = {} # Role -> ImageTexture (24x24)
 var enemy_textures: Dictionary = {}    # species_id -> ImageTexture (32x32, apex_alpha 48x48)
@@ -23,6 +24,8 @@ var corpse_normal_tex: ImageTexture = null
 var corpse_mutated_tex: ImageTexture = null
 var selection_tex: ImageTexture = null
 var carry_dot_tex: ImageTexture = null
+var shadow_tex: ImageTexture = null
+var ember_tex: ImageTexture = null
 var white_pixel_tex: ImageTexture = null
 
 var _baked: bool = false
@@ -55,9 +58,11 @@ func get_tile_image(tile_type: int, variant_idx: int) -> Image:
 	return arr[posmod(variant_idx, arr.size())] as Image
 
 
-func get_building_texture(building_type: int, is_lit: bool = true) -> ImageTexture:
+func get_building_texture(building_type: int, is_lit: bool = true, alt_frame: bool = false) -> ImageTexture:
 	if not is_lit and building_unlit_textures.has(building_type):
 		return building_unlit_textures[building_type] as ImageTexture
+	if alt_frame and building_lit_b_textures.has(building_type):
+		return building_lit_b_textures[building_type] as ImageTexture
 	return building_textures.get(building_type, null) as ImageTexture
 
 
@@ -207,6 +212,23 @@ func _bake_utility() -> void:
 		_px(sel, 30, 31 - i, sc)
 	sel = _auto_outline(sel, sd)
 	selection_tex = _to_tex(sel)
+
+	# Soft oval ground contact shadow (24x12) for instant 2.5D depth
+	var sh: Image = _new_img(24, 12, Color(0, 0, 0, 0))
+	for y in range(12):
+		for x in range(24):
+			var dx: float = (float(x) + 0.5 - 12.0) / 11.5
+			var dy: float = (float(y) + 0.5 - 6.0) / 5.5
+			var d: float = dx * dx + dy * dy
+			if d < 1.0:
+				sh.set_pixel(x, y, Color(0.02, 0.04, 0.03, (1.0 - d) * 0.42))
+	shadow_tex = _to_tex(sh)
+
+	# Tiny warm glowing spark for embers & fireflies (6x6)
+	var em: Image = _new_img(6, 6, Color(0, 0, 0, 0))
+	_ellipse(em, 3.0, 3.0, 2.2, 2.2, Color(1.0, 0.90, 0.55, 0.92))
+	_px(em, 2, 2, Color(1.0, 1.0, 0.90, 1.0))
+	ember_tex = _to_tex(em)
 
 	# Tiny carry bundle dot (8x8)
 	var cd: Image = _new_img(8, 8)
@@ -376,10 +398,12 @@ func _bake_single_tile(tt: int, v: int, ts: int) -> Image:
 # --- Buildings (32x32 crisp pixel art with dark outlines) ---
 
 func _bake_buildings() -> void:
-	building_textures[GameConstants.BuildingType.CAMPFIRE] = _to_tex(_bake_campfire(true))
-	building_unlit_textures[GameConstants.BuildingType.CAMPFIRE] = _to_tex(_bake_campfire(false))
-	building_textures[GameConstants.BuildingType.BRAZIER] = _to_tex(_bake_brazier(true))
-	building_unlit_textures[GameConstants.BuildingType.BRAZIER] = _to_tex(_bake_brazier(false))
+	building_textures[GameConstants.BuildingType.CAMPFIRE] = _to_tex(_bake_campfire(true, false))
+	building_lit_b_textures[GameConstants.BuildingType.CAMPFIRE] = _to_tex(_bake_campfire(true, true))
+	building_unlit_textures[GameConstants.BuildingType.CAMPFIRE] = _to_tex(_bake_campfire(false, false))
+	building_textures[GameConstants.BuildingType.BRAZIER] = _to_tex(_bake_brazier(true, false))
+	building_lit_b_textures[GameConstants.BuildingType.BRAZIER] = _to_tex(_bake_brazier(true, true))
+	building_unlit_textures[GameConstants.BuildingType.BRAZIER] = _to_tex(_bake_brazier(false, false))
 	building_textures[GameConstants.BuildingType.WATCHTOWER] = _to_tex(_bake_watchtower())
 	building_textures[GameConstants.BuildingType.TIMBER_CAMP] = _to_tex(_bake_timber_camp())
 	building_textures[GameConstants.BuildingType.STILL] = _to_tex(_bake_still())
@@ -392,7 +416,7 @@ func _bake_buildings() -> void:
 	building_textures[GameConstants.BuildingType.SPIKE_TRAP] = _to_tex(_bake_spike_trap())
 
 
-func _bake_campfire(lit: bool) -> Image:
+func _bake_campfire(lit: bool, alt: bool = false) -> Image:
 	var img: Image = _new_img(32, 32)
 	_ellipse(img, 16.0, 21.0, 11.0, 6.0, Color(0.28, 0.27, 0.25))
 	# Stone ring
@@ -406,25 +430,28 @@ func _bake_campfire(lit: bool) -> Image:
 	_line(img, 9, 23, 22, 18, Color(0.27, 0.16, 0.09))
 	_line(img, 22, 22, 9, 17, Color(0.40, 0.25, 0.13))
 	if lit:
-		_ellipse(img, 16.0, 15.0, 6.0, 6.5, Color(0.95, 0.36, 0.10))
-		_ellipse(img, 16.0, 12.5, 4.0, 5.5, Color(1.0, 0.62, 0.15))
-		_ellipse(img, 16.0, 15.0, 2.6, 3.8, Color(1.0, 0.90, 0.38))
-		_px(img, 16, 8, Color(1.0, 0.78, 0.28))
-		_px(img, 12, 10, Color(1.0, 0.56, 0.18))
+		var sway: float = 1.2 if alt else -0.6
+		var h_boost: float = 1.0 if alt else 0.0
+		_ellipse(img, 16.0 + sway * 0.4, 15.0, 6.2, 6.5 + h_boost, Color(0.95, 0.36, 0.10))
+		_ellipse(img, 16.0 + sway, 12.0, 4.0, 5.5 + h_boost * 0.5, Color(1.0, 0.62, 0.15))
+		_ellipse(img, 16.0 + sway * 0.5, 15.0, 2.7, 3.9, Color(1.0, 0.90, 0.38))
+		_px(img, 16 + (1 if alt else -1), 7 if alt else 8, Color(1.0, 0.78, 0.28))
+		_px(img, 20 if alt else 12, 9 if alt else 10, Color(1.0, 0.56, 0.18))
 	else:
 		_ellipse(img, 16.0, 19.0, 4.0, 2.2, Color(0.18, 0.16, 0.16))
 	return _auto_outline(img, OUTLINE_DARK)
 
 
-func _bake_brazier(lit: bool) -> Image:
+func _bake_brazier(lit: bool, alt: bool = false) -> Image:
 	var img: Image = _new_img(32, 32)
 	_rect(img, 14, 18, 4, 10, Color(0.24, 0.25, 0.28))
 	_rect(img, 11, 26, 10, 3, Color(0.30, 0.31, 0.34))
 	_ellipse(img, 16.0, 17.0, 7.5, 3.6, Color(0.36, 0.37, 0.41))
 	_ellipse(img, 16.0, 16.0, 5.5, 2.2, Color(0.18, 0.15, 0.14))
 	if lit:
-		_ellipse(img, 16.0, 12.0, 4.5, 4.8, Color(0.96, 0.42, 0.12))
-		_ellipse(img, 16.0, 11.0, 2.8, 3.6, Color(1.0, 0.86, 0.30))
+		var sway: float = 0.9 if alt else -0.6
+		_ellipse(img, 16.0 + sway * 0.5, 11.8, 4.6, 5.0 if alt else 4.6, Color(0.96, 0.42, 0.12))
+		_ellipse(img, 16.0 + sway, 10.6, 2.8, 3.7, Color(1.0, 0.86, 0.30))
 	return _auto_outline(img, OUTLINE_DARK)
 
 

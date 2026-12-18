@@ -40,6 +40,11 @@ const COL_DANGER := Color(0.94, 0.38, 0.34, 1.0)
 
 var _fps_timer: float = 0.0
 var _show_fps: bool = true
+var _clock_accum: float = 0.0
+var _last_phase: int = -1
+var _last_weather: int = -1
+var _last_mut_warn: int = -1
+var _last_fps_band: int = -1
 
 
 func _ready() -> void:
@@ -82,12 +87,15 @@ func _process(delta: float) -> void:
 		_fps_timer = 0.0
 		var fps := Engine.get_frames_per_second()
 		_fps_label.text = "FPS: %d" % fps
-		if fps >= 50:
-			_fps_label.add_theme_color_override("font_color", Color(0.45, 0.88, 0.52))
-		elif fps >= 30:
-			_fps_label.add_theme_color_override("font_color", COL_EMBER)
-		else:
-			_fps_label.add_theme_color_override("font_color", COL_DANGER)
+		var band: int = 2 if fps >= 50 else (1 if fps >= 30 else 0)
+		if band != _last_fps_band:
+			_last_fps_band = band
+			if band == 2:
+				_fps_label.add_theme_color_override("font_color", Color(0.45, 0.88, 0.52))
+			elif band == 1:
+				_fps_label.add_theme_color_override("font_color", COL_EMBER)
+			else:
+				_fps_label.add_theme_color_override("font_color", COL_DANGER)
 
 
 func _set_speed(mult: float) -> void:
@@ -110,8 +118,11 @@ func _on_phase_changed(_phase: int, _day_number: int) -> void:
 
 
 func _on_state_ticked(_sim_time: float) -> void:
-	refresh_clock()
-	refresh_resources()
+	# Throttle clock UI updates (resources refresh ONLY on resource_changed signal!).
+	_clock_accum += GameConstants.TICK_DT
+	if _clock_accum >= 0.5:
+		_clock_accum = 0.0
+		refresh_clock()
 
 
 func refresh_all() -> void:
@@ -129,30 +140,38 @@ func refresh_clock() -> void:
 	var day_num := int(tl.day_number)
 	_day_phase_label.text = "Day %d • %s" % [day_num, phase_name]
 
-	match int(tl.phase):
-		GameConstants.DayPhase.DAY:
-			_day_phase_label.add_theme_color_override("font_color", COL_TEXT)
-		GameConstants.DayPhase.DUSK:
-			_day_phase_label.add_theme_color_override("font_color", COL_EMBER)
-		GameConstants.DayPhase.NIGHT:
-			_day_phase_label.add_theme_color_override("font_color", Color(0.76, 0.78, 1.0))
+	var phase_int: int = int(tl.phase)
+	if phase_int != _last_phase:
+		_last_phase = phase_int
+		match phase_int:
+			GameConstants.DayPhase.DAY:
+				_day_phase_label.add_theme_color_override("font_color", COL_TEXT)
+			GameConstants.DayPhase.DUSK:
+				_day_phase_label.add_theme_color_override("font_color", COL_EMBER)
+			GameConstants.DayPhase.NIGHT:
+				_day_phase_label.add_theme_color_override("font_color", Color(0.76, 0.78, 1.0))
 
 	var weather_int := int(tl.weather)
 	_weather_badge.text = _weather_to_name(weather_int)
-	match weather_int:
-		GameConstants.Weather.CLEAR:
-			_weather_badge.add_theme_color_override("font_color", Color(0.95, 0.88, 0.56))
-		GameConstants.Weather.RAIN:
-			_weather_badge.add_theme_color_override("font_color", COL_WATER)
-		GameConstants.Weather.MONSOON:
-			_weather_badge.add_theme_color_override("font_color", COL_DANGER)
+	if weather_int != _last_weather:
+		_last_weather = weather_int
+		match weather_int:
+			GameConstants.Weather.CLEAR:
+				_weather_badge.add_theme_color_override("font_color", Color(0.95, 0.88, 0.56))
+			GameConstants.Weather.RAIN:
+				_weather_badge.add_theme_color_override("font_color", COL_WATER)
+			GameConstants.Weather.MONSOON:
+				_weather_badge.add_theme_color_override("font_color", COL_DANGER)
 
 	var prog := clampf(float(tl.cycle_time) / GameConstants.CYCLE_SECONDS, 0.0, 1.0)
 	_clock_bar.value = prog
 
 	var mut_pct := int(round(GameConstants.mutation_chance(day_num, weather_int) * 100.0))
 	_mutation_label.text = "Mut: %d%%" % mut_pct
-	_mutation_label.add_theme_color_override("font_color", COL_TOXIC if mut_pct >= 40 else COL_MUTED)
+	var mut_warn: int = 1 if mut_pct >= 40 else 0
+	if mut_warn != _last_mut_warn:
+		_last_mut_warn = mut_warn
+		_mutation_label.add_theme_color_override("font_color", COL_TOXIC if mut_warn == 1 else COL_MUTED)
 
 
 func refresh_resources() -> void:

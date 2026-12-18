@@ -13,6 +13,11 @@ const PATH_SHEET_MUTANTS: String = "res://assets/sheets/mutants.png"
 const PATH_SHEET_FOREST_DECO: String = "res://assets/sheets/forest_deco.png"
 const PATH_SHEET_CAVE_DECO: String = "res://assets/sheets/cave_deco.png"
 const DIR_BUILDINGS: String = "res://assets/buildings/"
+const DIR_TREES: String = "res://assets/trees/"
+const DIR_ROCKS: String = "res://assets/rocks/"
+const DIR_ANIMALS: String = "res://assets/animals/"
+const PATH_RUIN_STONE: String = "res://assets/tiles/ruin_stone_sheet.png"
+const PATH_SLATE_STONE: String = "res://assets/tiles/slate_road_sheet.png"
 
 const OUTLINE_DARK := Color(0.06, 0.05, 0.08, 1.0)
 const OUTLINE_MUTATED := Color(0.07, 0.14, 0.06, 1.0)
@@ -36,6 +41,15 @@ var deco_clearing: Array[Image] = []
 var deco_ruin: Array[Image] = []
 
 var _large_building_types: Dictionary = {} # BuildingType -> bool (80x80 PNG)
+
+# CraftPix towering top-down trees & rocks (loaded once, pooled in WorldRenderer)
+var ironwood_tree_textures: Array[Texture2D] = []
+var palm_tree_textures: Array[Texture2D] = []
+var canopy_tree_textures: Array[Texture2D] = []
+var ruin_rock_textures: Array[Texture2D] = []
+
+# CraftPix 4-dir animated wildlife: species_id -> { "frames": [row0[], row1[], row2[], row3[]], "cols": int }
+var _enemy_anims: Dictionary = {}
 
 var light_tex: ImageTexture = null
 var spore_cloud_tex: ImageTexture = null
@@ -61,6 +75,7 @@ func bake_all() -> void:
 	_bake_utility()
 	_bake_tiles()
 	_load_deco_props()
+	_load_trees_and_rocks()
 	_bake_buildings()
 	_bake_villagers()
 	_bake_enemies()
@@ -134,6 +149,41 @@ func get_villager_variant_texture(role: int, villager_id: int) -> Texture2D:
 
 func get_enemy_texture(species_id: String) -> Texture2D:
 	return enemy_textures.get(species_id, enemy_textures.get("boar", null)) as Texture2D
+
+
+func get_enemy_anim_texture(species_id: String, facing: Vector2, anim_time: float, seed_id: int) -> Texture2D:
+	if _enemy_anims.has(species_id):
+		var anim: Dictionary = _enemy_anims[species_id]
+		var rows: Array = anim["frames"]
+		var cols: int = int(anim["cols"])
+		var fps: float = float(anim["fps"])
+		var left_row: int = int(anim["left_row"])
+		var right_row: int = int(anim["right_row"])
+		var row_idx: int = 0
+		if absf(facing.x) >= absf(facing.y):
+			row_idx = right_row if facing.x >= 0.0 else left_row
+		else:
+			row_idx = 0 if facing.y >= 0.0 else 1
+		var row_arr: Array = rows[clampi(row_idx, 0, rows.size() - 1)]
+		var frame_idx: int = int(floor(anim_time * fps + float(seed_id) * 0.7)) % maxi(cols, 1)
+		return row_arr[frame_idx] as Texture2D
+	return get_enemy_texture(species_id)
+
+
+func get_tree_texture(is_ironwood: bool, hash_seed: int) -> Texture2D:
+	if is_ironwood and not ironwood_tree_textures.is_empty():
+		return ironwood_tree_textures[posmod(hash_seed, ironwood_tree_textures.size())]
+	if not palm_tree_textures.is_empty() and (hash_seed % 3 == 0):
+		return palm_tree_textures[posmod(hash_seed, palm_tree_textures.size())]
+	if not canopy_tree_textures.is_empty():
+		return canopy_tree_textures[posmod(hash_seed, canopy_tree_textures.size())]
+	return null
+
+
+func get_rock_texture(hash_seed: int) -> Texture2D:
+	if ruin_rock_textures.is_empty():
+		return null
+	return ruin_rock_textures[posmod(hash_seed, ruin_rock_textures.size())]
 
 
 func get_projectile_texture(kind: String) -> Texture2D:
@@ -225,6 +275,37 @@ func _load_deco_props() -> void:
 	]
 	_slice_image_cells(cave_img, ruin_cave_cells, deco_ruin)
 	_slice_image_cells(forest_img, ruin_forest_cells, deco_ruin)
+
+
+func _load_trees_and_rocks() -> void:
+	ironwood_tree_textures.clear()
+	palm_tree_textures.clear()
+	canopy_tree_textures.clear()
+	ruin_rock_textures.clear()
+
+	var iron_files: Array[String] = ["moss_tree1.png", "jungle_tree1.png", "fruit_tree1.png"]
+	for fn: String in iron_files:
+		var t: Texture2D = _load_texture(DIR_TREES + fn)
+		if t != null:
+			ironwood_tree_textures.append(t)
+
+	var palm_files: Array[String] = ["palm_tree1.png", "palm_tree3.png", "palm_tree2.png"]
+	for fn: String in palm_files:
+		var t: Texture2D = _load_texture(DIR_TREES + fn)
+		if t != null:
+			palm_tree_textures.append(t)
+
+	var canopy_files: Array[String] = ["moss_tree2.png", "moss_tree3.png", "jungle_tree2.png"]
+	for fn: String in canopy_files:
+		var t: Texture2D = _load_texture(DIR_TREES + fn)
+		if t != null:
+			canopy_tree_textures.append(t)
+
+	var rock_files: Array[String] = ["rock1_big.png", "rock1_med.png", "rock2_big.png", "rock2_med.png", "rock1_sm.png", "rock2_sm.png"]
+	for fn: String in rock_files:
+		var t: Texture2D = _load_texture(DIR_ROCKS + fn)
+		if t != null:
+			ruin_rock_textures.append(t)
 
 
 # --- Low-level pixel drawing helpers (startup only) ---
@@ -520,23 +601,29 @@ func _bake_single_tile(tt: int, v: int, ts: int) -> Image:
 				_px(img, ts - 5, py + 3, Color(0.22, 0.20, 0.20))
 
 		GameConstants.TileType.RUIN:
-			img.fill(Color(0.20, 0.28, 0.16))
-			# Cracked temple flagstones
-			_rect(img, 2, 2, 28, 28, Color(0.32, 0.33, 0.30))
-			_rect(img, 3, 3, 12, 12, Color(0.45, 0.45, 0.41))
-			_rect(img, 17, 3, 12, 12, Color(0.41, 0.42, 0.38))
-			_rect(img, 3, 17, 12, 12, Color(0.40, 0.41, 0.37))
-			_rect(img, 17, 17, 12, 12, Color(0.46, 0.46, 0.42))
-			# Highlights & cracks
-			_line(img, 3, 3, 14, 3, Color(0.58, 0.58, 0.52))
-			_line(img, 17, 17, 28, 17, Color(0.58, 0.58, 0.52))
-			_line(img, 10 + v * 2, 6, 13, 12, Color(0.18, 0.20, 0.18))
-			# Carved moss patches
-			_ellipse(img, 7.0, 22.0, 3.5, 2.5, Color(0.22, 0.38, 0.19, 0.85))
-			_ellipse(img, 24.0, 8.0, 3.0, 2.0, Color(0.22, 0.38, 0.19, 0.85))
-			# Faint cyan ancient glyph
-			_px(img, 22, 22, Color(0.32, 0.72, 0.68, 0.75))
-			_px(img, 23, 23, Color(0.32, 0.72, 0.68, 0.75))
+			var ruin_src_path: String = PATH_RUIN_STONE if v == 0 else PATH_SLATE_STONE
+			var ruin_sheet_img: Image = _load_image_rgba8(ruin_src_path)
+			if ruin_sheet_img != null and ruin_sheet_img.get_width() >= 136 and ruin_sheet_img.get_height() >= 56:
+				var crop_x: int = 24 if v == 0 else 104
+				var crop: Image = ruin_sheet_img.get_region(Rect2i(crop_x, 24, ts, ts))
+				img.blit_rect(crop, Rect2i(0, 0, ts, ts), Vector2i.ZERO)
+				# Subtle jungle moss corner tint so ancient stone blends organically
+				_ellipse(img, 5.0, 26.0, 4.0, 2.8, Color(0.18, 0.34, 0.16, 0.55))
+				_ellipse(img, 26.0, 6.0, 3.6, 2.4, Color(0.18, 0.34, 0.16, 0.45))
+			else:
+				img.fill(Color(0.20, 0.28, 0.16))
+				_rect(img, 2, 2, 28, 28, Color(0.32, 0.33, 0.30))
+				_rect(img, 3, 3, 12, 12, Color(0.45, 0.45, 0.41))
+				_rect(img, 17, 3, 12, 12, Color(0.41, 0.42, 0.38))
+				_rect(img, 3, 17, 12, 12, Color(0.40, 0.41, 0.37))
+				_rect(img, 17, 17, 12, 12, Color(0.46, 0.46, 0.42))
+				_line(img, 3, 3, 14, 3, Color(0.58, 0.58, 0.52))
+				_line(img, 17, 17, 28, 17, Color(0.58, 0.58, 0.52))
+				_line(img, 10 + v * 2, 6, 13, 12, Color(0.18, 0.20, 0.18))
+				_ellipse(img, 7.0, 22.0, 3.5, 2.5, Color(0.22, 0.38, 0.19, 0.85))
+				_ellipse(img, 24.0, 8.0, 3.0, 2.0, Color(0.22, 0.38, 0.19, 0.85))
+				_px(img, 22, 22, Color(0.32, 0.72, 0.68, 0.75))
+				_px(img, 23, 23, Color(0.32, 0.72, 0.68, 0.75))
 
 	# Very subtle bevel border for tile readability
 	_line(img, 0, ts - 1, ts - 1, ts - 1, Color(0.0, 0.0, 0.0, 0.09))
@@ -866,15 +953,44 @@ func _bake_villager(tunic: Color, accent: Color, skin: Color, hair: Color, gear:
 
 # --- Enemies (32x32 normal/mutated, 48x48 Apex Alpha boss — modeled on uploaded images 4-9) ---
 
+func _register_enemy_anim(species_id: String, path: String, cols: int, fps: float, left_row: int, right_row: int) -> void:
+	var sheet: Texture2D = _load_texture(path)
+	if sheet == null:
+		return
+	var rows: Array = []
+	for r in range(4):
+		var row_arr: Array = []
+		for c in range(cols):
+			var atlas := AtlasTexture.new()
+			atlas.atlas = sheet
+			atlas.region = Rect2(float(c * 32), float(r * 32), 32.0, 32.0)
+			atlas.filter_clip = true
+			row_arr.append(atlas)
+		rows.append(row_arr)
+	_enemy_anims[species_id] = {
+		"frames": rows,
+		"cols": cols,
+		"fps": fps,
+		"left_row": left_row,
+		"right_row": right_row,
+	}
+	enemy_textures[species_id] = (rows[0] as Array)[0] as Texture2D
+
+
 func _bake_enemies() -> void:
+	_enemy_anims.clear()
 	var animals_sheet: Texture2D = _load_texture(PATH_SHEET_ANIMALS)
 	var mutants_sheet: Texture2D = _load_texture(PATH_SHEET_MUTANTS)
 
-	# Normal fauna (animals.png 32x32 AtlasTextures; keep procedural emerald viper)
+	# Normal fauna: CraftPix 4-dir animated pixel sprites (verified exact facing rows!)
 	enemy_textures["boar"] = _make_atlas_cell(animals_sheet, Vector2i(1, 3)) if animals_sheet != null else _to_tex(_bake_boar(false))
 	enemy_textures["jaguar"] = _make_atlas_cell(animals_sheet, Vector2i(4, 6)) if animals_sheet != null else _to_tex(_bake_jaguar())
 	enemy_textures["viper"] = _to_tex(_bake_viper())
 	enemy_textures["swarm"] = _make_atlas_cell(animals_sheet, Vector2i(7, 6)) if animals_sheet != null else _to_tex(_bake_swarm())
+
+	_register_enemy_anim("boar", DIR_ANIMALS + "boar_run.png", 5, 9.0, 2, 3)         # row 2=LEFT, row 3=RIGHT
+	_register_enemy_anim("jaguar", DIR_ANIMALS + "fox_run.png", 6, 11.0, 3, 2)        # row 2=RIGHT, row 3=LEFT
+	_register_enemy_anim("swarm", DIR_ANIMALS + "grouse_flight.png", 6, 12.0, 2, 3)   # row 2=LEFT, row 3=RIGHT
 
 	# Mutated fauna & Apex Alpha boss (mutants.png 32x32 AtlasTextures)
 	enemy_textures["spore_boar"] = _make_atlas_cell(mutants_sheet, Vector2i(6, 7)) if mutants_sheet != null else _to_tex(_bake_boar(true))

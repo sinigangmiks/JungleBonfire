@@ -125,7 +125,7 @@ horizontal_alignment = 1
 [node name="VersionLabel" type="Label" parent="HUDLayer/SettingsPanel/Center/MenuCard/Margin/VBox"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 13
-text = "Jungle Bonfire v0.4.0"
+text = "Jungle Bonfire v0.5.0"
 horizontal_alignment = 1
 
 [node name="CheckUpdatesBtn" type="Button" parent="HUDLayer/SettingsPanel/Center/MenuCard/Margin/VBox"]

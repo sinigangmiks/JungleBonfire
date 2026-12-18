@@ -35,3 +35,4 @@ Required GitHub repository secrets:
 ## Credits
 - Pixel Art Assets by Pixel-Deck.com (Tiny Top-Down Village by Pixel-Deck)
 - Pixel World Essentials by JedimeisterX
+- Animated top-down wildlife, rainforest trees, palms, rocks, and stone road tilesets by CraftPix.net

@@ -8,7 +8,9 @@ const CHUNKS_PER_AXIS: int = 4 # 4x4 chunks of 10x10 = 40x40 map
 const BUILDING_POOL_SIZE: int = 64
 const VILLAGER_POOL_SIZE: int = 32
 const LIGHT_POOL_SIZE: int = 32
-const SHADOW_POOL_SIZE: int = 156 # 64 buildings + 32 villagers + 60 enemies
+const TREE_POOL_SIZE: int = 220
+const ROCK_POOL_SIZE: int = 64
+const SHADOW_POOL_SIZE: int = 240 # trees + rocks + buildings + villagers + enemies
 const MAX_RIVER_SHIMMERS: int = 240
 const MAX_AMBIENT_SPARKS: int = 40 # rising embers + dusk/night fireflies (1 draw call!)
 const MAX_WEATHER_STREAKS: int = 48
@@ -53,6 +55,8 @@ var _selection_sprite: Sprite2D = null
 var _spore_pool: Array[Sprite2D] = []
 var _corpse_pool: Array[Sprite2D] = []
 var _shadow_pool: Array[Sprite2D] = []
+var _tree_pool: Array[Sprite2D] = []
+var _rock_pool: Array[Sprite2D] = []
 var _building_pool: Array[Sprite2D] = []
 var _villager_pool: Array[Sprite2D] = []
 var _carry_pool: Array[Sprite2D] = []
@@ -60,6 +64,10 @@ var _enemy_pool: Array[Sprite2D] = []
 var _projectile_pool: Array[Sprite2D] = []
 var _light_pool: Array[Sprite2D] = []
 var _label_pool: Array[Label] = []
+
+# Static world prop coordinates rebuilt only on map gen/dirty tiles (zero per-frame grid scan!)
+var _tree_props: Array[Dictionary] = [] # {pos: Vector2, is_ironwood: bool, seed: int, scale: float}
+var _rock_props: Array[Dictionary] = [] # {pos: Vector2, seed: int, scale: float}
 
 var _bars_overlay: _BarsOverlay = null
 var _ambient_mm: MultiMeshInstance2D = null
@@ -177,45 +185,53 @@ func _init_layers() -> void:
 		sh_root.add_child(sp)
 		_shadow_pool.append(sp)
 
-	# 5. Corpses pool
-	var corpse_root := Node2D.new()
-	corpse_root.name = "CorpsePool"
-	corpse_root.z_index = 4
-	corpse_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	add_child(corpse_root)
+	# 5-8. Unified Y-sorted WorldObjects parent (trees, rocks, buildings, villagers, enemies, corpses ALL depth-sort!)
+	var world_objs := Node2D.new()
+	world_objs.name = "WorldObjects"
+	world_objs.z_index = 5
+	world_objs.y_sort_enabled = true
+	world_objs.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	add_child(world_objs)
+
+	# 5a. Corpses pool (always draw flat beneath living actors)
 	for i in range(EntityPool.POOL_CORPSES):
 		var sp := Sprite2D.new()
 		sp.visible = false
+		sp.z_index = -1
 		sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		corpse_root.add_child(sp)
+		world_objs.add_child(sp)
 		_corpse_pool.append(sp)
 
-	# 6. Buildings pool (Y-sorted for natural top-down overlap)
-	var bld_root := Node2D.new()
-	bld_root.name = "BuildingPool"
-	bld_root.z_index = 5
-	bld_root.y_sort_enabled = true
-	bld_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	add_child(bld_root)
+	# 5b. Towering CraftPix rainforest trees pool (culled to camera bounds)
+	for i in range(TREE_POOL_SIZE):
+		var sp := Sprite2D.new()
+		sp.visible = false
+		sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		world_objs.add_child(sp)
+		_tree_pool.append(sp)
+
+	# 5c. CraftPix ruin rocks pool (culled to camera bounds)
+	for i in range(ROCK_POOL_SIZE):
+		var sp := Sprite2D.new()
+		sp.visible = false
+		sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		world_objs.add_child(sp)
+		_rock_pool.append(sp)
+
+	# 6. Buildings pool
 	for i in range(BUILDING_POOL_SIZE):
 		var sp := Sprite2D.new()
 		sp.visible = false
 		sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		bld_root.add_child(sp)
+		world_objs.add_child(sp)
 		_building_pool.append(sp)
 
-	# 7. Villagers + carry dot pools (Y-sorted)
-	var vil_root := Node2D.new()
-	vil_root.name = "VillagerPool"
-	vil_root.z_index = 6
-	vil_root.y_sort_enabled = true
-	vil_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	add_child(vil_root)
+	# 7. Villagers + carry dot pools
 	for i in range(VILLAGER_POOL_SIZE):
 		var sp := Sprite2D.new()
 		sp.visible = false
 		sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		vil_root.add_child(sp)
+		world_objs.add_child(sp)
 		_villager_pool.append(sp)
 
 		var cd := Sprite2D.new()
@@ -223,21 +239,15 @@ func _init_layers() -> void:
 		cd.visible = false
 		cd.z_index = 1
 		cd.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		vil_root.add_child(cd)
+		world_objs.add_child(cd)
 		_carry_pool.append(cd)
 
-	# 8. Enemies pool (matches POOL_ENEMIES = 60, Y-sorted)
-	var en_root := Node2D.new()
-	en_root.name = "EnemyPool"
-	en_root.z_index = 7
-	en_root.y_sort_enabled = true
-	en_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	add_child(en_root)
+	# 8. Enemies pool (matches POOL_ENEMIES = 60)
 	for i in range(GameConstants.POOL_ENEMIES):
 		var sp := Sprite2D.new()
 		sp.visible = false
 		sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		en_root.add_child(sp)
+		world_objs.add_child(sp)
 		_enemy_pool.append(sp)
 
 	# 9. Projectiles pool (matches POOL_PROJECTILES = 40)
@@ -348,6 +358,7 @@ func _rebake_all_chunks(grid: JungleGridMap) -> void:
 			_chunk_textures[cidx].update(cimg)
 
 	# Clear any queued dirty tiles now that the whole map is fresh.
+	_rebuild_prop_lists(grid)
 	grid.consume_dirty_tiles()
 	_last_grid_ref = grid
 	_last_world_seed = int(SimManager.world_seed) if SimManager != null else -1
@@ -393,6 +404,25 @@ func _flush_dirty_tiles(grid: JungleGridMap) -> void:
 			for x in range(GameConstants.GRID_SIZE):
 				if grid.get_tile(Vector2i(x, y)) == GameConstants.TileType.RIVER:
 					_river_tiles.append(Vector2i(x, y))
+	_rebuild_prop_lists(grid)
+
+
+func _rebuild_prop_lists(grid: JungleGridMap) -> void:
+	_tree_props.clear()
+	_rock_props.clear()
+	var ts: float = float(GameConstants.TILE_SIZE)
+	var gsize: int = GameConstants.GRID_SIZE
+	for ty in range(gsize):
+		for tx in range(gsize):
+			var tt: int = grid.get_tile(Vector2i(tx, ty))
+			var h: int = absi(tx * 73856093 ^ ty * 19349663)
+			var wpos := Vector2((float(tx) + 0.5) * ts, (float(ty) + 0.5) * ts)
+			if tt == GameConstants.TileType.IRONWOOD:
+				_tree_props.append({"pos": wpos, "iron": true, "seed": h})
+			elif tt == GameConstants.TileType.OVERGROWTH and (h % 3 == 0):
+				_tree_props.append({"pos": wpos, "iron": false, "seed": h})
+			elif tt == GameConstants.TileType.RUIN and (h % 4 == 0):
+				_rock_props.append({"pos": wpos, "seed": h})
 
 
 func _on_sim_ticked(_sim_time: float) -> void:
@@ -464,6 +494,7 @@ func _process(delta: float) -> void:
 	_update_selection_bracket(view_rect)
 	_update_spore_clouds(view_rect)
 	_update_corpses(view_rect)
+	_update_trees_and_rocks(view_rect)
 	_update_buildings(view_rect)
 	_update_villagers(view_rect, alpha)
 	_update_enemies(view_rect, alpha)
@@ -577,6 +608,60 @@ func _update_corpses(view_rect: Rect2) -> void:
 		_corpse_pool[i].visible = false
 
 
+func _update_trees_and_rocks(view_rect: Rect2) -> void:
+	var cull: Rect2 = view_rect.grow(48.0)
+	var tidx: int = 0
+	for tp: Dictionary in _tree_props:
+		if tidx >= _tree_pool.size():
+			break
+		var pos: Vector2 = tp["pos"]
+		if not cull.has_point(pos):
+			continue
+		var is_iron: bool = bool(tp["iron"])
+		var h: int = int(tp["seed"])
+		var tex: Texture2D = ArtFactory.get_tree_texture(is_iron, h)
+		if tex == null:
+			continue
+		var sp: Sprite2D = _tree_pool[tidx]
+		sp.visible = true
+		sp.texture = tex
+		var tw: float = float(tex.get_width())
+		var sc: float = (0.58 if is_iron else 0.48) if tw >= 96.0 else 0.80
+		sp.scale = Vector2(sc, sc)
+		# Use Sprite2D.offset so visual canopy rises upward while Y-sort pivot stays at roots!
+		sp.position = pos
+		sp.offset = Vector2(0.0, -float(tex.get_height()) * 0.30)
+		sp.flip_h = (h & 1) == 1
+		_push_shadow(pos + Vector2(0.0, 6.0), 1.35 if is_iron else 1.05)
+		tidx += 1
+	for i in range(tidx, _tree_pool.size()):
+		_tree_pool[i].visible = false
+
+	var ridx: int = 0
+	for rp: Dictionary in _rock_props:
+		if ridx >= _rock_pool.size():
+			break
+		var rpos: Vector2 = rp["pos"]
+		if not cull.has_point(rpos):
+			continue
+		var rh: int = int(rp["seed"])
+		var rtex: Texture2D = ArtFactory.get_rock_texture(rh)
+		if rtex == null:
+			continue
+		var rsp: Sprite2D = _rock_pool[ridx]
+		rsp.visible = true
+		rsp.texture = rtex
+		var rsc: float = 0.56 if rtex.get_width() >= 48 else 0.85
+		rsp.scale = Vector2(rsc, rsc)
+		rsp.position = rpos
+		rsp.offset = Vector2(0.0, -6.0)
+		rsp.flip_h = (rh & 2) != 0
+		_push_shadow(rpos + Vector2(0.0, 7.0), 0.95)
+		ridx += 1
+	for i in range(ridx, _rock_pool.size()):
+		_rock_pool[i].visible = false
+
+
 func _update_buildings(view_rect: Rect2) -> void:
 	var idx: int = 0
 	var ts: float = float(GameConstants.TILE_SIZE)
@@ -596,10 +681,12 @@ func _update_buildings(view_rect: Rect2) -> void:
 		sp.texture = ArtFactory.get_building_variant_texture(b.type, b.id, is_lit, alt_flame)
 		if is_large:
 			sp.scale = Vector2(0.60, 0.60)
-			sp.position = pos + Vector2(0.0, -8.0)
+			sp.position = pos
+			sp.offset = Vector2(0.0, -13.0)
 		else:
 			sp.scale = Vector2.ONE
 			sp.position = pos
+			sp.offset = Vector2.ZERO
 		sp.modulate = Color(1.0, 1.0, 1.0, 1.0 if b.built else 0.62)
 		if b.built and b.type != GameConstants.BuildingType.SPIKE_TRAP:
 			_push_shadow(pos + Vector2(0.0, 11.0 if is_large else 10.0), 1.55 if is_large else 1.15)
@@ -682,26 +769,28 @@ func _update_enemies(view_rect: Rect2, alpha: float) -> void:
 				continue
 			var sp: Sprite2D = _enemy_pool[idx]
 			sp.visible = true
-			sp.texture = ArtFactory.get_enemy_texture(e.species_id)
-			var escale: float = 0.90
-			var y_off: float = 1.0
-			var sh_scale: float = 0.92
+			var is_dir_anim: bool = (e.species_id == "boar" or e.species_id == "jaguar" or e.species_id == "swarm")
+			sp.texture = ArtFactory.get_enemy_anim_texture(e.species_id, e.facing, _anim_time, e.id)
+			var escale: float = 0.96
+			var y_off: float = 2.0
+			var sh_scale: float = 0.95
 			var sh_y: float = 9.0
 			if e.is_boss:
-				escale = 1.65
-				y_off = 10.0
-				sh_scale = 1.85
+				escale = 1.75
+				y_off = 12.0
+				sh_scale = 1.95
 				sh_y = 14.0
 			elif e.is_mutated:
-				escale = 1.05
-				y_off = 2.0
-				sh_scale = 1.02
+				escale = 1.12
+				y_off = 3.0
+				sh_scale = 1.06
 			elif e.species_id == "viper":
 				escale = 1.0
 			sp.scale = Vector2(escale, escale)
-			var bob_y: float = -absf(sin(_anim_time * 9.0 + float(e.id))) * (2.5 if not e.is_boss else 1.5)
+			var bob_y: float = 0.0 if is_dir_anim else -absf(sin(_anim_time * 9.0 + float(e.id))) * (2.5 if not e.is_boss else 1.5)
 			sp.position = p + Vector2(0.0, bob_y - y_off)
-			sp.flip_h = e.facing.x < -0.1
+			# Directional CraftPix sprites already carry true Left/Right/Up/Down rows!
+			sp.flip_h = false if is_dir_anim else (e.facing.x < -0.1)
 
 			var vis_a: float = 0.20 if e.camouflaged else 1.0
 			if not e.camouflaged:
@@ -710,6 +799,8 @@ func _update_enemies(view_rect: Rect2, alpha: float) -> void:
 				sp.modulate = Color(1.0, 0.50, 0.50, vis_a)
 			elif e.is_boss:
 				sp.modulate = Color(pulse + 0.15, 1.0, pulse + 0.15, 1.0)
+			elif e.species_id == "jaguar":
+				sp.modulate = Color(1.08, 0.92, 0.58, vis_a) # fierce golden jungle hunter tint
 			elif e.is_mutated:
 				sp.modulate = Color(0.95, 1.0, 0.90, vis_a)
 			else:

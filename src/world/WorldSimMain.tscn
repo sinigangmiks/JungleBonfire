@@ -1,20 +1,24 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://src/world/WorldSimMain.gd" id="1_main"]
 [ext_resource type="Script" path="res://src/world/WorldObserverRenderer.gd" id="2_rend"]
 [ext_resource type="PackedScene" path="res://src/ui/UpdateModal.tscn" id="3_upd"]
+[ext_resource type="Script" path="res://src/world/MinimapWidget.gd" id="4_mini"]
 
 [node name="WorldSimMain" type="Node2D"]
 script = ExtResource("1_main")
 
 [node name="WorldCanvas" type="Node2D" parent="."]
 
+[node name="SeasonTint" type="CanvasModulate" parent="WorldCanvas"]
+color = Color(1, 0.98, 0.94, 1)
+
 [node name="WorldRenderer" type="Node2D" parent="WorldCanvas"]
 script = ExtResource("2_rend")
 
 [node name="Camera" type="Camera2D" parent="WorldCanvas"]
 position = Vector2(640, 640)
-zoom = Vector2(0.85, 0.85)
+zoom = Vector2(0.95, 0.95)
 position_smoothing_enabled = true
 position_smoothing_speed = 8.0
 
@@ -37,79 +41,109 @@ anchor_right = 1.0
 offset_left = 8.0
 offset_top = 8.0
 offset_right = -8.0
-offset_bottom = 58.0
+offset_bottom = 54.0
 grow_horizontal = 2
 
 [node name="Row" type="HBoxContainer" parent="HUDLayer/Root/TopBar"]
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 6
 alignment = 1
 
 [node name="EraLabel" type="Label" parent="HUDLayer/Root/TopBar/Row"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 13
-text = "Y1 Spring • Age of Dawn"
+theme_override_font_sizes/font_size = 12
+text = "Y1 Spring · Clear · Age of Dawn"
 
 [node name="StatsLabel" type="Label" parent="HUDLayer/Root/TopBar/Row"]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 12
-text = "Empires 8 • Cities 8 • Pop 48"
+text = "Empires 8 · Cities 8"
 horizontal_alignment = 1
 
 [node name="SpeedRow" type="HBoxContainer" parent="HUDLayer/Root/TopBar/Row"]
 layout_mode = 2
 theme_override_constants/separation = 3
 
-[node name="BordersBtn" type="Button" parent="HUDLayer/Root/TopBar/Row"]
-custom_minimum_size = Vector2(96, 38)
+[node name="DirectorBtn" type="Button" parent="HUDLayer/Root/TopBar/Row"]
+custom_minimum_size = Vector2(62, 36)
 layout_mode = 2
-text = "Borders: ON"
+text = "Cam"
 
 [node name="DiploBtn" type="Button" parent="HUDLayer/Root/TopBar/Row"]
-custom_minimum_size = Vector2(82, 38)
+custom_minimum_size = Vector2(72, 36)
 layout_mode = 2
 text = "Empires"
 
-[node name="NewWorldBtn" type="Button" parent="HUDLayer/Root/TopBar/Row"]
-custom_minimum_size = Vector2(88, 38)
+[node name="EventsBtn" type="Button" parent="HUDLayer/Root/TopBar/Row"]
+custom_minimum_size = Vector2(64, 36)
 layout_mode = 2
-text = "New World"
+text = "Events"
 
 [node name="MenuBtn" type="Button" parent="HUDLayer/Root/TopBar/Row"]
-custom_minimum_size = Vector2(58, 38)
+custom_minimum_size = Vector2(54, 36)
 layout_mode = 2
 text = "Menu"
 
 [node name="FpsLabel" type="Label" parent="HUDLayer/Root/TopBar/Row"]
-custom_minimum_size = Vector2(56, 0)
+custom_minimum_size = Vector2(50, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
-text = "FPS 60"
+text = "60 FPS"
 horizontal_alignment = 2
 
-[node name="ChroniclePanel" type="PanelContainer" parent="HUDLayer/Root"]
+[node name="BottomBar" type="PanelContainer" parent="HUDLayer/Root"]
 layout_mode = 1
 anchors_preset = 2
 anchor_top = 1.0
 anchor_bottom = 1.0
 offset_left = 10.0
-offset_top = -158.0
-offset_right = 410.0
-offset_bottom = -10.0
+offset_top = -50.0
+offset_right = 290.0
+offset_bottom = -8.0
+grow_vertical = 0
+
+[node name="Row" type="HBoxContainer" parent="HUDLayer/Root/BottomBar"]
+layout_mode = 2
+theme_override_constants/separation = 4
+alignment = 1
+
+[node name="ChronicleBox" type="Control" parent="HUDLayer/Root"]
+layout_mode = 1
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 10.0
+offset_top = -176.0
+offset_right = 380.0
+offset_bottom = -56.0
 grow_vertical = 0
 mouse_filter = 2
 
-[node name="Margin" type="MarginContainer" parent="HUDLayer/Root/ChroniclePanel"]
-layout_mode = 2
-theme_override_constants/margin_left = 10
-theme_override_constants/margin_top = 8
-theme_override_constants/margin_right = 10
-theme_override_constants/margin_bottom = 8
-
-[node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/ChroniclePanel/Margin"]
-layout_mode = 2
+[node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/ChronicleBox"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+alignment = 2
 theme_override_constants/separation = 3
+
+[node name="Minimap" type="Control" parent="HUDLayer/Root"]
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -136.0
+offset_top = -136.0
+offset_right = -10.0
+offset_bottom = -10.0
+grow_horizontal = 0
+grow_vertical = 0
+script = ExtResource("4_mini")
 
 [node name="InspectorPanel" type="PanelContainer" parent="HUDLayer/Root"]
 visible = false
@@ -119,33 +153,43 @@ anchor_left = 1.0
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -330.0
-offset_top = -196.0
-offset_right = -10.0
+offset_left = -460.0
+offset_top = -212.0
+offset_right = -146.0
 offset_bottom = -10.0
 grow_horizontal = 0
 grow_vertical = 0
 
 [node name="Margin" type="MarginContainer" parent="HUDLayer/Root/InspectorPanel"]
 layout_mode = 2
-theme_override_constants/margin_left = 12
-theme_override_constants/margin_top = 10
-theme_override_constants/margin_right = 12
-theme_override_constants/margin_bottom = 10
+theme_override_constants/margin_left = 10
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 10
+theme_override_constants/margin_bottom = 8
 
 [node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/InspectorPanel/Margin"]
 layout_mode = 2
 theme_override_constants/separation = 6
 
-[node name="Title" type="Label" parent="HUDLayer/Root/InspectorPanel/Margin/VBox"]
+[node name="TitleRow" type="HBoxContainer" parent="HUDLayer/Root/InspectorPanel/Margin/VBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 16
+theme_override_constants/separation = 8
+
+[node name="Banner" type="TextureRect" parent="HUDLayer/Root/InspectorPanel/Margin/VBox/TitleRow"]
+custom_minimum_size = Vector2(20, 32)
+layout_mode = 2
+stretch_mode = 5
+
+[node name="Title" type="Label" parent="HUDLayer/Root/InspectorPanel/Margin/VBox/TitleRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 15
 text = "Kingdom"
 
 [node name="Body" type="Label" parent="HUDLayer/Root/InspectorPanel/Margin/VBox"]
 layout_mode = 2
 size_flags_vertical = 3
-theme_override_font_sizes/font_size = 12
+theme_override_font_sizes/font_size = 11
 autowrap_mode = 2
 
 [node name="Actions" type="HBoxContainer" parent="HUDLayer/Root/InspectorPanel/Margin/VBox"]
@@ -153,15 +197,38 @@ layout_mode = 2
 theme_override_constants/separation = 8
 
 [node name="FollowBtn" type="Button" parent="HUDLayer/Root/InspectorPanel/Margin/VBox/Actions"]
-custom_minimum_size = Vector2(0, 40)
+custom_minimum_size = Vector2(0, 36)
 layout_mode = 2
 size_flags_horizontal = 3
 text = "Follow Empire"
 
 [node name="CloseBtn" type="Button" parent="HUDLayer/Root/InspectorPanel/Margin/VBox/Actions"]
-custom_minimum_size = Vector2(74, 40)
+custom_minimum_size = Vector2(68, 36)
 layout_mode = 2
 text = "Close"
+
+[node name="EventsPanel" type="PanelContainer" parent="HUDLayer/Root"]
+visible = false
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -210.0
+offset_top = 60.0
+offset_right = -10.0
+offset_bottom = 290.0
+grow_horizontal = 0
+
+[node name="Margin" type="MarginContainer" parent="HUDLayer/Root/EventsPanel"]
+layout_mode = 2
+theme_override_constants/margin_left = 10
+theme_override_constants/margin_top = 10
+theme_override_constants/margin_right = 10
+theme_override_constants/margin_bottom = 10
+
+[node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/EventsPanel/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 6
 
 [node name="DiploDrawer" type="PanelContainer" parent="HUDLayer/Root"]
 visible = false
@@ -170,10 +237,10 @@ anchors_preset = 11
 anchor_left = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -350.0
-offset_top = 66.0
+offset_left = -380.0
+offset_top = 60.0
 offset_right = -10.0
-offset_bottom = -16.0
+offset_bottom = -146.0
 grow_horizontal = 0
 grow_vertical = 2
 
@@ -181,23 +248,39 @@ grow_vertical = 2
 layout_mode = 2
 theme_override_constants/separation = 6
 
-[node name="DiploTitle" type="Label" parent="HUDLayer/Root/DiploDrawer/Margin"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 16
-text = "Empires & Rankings"
-horizontal_alignment = 1
-
-[node name="Scroll" type="ScrollContainer" parent="HUDLayer/Root/DiploDrawer/Margin"]
+[node name="Tabs" type="TabContainer" parent="HUDLayer/Root/DiploDrawer/Margin"]
 layout_mode = 2
 size_flags_vertical = 3
+current_tab = 0
 
-[node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/DiploDrawer/Margin/Scroll"]
+[node name="Empires" type="ScrollContainer" parent="HUDLayer/Root/DiploDrawer/Margin/Tabs"]
+layout_mode = 2
+
+[node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/DiploDrawer/Margin/Tabs/Empires"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 4
+
+[node name="Wars" type="ScrollContainer" parent="HUDLayer/Root/DiploDrawer/Margin/Tabs"]
+visible = false
+layout_mode = 2
+
+[node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/DiploDrawer/Margin/Tabs/Wars"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 4
+
+[node name="Wonders" type="ScrollContainer" parent="HUDLayer/Root/DiploDrawer/Margin/Tabs"]
+visible = false
+layout_mode = 2
+
+[node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/DiploDrawer/Margin/Tabs/Wonders"]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 4
 
 [node name="CloseDiploBtn" type="Button" parent="HUDLayer/Root/DiploDrawer/Margin"]
-custom_minimum_size = Vector2(0, 40)
+custom_minimum_size = Vector2(0, 38)
 layout_mode = 2
 text = "Close"
 
@@ -210,41 +293,51 @@ anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
 offset_left = -160.0
-offset_top = -120.0
+offset_top = -155.0
 offset_right = 160.0
-offset_bottom = 120.0
+offset_bottom = 155.0
 grow_horizontal = 2
 grow_vertical = 2
 
 [node name="Margin" type="MarginContainer" parent="HUDLayer/Root/MenuPanel"]
 layout_mode = 2
-theme_override_constants/margin_left = 16
-theme_override_constants/margin_top = 14
-theme_override_constants/margin_right = 16
-theme_override_constants/margin_bottom = 14
+theme_override_constants/margin_left = 14
+theme_override_constants/margin_top = 12
+theme_override_constants/margin_right = 14
+theme_override_constants/margin_bottom = 12
 
 [node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin"]
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 7
 
 [node name="MenuTitle" type="Label" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 18
-text = "Living Realms v2.1.0"
+text = "Living Realms v3.0.0"
 horizontal_alignment = 1
 
+[node name="NewWorldBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+text = "Generate New World"
+
+[node name="LabelsBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+text = "City Names: ON"
+
 [node name="MuteBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
-custom_minimum_size = Vector2(0, 44)
+custom_minimum_size = Vector2(0, 40)
 layout_mode = 2
 text = "Audio: ON"
 
 [node name="UpdateBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
-custom_minimum_size = Vector2(0, 44)
+custom_minimum_size = Vector2(0, 40)
 layout_mode = 2
 text = "Check for Updates"
 
 [node name="CloseMenuBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
-custom_minimum_size = Vector2(0, 44)
+custom_minimum_size = Vector2(0, 40)
 layout_mode = 2
 text = "Resume"
 
@@ -256,63 +349,70 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 
-[node name="Dim" type="ColorRect" parent="HUDLayer/Root/TitleOverlay"]
+[node name="BottomCard" type="Control" parent="HUDLayer/Root/TitleOverlay"]
+layout_mode = 1
+anchors_preset = 7
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -290.0
+offset_top = -170.0
+offset_right = 290.0
+offset_bottom = -28.0
+grow_horizontal = 2
+grow_vertical = 0
+
+[node name="Card" type="PanelContainer" parent="HUDLayer/Root/TitleOverlay/BottomCard"]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-color = Color(0.03, 0.05, 0.04, 0.42)
 
-[node name="Center" type="CenterContainer" parent="HUDLayer/Root/TitleOverlay"]
-layout_mode = 1
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-grow_horizontal = 2
-grow_vertical = 2
-
-[node name="Card" type="PanelContainer" parent="HUDLayer/Root/TitleOverlay/Center"]
-custom_minimum_size = Vector2(400, 0)
+[node name="Margin" type="MarginContainer" parent="HUDLayer/Root/TitleOverlay/BottomCard/Card"]
 layout_mode = 2
+theme_override_constants/margin_left = 20
+theme_override_constants/margin_top = 16
+theme_override_constants/margin_right = 20
+theme_override_constants/margin_bottom = 16
 
-[node name="Margin" type="MarginContainer" parent="HUDLayer/Root/TitleOverlay/Center/Card"]
+[node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/TitleOverlay/BottomCard/Card/Margin"]
 layout_mode = 2
-theme_override_constants/margin_left = 26
-theme_override_constants/margin_top = 24
-theme_override_constants/margin_right = 26
-theme_override_constants/margin_bottom = 24
+theme_override_constants/separation = 8
 
-[node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/TitleOverlay/Center/Card/Margin"]
+[node name="TitleLbl" type="Label" parent="HUDLayer/Root/TitleOverlay/BottomCard/Card/Margin/VBox"]
 layout_mode = 2
-theme_override_constants/separation = 12
-
-[node name="TitleLbl" type="Label" parent="HUDLayer/Root/TitleOverlay/Center/Card/Margin/VBox"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 32
+theme_override_font_sizes/font_size = 30
+theme_override_colors/font_color = Color(0.98, 0.84, 0.38, 1)
 text = "LIVING REALMS"
 horizontal_alignment = 1
 
-[node name="SubLbl" type="Label" parent="HUDLayer/Root/TitleOverlay/Center/Card/Margin/VBox"]
+[node name="SubLbl" type="Label" parent="HUDLayer/Root/TitleOverlay/BottomCard/Card/Margin/VBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 13
-text = "Autonomous Multi-Race World Simulator • v2.1.0"
+theme_override_font_sizes/font_size = 12
+text = "Illustrated Pixel Atlas · Autonomous Multi-Race World · v3.0.0"
 horizontal_alignment = 1
 
-[node name="WatchBtn" type="Button" parent="HUDLayer/Root/TitleOverlay/Center/Card/Margin/VBox"]
-custom_minimum_size = Vector2(0, 50)
+[node name="BtnRow" type="HBoxContainer" parent="HUDLayer/Root/TitleOverlay/BottomCard/Card/Margin/VBox"]
 layout_mode = 2
-text = "OBSERVE WORLD"
+theme_override_constants/separation = 10
 
-[node name="TitleNewBtn" type="Button" parent="HUDLayer/Root/TitleOverlay/Center/Card/Margin/VBox"]
+[node name="WatchBtn" type="Button" parent="HUDLayer/Root/TitleOverlay/BottomCard/Card/Margin/VBox/BtnRow"]
 custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
-text = "Generate New World"
+size_flags_horizontal = 3
+text = "OBSERVE"
 
-[node name="TitleUpdBtn" type="Button" parent="HUDLayer/Root/TitleOverlay/Center/Card/Margin/VBox"]
-custom_minimum_size = Vector2(0, 42)
+[node name="TitleNewBtn" type="Button" parent="HUDLayer/Root/TitleOverlay/BottomCard/Card/Margin/VBox/BtnRow"]
+custom_minimum_size = Vector2(150, 44)
 layout_mode = 2
-text = "Check for Updates"
+text = "New World"
+
+[node name="TitleUpdBtn" type="Button" parent="HUDLayer/Root/TitleOverlay/BottomCard/Card/Margin/VBox/BtnRow"]
+custom_minimum_size = Vector2(120, 44)
+layout_mode = 2
+text = "Updates"
 
 [node name="UpdateModal" parent="HUDLayer" instance=ExtResource("3_upd")]

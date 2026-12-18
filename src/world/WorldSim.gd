@@ -1,20 +1,17 @@
 class_name RealmWorldSim
 extends RefCounted
 
-## Living Realms v4.0.0 — Massive 5120x5120 Chunk-Bucketed Civilization Simulator!
-## - 10 starting kingdoms (2x Humans, 2x Sylvan, 2x Ashveil, 2x Ironkin, 2x Sporeborn)
-## - Chunk-bucketed buildings (chunk_buildings[0..99]) with pre-cached b["tex_ref"]
-## - 5 race-specific roads (road0..road4) + true full-span bank-to-bank bridges
-## - 64 unique rpg_npcs.png villagers via npc_idx, leader_r0..3 & champ_r0..3 heroes/captains,
-##   and cult2..6 Ashveil cultists (zero bald clones, zero shadowed cult1!)
-## - Balanced attack cadence (cooldown=1.25s, atk_timer=0.20s -> crisp strikes, no nonstop slashing!)
-## - Ultra-fast 8x engine: step_fast(dt, is_fast) with round-robin AI time-slicing & zero allocs!
+## Living Realms v5.0.0 — Massive 5120x5120 Edge-to-Edge Chunk-Bucketed Civilization Simulator!
+## - 12 starting kingdoms (2x Humans, Sylvan, Ashveil, Ironkin, Sporeborn, Orcs)
+## - Animated Orcs (orc1..3), Vampire Ashveil Champions (vamp1..3), Wild & Blight Slimes (slime1..3)
+## - Persistent duel targets across round-robin fast ticks, stale-war purging, clean rebel resets,
+##   tangent steering for agents/caravans, and explicit border-image bounds guards!
 
 signal chronicle_added(entry: Dictionary)
 signal world_event_fx(kind: String, pos: Vector2, color: Color)
 signal sound_cue(sfx_name: String)
 
-enum Race { HUMANS, SYLVAN, ASHVEIL, IRONKIN, BLIGHT }
+enum Race { HUMANS, SYLVAN, ASHVEIL, IRONKIN, BLIGHT, ORCS }
 enum Relation { WAR, HOSTILE, NEUTRAL, TRUCE, TRADE, ALLIANCE }
 
 const RACE_NAMES := {
@@ -23,13 +20,14 @@ const RACE_NAMES := {
 	Race.ASHVEIL: "Ashveil",
 	Race.IRONKIN: "Ironkin",
 	Race.BLIGHT: "Sporeborn",
+	Race.ORCS: "Orcs",
 }
 
 const ARCHETYPES: Array[String] = ["Expansionist", "Mercantile", "Zealous", "Fortress", "Predator"]
 const CITY_TIERS: Array[String] = ["Outpost", "Hamlet", "Village", "Town", "Citadel", "Metropolis"]
 const TECH_ROMAN: Array[String] = ["I", "II", "III", "IV"]
 
-# 10 starting kingdoms: 2 each of Humans, Sylvan, Ashveil, Ironkin, and Sporeborn!
+# 12 starting kingdoms: 2 each of Humans, Sylvan, Ashveil, Ironkin, Sporeborn, and Orcs!
 const KINGDOM_PRESETS: Array[Dictionary] = [
 	{"name": "Sunward Crown", "race": Race.HUMANS, "color": Color(0.96, 0.76, 0.22), "arch": "Mercantile"},
 	{"name": "Crimson March", "race": Race.HUMANS, "color": Color(0.92, 0.28, 0.28), "arch": "Expansionist"},
@@ -41,6 +39,8 @@ const KINGDOM_PRESETS: Array[Dictionary] = [
 	{"name": "Deepforge Clan", "race": Race.IRONKIN, "color": Color(0.24, 0.50, 0.88), "arch": "Mercantile"},
 	{"name": "Sporeborn Hive", "race": Race.BLIGHT, "color": Color(0.50, 0.98, 0.20), "arch": "Predator"},
 	{"name": "Mycelial Maw", "race": Race.BLIGHT, "color": Color(0.36, 0.84, 0.14), "arch": "Predator"},
+	{"name": "Ironjaw Horde", "race": Race.ORCS, "color": Color(0.78, 0.38, 0.16), "arch": "Expansionist"},
+	{"name": "Redfang Clan", "race": Race.ORCS, "color": Color(0.86, 0.22, 0.18), "arch": "Predator"},
 ]
 
 const BUILDING_POOL_BY_RACE := {
@@ -73,19 +73,24 @@ const BUILDING_POOL_BY_RACE := {
 		"abandoned_house.png", "abandoned_house_2.png", "abandoned_tower.png",
 		"temple_building.png", "thieves_hideout.png", "prison_jail_house.png",
 	],
+	Race.ORCS: [
+		"lumberjack_house.png", "hunters_cabin.png", "blacksmith_house.png", "guard_house.png",
+		"prison_jail_house.png", "mine_entrance_building.png", "abandoned_tower.png",
+		"thieves_hideout.png", "workshop_house.png",
+	],
 }
 
-const CITY_SYLLABLES_A: Array[String] = ["Sol", "Val", "Kor", "Ash", "Syl", "Iron", "Moss", "Dawn", "Vex", "Red", "Briar", "Oakh", "Frost", "Dread", "Fern", "Gold", "Raven", "Star", "Dun", "Crest"]
-const CITY_SYLLABLES_B: Array[String] = ["haven", "hold", "spire", "wood", "keep", "fall", "ford", "mere", "crest", "wick", "vale", "rot", "gate", "moor", "port", "reach", "watch", "holm", "bay", "peak"]
-const LEADER_TITLES: Array[String] = ["Aldric", "Mireya", "Thorne", "Vael", "Orin", "Seris", "Krag", "Nyxa", "Bram", "Lyra", "Darius", "Zora", "Fen", "Morv", "Sable", "Rowan"]
-const WAR_NOUNS: Array[String] = ["Crown", "Ford", "Spore", "Iron", "Crimson", "Ashen", "Shattered Veil", "Thorn", "Obsidian", "Dawn", "Shoal"]
+const CITY_SYLLABLES_A: Array[String] = ["Sol", "Val", "Kor", "Ash", "Syl", "Iron", "Moss", "Dawn", "Vex", "Red", "Briar", "Oakh", "Frost", "Dread", "Fern", "Gold", "Raven", "Star", "Dun", "Crest", "Grom", "Skar"]
+const CITY_SYLLABLES_B: Array[String] = ["haven", "hold", "spire", "wood", "keep", "fall", "ford", "mere", "crest", "wick", "vale", "rot", "gate", "moor", "port", "reach", "watch", "holm", "bay", "peak", "maw", "crag"]
+const LEADER_TITLES: Array[String] = ["Aldric", "Mireya", "Thorne", "Vael", "Orin", "Seris", "Krag", "Nyxa", "Bram", "Lyra", "Darius", "Zora", "Fen", "Morv", "Sable", "Rowan", "Grok", "Drav"]
+const WAR_NOUNS: Array[String] = ["Crown", "Ford", "Spore", "Iron", "Crimson", "Ashen", "Shattered Veil", "Thorn", "Obsidian", "Dawn", "Shoal", "Tusk"]
 const FARM_SPECIES: Array[String] = ["farm_sheep", "farm_lamb", "farm_bull", "farm_calf", "farm_piglet", "farm_rooster", "farm_turkey", "farm_chick"]
 const WILD_SPECIES: Array[String] = ["boar", "deer", "jaguar", "swarm"]
 
-const MAX_KINGDOMS: int = 18
-const MAX_CITIES: int = 56
-const MAX_BUILDINGS: int = 420
-const MAX_AGENTS: int = 480
+const MAX_KINGDOMS: int = 20
+const MAX_CITIES: int = 60
+const MAX_BUILDINGS: int = 440
+const MAX_AGENTS: int = 520
 const MAX_CARAVANS: int = 24
 const MAX_BIRDS: int = 16
 const MAX_GHOSTS: int = 16
@@ -139,6 +144,7 @@ var capital_pos_map: Dictionary = {}
 var border_image: Image = null
 var border_dirty: bool = true
 var border_version: int = 0
+var diplomacy_version: int = 0
 
 var _next_kingdom_id: int = 0
 var _next_city_id: int = 0
@@ -152,6 +158,7 @@ var _wildlife_timer: float = 0.0
 var _siege_fx_cooldown: float = 0.0
 var _rr_parity: int = 0
 var _dead_indices: Array[int] = []
+var _agent_idx_by_id: Dictionary = {}
 var _hash_buckets: Array = []
 var _dirty_buckets: Array[int] = []
 var _border_buf: PackedByteArray = PackedByteArray()
@@ -211,6 +218,8 @@ func new_world(seed_val: int = -1) -> void:
 	kingdom_color_map.clear()
 	city_map.clear()
 	capital_pos_map.clear()
+	_agent_idx_by_id.clear()
+	diplomacy_version = 0
 
 	border_image = Image.create(RealmWorldGen.MAP_SIZE, RealmWorldGen.MAP_SIZE, false, Image.FORMAT_RGBA8)
 	border_image.fill(Color(0, 0, 0, 0))
@@ -297,15 +306,15 @@ func _spawn_farm_cluster(kid: int, cid: int, center: Vector2i) -> void:
 
 
 func _find_kingdom_spawn(race: int) -> Vector2i:
-	for attempt in range(700):
-		var x: int = rng.randi_range(24, RealmWorldGen.MAP_SIZE - 25)
-		var y: int = rng.randi_range(24, RealmWorldGen.MAP_SIZE - 25)
+	for attempt in range(850):
+		var x: int = rng.randi_range(12, RealmWorldGen.MAP_SIZE - 13)
+		var y: int = rng.randi_range(12, RealmWorldGen.MAP_SIZE - 13)
 		if not world.is_land(x, y):
 			continue
 		var b: int = world.get_biome(x, y)
 		if b == RealmWorldGen.Biome.MOUNTAIN or b == RealmWorldGen.Biome.SNOW_PEAK:
 			continue
-		if attempt < 360:
+		if attempt < 420:
 			if race == Race.BLIGHT and b != RealmWorldGen.Biome.BLIGHT and b != RealmWorldGen.Biome.ASH_SWAMP:
 				continue
 			if race == Race.SYLVAN and b != RealmWorldGen.Biome.RAINFOREST and b != RealmWorldGen.Biome.GRASSLAND:
@@ -313,6 +322,8 @@ func _find_kingdom_spawn(race: int) -> Vector2i:
 			if race == Race.IRONKIN and b != RealmWorldGen.Biome.HIGHLAND and b != RealmWorldGen.Biome.GRASSLAND:
 				continue
 			if race == Race.ASHVEIL and b != RealmWorldGen.Biome.ASH_SWAMP and b != RealmWorldGen.Biome.DESERT and b != RealmWorldGen.Biome.GRASSLAND:
+				continue
+			if race == Race.ORCS and b != RealmWorldGen.Biome.HIGHLAND and b != RealmWorldGen.Biome.DESERT and b != RealmWorldGen.Biome.ASH_SWAMP and b != RealmWorldGen.Biome.GRASSLAND:
 				continue
 			if race == Race.HUMANS and b != RealmWorldGen.Biome.GRASSLAND and b != RealmWorldGen.Biome.SAND_BEACH:
 				continue
@@ -432,6 +443,8 @@ func _place_city_building(c: Dictionary, tile: Vector2i, is_center: bool) -> voi
 				sprite_name = "clock_tower_building.png"
 			Race.SYLVAN:
 				sprite_name = "adventurers_guild.png"
+			Race.ORCS:
+				sprite_name = "guard_house.png" if rng.randf() < 0.5 else "abandoned_tower.png"
 	var b: Dictionary = {
 		"id": _next_bld_id,
 		"city_id": int(c["id"]),
@@ -472,7 +485,7 @@ func _is_tile_clear_of_buildings(tx: int, ty: int, min_dist: float) -> bool:
 
 func _pick_npc_idx(race: int, role: String, seed_id: int) -> int:
 	# Maps Humans (0), Sylvan (1), and Ironkin (3) citizens/builders/guards onto unique 0..63 RPG NPC slots
-	if race == Race.BLIGHT or race == Race.ASHVEIL or race < 0:
+	if race == Race.BLIGHT or race == Race.ASHVEIL or race == Race.ORCS or race < 0:
 		return -1
 	var h: int = absi(seed_id * 1103515245 + 12345)
 	if role == "soldier":
@@ -534,6 +547,7 @@ func _spawn_agent(kingdom_id: int, city_id: int, race: int, role: String, wpos: 
 		"dmg": dmg,
 		"speed": 44.0 if is_hero else (38.0 if role == "soldier" else 28.0),
 		"cooldown": 0.0,
+		"combat_target_id": -1,
 		"think_timer": rng.randf() * 1.6,
 		"level": 3 if is_hero else 1,
 		"kills": 0,
@@ -549,21 +563,33 @@ func _pick_agent_species(race: int, role: String, is_hero: bool, is_captain: boo
 	if race == Race.BLIGHT:
 		if is_hero:
 			return "apex_alpha"
-		var b_list: Array[String] = ["spore_boar", "stalker_jaguar", "acid_spitter", "armored_ape"]
+		var b_list: Array[String] = ["spore_boar", "stalker_jaguar", "acid_spitter", "armored_ape", "slime3"]
 		return b_list[rng.randi() % b_list.size()]
+	if race == Race.ORCS:
+		if is_hero or is_captain:
+			return "orc3"
+		if role == "soldier":
+			return "orc2"
+		return "orc1"
+	if race == Race.ASHVEIL:
+		# Vampires lead & fight for Ashveil; clean cult2..6 serve as mystic citizens/builders!
+		if is_hero:
+			return "vamp3"
+		if is_captain:
+			return "vamp2"
+		if role == "soldier":
+			return "vamp1" if rng.randf() < 0.55 else "vamp2"
+		var a_list: Array[String] = ["cult2", "cult3", "cult4", "cult5", "cult6"]
+		return a_list[rng.randi() % a_list.size()]
 	if is_hero:
 		return "leader_r%d" % clampi(race, 0, 3)
 	if is_captain:
 		return "champ_r%d" % clampi(race, 0, 3)
-	if race == Race.ASHVEIL:
-		# Clean cultist sprites ONLY (cult2..6 — NO shadowed cult1!)
-		var a_list: Array[String] = ["cult2", "cult3", "cult4", "cult5", "cult6"]
-		return a_list[rng.randi() % a_list.size()]
 	return "rpg_npc"
 
 
 func _race_road_kind(race: int) -> int:
-	# 1=Ashveil(road0), 2=Sylvan(road1), 3=Ironkin(road2), 4=Blight/Ruins(road3), 5=Humans(road4)
+	# 1=Ashveil(road0), 2=Sylvan(road1), 3=Ironkin(road2), 4=Blight/Ruins/Orcs(road3), 5=Humans(road4)
 	match race:
 		Race.ASHVEIL:
 			return 1
@@ -571,7 +597,7 @@ func _race_road_kind(race: int) -> int:
 			return 2
 		Race.IRONKIN:
 			return 3
-		Race.BLIGHT:
+		Race.BLIGHT, Race.ORCS:
 			return 4
 		_:
 			return 5
@@ -592,19 +618,34 @@ func _race_bridge_style(race: int) -> String:
 func _spawn_wildlife() -> void:
 	if agents.size() >= MAX_AGENTS:
 		return
-	for _i in range(40):
-		var tx: int = rng.randi_range(12, RealmWorldGen.MAP_SIZE - 13)
-		var ty: int = rng.randi_range(12, RealmWorldGen.MAP_SIZE - 13)
-		if world.is_land(tx, ty) and world.owner_grid[ty * RealmWorldGen.MAP_SIZE + tx] == -1:
+	for _i in range(48):
+		var tx: int = rng.randi_range(6, RealmWorldGen.MAP_SIZE - 7)
+		var ty: int = rng.randi_range(6, RealmWorldGen.MAP_SIZE - 7)
+		var ti: int = ty * RealmWorldGen.MAP_SIZE + tx
+		if world.is_land(tx, ty) and world.owner_grid[ti] == -1:
+			var bm: int = world.biomes[ti]
 			var sp: String = WILD_SPECIES[rng.randi() % WILD_SPECIES.size()]
+			if rng.randf() < 0.45:
+				if bm == RealmWorldGen.Biome.RAINFOREST or bm == RealmWorldGen.Biome.ASH_SWAMP:
+					sp = "slime1"
+				elif bm == RealmWorldGen.Biome.SAND_BEACH or world.road_grid[ti] == 4:
+					sp = "slime2"
+				elif bm == RealmWorldGen.Biome.HIGHLAND or bm == RealmWorldGen.Biome.DESERT or bm == RealmWorldGen.Biome.BLIGHT:
+					sp = "slime3"
 			var a: Dictionary = _spawn_agent(-1, -1, -1, "wildlife", world.tile_to_world(tx, ty), false, false)
 			if not a.is_empty():
 				a["species"] = sp
 				a["npc_idx"] = -1
-				a["hp"] = 24.0
-				a["max_hp"] = 24.0
-				a["dmg"] = 4.5 if (sp == "boar" or sp == "jaguar") else 1.0
-				a["speed"] = 40.0 if sp == "deer" else 28.0
+				if sp.begins_with("slime"):
+					a["hp"] = 32.0 if sp == "slime3" else 26.0
+					a["max_hp"] = a["hp"]
+					a["dmg"] = 6.5 if sp == "slime3" else 4.5
+					a["speed"] = 24.0 if sp == "slime1" else 28.0
+				else:
+					a["hp"] = 24.0
+					a["max_hp"] = 24.0
+					a["dmg"] = 4.5 if (sp == "boar" or sp == "jaguar") else 1.0
+					a["speed"] = 40.0 if sp == "deer" else 28.0
 			return
 
 
@@ -819,11 +860,11 @@ func _tick_cities_and_expansion() -> void:
 
 
 func _find_new_city_site(origin: Vector2i, pending: Array[Dictionary]) -> Vector2i:
-	for _i in range(48):
+	for _i in range(52):
 		var ang: float = rng.randf() * TAU
 		var d: float = rng.randf_range(30.0, 58.0)
-		var x: int = clampi(int(round(float(origin.x) + cos(ang) * d)), 14, RealmWorldGen.MAP_SIZE - 15)
-		var y: int = clampi(int(round(float(origin.y) + sin(ang) * d)), 14, RealmWorldGen.MAP_SIZE - 15)
+		var x: int = clampi(int(round(float(origin.x) + cos(ang) * d)), 10, RealmWorldGen.MAP_SIZE - 11)
+		var y: int = clampi(int(round(float(origin.y) + sin(ang) * d)), 10, RealmWorldGen.MAP_SIZE - 11)
 		if not world.is_land(x, y):
 			continue
 		var bm: int = world.get_biome(x, y)
@@ -878,8 +919,15 @@ func _try_spawn_caravan() -> void:
 	var dist: float = pa.distance_to(pb)
 	if dist < 120.0 or dist > 1800.0:
 		return
+	# Sample 7 points along route to decide boat vs cart accurately (Bug #12)
+	var water_hits: int = 0
+	for s in range(1, 8):
+		var pt: Vector2 = pa.lerp(pb, float(s) / 8.0)
+		var st_t: Vector2i = world.world_to_tile(pt)
+		if world.is_water(st_t.x, st_t.y):
+			water_hits += 1
 	var mid_t: Vector2i = world.world_to_tile((pa + pb) * 0.5)
-	var is_boat: bool = world.is_water(mid_t.x, mid_t.y)
+	var is_boat: bool = (water_hits >= 4) or (water_hits >= 3 and world.is_water(mid_t.x, mid_t.y))
 	var k: Dictionary = get_kingdom(ka)
 	caravans.append({
 		"pos": pa,
@@ -912,8 +960,30 @@ func _tick_caravans(dt: float) -> void:
 			caravans.remove_at(i)
 		else:
 			var dir: Vector2 = diff.normalized()
-			cv["pos"] = pos + dir * float(cv["speed"]) * dt
-			cv["facing"] = dir
+			var spd: float = float(cv["speed"])
+			var is_boat: bool = (str(cv["kind"]) == "boat")
+			var steer_dir: Vector2 = dir
+			var nxt: Vector2 = pos + dir * spd * dt
+			var nt: Vector2i = world.world_to_tile(nxt)
+			var ok: bool = world.is_water(nt.x, nt.y) if is_boat else world.is_walkable(nt.x, nt.y)
+			if not ok and diff.length() > 72.0:
+				var probe: float = maxf(spd * dt * 2.0, float(RealmWorldGen.TILE_PX) * 1.1)
+				var t_l := Vector2(-dir.y, dir.x)
+				var t_r := Vector2(dir.y, -dir.x)
+				var l_t: Vector2i = world.world_to_tile(pos + t_l * probe)
+				var r_t: Vector2i = world.world_to_tile(pos + t_r * probe)
+				var l_ok: bool = world.is_water(l_t.x, l_t.y) if is_boat else world.is_walkable(l_t.x, l_t.y)
+				var r_ok: bool = world.is_water(r_t.x, r_t.y) if is_boat else world.is_walkable(r_t.x, r_t.y)
+				if l_ok:
+					steer_dir = (t_l * 0.72 + dir * 0.28).normalized()
+				elif r_ok:
+					steer_dir = (t_r * 0.72 + dir * 0.28).normalized()
+			var fpos: Vector2 = pos + steer_dir * spd * dt
+			cv["pos"] = Vector2(
+				clampf(fpos.x, 8.0, float(RealmWorldGen.WORLD_PX) - 8.0),
+				clampf(fpos.y, 8.0, float(RealmWorldGen.WORLD_PX) - 8.0)
+			)
+			cv["facing"] = steer_dir
 
 
 func _tick_ghosts(dt: float) -> void:
@@ -1027,7 +1097,7 @@ func trigger_world_event(kind: String, world_pos: Vector2 = Vector2(-1, -1)) -> 
 			alive_k.append(k)
 	if alive_k.is_empty():
 		return
-	var target_tile: Vector2i = world.world_to_tile(world_pos) if world_pos.x >= 0.0 else Vector2i(rng.randi_range(24, RealmWorldGen.MAP_SIZE - 25), rng.randi_range(24, RealmWorldGen.MAP_SIZE - 25))
+	var target_tile: Vector2i = world.world_to_tile(world_pos) if world_pos.x >= 0.0 else Vector2i(rng.randi_range(10, RealmWorldGen.MAP_SIZE - 11), rng.randi_range(10, RealmWorldGen.MAP_SIZE - 11))
 	match kind:
 		"golden_age":
 			var gk: Dictionary = alive_k[rng.randi() % alive_k.size()]
@@ -1119,12 +1189,17 @@ func _claim_rebel_territory(c: Dictionary, old_kid: int, new_kid: int) -> void:
 				if dx * dx + dy * dy <= rad * rad and (world.owner_grid[idx] == old_kid or (dx == 0 and dy == 0)):
 					world.owner_grid[idx] = new_kid
 	var cid: int = int(c["id"])
+	var c_wp: Vector2 = world.tile_to_world(cp.x, cp.y)
 	for b: Dictionary in buildings:
 		if int(b["city_id"]) == cid:
 			b["kingdom_id"] = new_kid
 	for a: Dictionary in agents:
 		if int(a["city_id"]) == cid:
 			a["kingdom_id"] = new_kid
+			# Bug #10 fix: clear stale duel/swing & rally back to captured/rebel city center
+			a["combat_target_id"] = -1
+			a["atk_timer"] = 0.0
+			a["target"] = c_wp + Vector2(rng.randf_range(-40.0, 40.0), rng.randf_range(-40.0, 40.0))
 	border_dirty = true
 
 
@@ -1132,8 +1207,11 @@ func _rebuild_spatial_hash(agent_count: int) -> void:
 	for b_idx: int in _dirty_buckets:
 		(_hash_buckets[b_idx] as Array).clear()
 	_dirty_buckets.clear()
+	_agent_idx_by_id.clear()
 	for i in range(agent_count):
-		var p: Vector2 = agents[i]["pos"]
+		var a: Dictionary = agents[i]
+		_agent_idx_by_id[int(a["id"])] = i
+		var p: Vector2 = a["pos"]
 		var cx: int = clampi(int(p.x / HASH_CELL_PX), 0, HASH_W - 1)
 		var cy: int = clampi(int(p.y / HASH_CELL_PX), 0, HASH_W - 1)
 		var bi: int = cy * HASH_W + cx
@@ -1141,6 +1219,17 @@ func _rebuild_spatial_hash(agent_count: int) -> void:
 		if bucket.is_empty():
 			_dirty_buckets.append(bi)
 		bucket.append(i)
+
+
+func _are_agents_hostile(my_kid: int, my_race: int, my_species: String, other: Dictionary) -> bool:
+	var okid: int = int(other["kingdom_id"])
+	if my_kid >= 0 and okid >= 0 and my_kid != okid:
+		return get_relation(my_kid, okid) == Relation.WAR
+	if my_kid >= 0 and my_race != Race.BLIGHT and str(other["species"]) == "apex_alpha":
+		return true
+	if my_species == "apex_alpha" and okid >= 0 and int(other["race"]) != Race.BLIGHT:
+		return true
+	return false
 
 
 func _tick_agents(dt: float, is_fast: bool) -> void:
@@ -1171,35 +1260,49 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 		var combat_target_pos := Vector2(-1, -1)
 		var combat_target_idx: int = -1
 
-		if eval_ai and (role == "soldier" or role == "hero"):
-			var best_d2: float = AGGRO_RANGE_SQ
-			var cx: int = clampi(int(pos.x / HASH_CELL_PX), 0, HASH_W - 1)
-			var cy: int = clampi(int(pos.y / HASH_CELL_PX), 0, HASH_W - 1)
-			for by in range(maxi(cy - 2, 0), mini(cy + 2, HASH_W - 1) + 1):
-				var row_off: int = by * HASH_W
-				for bx in range(maxi(cx - 2, 0), mini(cx + 2, HASH_W - 1) + 1):
-					var bucket: Array = _hash_buckets[row_off + bx]
-					for j_var in bucket:
-						var j: int = int(j_var)
-						if j == i:
-							continue
-						var other: Dictionary = agents[j]
-						if float(other["hp"]) <= 0.0 or str(other["role"]) == "farm":
-							continue
-						var okid: int = int(other["kingdom_id"])
-						var hostile: bool = false
-						if my_kid >= 0 and okid >= 0 and my_kid != okid:
-							hostile = (get_relation(my_kid, okid) == Relation.WAR)
-						elif my_kid >= 0 and my_race != Race.BLIGHT and str(other["species"]) == "apex_alpha":
-							hostile = true
-						elif my_species == "apex_alpha" and okid >= 0 and int(other["race"]) != Race.BLIGHT:
-							hostile = true
-						if hostile:
-							var d2: float = pos.distance_squared_to(other["pos"] as Vector2)
-							if d2 < best_d2:
-								best_d2 = d2
-								combat_target_pos = other["pos"] as Vector2
-								combat_target_idx = j
+		if role == "soldier" or role == "hero":
+			if eval_ai:
+				var best_d2: float = AGGRO_RANGE_SQ
+				var cx: int = clampi(int(pos.x / HASH_CELL_PX), 0, HASH_W - 1)
+				var cy: int = clampi(int(pos.y / HASH_CELL_PX), 0, HASH_W - 1)
+				for by in range(maxi(cy - 2, 0), mini(cy + 2, HASH_W - 1) + 1):
+					var row_off: int = by * HASH_W
+					for bx in range(maxi(cx - 2, 0), mini(cx + 2, HASH_W - 1) + 1):
+						var bucket: Array = _hash_buckets[row_off + bx]
+						for j_var in bucket:
+							var j: int = int(j_var)
+							if j == i:
+								continue
+							var other: Dictionary = agents[j]
+							if float(other["hp"]) <= 0.0 or str(other["role"]) == "farm":
+								continue
+							if _are_agents_hostile(my_kid, my_race, my_species, other):
+								var d2: float = pos.distance_squared_to(other["pos"] as Vector2)
+								if d2 < best_d2:
+									best_d2 = d2
+									combat_target_pos = other["pos"] as Vector2
+									combat_target_idx = j
+				a["combat_target_id"] = int(agents[combat_target_idx]["id"]) if combat_target_idx >= 0 else -1
+			else:
+				# Bug #8 fix: reuse live persistent duel target on odd is_fast round-robin ticks!
+				var prev_tid: int = int(a["combat_target_id"])
+				if prev_tid >= 0 and _agent_idx_by_id.has(prev_tid):
+					var p_idx: int = int(_agent_idx_by_id[prev_tid])
+					if p_idx != i and p_idx >= 0 and p_idx < agent_count:
+						var p_other: Dictionary = agents[p_idx]
+						if float(p_other["hp"]) > 0.0 and str(p_other["role"]) != "farm" and _are_agents_hostile(my_kid, my_race, my_species, p_other):
+							var pd2: float = pos.distance_squared_to(p_other["pos"] as Vector2)
+							if pd2 <= AGGRO_RANGE_SQ * 1.32:
+								combat_target_idx = p_idx
+								combat_target_pos = p_other["pos"] as Vector2
+							else:
+								a["combat_target_id"] = -1
+						else:
+							a["combat_target_id"] = -1
+					else:
+						a["combat_target_id"] = -1
+				elif prev_tid >= 0:
+					a["combat_target_id"] = -1
 
 		if combat_target_idx >= 0:
 			var dist: float = pos.distance_to(combat_target_pos)
@@ -1223,6 +1326,7 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 							"color": Color(0.55, 1.0, 0.22) if my_race == Race.BLIGHT else Color(1.0, 0.85, 0.35),
 						})
 					if float(foe["hp"]) <= 0.0:
+						a["combat_target_id"] = -1
 						a["kills"] = int(a["kills"]) + 1
 						total_deaths += 1
 						var okid_dead: int = int(foe["kingdom_id"])
@@ -1278,13 +1382,14 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 						var rad_px: float = float(int(hc2["radius"]) * RealmWorldGen.TILE_PX) * 0.85
 						a["target"] = world.tile_to_world(hct2.x, hct2.y) + Vector2(rng.randf_range(-rad_px, rad_px), rng.randf_range(-rad_px, rad_px))
 
-		# ALL agents move smoothly every tick!
+		# ALL agents move smoothly every tick with 2-direction tangent steering (Bug #12)!
 		var target: Vector2 = a["target"]
 		var diff: Vector2 = target - pos
 		if float(a["atk_timer"]) <= 0.0:
 			if diff.length_squared() > 25.0:
 				var dir: Vector2 = diff.normalized()
-				var nxt: Vector2 = pos + dir * float(a["speed"]) * dt
+				var spd_a: float = float(a["speed"])
+				var nxt: Vector2 = pos + dir * spd_a * dt
 				var nt: Vector2i = world.world_to_tile(nxt)
 				var can_fly: bool = (my_species == "swarm")
 				if can_fly or world.is_walkable(nt.x, nt.y):
@@ -1295,8 +1400,28 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 					a["facing"] = dir
 					a["anim_state"] = "walk"
 				else:
-					a["target"] = pos + Vector2(rng.randf_range(-52.0, 52.0), rng.randf_range(-52.0, 52.0))
-					a["anim_state"] = "idle"
+					var probe_d: float = maxf(spd_a * dt, 10.0)
+					var t1 := Vector2(-dir.y, dir.x)
+					var t2 := Vector2(dir.y, -dir.x)
+					if (int(a["id"]) & 1) == 1:
+						var tmp: Vector2 = t1
+						t1 = t2
+						t2 = tmp
+					var n1: Vector2 = pos + t1 * probe_d
+					var n2: Vector2 = pos + t2 * probe_d
+					var nt1: Vector2i = world.world_to_tile(n1)
+					var nt2: Vector2i = world.world_to_tile(n2)
+					if world.is_walkable(nt1.x, nt1.y):
+						a["pos"] = Vector2(clampf(n1.x, 8.0, float(RealmWorldGen.WORLD_PX) - 8.0), clampf(n1.y, 8.0, float(RealmWorldGen.WORLD_PX) - 8.0))
+						a["facing"] = t1
+						a["anim_state"] = "walk"
+					elif world.is_walkable(nt2.x, nt2.y):
+						a["pos"] = Vector2(clampf(n2.x, 8.0, float(RealmWorldGen.WORLD_PX) - 8.0), clampf(n2.y, 8.0, float(RealmWorldGen.WORLD_PX) - 8.0))
+						a["facing"] = t2
+						a["anim_state"] = "walk"
+					else:
+						a["target"] = pos + Vector2(rng.randf_range(-52.0, 52.0), rng.randf_range(-52.0, 52.0))
+						a["anim_state"] = "idle"
 			else:
 				a["anim_state"] = "pray" if (my_race == Race.ASHVEIL and role == "citizen" and (int(a["id"]) & 1) == 0) else "idle"
 
@@ -1385,12 +1510,11 @@ func _rebuild_border_image() -> void:
 				_border_buf[off + 3] = 0
 				continue
 			var col: Color = kingdom_color_map[kid] as Color
-			var is_edge: bool = (
-				(x == 0 or owners[idx - 1] != kid)
-				or (x == sz - 1 or owners[idx + 1] != kid)
-				or (y == 0 or owners[row_up + x] != kid)
-				or (y == sz - 1 or owners[row_dn + x] != kid)
-			)
+			var is_edge: bool = false
+			if x == 0 or x == sz - 1 or y == 0 or y == sz - 1:
+				is_edge = true
+			elif owners[idx - 1] != kid or owners[idx + 1] != kid or owners[row_up + x] != kid or owners[row_dn + x] != kid:
+				is_edge = true
 			_border_buf[off] = clampi(int(col.r * 255.0), 0, 255)
 			_border_buf[off + 1] = clampi(int(col.g * 255.0), 0, 255)
 			_border_buf[off + 2] = clampi(int(col.b * 255.0), 0, 255)
@@ -1483,9 +1607,25 @@ func set_relation(a: int, b: int, rel: int) -> void:
 	elif prev == Relation.WAR and rel != Relation.WAR:
 		total_wars = maxi(0, total_wars - 1)
 		active_wars.erase(key)
+	if prev != rel:
+		diplomacy_version += 1
 
 
 func _recount_wars() -> void:
+	# Bug #9 fix: purge stale/dead/missing kingdoms from active_wars!
+	var stale_keys: Array[String] = []
+	for wk_var in active_wars.keys():
+		var wk: String = str(wk_var)
+		var wd: Dictionary = active_wars[wk_var] as Dictionary
+		var ida_w: int = int(wd.get("a", -1))
+		var idb_w: int = int(wd.get("b", -1))
+		var ka_w: Dictionary = get_kingdom(ida_w)
+		var kb_w: Dictionary = get_kingdom(idb_w)
+		if ka_w.is_empty() or kb_w.is_empty() or not bool(ka_w["alive"]) or not bool(kb_w["alive"]) or get_relation(ida_w, idb_w) != Relation.WAR:
+			stale_keys.append(wk)
+	for sk: String in stale_keys:
+		active_wars.erase(sk)
+
 	var war_cnt: int = 0
 	for i in range(kingdoms.size()):
 		var ka: Dictionary = kingdoms[i]
@@ -1499,6 +1639,7 @@ func _recount_wars() -> void:
 			if get_relation(ida, int(kb["id"])) == Relation.WAR:
 				war_cnt += 1
 	total_wars = war_cnt
+	diplomacy_version += 1
 
 
 func get_kingdom_land(kid: int) -> int:

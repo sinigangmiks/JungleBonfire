@@ -122,6 +122,30 @@ func generate(seed_val: int = -1) -> void:
 	n_temp.frequency = 0.010
 	n_temp.fractal_octaves = 2
 
+	var n_warp := FastNoiseLite.new()
+	n_warp.seed = world_seed + 511
+	n_warp.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_warp.frequency = 0.0085
+	n_warp.fractal_octaves = 3
+
+	var n_bay := FastNoiseLite.new()
+	n_bay.seed = world_seed + 991
+	n_bay.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_bay.frequency = 0.008
+	n_bay.fractal_octaves = 3
+
+	var n_inlet := FastNoiseLite.new()
+	n_inlet.seed = world_seed + 1777
+	n_inlet.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_inlet.frequency = 0.009
+	n_inlet.fractal_octaves = 2
+
+	var n_arch := FastNoiseLite.new()
+	n_arch.seed = world_seed + 2203
+	n_arch.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_arch.frequency = 0.0155
+	n_arch.fractal_octaves = 3
+
 	_n_detail = FastNoiseLite.new()
 	_n_detail.seed = world_seed + 4243
 	_n_detail.noise_type = FastNoiseLite.TYPE_VALUE_CUBIC
@@ -135,7 +159,7 @@ func generate(seed_val: int = -1) -> void:
 	var style: int = posmod(world_seed, 3)
 	var half: float = float(MAP_SIZE) * 0.5
 
-	# Pass 1: Elevation, moisture, base land/water biomes
+	# Pass 1: Edge-to-edge zero-moat geography (3 distinct wall-to-wall styles!)
 	for y in range(MAP_SIZE):
 		var lat: float = absf(float(y) - half) / half
 		var dy: float = (float(y) - half) / half
@@ -143,21 +167,45 @@ func generate(seed_val: int = -1) -> void:
 		for x in range(MAP_SIZE):
 			var idx: int = row + x
 			var dx: float = (float(x) - half) / half
-			var dist: float = sqrt(dx * dx + dy * dy)
+			var fx: float = float(x)
+			var fy: float = float(y)
+			var base: float = n_elev.get_noise_2d(fx, fy) * 0.5 + 0.5
+			var warp: float = n_warp.get_noise_2d(fx + 210.0, fy - 140.0) # -1..1
+			var e: float = 0.5
 
-			var falloff: float = pow(dist, 2.2) * 0.80
-			if style == 1:
-				var d1: float = Vector2(dx + 0.40, dy * 0.92).length()
-				var d2: float = Vector2(dx - 0.40, dy * 0.92).length()
-				falloff = pow(minf(d1, d2) * 1.48, 2.05) * 0.84
-			elif style == 2:
-				falloff = pow(dist, 2.85) * 0.60
+			if style == 0:
+				# Style 0: Pangaea + Inland Sea (land wall-to-wall & all 4 corners!)
+				e = 0.53 + (base - 0.5) * 1.48
+				var inland_d: float = sqrt(pow(dx * 0.96, 2.0) + pow(dy * 1.15, 2.0)) + warp * 0.22
+				if inland_d < 0.56:
+					var sea_cut: float = maxf(0.0, 1.0 - inland_d / 0.56)
+					e -= sea_cut * sea_cut * 0.62
+				var bay: float = n_bay.get_noise_2d(fx - 130.0, fy + 310.0) * 0.5 + 0.5
+				if bay < 0.34:
+					e -= (0.34 - bay) * 0.95
+				if inland_d < 0.20 and base > 0.54:
+					e += 0.24
+			elif style == 1:
+				# Style 1: Twin Continents + Winding Central Strait (wall-to-wall!)
+				e = 0.51 + (base - 0.5) * 1.50
+				var strait_x: float = sin(dy * 2.6 + warp * 1.5) * 0.24 + warp * 0.16
+				var d_strait: float = absf(dx - strait_x)
+				if d_strait < 0.42:
+					var sc: float = maxf(0.0, 1.0 - d_strait / 0.42)
+					e -= sc * sc * 0.66
+				var inlet: float = n_inlet.get_noise_2d(fx + 90.0, fy - 240.0) * 0.5 + 0.5
+				if inlet < 0.35:
+					e -= (0.35 - inlet) * 0.85
+				if d_strait < 0.20 and base > 0.58:
+					e += 0.22
+			else:
+				# Style 2: Full-Canvas Archipelago (~55-68% land across all 4 quadrants!)
+				var arch: float = n_arch.get_noise_2d(fx + 55.0, fy - 90.0) * 0.5 + 0.5
+				var mix_e: float = arch * 0.60 + base * 0.40
+				e = 0.405 + (mix_e - 0.5) * 1.88
 
-			var e: float = (n_elev.get_noise_2d(float(x), float(y)) * 0.5 + 0.5) - falloff * 0.62 + (0.09 if style == 0 else 0.0)
-			if style == 2:
-				e -= 0.03
-			var m: float = n_moist.get_noise_2d(float(x), float(y)) * 0.5 + 0.5
-			var temp: float = (1.0 - lat * 0.70) + n_temp.get_noise_2d(float(x), float(y)) * 0.28
+			var m: float = n_moist.get_noise_2d(fx, fy) * 0.5 + 0.5
+			var temp: float = (1.0 - lat * 0.70) + n_temp.get_noise_2d(fx, fy) * 0.28
 
 			elevation[idx] = e
 			moisture[idx] = m
@@ -213,7 +261,7 @@ func generate(seed_val: int = -1) -> void:
 				cur = mini(cur, coast_dist[idx + MAP_SIZE] + 1)
 			coast_dist[idx] = cur
 
-	# Apply wide organic coastal beaches (8-16 tiles wide, modulated smoothly by noise!)
+	# Apply wide organic coastal beaches (8-15 tiles on continents, 6-11 on archipelago islands!)
 	for y in range(MAP_SIZE):
 		var row: int = y * MAP_SIZE
 		for x in range(MAP_SIZE):
@@ -225,21 +273,21 @@ func generate(seed_val: int = -1) -> void:
 			if b == Biome.MOUNTAIN or b == Biome.SNOW_PEAK:
 				continue
 			var n_bw: float = _n_macro.get_noise_2d(float(x) + 120.0, float(y) - 80.0) * 0.5 + 0.5
-			var beach_w: int = 8 + int(n_bw * 7.5) # 8..15 tiles wide!
+			var beach_w: int = (6 + int(n_bw * 5.5)) if style == 2 else (8 + int(n_bw * 7.5))
 			if b == Biome.HIGHLAND:
-				beach_w = maxi(6, beach_w - 4)
+				beach_w = maxi(5, beach_w - 4)
 			if cd <= beach_w and elevation[idx] < 0.58:
 				biomes[idx] = Biome.SAND_BEACH
 
 	# Pass 3: Winding downhill rivers (1-2 tiles wide so full-span bridges look majestic!)
 	var river_count: int = rng.randi_range(10, 14)
 	for _r in range(river_count):
-		var rx: int = rng.randi_range(28, MAP_SIZE - 29)
-		var ry: int = rng.randi_range(28, MAP_SIZE - 29)
+		var rx: int = rng.randi_range(12, MAP_SIZE - 13)
+		var ry: int = rng.randi_range(12, MAP_SIZE - 13)
 		if elevation[ry * MAP_SIZE + rx] < 0.50:
 			continue
 		for step_i in range(210):
-			if rx <= 4 or ry <= 4 or rx >= MAP_SIZE - 5 or ry >= MAP_SIZE - 5:
+			if rx <= 2 or ry <= 2 or rx >= MAP_SIZE - 3 or ry >= MAP_SIZE - 3:
 				break
 			var ci: int = ry * MAP_SIZE + rx
 			if biomes[ci] == Biome.DEEP_OCEAN or biomes[ci] == Biome.SHALLOW_WATER:
@@ -273,12 +321,12 @@ func generate(seed_val: int = -1) -> void:
 			rx = best_x
 			ry = best_y
 
-	# Pass 4: 2 spaced-apart Blight cradles for Sporeborn factions
+	# Pass 4: 2 spaced-apart Blight cradles for Sporeborn factions (edge-to-edge margins!)
 	var blight_centers: Array[Vector2i] = []
 	for _bc in range(2):
-		for _att in range(180):
-			var bx0: int = rng.randi_range(40, MAP_SIZE - 41)
-			var by0: int = rng.randi_range(40, MAP_SIZE - 41)
+		for _att in range(220):
+			var bx0: int = rng.randi_range(22, MAP_SIZE - 23)
+			var by0: int = rng.randi_range(22, MAP_SIZE - 23)
 			if not is_land(bx0, by0) or coast_dist[by0 * MAP_SIZE + bx0] < 4:
 				continue
 			var ok: bool = true
@@ -345,15 +393,16 @@ func generate(seed_val: int = -1) -> void:
 					if h % 5 == 0:
 						prop_grid[idx] = bl_ids[h % bl_ids.size()]
 
-	# Pass 6: Ancient paved stone ruin courtyards (road3 = Blight/Ruins)
+	# Pass 6: Ancient paved stone ruin courtyards (road3 = Blight/Ruins) with biome-matched ruins!
 	var ruins_placed: int = 0
-	for _attempt in range(500):
-		if ruins_placed >= 20:
+	for _attempt in range(700):
+		if ruins_placed >= 26:
 			break
-		var tx: int = rng.randi_range(20, MAP_SIZE - 21)
-		var ty: int = rng.randi_range(20, MAP_SIZE - 21)
+		var tx: int = rng.randi_range(8, MAP_SIZE - 9)
+		var ty: int = rng.randi_range(8, MAP_SIZE - 9)
 		var ri: int = ty * MAP_SIZE + tx
-		if is_land(tx, ty) and biomes[ri] != Biome.MOUNTAIN and biomes[ri] != Biome.SNOW_PEAK and coast_dist[ri] >= 4:
+		var rb: int = biomes[ri]
+		if is_land(tx, ty) and rb != Biome.MOUNTAIN and rb != Biome.SNOW_PEAK and coast_dist[ri] >= 3:
 			for ry_o in range(-2, 3):
 				for rx_o in range(-2, 3):
 					var ox: int = tx + rx_o
@@ -362,19 +411,44 @@ func generate(seed_val: int = -1) -> void:
 						var oi: int = oy * MAP_SIZE + ox
 						road_grid[oi] = 4
 						prop_grid[oi] = 0
-			# Add ruin architectural landmark on every 2nd courtyard
-			if ruins_placed < 8:
-				var rk_list: Array[String] = ["arch1", "arch2", "pillar1", "statue_marble"]
-				var rk: String = rk_list[ruins_placed % rk_list.size()]
-				landmarks.append({
-					"kind": rk,
-					"name": "Ancient Ruin",
-					"tile": Vector2i(tx, ty),
-					"owner": -1,
-					"bonus": "Tech" if rk == "statue_marble" else "",
-					"is_wonder": (rk == "statue_marble"),
-					"prop_id": -1,
-				})
+			# Biome-matched ruin architectural landmarks + occasional classic marble arches
+			var rk: String = ""
+			if ruins_placed < 4:
+				var classic_rk: Array[String] = ["arch1", "arch2", "pillar1", "statue_marble"]
+				rk = classic_rk[ruins_placed]
+			else:
+				rk = _pick_biome_ruin_key(rb, rng, false)
+			landmarks.append({
+				"kind": rk,
+				"name": "Ancient Ruin",
+				"tile": Vector2i(tx, ty),
+				"owner": -1,
+				"bonus": "Tech" if rk == "statue_marble" else "",
+				"is_wonder": (rk == "statue_marble"),
+				"prop_id": -1,
+			})
+			# Scatter nearby war props & hanging banners (dragon skulls, barrels, knight statues!)
+			if ruins_placed % 2 == 0:
+				var war_keys: Array[String] = [
+					"dragon_skull_big", "dragon_skull_axe_big", "dragon_skull_gold_big",
+					"dragon_skull_med", "barrel_a", "barrel_b",
+					"statue_knight_a", "statue_knight_b", "statue_knight_c",
+					"banner_red_tall", "banner_blue_tall", "banner_red_round", "banner_blue_round",
+				]
+				var wk: String = war_keys[rng.randi() % war_keys.size()]
+				var wx: int = clampi(tx + rng.randi_range(-3, 3), 4, MAP_SIZE - 5)
+				var wy: int = clampi(ty + rng.randi_range(-3, 3), 4, MAP_SIZE - 5)
+				if (wx != tx or wy != ty) and is_land(wx, wy):
+					prop_grid[wy * MAP_SIZE + wx] = 0
+					landmarks.append({
+						"kind": wk,
+						"name": "War Relic",
+						"tile": Vector2i(wx, wy),
+						"owner": -1,
+						"bonus": "",
+						"is_extra_prop": true,
+						"prop_id": -1,
+					})
 			ruins_placed += 1
 
 	_place_starter_bridges(rng, blight_centers)
@@ -382,14 +456,35 @@ func generate(seed_val: int = -1) -> void:
 	_bake_all_chunks()
 
 
+func _pick_biome_ruin_key(b: int, rng: RandomNumberGenerator, near_wonder: bool) -> String:
+	var n: int = rng.randi_range(1, 3)
+	if near_wonder:
+		return "white_%d" % n
+	match b:
+		Biome.SNOW_PEAK:
+			return "snow_%d" % n
+		Biome.DESERT, Biome.SAND_BEACH:
+			return "sand_%d" % n
+		Biome.SHALLOW_WATER:
+			return "water_%d" % n
+		Biome.HIGHLAND, Biome.MOUNTAIN:
+			return "blue_gray_%d" % n
+		Biome.RAINFOREST:
+			return ("yellow_%d" % n) if rng.randf() < 0.55 else ("brown_%d" % n)
+		Biome.ASH_SWAMP, Biome.BLIGHT:
+			return "brown_gray_%d" % n
+		_:
+			return ("brown_%d" % n) if rng.randf() < 0.5 else ("brown_gray_%d" % n)
+
+
 func _place_starter_bridges(rng: RandomNumberGenerator, blight_centers: Array[Vector2i]) -> void:
 	var placed: int = 0
-	var desired: int = rng.randi_range(5, 7)
-	for _attempt in range(900):
+	var desired: int = rng.randi_range(6, 8)
+	for _attempt in range(1100):
 		if placed >= desired:
 			break
-		var tx: int = rng.randi_range(16, MAP_SIZE - 17)
-		var ty: int = rng.randi_range(16, MAP_SIZE - 17)
+		var tx: int = rng.randi_range(8, MAP_SIZE - 9)
+		var ty: int = rng.randi_range(8, MAP_SIZE - 9)
 		if get_biome(tx, ty) != Biome.RIVER:
 			continue
 		var style: String = "wood"
@@ -574,33 +669,41 @@ func _place_landmarks(rng: RandomNumberGenerator) -> void:
 				landmarks.append({"kind": "fish_bones" if rng.randf() < 0.55 else "anchor", "name": "Abyssal Relic", "tile": Vector2i(x, y), "owner": -1, "bonus": ""})
 				placed_reefs += 1
 
-	# 2. Land Wonders across the epic continent
+	# 2. Land & Animated Wonders across the ENTIRE edge-to-edge continent!
 	var wonder_defs: Array[Dictionary] = [
-		{"kind": "mega_tree", "prop": 25, "name": "The World Tree", "bonus": "Growth", "biome": Biome.RAINFOREST},
-		{"kind": "dragon_bones", "prop": -1, "name": "Dragon Graveyard", "bonus": "Hero", "biome": Biome.DESERT},
-		{"kind": "dragon_bones", "prop": -1, "name": "Wyrm Skeleton", "bonus": "Hero", "biome": Biome.BLIGHT},
-		{"kind": "idol_dragon", "prop": 26, "name": "Dragon Idol", "bonus": "War", "biome": Biome.HIGHLAND},
-		{"kind": "idol_deer", "prop": 27, "name": "Stag Shrine", "bonus": "Food", "biome": Biome.GRASSLAND},
-		{"kind": "idol_wolf", "prop": 29, "name": "Wolf Totem", "bonus": "War", "biome": Biome.HIGHLAND},
-		{"kind": "idol_human", "prop": 28, "name": "First Ancestor", "bonus": "Gold", "biome": Biome.GRASSLAND},
-		{"kind": "living_gazebo1", "prop": 30, "name": "Sylvan Gazebo", "bonus": "Growth", "biome": Biome.RAINFOREST},
-		{"kind": "statue1", "prop": -1, "name": "Colossus Statue", "bonus": "Tech", "biome": Biome.SAND_BEACH},
-		{"kind": "statue2", "prop": -1, "name": "Oracle Obelisk", "bonus": "Tech", "biome": Biome.ASH_SWAMP},
+		{"kind": "mega_tree", "prop": 25, "name": "The World Tree", "bonus": "Growth", "biome": Biome.RAINFOREST, "anim": ""},
+		{"kind": "dragon_bones", "prop": -1, "name": "Dragon Graveyard", "bonus": "Hero", "biome": Biome.DESERT, "anim": ""},
+		{"kind": "dragon_bones", "prop": -1, "name": "Wyrm Skeleton", "bonus": "Hero", "biome": Biome.BLIGHT, "anim": ""},
+		{"kind": "idol_dragon", "prop": 26, "name": "Dragon Idol", "bonus": "War", "biome": Biome.HIGHLAND, "anim": ""},
+		{"kind": "idol_deer", "prop": 27, "name": "Stag Shrine", "bonus": "Food", "biome": Biome.GRASSLAND, "anim": ""},
+		{"kind": "idol_wolf", "prop": 29, "name": "Wolf Totem", "bonus": "War", "biome": Biome.HIGHLAND, "anim": ""},
+		{"kind": "idol_human", "prop": 28, "name": "First Ancestor", "bonus": "Gold", "biome": Biome.GRASSLAND, "anim": ""},
+		{"kind": "living_gazebo1", "prop": 30, "name": "Sylvan Gazebo", "bonus": "Growth", "biome": Biome.RAINFOREST, "anim": ""},
+		{"kind": "statue1", "prop": -1, "name": "Colossus Statue", "bonus": "Tech", "biome": Biome.SAND_BEACH, "anim": ""},
+		{"kind": "statue2", "prop": -1, "name": "Oracle Obelisk", "bonus": "Tech", "biome": Biome.ASH_SWAMP, "anim": ""},
+		{"kind": "cursed_tree1", "prop": -1, "name": "Blighted Elder", "bonus": "War", "biome": Biome.BLIGHT, "anim": "cursed_tree1"},
+		{"kind": "cursed_tree2", "prop": -1, "name": "Gloomheart Tree", "bonus": "Growth", "biome": Biome.ASH_SWAMP, "anim": "cursed_tree2"},
+		{"kind": "cursed_tree3", "prop": -1, "name": "Mire Whisper", "bonus": "War", "biome": Biome.ASH_SWAMP, "anim": "cursed_tree3"},
+		{"kind": "throne_lord1", "prop": -1, "name": "Ivory Bone Throne", "bonus": "Hero", "biome": Biome.SNOW_PEAK, "anim": "throne_lord1"},
+		{"kind": "throne_lord2", "prop": -1, "name": "Royal Dread Throne", "bonus": "Tech", "biome": Biome.HIGHLAND, "anim": "throne_lord2"},
+		{"kind": "throne_lord3", "prop": -1, "name": "Obsidian Crypt Seat", "bonus": "Hero", "biome": Biome.BLIGHT, "anim": "throne_lord3"},
 	]
 	for wd: Dictionary in wonder_defs:
 		var pref_b: int = int(wd["biome"])
-		for attempt in range(420):
-			var tx: int = rng.randi_range(20, MAP_SIZE - 21)
-			var ty: int = rng.randi_range(20, MAP_SIZE - 21)
+		for attempt in range(480):
+			var tx: int = rng.randi_range(8, MAP_SIZE - 9)
+			var ty: int = rng.randi_range(8, MAP_SIZE - 9)
 			if not is_land(tx, ty):
 				continue
-			if attempt < 260 and get_biome(tx, ty) != pref_b:
+			if attempt < 300 and get_biome(tx, ty) != pref_b:
 				continue
-			if _too_near_landmark(tx, ty, 20.0):
+			if _too_near_landmark(tx, ty, 18.0):
 				continue
 			prop_grid[ty * MAP_SIZE + tx] = 0
+			var anim_key: String = str(wd["anim"])
 			landmarks.append({
 				"kind": str(wd["kind"]),
+				"anim_key": anim_key,
 				"name": str(wd["name"]),
 				"tile": Vector2i(tx, ty),
 				"owner": -1,
@@ -608,7 +711,61 @@ func _place_landmarks(rng: RandomNumberGenerator) -> void:
 				"is_wonder": true,
 				"prop_id": int(wd["prop"]),
 			})
+			# Pair white sacred ruins beside ancient wonders
+			var rx_w: int = clampi(tx + 3, 4, MAP_SIZE - 5)
+			var ry_w: int = clampi(ty + 1, 4, MAP_SIZE - 5)
+			if is_land(rx_w, ry_w):
+				prop_grid[ry_w * MAP_SIZE + rx_w] = 0
+				landmarks.append({
+					"kind": _pick_biome_ruin_key(pref_b, rng, true),
+					"name": "Sacred Ruin",
+					"tile": Vector2i(rx_w, ry_w),
+					"owner": -1,
+					"bonus": "",
+					"prop_id": -1,
+				})
 			break
+
+	# 3. Extra biome-matched ruins (water_*, snow_*, sand_*, blue_gray_*, yellow_*, brown_*) + war props to map edges!
+	var extra_war_props: Array[String] = [
+		"dragon_skull_sm", "dragon_skull_axe_med", "dragon_skull_gold_med",
+		"barrel_a", "barrel_b", "banner_red_sm", "banner_blue_sm",
+		"banner_red_sm_low", "banner_blue_sm_low", "statue_knight_a",
+	]
+	var extra_ruins: int = 0
+	var extra_props_placed: int = 0
+	for _e in range(1800):
+		if extra_ruins >= 28 and extra_props_placed >= 18:
+			break
+		var ex: int = rng.randi_range(6, MAP_SIZE - 7)
+		var ey: int = rng.randi_range(6, MAP_SIZE - 7)
+		var eb: int = get_biome(ex, ey)
+		if extra_ruins < 28 and (eb == Biome.SHALLOW_WATER or eb == Biome.SNOW_PEAK or eb == Biome.DESERT or eb == Biome.HIGHLAND or eb == Biome.RAINFOREST):
+			if not _too_near_landmark(ex, ey, 11.0):
+				if is_land(ex, ey):
+					prop_grid[ey * MAP_SIZE + ex] = 0
+				landmarks.append({
+					"kind": _pick_biome_ruin_key(eb, rng, false),
+					"name": "Ancient Ruin",
+					"tile": Vector2i(ex, ey),
+					"owner": -1,
+					"bonus": "",
+					"prop_id": -1,
+				})
+				extra_ruins += 1
+		elif extra_props_placed < 18 and (eb == Biome.BLIGHT or eb == Biome.ASH_SWAMP or eb == Biome.HIGHLAND):
+			if is_land(ex, ey) and not _too_near_landmark(ex, ey, 12.0):
+				prop_grid[ey * MAP_SIZE + ex] = 0
+				landmarks.append({
+					"kind": extra_war_props[rng.randi() % extra_war_props.size()],
+					"name": "War Relic",
+					"tile": Vector2i(ex, ey),
+					"owner": -1,
+					"bonus": "",
+					"is_extra_prop": true,
+					"prop_id": -1,
+				})
+				extra_props_placed += 1
 
 
 func _too_near_landmark(x: int, y: int, min_d: float) -> bool:

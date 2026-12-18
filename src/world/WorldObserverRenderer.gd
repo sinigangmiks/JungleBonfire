@@ -1,13 +1,12 @@
 class_name WorldObserverRenderer
 extends Node2D
 
-## Living Realms v4.0.0 — Chunked Proportionate Pixel Renderer.
-## Renders a 5120x5120 continent via a 10x10 lazy-uploaded chunked terrain pool
-## (100 Sprite2Ds, max 2 visible dirty chunk uploads per 0.25s real-time),
-## full-span bank-to-bank bridges, chunk-bucketed 4x4/3x3 buildings with chimney
-## smoke wisps, crisp landmarks, diverse rpg_npcs citizens with walk-bob,
-## race-themed leader/champ heroes, Ashveil cultists (cult2..6), weather, and
-## cached Sprite2D writes for uncapped high-FPS performance!
+## Living Realms v5.0.0 — Edge-to-Edge Clamped Chunked Pixel Renderer.
+## Renders a 5120x5120 wall-to-wall continent via a 10x10 lazy-uploaded chunked
+## terrain pool (max 2 visible dirty uploads / 0.25s), analytical zero-drift zoom &
+## viewport clamping, full-span bridges, animated cursed_tree/throne_lord wonders,
+## biome ruins, war props, roaring siege_fire, chimney smoke, Orcs/Vampires/Slimes,
+## diverse rpg_npcs citizens, leader/champ heroes, Ashveil cultists, and cached writes!
 
 signal world_tapped(world_pos: Vector2, tile: Vector2i)
 signal user_interacted()
@@ -20,9 +19,9 @@ const MAX_DIRTY_UPLOADS_PER_BATCH: int = 2
 
 const MAX_BLD_SPRITES: int = 260
 const MAX_BRIDGE_SPRITES: int = 48
-const MAX_LANDMARK_SPRITES: int = 140
+const MAX_LANDMARK_SPRITES: int = 180
 const MAX_PROP_SPRITES: int = 260
-const MAX_AGENT_SPRITES: int = 260
+const MAX_AGENT_SPRITES: int = 300
 const MAX_CARAVAN_SPRITES: int = 24
 const MAX_FIRE_SPRITES: int = 32
 const MAX_SMOKE_SPRITES: int = 40
@@ -30,9 +29,9 @@ const MAX_GHOST_SPRITES: int = 16
 const MAX_BIRD_SPRITES: int = 16
 const MAX_CAT_SPRITES: int = 16
 const MAX_BADGE_SPRITES: int = 40
-const MAX_CITY_LABELS: int = 56
-const MAX_DOT_INSTANCES: int = 480
-const MAX_SHADOW_INSTANCES: int = 360
+const MAX_CITY_LABELS: int = 60
+const MAX_DOT_INSTANCES: int = 520
+const MAX_SHADOW_INSTANCES: int = 420
 const MAX_FX_INSTANCES: int = 200
 
 const ZOOM_MIN: float = 0.25
@@ -101,6 +100,10 @@ var _last_lbl_col: Array[Color] = []
 var _anim_time: float = 0.0
 var _shake_mag: float = 0.0
 var _rng := RandomNumberGenerator.new()
+var _last_war_lens: int = -1
+var _last_war_show: bool = false
+var _last_diplo_ver: int = -1
+var _war_redraw_t: float = 0.0
 
 # Touch & pointer state
 var _touches: Dictionary = {}
@@ -110,6 +113,7 @@ var _drag_moved: bool = false
 var _last_pan: Vector2 = Vector2.ZERO
 var _pinch_dist: float = 0.0
 var _pinch_zoom: float = 1.0
+var _pinch_world_anchor: Vector2 = Vector2.ZERO
 
 
 func _ready() -> void:
@@ -349,9 +353,10 @@ func focus_center() -> void:
 			if score < best_score:
 				best_score = score
 				target = wp
+	var cz: float = maxf(DEFAULT_START_ZOOM, get_min_zoom())
 	camera.position = target
-	camera.zoom = Vector2(DEFAULT_START_ZOOM, DEFAULT_START_ZOOM)
-	_clamp_camera()
+	camera.zoom = Vector2(cz, cz)
+	clamp_camera()
 
 
 func _is_near_water(tx: int, ty: int) -> bool:
@@ -366,13 +371,21 @@ func _is_near_water(tx: int, ty: int) -> bool:
 	return false
 
 
+func get_min_zoom() -> float:
+	var vs: Vector2 = get_viewport_rect().size
+	if vs.x <= 1.0 or vs.y <= 1.0:
+		return ZOOM_MIN
+	var world_px: float = float(RealmWorldGen.WORLD_PX)
+	return maxf(vs.x / world_px, vs.y / world_px) * 1.015
+
+
 func focus_world_pos(wp: Vector2, zoom_val: float = 1.4) -> void:
 	if camera == null:
 		return
 	camera.position = wp
-	var cz: float = clampf(zoom_val, ZOOM_MIN, ZOOM_MAX)
+	var cz: float = clampf(zoom_val, get_min_zoom(), ZOOM_MAX)
 	camera.zoom = Vector2(cz, cz)
-	_clamp_camera()
+	clamp_camera()
 
 
 func _on_event_fx(kind: String, _pos: Vector2, _col: Color) -> void:
@@ -406,8 +419,11 @@ func render_frame(delta: float, alpha: float) -> void:
 		if _shake_mag > 0.15:
 			camera.offset = Vector2(_rng.randf_range(-_shake_mag, _shake_mag), _rng.randf_range(-_shake_mag, _shake_mag))
 			_shake_mag = lerpf(_shake_mag, 0.0, clampf(delta * 8.0, 0.0, 1.0))
-		elif camera.offset != Vector2.ZERO:
-			camera.offset = Vector2.ZERO
+		else:
+			_shake_mag = 0.0
+			if camera.offset != Vector2.ZERO:
+				camera.offset = Vector2.ZERO
+		clamp_camera()
 
 	var vp: Rect2 = _get_view_rect()
 	var z: float = camera.zoom.x if camera != null else DEFAULT_START_ZOOM
@@ -438,7 +454,14 @@ func render_frame(delta: float, alpha: float) -> void:
 	_update_fx(vp)
 	_update_city_labels(vp, z)
 	if _war_overlay != null:
-		_war_overlay.queue_redraw()
+		_war_redraw_t += delta
+		var d_ver: int = sim.diplomacy_version
+		if lens != _last_war_lens or show_war_lines != _last_war_show or d_ver != _last_diplo_ver or _war_redraw_t >= 0.5:
+			_last_war_lens = lens
+			_last_war_show = show_war_lines
+			_last_diplo_ver = d_ver
+			_war_redraw_t = 0.0
+			_war_overlay.queue_redraw()
 
 
 func _update_terrain_chunks(vp: Rect2, delta: float) -> void:
@@ -537,20 +560,61 @@ func _update_landmarks(vp: Rect2, _z: float, sh_idx: int) -> int:
 		if not padded.has_point(wp):
 			continue
 		var kind: String = str(lm.get("kind", ""))
+		var anim_key: String = str(lm.get("anim_key", ""))
 		var prop_id: int = int(lm.get("prop_id", -1))
-		var tex: Texture2D = _atlas.get_prop_tex(prop_id) if prop_id > 0 else _atlas.get_ocean_tex(kind)
+		var tex: Texture2D = null
+		if not anim_key.is_empty():
+			tex = _atlas.get_fx_frame(anim_key, _anim_time, 6.0, idx)
+		elif prop_id > 0:
+			tex = _atlas.get_prop_tex(prop_id)
+		else:
+			tex = _atlas.get_ocean_tex(kind)
+			if tex == null:
+				tex = _atlas.get_ruin_tex(kind)
+			if tex == null:
+				tex = _atlas.get_extra_prop_tex(kind)
 		if tex == null:
 			continue
 		var is_wonder: bool = bool(lm.get("is_wonder", false))
 		var th: float = maxf(float(tex.get_height()), 1.0)
 		var target_px: float = 28.0
 		var is_flat: bool = false
-		if is_wonder:
+		var has_shadow: bool = is_wonder or not anim_key.is_empty()
+		if anim_key == "cursed_tree1":
+			target_px = 78.0
+		elif anim_key == "cursed_tree2":
+			target_px = 66.0
+		elif anim_key == "cursed_tree3":
+			target_px = 54.0
+		elif anim_key == "throne_lord1" or anim_key == "throne_lord2":
+			target_px = 74.0
+		elif anim_key == "throne_lord3":
+			target_px = 58.0
+		elif is_wonder:
 			target_px = 62.0
 		elif kind == "shipwreck" or kind == "mermaid_house" or kind == "dragon_bones" or kind == "mega_tree":
 			target_px = 48.0
+			has_shadow = (kind == "mega_tree" or kind == "mermaid_house")
 		elif kind == "statue1" or kind == "statue2" or kind == "statue_marble" or kind == "arch1" or kind == "arch2":
 			target_px = 40.0
+			has_shadow = (kind == "statue1" or kind == "statue2" or kind == "statue_marble")
+		elif _is_biome_ruin(kind):
+			if kind.ends_with("_1"):
+				target_px = 56.0
+			elif kind.ends_with("_2"):
+				target_px = 44.0
+			else:
+				target_px = 34.0
+			has_shadow = true
+		elif kind.begins_with("dragon_skull"):
+			target_px = 26.0 if kind.ends_with("_big") else 20.0
+		elif kind.begins_with("statue_knight"):
+			target_px = 28.0
+			has_shadow = true
+		elif kind.begins_with("banner_"):
+			target_px = 26.0 if (kind.ends_with("_tall") or kind.ends_with("_round")) else 18.0
+		elif kind.begins_with("barrel_"):
+			target_px = 20.0
 		elif kind == "pillar1" or kind.begins_with("reef") or kind.begins_with("coral") or kind == "fish_bones":
 			target_px = 26.0
 			is_flat = (kind != "pillar1")
@@ -561,16 +625,21 @@ func _update_landmarks(vp: Rect2, _z: float, sh_idx: int) -> int:
 			target_px = 18.0
 			is_flat = true
 		var sc_f: float = clampf(target_px / th, 0.35, 1.5)
-		var off: Vector2 = Vector2.ZERO if is_flat else Vector2(0.0, -th * 0.32)
+		var off_y: float = -th * (0.36 if not anim_key.is_empty() else 0.32)
+		var off: Vector2 = Vector2.ZERO if is_flat else Vector2(0.0, off_y)
 		_apply_sp(_landmark_pool[idx], tex, wp, Vector2(sc_f, sc_f), off)
 		idx += 1
-		if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES and (is_wonder or kind == "mega_tree" or kind == "statue1" or kind == "statue2" or kind == "mermaid_house"):
+		if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES and has_shadow:
 			var sw: float = target_px * 0.56
 			sh_mm.set_instance_transform_2d(sh_idx, Transform2D(0.0, Vector2(sw, sw * 0.40), 0.0, wp + Vector2(0.0, 4.0)))
 			sh_mm.set_instance_color(sh_idx, Color(0.02, 0.02, 0.04, 0.30))
 			sh_idx += 1
 	_hide_from(_landmark_pool, idx)
 	return sh_idx
+
+
+func _is_biome_ruin(kind: String) -> bool:
+	return kind.begins_with("blue_gray_") or kind.begins_with("brown_gray_") or kind.begins_with("brown_") or kind.begins_with("sand_") or kind.begins_with("snow_") or kind.begins_with("water_") or kind.begins_with("white_") or kind.begins_with("yellow_")
 
 
 func _update_buildings_and_smoke(vp: Rect2, z: float, sh_idx: int) -> int:
@@ -642,11 +711,11 @@ func _update_props(vp: Rect2, z: float) -> void:
 		var max_t: int = RealmWorldGen.MAP_SIZE - 1
 		var t_min_raw: Vector2i = sim.world.world_to_tile(vp.position)
 		var t_max_raw: Vector2i = sim.world.world_to_tile(vp.position + vp.size)
-		var x0: int = clampi(t_min_raw.x, 0, max_t)
-		var y0: int = clampi(t_min_raw.y, 0, max_t)
+		var step: int = 1 if z >= 1.55 else 2
+		var x0: int = maxi(0, (maxi(t_min_raw.x, 0) / step) * step)
+		var y0: int = maxi(0, (maxi(t_min_raw.y, 0) / step) * step)
 		var x1: int = clampi(t_max_raw.x, 0, max_t)
 		var y1: int = clampi(t_max_raw.y, 0, max_t)
-		var step: int = 1 if z >= 1.55 else 2
 		for ty in range(y0, y1 + 1, step):
 			var row: int = ty * RealmWorldGen.MAP_SIZE
 			for tx in range(x0, x1 + 1, step):
@@ -743,7 +812,7 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int) -> int:
 			var facing: Vector2 = a["facing"] as Vector2
 			var state: String = str(a.get("anim_state", "walk"))
 			var npc_idx: int = int(a.get("npc_idx", -1))
-			var use_rpg_npc: bool = (npc_idx >= 0) and (not is_hero) and (not sp_id.begins_with("leader_")) and (not sp_id.begins_with("champ_")) and (not sp_id.begins_with("cult")) and (not _is_blight_species(sp_id))
+			var use_rpg_npc: bool = (npc_idx >= 0) and (not is_hero) and (not sp_id.begins_with("leader_")) and (not sp_id.begins_with("champ_")) and (not sp_id.begins_with("cult")) and (not sp_id.begins_with("orc")) and (not sp_id.begins_with("vamp")) and (not sp_id.begins_with("slime")) and (not _is_blight_species(sp_id))
 			var tex: Texture2D = null
 			var sc_f: float = 0.66
 			var off: Vector2 = Vector2(0.0, -10.0)
@@ -771,6 +840,15 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int) -> int:
 					if sp_id.begins_with("champ_"):
 						target_h = 62.0 if is_hero else 54.0
 						off_y = -th * 0.20
+					elif sp_id.begins_with("orc"):
+						target_h = 60.0 if (sp_id == "orc3" or is_hero) else (54.0 if sp_id == "orc2" else 52.0)
+						off_y = -th * 0.16
+					elif sp_id.begins_with("vamp"):
+						target_h = 62.0 if (sp_id == "vamp3" or is_hero) else 54.0
+						off_y = -th * 0.19
+					elif sp_id.begins_with("slime"):
+						target_h = 56.0 if sp_id == "slime3" else (50.0 if sp_id == "slime2" else 46.0)
+						off_y = -th * 0.125
 					elif sp_id.begins_with("leader_"):
 						target_h = 29.0
 						off_y = -th * 0.44
@@ -812,14 +890,20 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int) -> int:
 
 
 func _is_blight_species(sp_id: String) -> bool:
-	return sp_id == "boar" or sp_id == "jaguar" or sp_id == "swarm" or sp_id == "apex_alpha" or sp_id == "spore_boar" or sp_id == "stalker_jaguar" or sp_id == "acid_spitter" or sp_id == "armored_ape" or sp_id == "viper"
+	return sp_id.begins_with("slime") or sp_id == "boar" or sp_id == "jaguar" or sp_id == "swarm" or sp_id == "apex_alpha" or sp_id == "spore_boar" or sp_id == "stalker_jaguar" or sp_id == "acid_spitter" or sp_id == "armored_ape" or sp_id == "viper"
 
 
 func _is_4dir_sheet(sp_id: String) -> bool:
-	return sp_id.begins_with("leader_") or sp_id.begins_with("champ_") or sp_id.begins_with("sw") or sp_id.begins_with("cult") or sp_id.begins_with("farm_") or sp_id == "boar" or sp_id == "deer" or sp_id == "jaguar" or sp_id == "swarm"
+	return sp_id.begins_with("orc") or sp_id.begins_with("vamp") or sp_id.begins_with("slime") or sp_id.begins_with("leader_") or sp_id.begins_with("champ_") or sp_id.begins_with("sw") or sp_id.begins_with("cult") or sp_id.begins_with("farm_") or sp_id == "boar" or sp_id == "deer" or sp_id == "jaguar" or sp_id == "swarm"
 
 
 func _resolve_agent_tex(sp_id: String, state: String, facing: Vector2, aid: int) -> Texture2D:
+	# v5.0.0 Orcs, Vampires & Slimes (64x64, dir_mode=2: D,U,L,R inside AssetAtlas!)
+	if sp_id.begins_with("orc") or sp_id.begins_with("vamp") or sp_id.begins_with("slime"):
+		var vsuf: String = "atk" if state == "attack" else ("idle" if state == "idle" else "walk")
+		var vt: Texture2D = _atlas.get_anim_frame("%s_%s" % [sp_id, vsuf], facing, _anim_time, aid)
+		if vt != null:
+			return vt
 	# Race-themed leaders (leader_r0..3)
 	if sp_id.begins_with("leader_"):
 		var lt: Texture2D = _atlas.get_anim_frame(sp_id, facing, _anim_time, aid)
@@ -887,16 +971,21 @@ func _update_badges_and_fires(vp: Rect2, z: float) -> void:
 			_apply_sp(_crown_pool[cr_idx], _atlas.crown_tex, wp + Vector2(0.0, top_y + bob), Vector2(bsc, bsc), Vector2.ZERO)
 			cr_idx += 1
 
-		# Pulsing crossed swords + blazing animated fire over sieged cities
+		# Pulsing crossed swords + roaring vertical siege_fire (base y=51/56) over sieged cities
 		if bool(c["under_siege"]):
 			if sw_idx < _siege_pool.size() and _atlas.swords_tex != null:
 				_apply_sp(_siege_pool[sw_idx], _atlas.swords_tex, wp + Vector2(0.0, top_y - 18.0), Vector2(bsc * pulse, bsc * pulse), Vector2.ZERO)
 				sw_idx += 1
 			if fr_idx < _fire_pool.size():
-				var ftex: Texture2D = _atlas.get_fx_frame("fire", _anim_time, 10.0, int(c["id"]))
-				if ftex != null:
-					_apply_sp(_fire_pool[fr_idx], ftex, wp + Vector2(-14.0, -6.0), Vector2(0.68, 0.68), Vector2.ZERO, Color(1.0, 0.86, 0.60, 0.92))
+				var stex: Texture2D = _atlas.get_fx_frame("siege_fire", _anim_time, 10.0, int(c["id"]))
+				if stex != null:
+					_apply_sp(_fire_pool[fr_idx], stex, wp + Vector2(-14.0, 4.0), Vector2(0.78, 0.78), Vector2(0.0, -23.0), Color(1.0, 0.94, 0.78, 0.94))
 					fr_idx += 1
+				else:
+					var ftex: Texture2D = _atlas.get_fx_frame("fire", _anim_time, 10.0, int(c["id"]))
+					if ftex != null:
+						_apply_sp(_fire_pool[fr_idx], ftex, wp + Vector2(-14.0, -6.0), Vector2(0.68, 0.68), Vector2.ZERO, Color(1.0, 0.86, 0.60, 0.92))
+						fr_idx += 1
 		elif is_cap and z >= 0.60 and fr_idx < _fire_pool.size():
 			var htex: Texture2D = _atlas.get_fx_frame("fire", _anim_time, 8.0, int(c["id"]))
 			if htex != null:
@@ -1077,10 +1166,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		var st := event as InputEventScreenTouch
 		if st.pressed:
 			_touches[st.index] = {"pos": st.position, "start": st.position, "moved": false}
-			if _touches.size() == 2:
+			if _touches.size() == 2 and camera != null:
 				var ks: Array = _touches.keys()
-				_pinch_dist = maxf((_touches[ks[0]]["pos"] as Vector2).distance_to(_touches[ks[1]]["pos"] as Vector2), 1.0)
-				_pinch_zoom = camera.zoom.x if camera != null else DEFAULT_START_ZOOM
+				var p0: Vector2 = _touches[ks[0]]["pos"] as Vector2
+				var p1: Vector2 = _touches[ks[1]]["pos"] as Vector2
+				var mid0: Vector2 = (p0 + p1) * 0.5
+				_pinch_dist = maxf(p0.distance_to(p1), 1.0)
+				_pinch_zoom = maxf(camera.zoom.x, 0.001)
+				_pinch_world_anchor = camera.position + (mid0 - get_viewport_rect().size * 0.5) / _pinch_zoom
 				_touches[ks[0]]["moved"] = true
 				_touches[ks[1]]["moved"] = true
 				follow_kingdom_id = -1
@@ -1107,40 +1200,63 @@ func _unhandled_input(event: InputEvent) -> void:
 				_pan_by(sd.position - prev)
 			elif _touches.size() == 2 and camera != null and _pinch_dist > 1.0:
 				var ks: Array = _touches.keys()
-				var d: float = maxf((_touches[ks[0]]["pos"] as Vector2).distance_to(_touches[ks[1]]["pos"] as Vector2), 1.0)
-				var nz: float = clampf(_pinch_zoom * (d / _pinch_dist), ZOOM_MIN, ZOOM_MAX)
+				var p0: Vector2 = _touches[ks[0]]["pos"] as Vector2
+				var p1: Vector2 = _touches[ks[1]]["pos"] as Vector2
+				var d: float = maxf(p0.distance_to(p1), 1.0)
+				var mid: Vector2 = (p0 + p1) * 0.5
+				var nz: float = clampf(_pinch_zoom * (d / _pinch_dist), get_min_zoom(), ZOOM_MAX)
+				var screen_off: Vector2 = mid - get_viewport_rect().size * 0.5
 				camera.zoom = Vector2(nz, nz)
-				_pan_by(sd.relative * 0.5)
-				_clamp_camera()
+				camera.position = _pinch_world_anchor - screen_off / nz
+				clamp_camera()
 
 
 func _pan_by(screen_delta: Vector2) -> void:
 	if camera == null:
 		return
-	camera.position -= screen_delta / maxf(camera.zoom.x, 0.1)
-	_clamp_camera()
+	camera.position -= screen_delta / maxf(camera.zoom.x, 0.001)
+	clamp_camera()
 
 
 func _zoom_at(factor: float, pivot: Vector2) -> void:
 	if camera == null:
 		return
-	var before: Vector2 = _to_world(pivot)
-	var nz: float = clampf(camera.zoom.x * factor, ZOOM_MIN, ZOOM_MAX)
+	var vs: Vector2 = get_viewport_rect().size
+	var old_z: float = maxf(camera.zoom.x, 0.001)
+	var nz: float = clampf(old_z * factor, get_min_zoom(), ZOOM_MAX)
+	var screen_off: Vector2 = pivot - vs * 0.5
+	var wp: Vector2 = camera.position + screen_off / old_z
 	camera.zoom = Vector2(nz, nz)
-	camera.position += (before - _to_world(pivot))
-	_clamp_camera()
+	camera.position = wp - screen_off / nz
+	clamp_camera()
 
 
-func _clamp_camera() -> void:
+func clamp_camera() -> void:
 	if camera == null:
 		return
-	var max_w: float = float(RealmWorldGen.WORLD_PX)
-	camera.position.x = clampf(camera.position.x, 0.0, max_w)
-	camera.position.y = clampf(camera.position.y, 0.0, max_w)
+	var min_z: float = get_min_zoom()
+	var cur_z: float = clampf(camera.zoom.x, min_z, ZOOM_MAX)
+	if not is_equal_approx(camera.zoom.x, cur_z) or not is_equal_approx(camera.zoom.y, cur_z):
+		camera.zoom = Vector2(cur_z, cur_z)
+	var vs: Vector2 = get_viewport_rect().size
+	if vs.x <= 1.0 or vs.y <= 1.0:
+		return
+	var world_px: float = float(RealmWorldGen.WORLD_PX)
+	var half_vp: Vector2 = vs / (2.0 * cur_z)
+	var pad: float = _shake_mag
+	var min_x: float = half_vp.x + pad
+	var min_y: float = half_vp.y + pad
+	var cx: float = world_px * 0.5
+	var nx: float = cx if min_x >= cx else clampf(camera.position.x, min_x, world_px - min_x)
+	var ny: float = cx if min_y >= cx else clampf(camera.position.y, min_y, world_px - min_y)
+	if nx != camera.position.x or ny != camera.position.y:
+		camera.position = Vector2(nx, ny)
 
 
 func _to_world(sp: Vector2) -> Vector2:
-	return get_canvas_transform().affine_inverse() * sp
+	if camera == null:
+		return sp
+	return camera.position + (sp - get_viewport_rect().size * 0.5) / maxf(camera.zoom.x, 0.001)
 
 
 func _emit_tap(sp: Vector2) -> void:

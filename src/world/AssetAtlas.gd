@@ -1,7 +1,7 @@
 class_name AssetAtlas
 extends RefCounted
 
-## Living Realms v4.0.0 — Unified Real Pixel-Art Asset Atlas & Animation Registry.
+## Living Realms v5.0.0 — Unified Real Pixel-Art Asset Atlas & Animation Registry.
 ## Loads all staged PNG assets ONCE on boot (TEXTURE_FILTER_NEAREST) with verified
 ## grid bounds and ETC2 decompress()+RGBA8 safety. Zero per-frame allocations!
 
@@ -12,6 +12,7 @@ var _tree_img_cache: Dictionary = {}  # int prop_id -> Image (atlas stamps!)
 var _rock_cache: Array[Texture2D] = []
 var _ocean_cache: Dictionary = {}     # key -> Texture2D
 var _ruin_cache: Dictionary = {}      # key -> Texture2D
+var _extra_prop_cache: Dictionary = {} # key -> Texture2D
 var _bridge_cache: Dictionary = {}    # "style_dir" -> Texture2D
 var _tile_imgs: Dictionary = {}       # key -> 8x8 Image
 var _tuft_imgs: Array[Image] = []     # tuft_0..5 micro-detail stamps
@@ -111,6 +112,55 @@ const RUIN_FILES := {
 	"arch2": "ruins/arch2.png",
 	"pillar1": "ruins/pillar1.png",
 	"statue_marble": "ruins/statue_marble.png",
+	"blue_gray_1": "ruins/blue_gray_1.png",
+	"blue_gray_2": "ruins/blue_gray_2.png",
+	"blue_gray_3": "ruins/blue_gray_3.png",
+	"brown_gray_1": "ruins/brown_gray_1.png",
+	"brown_gray_2": "ruins/brown_gray_2.png",
+	"brown_gray_3": "ruins/brown_gray_3.png",
+	"brown_1": "ruins/brown_1.png",
+	"brown_2": "ruins/brown_2.png",
+	"brown_3": "ruins/brown_3.png",
+	"sand_1": "ruins/sand_1.png",
+	"sand_2": "ruins/sand_2.png",
+	"sand_3": "ruins/sand_3.png",
+	"snow_1": "ruins/snow_1.png",
+	"snow_2": "ruins/snow_2.png",
+	"snow_3": "ruins/snow_3.png",
+	"water_1": "ruins/water_1.png",
+	"water_2": "ruins/water_2.png",
+	"water_3": "ruins/water_3.png",
+	"white_1": "ruins/white_1.png",
+	"white_2": "ruins/white_2.png",
+	"white_3": "ruins/white_3.png",
+	"yellow_1": "ruins/yellow_1.png",
+	"yellow_2": "ruins/yellow_2.png",
+	"yellow_3": "ruins/yellow_3.png",
+}
+
+const EXTRA_PROP_FILES := {
+	"dragon_skull_big": "props/dragon_skull_big.png",
+	"dragon_skull_med": "props/dragon_skull_med.png",
+	"dragon_skull_sm": "props/dragon_skull_sm.png",
+	"dragon_skull_axe_big": "props/dragon_skull_axe_big.png",
+	"dragon_skull_axe_med": "props/dragon_skull_axe_med.png",
+	"dragon_skull_axe_sm": "props/dragon_skull_axe_sm.png",
+	"dragon_skull_gold_big": "props/dragon_skull_gold_big.png",
+	"dragon_skull_gold_med": "props/dragon_skull_gold_med.png",
+	"dragon_skull_gold_sm": "props/dragon_skull_gold_sm.png",
+	"barrel_a": "props/barrel_a.png",
+	"barrel_b": "props/barrel_b.png",
+	"statue_knight_a": "props/statue_knight_a.png",
+	"statue_knight_b": "props/statue_knight_b.png",
+	"statue_knight_c": "props/statue_knight_c.png",
+	"banner_red_tall": "props/banner_red_tall.png",
+	"banner_blue_tall": "props/banner_blue_tall.png",
+	"banner_red_round": "props/banner_red_round.png",
+	"banner_blue_round": "props/banner_blue_round.png",
+	"banner_red_sm": "props/banner_red_sm.png",
+	"banner_blue_sm": "props/banner_blue_sm.png",
+	"banner_red_sm_low": "props/banner_red_sm_low.png",
+	"banner_blue_sm_low": "props/banner_blue_sm_low.png",
 }
 
 const BRIDGE_STYLES: Array[String] = ["wood", "stone", "rope", "blight"]
@@ -155,6 +205,7 @@ func bake_all() -> void:
 	_load_rocks()
 	_load_ocean()
 	_load_ruins()
+	_load_extra_props()
 	_load_ui_icons()
 	_load_rpg_npcs()
 	_load_animations()
@@ -273,6 +324,14 @@ func _load_ruins() -> void:
 			_ruin_cache[key] = t
 
 
+func _load_extra_props() -> void:
+	for key_var in EXTRA_PROP_FILES.keys():
+		var key: String = str(key_var)
+		var t: Texture2D = _load_tex(str(EXTRA_PROP_FILES[key_var]))
+		if t != null:
+			_extra_prop_cache[key] = t
+
+
 func _load_ui_icons() -> void:
 	for key_var in UI_ICON_FILES.keys():
 		var key: String = str(key_var)
@@ -299,10 +358,11 @@ func _load_rpg_npcs() -> void:
 
 
 func _load_animations() -> void:
-	# Faction leaders leader_r0..3.png (verified 192x128 -> 6x4 @ 32x32, 0=Down, 1=Left, 2=Right, 3=Up)
+	# dir_mode: 0 = (D,L,R,U) leader/champ/cult; 1 = (U,D,L,R) farm; 2 = (D,U,L,R) orc/vamp/slime
+	# Faction leaders leader_r0..3.png (verified 192x128 -> 6x4 @ 32x32)
 	for r_i in range(4):
 		var key: String = "leader_r%d" % r_i
-		_reg_anim(key, "races/leader_r%d.png" % r_i, 6, 4, 32, 32, 7.0, [6, 6, 6, 6], false)
+		_reg_anim(key, "races/leader_r%d.png" % r_i, 6, 4, 32, 32, 7.0, [6, 6, 6, 6], 0)
 		if _anims.has(key):
 			var rows: Array = (_anims[key] as Dictionary)["rows"]
 			if not rows.is_empty() and not (rows[0] as Array).is_empty():
@@ -310,28 +370,48 @@ func _load_animations() -> void:
 
 	# Armored race champions champ_r0..3 (verified 64x64; Idle row 3 has 4 frames!)
 	for r_i in range(4):
-		_reg_anim("champ_r%d_walk" % r_i, "races/champ_r%d_walk.png" % r_i, 6, 4, 64, 64, 8.0, [6, 6, 6, 6], false)
-		_reg_anim("champ_r%d_idle" % r_i, "races/champ_r%d_idle.png" % r_i, 12, 4, 64, 64, 6.0, [12, 12, 12, 4], false)
-		_reg_anim("champ_r%d_atk" % r_i, "races/champ_r%d_atk.png" % r_i, 8, 4, 64, 64, 12.0, [8, 8, 8, 8], false)
+		_reg_anim("champ_r%d_walk" % r_i, "races/champ_r%d_walk.png" % r_i, 6, 4, 64, 64, 8.0, [6, 6, 6, 6], 0)
+		_reg_anim("champ_r%d_idle" % r_i, "races/champ_r%d_idle.png" % r_i, 12, 4, 64, 64, 6.0, [12, 12, 12, 4], 0)
+		_reg_anim("champ_r%d_atk" % r_i, "races/champ_r%d_atk.png" % r_i, 8, 4, 64, 64, 12.0, [8, 8, 8, 8], 0)
 
 	# Ashveil Cultists 2..6 ONLY (verified clean, zero baked shadow disc; Idle row 3 has 6 frames!)
 	for c_i in range(2, 7):
-		_reg_anim("cult%d_walk" % c_i, "races/cultist%d_walk.png" % c_i, 6, 4, 32, 32, 7.0, [6, 6, 6, 6], false)
-		_reg_anim("cult%d_idle" % c_i, "races/cultist%d_idle.png" % c_i, 12, 4, 32, 32, 5.0, [12, 12, 12, 6], false)
-		_reg_anim("cult%d_pray" % c_i, "races/cultist%d_pray.png" % c_i, 12, 4, 32, 32, 6.0, [12, 12, 12, 12], false)
+		_reg_anim("cult%d_walk" % c_i, "races/cultist%d_walk.png" % c_i, 6, 4, 32, 32, 7.0, [6, 6, 6, 6], 0)
+		_reg_anim("cult%d_idle" % c_i, "races/cultist%d_idle.png" % c_i, 12, 4, 32, 32, 5.0, [12, 12, 12, 6], 0)
+		_reg_anim("cult%d_pray" % c_i, "races/cultist%d_pray.png" % c_i, 12, 4, 32, 32, 6.0, [12, 12, 12, 12], 0)
 
-	# Farm animals (verified: 6x8 grid -> rows 0=Up, 1=Down, 2=Left, 3=Right!)
-	_reg_anim("farm_bull", "farm/bull.png", 6, 4, 64, 64, 5.0, [6, 6, 6, 6], true)
-	_reg_anim("farm_calf", "farm/calf.png", 6, 4, 64, 64, 5.5, [6, 6, 6, 6], true)
-	_reg_anim("farm_sheep", "farm/sheep.png", 6, 4, 32, 32, 5.0, [6, 6, 6, 6], true)
-	_reg_anim("farm_lamb", "farm/lamb.png", 6, 4, 32, 32, 5.5, [6, 6, 6, 6], true)
-	_reg_anim("farm_piglet", "farm/piglet.png", 6, 4, 32, 32, 6.0, [6, 6, 6, 6], true)
-	_reg_anim("farm_rooster", "farm/rooster.png", 6, 4, 32, 32, 6.5, [6, 6, 6, 6], true)
-	_reg_anim("farm_turkey", "farm/turkey.png", 6, 4, 32, 32, 5.5, [6, 6, 6, 6], true)
-	_reg_anim("farm_chick", "farm/chick.png", 6, 4, 16, 16, 6.5, [6, 6, 6, 6], true)
+	# v5.0.0 Orcs 1..3 (64x64, dir_mode=2 -> 0=D, 1=U, 2=L, 3=R; cols 4/6/8)
+	for o_i in range(1, 4):
+		_reg_anim("orc%d_idle" % o_i, "races/orc%d_idle.png" % o_i, 4, 4, 64, 64, 6.0, [4, 4, 4, 4], 2)
+		_reg_anim("orc%d_walk" % o_i, "races/orc%d_walk.png" % o_i, 6, 4, 64, 64, 8.0, [6, 6, 6, 6], 2)
+		_reg_anim("orc%d_atk" % o_i, "races/orc%d_attack.png" % o_i, 8, 4, 64, 64, 12.0, [8, 8, 8, 8], 2)
+
+	# v5.0.0 Vampires 1..3 (64x64, dir_mode=2 -> 0=D, 1=U, 2=L, 3=R; cols 4/6/12)
+	for v_i in range(1, 4):
+		_reg_anim("vamp%d_idle" % v_i, "races/vamp%d_idle.png" % v_i, 4, 4, 64, 64, 6.0, [4, 4, 4, 4], 2)
+		_reg_anim("vamp%d_walk" % v_i, "races/vamp%d_walk.png" % v_i, 6, 4, 64, 64, 8.0, [6, 6, 6, 6], 2)
+		_reg_anim("vamp%d_atk" % v_i, "races/vamp%d_attack.png" % v_i, 12, 4, 64, 64, 14.0, [12, 12, 12, 12], 2)
+
+	# v5.0.0 Slimes 1..3 (64x64, dir_mode=2 -> 0=D, 1=U, 2=L, 3=R; atk cols [10, 11, 9])
+	var slime_atk_cols: Array[int] = [10, 11, 9]
+	for s_i in range(1, 4):
+		var ac: int = slime_atk_cols[s_i - 1]
+		_reg_anim("slime%d_idle" % s_i, "enemies/slime%d_idle.png" % s_i, 6, 4, 64, 64, 6.0, [6, 6, 6, 6], 2)
+		_reg_anim("slime%d_walk" % s_i, "enemies/slime%d_walk.png" % s_i, 8, 4, 64, 64, 8.0, [8, 8, 8, 8], 2)
+		_reg_anim("slime%d_atk" % s_i, "enemies/slime%d_attack.png" % s_i, ac, 4, 64, 64, 13.0, [ac, ac, ac, ac], 2)
+
+	# Farm animals (verified: 6x8 grid, dir_mode=1 -> rows 0=Up, 1=Down, 2=Left, 3=Right!)
+	_reg_anim("farm_bull", "farm/bull.png", 6, 4, 64, 64, 5.0, [6, 6, 6, 6], 1)
+	_reg_anim("farm_calf", "farm/calf.png", 6, 4, 64, 64, 5.5, [6, 6, 6, 6], 1)
+	_reg_anim("farm_sheep", "farm/sheep.png", 6, 4, 32, 32, 5.0, [6, 6, 6, 6], 1)
+	_reg_anim("farm_lamb", "farm/lamb.png", 6, 4, 32, 32, 5.5, [6, 6, 6, 6], 1)
+	_reg_anim("farm_piglet", "farm/piglet.png", 6, 4, 32, 32, 6.0, [6, 6, 6, 6], 1)
+	_reg_anim("farm_rooster", "farm/rooster.png", 6, 4, 32, 32, 6.5, [6, 6, 6, 6], 1)
+	_reg_anim("farm_turkey", "farm/turkey.png", 6, 4, 32, 32, 5.5, [6, 6, 6, 6], 1)
+	_reg_anim("farm_chick", "farm/chick.png", 6, 4, 16, 16, 6.5, [6, 6, 6, 6], 1)
 
 
-func _reg_anim(key: String, rel: String, cols: int, rows: int, cw: int, ch: int, fps: float, row_counts: Array, is_farm: bool) -> void:
+func _reg_anim(key: String, rel: String, cols: int, rows: int, cw: int, ch: int, fps: float, row_counts: Array, dir_mode: int) -> void:
 	var tex: Texture2D = _load_tex(rel)
 	if tex == null:
 		return
@@ -346,16 +426,23 @@ func _reg_anim(key: String, rel: String, cols: int, rows: int, cw: int, ch: int,
 			at.filter_clip = true
 			f_arr.append(at)
 		r_arr.append(f_arr)
-	_anims[key] = {"rows": r_arr, "fps": fps, "size": cw, "is_farm": is_farm, "row_count": rows}
+	_anims[key] = {"rows": r_arr, "fps": fps, "size": cw, "dir_mode": dir_mode, "row_count": rows}
 
 
 func _load_fx_strips() -> void:
 	for spec: Array in [
 		["fire", "fx/brazier_fire_strip.png", 12, 36, 36],
 		["smoke", "fx/smoke_strip.png", 6, 32, 32],
+		["siege_fire", "fx/siege_fire_strip.png", 6, 32, 56],
 		["ghost", "fx/ghost_strip.png", 16, 48, 64],
 		["bird", "fx/bird_strip.png", 7, 24, 24],
 		["cat", "fx/cat_strip.png", 6, 24, 24],
+		["cursed_tree1", "wonders/cursed_tree1_strip.png", 6, 104, 128],
+		["cursed_tree2", "wonders/cursed_tree2_strip.png", 6, 80, 96],
+		["cursed_tree3", "wonders/cursed_tree3_strip.png", 6, 64, 64],
+		["throne_lord1", "wonders/throne_lord1_strip.png", 6, 80, 112],
+		["throne_lord2", "wonders/throne_lord2_strip.png", 6, 96, 112],
+		["throne_lord3", "wonders/throne_lord3_strip.png", 6, 48, 80],
 	]:
 		_reg_fx_strip(str(spec[0]), str(spec[1]), int(spec[2]), int(spec[3]), int(spec[4]))
 
@@ -481,6 +568,12 @@ func get_ruin_tex(key: String) -> Texture2D:
 	return null
 
 
+func get_extra_prop_tex(key: String) -> Texture2D:
+	if _extra_prop_cache.has(key):
+		return _extra_prop_cache[key] as Texture2D
+	return null
+
+
 func get_rpg_npc_tex(idx: int) -> Texture2D:
 	if _npc_texs.is_empty():
 		return null
@@ -550,17 +643,23 @@ func get_anim_frame(key: String, facing: Vector2, time_s: float, seed_id: int) -
 	var an: Dictionary = _anims[key]
 	var rows: Array = an["rows"]
 	var rc: int = int(an["row_count"])
-	var is_farm: bool = bool(an["is_farm"])
+	var dir_mode: int = int(an["dir_mode"])
 	var r: int = 0
 	if rc >= 4:
-		if is_farm:
+		if dir_mode == 1:
 			# Farm pack verified: 0=Up, 1=Down, 2=Left, 3=Right
 			if absf(facing.x) >= absf(facing.y):
 				r = 3 if facing.x >= 0.0 else 2
 			else:
 				r = 1 if facing.y >= 0.0 else 0
+		elif dir_mode == 2:
+			# v5 Orc/Vamp/Slime verified: 0=Down, 1=Up, 2=Left, 3=Right
+			if absf(facing.x) >= absf(facing.y):
+				r = 3 if facing.x >= 0.0 else 2
+			else:
+				r = 0 if facing.y >= 0.0 else 1
 		else:
-			# Cultist/Champion verified: 0=Down, 1=Left, 2=Right, 3=Up
+			# Leader/Champion/Cultist verified: 0=Down, 1=Left, 2=Right, 3=Up
 			if absf(facing.x) >= absf(facing.y):
 				r = 2 if facing.x >= 0.0 else 1
 			else:

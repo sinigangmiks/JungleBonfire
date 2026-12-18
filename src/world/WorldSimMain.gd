@@ -1,6 +1,6 @@
 extends Node2D
 
-## Living Realms v4.0.0 — Epic Chunked Continent & Uncapped Autonomous Observer!
+## Living Realms v5.0.0 — Edge-to-Edge Continent, Orcs/Vampires/Slimes & Clamped Camera!
 ## Features:
 ## - Time-sliced 8x frame-budget governor (4.5 ms cap) + real-time 1.5s border rebuilds
 ## - Dirty-gated DiploDrawer (zero 0.65s rebuild thrash!)
@@ -293,10 +293,13 @@ func _process(delta: float) -> void:
 	if _title_overlay.visible and _camera != null:
 		_title_orbit_t += delta * 0.10
 		var center: float = float(RealmWorldGen.WORLD_PX) * 0.5
+		var orbit_z: float = maxf(0.70, _renderer.get_min_zoom())
+		_camera.zoom = Vector2(orbit_z, orbit_z)
 		_camera.position = Vector2(center + cos(_title_orbit_t) * 420.0, center + sin(_title_orbit_t * 0.72) * 280.0)
-		_camera.zoom = Vector2(0.70, 0.70)
+		_renderer.clamp_camera()
 	elif director.enabled:
-		director.update(delta, sim, _camera)
+		director.update(delta, sim, _camera, _renderer.get_min_zoom())
+		_renderer.clamp_camera()
 
 	var clamped: float = minf(delta, MAX_FRAME_DELTA)
 	if not is_paused and speed_mult > 0.0:

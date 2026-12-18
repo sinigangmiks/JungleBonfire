@@ -1,7 +1,7 @@
 class_name AutoDirector
 extends RefCounted
 
-## Smart Cinematic Auto-Director for Living Realms v4.0.0.
+## Smart Cinematic Auto-Director for Living Realms v5.0.0.
 ## Automatically scores the most exciting stories unfolding across the 5120x5120 realm
 ## (active sieges, Apex Alpha raids, hero clashes, growing metropolises, caravans)
 ## and smoothly glides the camera to showcase them. Yields immediately on user touch!
@@ -24,19 +24,20 @@ func disable() -> void:
 	current_label = ""
 
 
-func update(dt: float, sim: RealmWorldSim, camera: Camera2D) -> void:
+func update(dt: float, sim: RealmWorldSim, camera: Camera2D, min_zoom: float = 0.25) -> void:
 	if not enabled or sim == null or camera == null:
 		return
 	_pick_timer -= dt
 	if _pick_timer <= 0.0:
 		_pick_timer = 5.5
-		_pick_hotspot(sim)
+		_pick_hotspot(sim, min_zoom)
+	var eff_min: float = maxf(min_zoom, 0.9)
 	camera.position = camera.position.lerp(target_pos, clampf(dt * 1.15, 0.0, 1.0))
-	var nz: float = lerpf(camera.zoom.x, target_zoom, clampf(dt * 0.9, 0.0, 1.0))
+	var nz: float = clampf(lerpf(camera.zoom.x, target_zoom, clampf(dt * 0.9, 0.0, 1.0)), eff_min, 1.8)
 	camera.zoom = Vector2(nz, nz)
 
 
-func _pick_hotspot(sim: RealmWorldSim) -> void:
+func _pick_hotspot(sim: RealmWorldSim, min_zoom: float = 0.25) -> void:
 	var best_score: float = -1.0
 	var best_pos: Vector2 = target_pos
 	var best_z: float = 1.15
@@ -80,5 +81,5 @@ func _pick_hotspot(sim: RealmWorldSim) -> void:
 		best_lbl = "%s (%s)" % [str(rc["name"]), RealmWorldSim.CITY_TIERS[clampi(int(rc["tier"]), 0, RealmWorldSim.CITY_TIERS.size() - 1)]]
 
 	target_pos = best_pos
-	target_zoom = clampf(best_z, 0.9, 1.8)
+	target_zoom = clampf(best_z, maxf(min_zoom, 0.9), 1.8)
 	current_label = best_lbl

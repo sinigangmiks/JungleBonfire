@@ -694,6 +694,10 @@ func attach_sim(world_sim: RealmWorldSim) -> void:
 			_fx_mm.texture = _atlas.white_tex
 			_dots_mm.texture = _atlas.white_tex
 			_shadow_mm.texture = _atlas.white_tex
+		if _water_sprite != null and _atlas.white_tex != null:
+			_water_sprite.texture = _atlas.white_tex
+		if _cloud_sprite != null and _atlas.white_tex != null:
+			_cloud_sprite.texture = _atlas.white_tex
 		if not sim.world_event_fx.is_connected(_on_event_fx):
 			sim.world_event_fx.connect(_on_event_fx)
 		if not sim.power_fx_triggered.is_connected(_on_power_fx):
@@ -1219,8 +1223,8 @@ func _update_farm_props(vp: Rect2, z: float) -> void:
 			var info: Dictionary = _farm_cache[cid] as Dictionary
 			if info.is_empty():
 				continue
-			if t_idx < _farm_tint_pool.size() and ArtFactory.white_pixel_tex != null:
-				_apply_sp(_farm_tint_pool[t_idx], ArtFactory.white_pixel_tex, info["center"] as Vector2, info["size"] as Vector2, Vector2.ZERO, season_tint)
+			if t_idx < _farm_tint_pool.size() and _atlas.white_tex != null:
+				_apply_sp(_farm_tint_pool[t_idx], _atlas.white_tex, info["center"] as Vector2, info["size"] as Vector2, Vector2.ZERO, season_tint)
 				t_idx += 1
 			var items_arr: Array = info["items"] as Array
 			for it_var in items_arr:

@@ -84,7 +84,7 @@ func bake_all() -> void:
 	var main_scene: String = str(ProjectSettings.get_setting("application/run/main_scene", ""))
 	if main_scene.find("WorldSimMain") != -1:
 		_lightweight_mode = true
-		var wp: Image = _new_img(4, 4, Color.WHITE)
+		var wp: Image = _new_img(1, 1, Color.WHITE)
 		white_pixel_tex = _to_tex(wp)
 		return
 	_bake_utility()

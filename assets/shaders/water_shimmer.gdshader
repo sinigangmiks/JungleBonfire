@@ -9,7 +9,7 @@ uniform float shimmer_strength = 1.0;
 
 void fragment() {
 	vec4 m = texture(water_mask_tex, UV);
-	float water_a = smoothstep(0.10, 0.55, m.a);
+	float water_a = smoothstep(0.35, 0.72, m.a);
 	if (water_a <= 0.004) {
 		COLOR = vec4(0.0);
 	} else {
@@ -35,7 +35,7 @@ void fragment() {
 		float wobble = sin(UV.x * 260.0 + UV.y * 210.0 + TIME * 0.9) * 0.14;
 		float surf_phase = sin((shore + wobble) * 20.0 + TIME * 2.25);
 		float rolling_foam = smoothstep(0.32, 0.88, shore) * smoothstep(0.28, 0.88, surf_phase);
-		float edge_crest = smoothstep(0.08, 0.42, m.a) * (1.0 - smoothstep(0.55, 0.95, m.a));
+		float edge_crest = smoothstep(0.32, 0.52, m.a) * (1.0 - smoothstep(0.60, 0.92, m.a));
 		float foam = clamp(rolling_foam * 0.72 + edge_crest * 0.58, 0.0, 1.0);
 
 		vec3 caustic_col = mix(vec3(0.28, 0.76, 0.86), vec3(0.52, 0.92, 0.90), shallow);

@@ -327,7 +327,23 @@ static func _bevel_box(bg: Color, border: Color, bw: int, rad: int, sh: int) -> 
 	sb.border_color = border
 	sb.set_border_width_all(bw)
 	sb.set_corner_radius_all(rad)
-	sb.shadow_color = Color(0.02, 0.015, 0.015, 0.52)
+	sb.shadow_color = Color(0.02, 0.015, 0.015, 0.56)
 	sb.shadow_size = sh
 	sb.shadow_offset = Vector2(0, 2) if sh > 0 else Vector2.ZERO
 	return sb
+
+
+static func make_bar_fill(col: Color) -> StyleBoxFlat:
+	var sf := StyleBoxFlat.new()
+	sf.bg_color = col
+	sf.set_corner_radius_all(4)
+	return sf
+
+
+static func make_bar_bg() -> StyleBoxFlat:
+	var sf := StyleBoxFlat.new()
+	sf.bg_color = Color(0.04, 0.04, 0.055, 0.92)
+	sf.border_color = Color(0.46, 0.36, 0.22, 0.72)
+	sf.set_border_width_all(1)
+	sf.set_corner_radius_all(4)
+	return sf

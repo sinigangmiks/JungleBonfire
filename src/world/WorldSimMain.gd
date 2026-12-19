@@ -64,6 +64,16 @@ var _diplo_dirty: bool = true
 var _title_orbit_t: float = 0.0
 var _inspected_kingdom_id: int = -1
 var _inspected_agent_id: int = -1
+var _panel_rest_pos: Dictionary = {}
+var _insp_bar: ProgressBar = null
+var _insp_bar_fill: StyleBoxFlat = null
+var _toast_pill: PanelContainer = null
+var _toast_lbl: Label = null
+var _toast_t: float = 0.0
+var _saves_panel: PanelContainer = null
+var _saves_list: VBoxContainer = null
+var _saves_storage_lbl: Label = null
+var _saves_btn: Button = null
 var _last_era_txt: String = ""
 var _last_season_txt: String = ""
 var _last_stats_txt: String = ""
@@ -171,6 +181,15 @@ func _ready() -> void:
 	)
 
 	sim.chronicle_added.connect(_on_chronicle_added)
+	sim.auto_save_requested.connect(func() -> void:
+		if SaveManager != null:
+			var sres: Dictionary = SaveManager.save_realm_slot("auto", sim)
+			if bool(sres.get("ok", false)):
+				_show_toast("Auto-Saved Y%d · %.0f KB" % [sim.year, float(sres.get("size_kb", 0.0))])
+	)
+	if SaveManager != null:
+		SaveManager.bind_realm(sim, _camera)
+		SaveManager.cleanup_temp_files()
 	sim.power_fx_triggered.connect(func(payload: Dictionary) -> void:
 		if director.enabled:
 			var pk: String = str(payload.get("kind", "Event"))
@@ -196,6 +215,7 @@ func _ready() -> void:
 	_build_lens_buttons()
 	_build_powers_dock()
 	_build_inspector_quick_powers()
+	_build_v8_studio_ui()
 	_armed_cancel_btn.pressed.connect(func() -> void: _disarm_power())
 	_powers_close_btn.pressed.connect(func() -> void: _hide_panel_animated(_powers_dock))
 
@@ -440,22 +460,250 @@ func _dismiss_title_overlay() -> void:
 
 
 func _show_panel_animated(panel: Control, slide_offset: Vector2) -> void:
+	var pid_k: int = panel.get_instance_id()
+	if not _panel_rest_pos.has(pid_k):
+		_panel_rest_pos[pid_k] = panel.position
+	var rest_pos: Vector2 = _panel_rest_pos[pid_k] as Vector2
 	if panel.visible:
+		panel.position = rest_pos
+		panel.modulate.a = 1.0
 		return
-	var target_pos: Vector2 = panel.position
 	panel.visible = true
 	panel.modulate.a = 0.0
-	panel.position = target_pos + slide_offset
+	panel.position = rest_pos + slide_offset
 	var tw := create_tween().set_parallel(true).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
 	tw.tween_property(panel, "modulate:a", 1.0, 0.20)
-	tw.tween_property(panel, "position", target_pos, 0.22)
+	tw.tween_property(panel, "position", rest_pos, 0.22)
 
 
 func _hide_panel_animated(panel: Control) -> void:
+	var pid_k: int = panel.get_instance_id()
+	if _panel_rest_pos.has(pid_k):
+		panel.position = _panel_rest_pos[pid_k] as Vector2
 	if not panel.visible:
 		return
 	panel.visible = false
 	panel.modulate.a = 1.0
+
+
+func _build_v8_studio_ui() -> void:
+	# 1. Sleek HP / Stability ProgressBar inside InspectorPanel (right under TitleRow)
+	var insp_vbox: Node = _inspector_panel.get_node_or_null("Margin/VBox")
+	if insp_vbox != null:
+		_insp_bar = ProgressBar.new()
+		_insp_bar.custom_minimum_size = Vector2(0, 8)
+		_insp_bar.show_percentage = false
+		_insp_bar.max_value = 100.0
+		_insp_bar.value = 100.0
+		_insp_bar.add_theme_stylebox_override("background", PixelTheme.make_bar_bg())
+		_insp_bar_fill = PixelTheme.make_bar_fill(PixelTheme.COL_EMERALD)
+		_insp_bar.add_theme_stylebox_override("fill", _insp_bar_fill)
+		insp_vbox.add_child(_insp_bar)
+		insp_vbox.move_child(_insp_bar, 1)
+
+	# 2. Non-blocking sleek Toast notification pill
+	_toast_pill = PanelContainer.new()
+	_toast_pill.visible = false
+	_toast_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_pill.add_theme_stylebox_override("panel", PixelTheme.make_pill_box(Color(0.06, 0.06, 0.08, 0.92), PixelTheme.COL_BORDER_GOLD))
+	_toast_pill.anchor_left = 0.5
+	_toast_pill.anchor_right = 0.5
+	_toast_pill.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_toast_pill.offset_left = -150.0
+	_toast_pill.offset_right = 150.0
+	_toast_pill.offset_top = 100.0
+	_toast_pill.offset_bottom = 132.0
+	_toast_lbl = Label.new()
+	_toast_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast_lbl.add_theme_font_size_override("font_size", 11)
+	_toast_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
+	_toast_pill.add_child(_toast_lbl)
+	_hud_root.add_child(_toast_pill)
+
+	# 3. Insert "Saves & Storage" button into MenuPanel cleanly
+	var menu_vbox: Node = _menu_panel.get_node_or_null("Margin/VBox")
+	if menu_vbox != null:
+		_saves_btn = Button.new()
+		_saves_btn.custom_minimum_size = Vector2(0, 40)
+		_saves_btn.text = "Saves & Storage"
+		_saves_btn.pressed.connect(func() -> void:
+			_bounce_btn(_saves_btn)
+			_hide_panel_animated(_menu_panel)
+			_refresh_saves_panel()
+			_show_panel_animated(_saves_panel, Vector2(0.0, 18.0))
+		)
+		menu_vbox.add_child(_saves_btn)
+		menu_vbox.move_child(_saves_btn, 2)
+
+	# 4. Ornate 4-Slot Saves & Storage Manager Modal
+	_saves_panel = PanelContainer.new()
+	_saves_panel.name = "SavesPanel"
+	_saves_panel.visible = false
+	_saves_panel.anchor_left = 0.5
+	_saves_panel.anchor_top = 0.5
+	_saves_panel.anchor_right = 0.5
+	_saves_panel.anchor_bottom = 0.5
+	_saves_panel.offset_left = -248.0
+	_saves_panel.offset_top = -196.0
+	_saves_panel.offset_right = 248.0
+	_saves_panel.offset_bottom = 196.0
+	var sm := MarginContainer.new()
+	sm.add_theme_constant_override("margin_left", 16)
+	sm.add_theme_constant_override("margin_top", 14)
+	sm.add_theme_constant_override("margin_right", 16)
+	sm.add_theme_constant_override("margin_bottom", 14)
+	var sv := VBoxContainer.new()
+	sv.add_theme_constant_override("separation", 8)
+	var stitle := Label.new()
+	stitle.text = "Saves & Storage"
+	stitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stitle.add_theme_font_override("font", PixelTheme.get_display_font())
+	stitle.add_theme_font_size_override("font_size", 18)
+	stitle.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
+	sv.add_child(stitle)
+
+	_saves_list = VBoxContainer.new()
+	_saves_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_saves_list.add_theme_constant_override("separation", 6)
+	sv.add_child(_saves_list)
+
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", 8)
+	_saves_storage_lbl = Label.new()
+	_saves_storage_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_saves_storage_lbl.add_theme_font_size_override("font_size", 11)
+	_saves_storage_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
+	foot.add_child(_saves_storage_lbl)
+
+	var clean_btn := Button.new()
+	clean_btn.text = "Clean Temp"
+	clean_btn.custom_minimum_size = Vector2(92, 34)
+	clean_btn.pressed.connect(func() -> void:
+		if SaveManager != null:
+			SaveManager.cleanup_temp_files()
+		_refresh_saves_panel()
+		_show_toast("Temp files cleaned")
+	)
+	foot.add_child(clean_btn)
+
+	var sclose := Button.new()
+	sclose.text = "Close"
+	sclose.custom_minimum_size = Vector2(72, 34)
+	sclose.pressed.connect(func() -> void: _hide_panel_animated(_saves_panel))
+	foot.add_child(sclose)
+	sv.add_child(foot)
+	sm.add_child(sv)
+	_saves_panel.add_child(sm)
+	_hud_root.add_child(_saves_panel)
+
+
+func _show_toast(msg: String) -> void:
+	if _toast_pill == null or _toast_lbl == null:
+		return
+	_toast_lbl.text = msg
+	_toast_pill.visible = true
+	_toast_pill.modulate.a = 1.0
+	_toast_t = 2.6
+
+
+func _refresh_saves_panel() -> void:
+	if _saves_list == null or SaveManager == null:
+		return
+	for ch: Node in _saves_list.get_children():
+		ch.queue_free()
+	var slot_labels := {"auto": "Auto-Save", "slot1": "Slot 1", "slot2": "Slot 2", "slot3": "Slot 3"}
+	for sid: String in SaveManager.REALM_SLOTS:
+		var info: Dictionary = SaveManager.get_slot_info(sid)
+		var exists: bool = bool(info.get("exists", false))
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", PixelTheme.make_card_box(PixelTheme.COL_BORDER_GOLD if exists else Color(0.28, 0.24, 0.20, 0.5)))
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var info_box := VBoxContainer.new()
+		info_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var name_l := Label.new()
+		name_l.add_theme_font_size_override("font_size", 13)
+		name_l.text = str(slot_labels.get(sid, sid.capitalize()))
+		name_l.add_theme_color_override("font_color", PixelTheme.COL_GOLD if exists else PixelTheme.COL_MUTED)
+		info_box.add_child(name_l)
+		var sub_l := Label.new()
+		sub_l.add_theme_font_size_override("font_size", 10)
+		sub_l.add_theme_color_override("font_color", PixelTheme.COL_TEXT if exists else PixelTheme.COL_MUTED)
+		if exists:
+			var kb: float = float(info.get("size_bytes", 0)) / 1024.0
+			sub_l.text = "Y%d · %s · %d Emp · %d Pop · %.0f KB" % [
+				int(info.get("year", 1)), str(info.get("era", "Realm")),
+				int(info.get("empires", 0)), int(info.get("pop", 0)), kb,
+			]
+		else:
+			sub_l.text = "Empty slot"
+		info_box.add_child(sub_l)
+		row.add_child(info_box)
+
+		var save_b := Button.new()
+		save_b.text = "Save"
+		save_b.custom_minimum_size = Vector2(58, 34)
+		var cap_sid: String = sid
+		save_b.pressed.connect(func() -> void:
+			var sr: Dictionary = SaveManager.save_realm_slot(cap_sid, sim)
+			_show_toast(str(sr.get("msg", "Saved")))
+			_refresh_saves_panel()
+		)
+		row.add_child(save_b)
+
+		var load_b := Button.new()
+		load_b.text = "Load"
+		load_b.disabled = not exists
+		load_b.custom_minimum_size = Vector2(58, 34)
+		load_b.pressed.connect(func() -> void:
+			_load_realm_from_slot(cap_sid)
+		)
+		row.add_child(load_b)
+
+		var del_b := Button.new()
+		del_b.text = "Del"
+		del_b.disabled = not exists
+		del_b.custom_minimum_size = Vector2(46, 34)
+		del_b.pressed.connect(func() -> void:
+			SaveManager.delete_realm_slot(cap_sid)
+			_show_toast("Deleted %s" % str(slot_labels.get(cap_sid, cap_sid)))
+			_refresh_saves_panel()
+		)
+		row.add_child(del_b)
+
+		card.add_child(row)
+		_saves_list.add_child(card)
+	var tot_kb: float = float(SaveManager.get_total_storage_bytes()) / 1024.0
+	_saves_storage_lbl.text = "Storage Used: %.1f KB (compressed GZIP)" % tot_kb
+
+
+func _load_realm_from_slot(slot_id: String) -> void:
+	if SaveManager == null:
+		return
+	var lr: Dictionary = SaveManager.load_realm_slot(slot_id, sim)
+	if not bool(lr.get("ok", false)):
+		_show_toast(str(lr.get("msg", "Load failed")))
+		return
+	_hide_panel_animated(_saves_panel)
+	_hide_panel_animated(_inspector_panel)
+	_inspected_agent_id = -1
+	_inspected_kingdom_id = -1
+	director.disable()
+	_dir_btn.text = "Cam"
+	_style_toggle_btn(_dir_btn, false)
+	_renderer.attach_sim(sim)
+	_minimap.sim = sim
+	_minimap.camera = _camera
+	var ldata: Dictionary = lr.get("data", {}) as Dictionary
+	if ldata.has("cam_pos") and _camera != null:
+		_renderer.focus_world_pos(ldata["cam_pos"] as Vector2, float(ldata.get("cam_zoom", 0.72)))
+	for ch: Node in _chronicle_vbox.get_children():
+		ch.queue_free()
+	_refresh_hud()
+	_diplo_dirty = true
+	if _title_overlay.visible:
+		_dismiss_title_overlay()
+	_show_toast(str(lr.get("msg", "Loaded!")))
 
 
 func _bounce_btn(btn: Control) -> void:
@@ -790,6 +1038,13 @@ func _process(delta: float) -> void:
 			else:
 				_render_agent_inspector(live_a)
 
+	if _toast_t > 0.0:
+		_toast_t -= delta
+		if _toast_t <= 0.0 and _toast_pill != null:
+			_toast_pill.visible = false
+		elif _toast_t < 0.6 and _toast_pill != null:
+			_toast_pill.modulate.a = clampf(_toast_t / 0.6, 0.0, 1.0)
+
 	if _show_perf_overlay:
 		_frame_ms_avg = lerpf(_frame_ms_avg, delta * 1000.0, 0.12)
 		_fps_timer += delta
@@ -940,12 +1195,19 @@ func _on_world_tapped(wp: Vector2, tile: Vector2i) -> void:
 	_insp_title.text = "%s (%s)" % [str(k["name"]), rname]
 	_insp_title.add_theme_color_override("font_color", (k["color"] as Color).lightened(0.28))
 	var tech_s: String = RealmWorldSim.TECH_ROMAN[clampi(int(k["tech"]), 0, 3)]
+	var stab_v: float = clampf(float(k.get("stability", 78.0)), 0.0, 100.0)
+	var exh_v: int = int(round(float(k.get("war_exhaustion", 0.0))))
+	if _insp_bar != null and _insp_bar_fill != null:
+		_insp_bar.value = stab_v
+		_insp_bar_fill.bg_color = PixelTheme.COL_EMERALD if stab_v >= 60.0 else (PixelTheme.COL_GOLD if stab_v >= 35.0 else PixelTheme.COL_CRIMSON)
 	var city_line: String = ""
 	if not near_city.is_empty():
 		var t_idx: int = clampi(int(near_city["tier"]), 0, RealmWorldSim.CITY_TIERS.size() - 1)
-		city_line = "City: %s (%s · Pop %d)\n" % [str(near_city["name"]), RealmWorldSim.CITY_TIERS[t_idx], int(near_city["pop"])]
-	_insp_body.text = "%sLeader: %s · %s · Tech %s\nCities: %d · Pop: %d · Kills: %d · Wins: %d\nFood %d · Wood %d · Stone %d · Gold %d\nAllies: %s\nWars: %s" % [
-		city_line, str(k["leader"]), str(k["archetype"]), tech_s,
+		var spec_s: String = str(near_city.get("spec", "Settlement"))
+		city_line = "City: %s [%s · %s · Pop %d]\n" % [str(near_city["name"]), spec_s, RealmWorldSim.CITY_TIERS[t_idx], int(near_city["pop"])]
+	_insp_body.text = "%s%s · %s (Age %d · %s)\nTech %s · Stability %d%% · Exh %d%% · %s\nCities %d · Pop %d · Kills %d · Wins %d\nFood %d · Wood %d · Stone %d · Gold %d\nAllies: %s\nWars: %s" % [
+		city_line, str(k["leader"]), str(k.get("dynasty", "House")), int(k.get("ruler_age", 30)), str(k.get("temperament", "Balanced")),
+		tech_s, int(round(stab_v)), exh_v, str(k["archetype"]),
 		city_cnt, sim.get_kingdom_pop(kid), int(k["kills"]), int(k["wars_won"]),
 		int(k["food"]), int(k["wood"]), int(k["stone"]), int(k["gold"]),
 		", ".join(allies) if not allies.is_empty() else "None",
@@ -1012,8 +1274,14 @@ func _render_agent_inspector(a: Dictionary) -> void:
 		deed_lines.append("• %s" % str(deeds_arr[di]))
 	var deeds_block: String = ("\n" + "\n".join(deed_lines)) if not deed_lines.is_empty() else "\n• No notable deeds yet"
 
-	_insp_body.text = "%s\nAge %d · %s · %s\nLv.%d · HP %d/%d · DMG %d · Kills %d\nTraits: %s%s" % [
-		origin_s, age, mood, role.capitalize(),
+	var hp_ratio: float = clampf(float(a["hp"]) / maxf(float(a["max_hp"]), 1.0), 0.0, 1.0)
+	if _insp_bar != null and _insp_bar_fill != null:
+		_insp_bar.value = hp_ratio * 100.0
+		_insp_bar_fill.bg_color = PixelTheme.COL_EMERALD if hp_ratio >= 0.60 else (PixelTheme.COL_GOLD if hp_ratio >= 0.30 else PixelTheme.COL_CRIMSON)
+	var gear_idx: int = clampi(int(a.get("gear_tier", 0)), 0, RealmWorldSim.GEAR_NAMES.size() - 1)
+	var gear_s: String = RealmWorldSim.GEAR_NAMES[gear_idx]
+	_insp_body.text = "%s\nAge %d · %s · %s · %s Gear\nLv.%d · HP %d/%d · DMG %d · Kills %d\nTraits: %s%s" % [
+		origin_s, age, mood, role.capitalize(), gear_s,
 		lvl_v, hp_now, hp_max, dmg_v, kills_v,
 		trait_line, deeds_block,
 	]

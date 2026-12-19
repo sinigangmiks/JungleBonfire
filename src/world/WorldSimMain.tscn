@@ -216,8 +216,8 @@ anchors_preset = 2
 anchor_top = 1.0
 anchor_bottom = 1.0
 offset_left = 184.0
-offset_top = -316.0
-offset_right = 530.0
+offset_top = -342.0
+offset_right = 548.0
 offset_bottom = -52.0
 grow_vertical = 0
 
@@ -412,9 +412,9 @@ anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
 offset_left = -168.0
-offset_top = -182.0
+offset_top = -208.0
 offset_right = 168.0
-offset_bottom = 182.0
+offset_bottom = 208.0
 grow_horizontal = 2
 grow_vertical = 2
 
@@ -432,7 +432,7 @@ theme_override_constants/separation = 7
 [node name="MenuTitle" type="Label" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 18
-text = "Living Realms v7.3.0"
+text = "Living Realms v8.0.0"
 horizontal_alignment = 1
 
 [node name="NewWorldBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
@@ -581,7 +581,7 @@ grow_horizontal = 0
 grow_vertical = 0
 theme_override_font_sizes/font_size = 11
 theme_override_colors/font_color = Color(0.84, 0.78, 0.64, 0.62)
-text = "v7.3.0"
+text = "v8.0.0"
 horizontal_alignment = 2
 
 [node name="UpdateModal" parent="HUDLayer" instance=ExtResource("3_upd")]

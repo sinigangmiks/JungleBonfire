@@ -1311,9 +1311,25 @@ func _paint_single_tile_on_chunk(cim: Image, tx: int, ty: int) -> void:
 				cim.set_pixel(ox + px, oy + py, c_f)
 		return
 
+	# Organic blended repaint (smooth neighbor edge feather + pixel micro-grain — zero harsh square patches!)
+	var base_n: float = _n_detail.get_noise_2d(float(tx), float(ty)) if _n_detail != null else 0.0
+	var nbr_acc := col * 4.0
+	var nbr_w: float = 4.0
+	for dxy: Vector2i in [Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(0, 1)]:
+		var nx: int = tx + dxy.x
+		var ny: int = ty + dxy.y
+		if in_bounds(nx, ny) and not is_water(nx, ny):
+			nbr_acc += _tile_colors[ny * MAP_SIZE + nx]
+			nbr_w += 1.0
+	var edge_blend: Color = nbr_acc / nbr_w
 	for py in range(TEX_SCALE):
+		var wy_f: float = float(ty * TEX_SCALE + py)
 		for px in range(TEX_SCALE):
-			cim.set_pixel(ox + px, oy + py, col)
+			var wx_f: float = float(tx * TEX_SCALE + px)
+			var is_rim: bool = (px == 0 or py == 0 or px == TEX_SCALE - 1 or py == TEX_SCALE - 1)
+			var tc: Color = col.lerp(edge_blend, 0.55 if is_rim else 0.16)
+			var grain: float = sin(wx_f * 1.7 + wy_f * 2.3 + base_n * 6.0) * 0.025
+			cim.set_pixel(ox + px, oy + py, Color(clampf(tc.r + grain, 0.0, 1.0), clampf(tc.g + grain, 0.0, 1.0), clampf(tc.b + grain * 0.8, 0.0, 1.0), 1.0))
 
 
 func _biome_color(b: int, e: float, x: int, y: int, cd: int) -> Color:

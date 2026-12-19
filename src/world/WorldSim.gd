@@ -12,6 +12,7 @@ signal world_event_fx(kind: String, pos: Vector2, color: Color)
 signal power_fx_triggered(payload: Dictionary)
 signal sound_cue(sfx_name: String)
 signal visual_fx_cue(kind: String, pos: Vector2, color: Color)
+signal auto_save_requested()
 
 enum Race { HUMANS, SYLVAN, ASHVEIL, IRONKIN, BLIGHT, ORCS }
 enum Relation { WAR, HOSTILE, NEUTRAL, TRUCE, TRADE, ALLIANCE }
@@ -174,10 +175,16 @@ var active_wars: Dictionary = {} # "min_max" -> {name, start_year, casualties, a
 var chronicle: Array[Dictionary] = []
 
 # O(1) caches shared with WorldObserverRenderer
+const GEAR_NAMES: Array[String] = ["Crude", "Iron", "Steel", "Runed", "Mythic"]
+const CITY_SPECS: Array[String] = ["Settlement", "Port", "Foundry", "Sanctuary", "Fortress", "Market"]
+const RULER_TEMPERAMENTS: Array[String] = ["Warmonger", "Builder", "Scholar", "Pious", "Merchant"]
+
 var kingdom_map: Dictionary = {}
 var kingdom_color_map: Dictionary = {}
+var kingdom_race_map: Dictionary = {}
 var city_map: Dictionary = {}
 var capital_pos_map: Dictionary = {}
+var truce_years: Dictionary = {} # "min_max" -> years remaining
 
 var border_image: Image = null
 var border_dirty: bool = true
@@ -264,8 +271,10 @@ func generate_terrain_step(seed_val: int = -1) -> void:
 	chronicle.clear()
 	kingdom_map.clear()
 	kingdom_color_map.clear()
+	kingdom_race_map.clear()
 	city_map.clear()
 	capital_pos_map.clear()
+	truce_years.clear()
 	_agent_idx_by_id.clear()
 	diplomacy_version = 0
 
@@ -396,13 +405,21 @@ func _create_kingdom(kname: String, race: int, col: Color, arch: String = "") ->
 	_next_kingdom_id += 1
 	if arch.is_empty():
 		arch = ARCHETYPES[rng.randi() % ARCHETYPES.size()]
+	var dyn_prefix: String = "Clan " if (race == Race.IRONKIN or race == Race.ORCS) else ("Brood " if race == Race.BLIGHT else "House ")
+	var ruler_name: String = LEADER_TITLES[rng.randi() % LEADER_TITLES.size()]
 	var k: Dictionary = {
 		"id": kid,
 		"name": kname,
 		"race": race,
 		"color": col,
 		"archetype": arch,
-		"leader": LEADER_TITLES[rng.randi() % LEADER_TITLES.size()],
+		"leader": ruler_name,
+		"dynasty": dyn_prefix + _roll_agent_epithet(race, "hero", kid + 3),
+		"ruler_age": rng.randi_range(24, 48) if race != Race.ASHVEIL else rng.randi_range(120, 320),
+		"ruler_reign": 0,
+		"temperament": RULER_TEMPERAMENTS[rng.randi() % RULER_TEMPERAMENTS.size()],
+		"stability": 78.0,
+		"war_exhaustion": 0.0,
 		"tech": 0, # 0..3 -> I..IV
 		"alive": true,
 		"capital_id": -1,
@@ -417,23 +434,46 @@ func _create_kingdom(kname: String, race: int, col: Color, arch: String = "") ->
 	kingdoms.append(k)
 	kingdom_map[kid] = k
 	kingdom_color_map[kid] = col
+	kingdom_race_map[kid] = race
 	return k
+
+
+func _pick_city_spec(tile: Vector2i, race: int, is_capital: bool) -> String:
+	if is_capital:
+		return "Capital"
+	for dy in [-6, -3, 0, 3, 6]:
+		for dx in [-6, -3, 0, 3, 6]:
+			if world.in_bounds(tile.x + dx, tile.y + dy) and world.is_water(tile.x + dx, tile.y + dy):
+				return "Port"
+	var bm: int = world.get_biome(tile.x, tile.y)
+	if race == Race.IRONKIN or bm == RealmWorldGen.Biome.HIGHLAND:
+		return "Foundry"
+	if race == Race.SYLVAN or race == Race.ASHVEIL:
+		return "Sanctuary"
+	if race == Race.ORCS or race == Race.BLIGHT:
+		return "Fortress"
+	return "Market" if rng.randf() < 0.55 else "Fortress"
 
 
 func _create_city(kingdom_id: int, tile: Vector2i, is_capital: bool) -> Dictionary:
 	var cid: int = _next_city_id
 	_next_city_id += 1
 	var cname: String = CITY_SYLLABLES_A[rng.randi() % CITY_SYLLABLES_A.size()] + CITY_SYLLABLES_B[rng.randi() % CITY_SYLLABLES_B.size()]
+	var k_for_spec: Dictionary = get_kingdom(kingdom_id)
+	var k_race_s: int = int(k_for_spec.get("race", 0))
+	var spec: String = _pick_city_spec(tile, k_race_s, is_capital)
+	var base_hp: float = 205.0 if spec == "Fortress" else (180.0 if is_capital else 140.0)
 	var c: Dictionary = {
 		"id": cid,
 		"kingdom_id": kingdom_id,
 		"name": cname,
 		"tile": tile,
+		"spec": spec,
 		"is_capital": is_capital,
 		"tier": 0,
 		"pop": 6,
-		"hp": 140.0,
-		"max_hp": 140.0,
+		"hp": base_hp,
+		"max_hp": base_hp,
 		"radius": 7,
 		"grow_timer": 0.0,
 		"expand_timer": 0.0,
@@ -736,6 +776,8 @@ func _spawn_agent(kingdom_id: int, city_id: int, race: int, role: String, wpos: 
 		"combat_target_id": -1,
 		"think_timer": rng.randf() * 1.6,
 		"level": lvl,
+		"xp": 0,
+		"gear_tier": 2 if is_hero else (1 if (is_captain or role == "soldier") else 0),
 		"kills": 0,
 		"flash": 0.0,
 	}
@@ -955,17 +997,75 @@ func rebuild_border_if_dirty() -> void:
 
 
 func _on_new_year() -> void:
-	if year >= 60:
+	var wonders_claimed: int = 0
+	for lm: Dictionary in world.landmarks:
+		if bool(lm.get("is_wonder", false)) and int(lm.get("owner", -1)) >= 0:
+			wonders_claimed += 1
+	if year >= 75 or total_deaths >= 320:
+		era_name = "Age of Cataclysm"
+	elif year >= 48 or wonders_claimed >= 3:
 		era_name = "Age of Legends"
-	elif year >= 35:
+	elif year >= 28 or total_deaths >= 120:
 		era_name = "Age of Blood & Iron"
-	elif year >= 15:
+	elif year >= 14:
 		era_name = "Age of Empires"
+	elif cities.size() >= 18:
+		era_name = "Age of Expansion"
 	else:
 		era_name = "Age of Dawn"
+
+	# Age characters
 	for a: Dictionary in agents:
 		a["age"] = int(a.get("age", 20)) + 1
+
+	# Count down active truce cooldowns
+	var expired_tr: Array[String] = []
+	for tk in truce_years.keys():
+		var left: int = int(truce_years[tk]) - 1
+		if left <= 0:
+			expired_tr.append(str(tk))
+		else:
+			truce_years[tk] = left
+	for ek: String in expired_tr:
+		truce_years.erase(ek)
+
+	# Dynasty aging, succession, stability & war exhaustion across living empires!
+	for k: Dictionary in kingdoms:
+		if not bool(k["alive"]):
+			continue
+		var kid: int = int(k["id"])
+		var race: int = int(k["race"])
+		k["ruler_reign"] = int(k.get("ruler_reign", 0)) + 1
+		k["ruler_age"] = int(k.get("ruler_age", 30)) + 1
+		var at_war_cnt: int = 0
+		for wk in active_wars.keys():
+			var wd: Dictionary = active_wars[wk] as Dictionary
+			if int(wd.get("a", -1)) == kid or int(wd.get("b", -1)) == kid:
+				at_war_cnt += 1
+		var exh: float = float(k.get("war_exhaustion", 0.0))
+		exh = clampf(exh + (float(at_war_cnt) * 6.5 if at_war_cnt > 0 else -8.0), 0.0, 100.0)
+		k["war_exhaustion"] = exh
+		var stab: float = float(k.get("stability", 78.0))
+		var food_ok: float = 2.0 if float(k["food"]) > 30.0 else -6.0
+		var war_pen: float = -float(at_war_cnt) * 2.8 - exh * 0.04
+		stab = clampf(stab + food_ok + war_pen + (1.5 if at_war_cnt == 0 else 0.0), 5.0, 100.0)
+		k["stability"] = stab
+		# Ruler succession for mortal races
+		if race != Race.ASHVEIL and int(k["ruler_age"]) >= rng.randi_range(68, 88):
+			var old_r: String = str(k["leader"])
+			var new_r: String = _roll_agent_name(race, "hero", kid * 31 + year)
+			k["leader"] = new_r
+			k["ruler_age"] = rng.randi_range(20, 34)
+			k["ruler_reign"] = 0
+			k["temperament"] = RULER_TEMPERAMENTS[rng.randi() % RULER_TEMPERAMENTS.size()]
+			k["stability"] = clampf(stab - 6.0, 10.0, 100.0)
+			var kp: Vector2 = capital_pos_map.get(kid, WORLD_CENTER) as Vector2
+			_log("Y%d: %s succeeded %s (%s, %s)." % [year, new_r, old_r, str(k["dynasty"]), str(k["temperament"])], k["color"] as Color, kp, "crown")
+
 	_recount_wars()
+	# Clean automatic background save every 5 in-game years!
+	if year > 1 and (year % 5) == 0:
+		auto_save_requested.emit()
 
 
 func _check_landmarks() -> void:
@@ -1006,10 +1106,39 @@ func _tick_cities_and_expansion() -> void:
 		var race: int = int(k["race"])
 		var cp: Vector2i = c["tile"]
 
-		k["food"] = float(k["food"]) + 3.6 + float(c["tier"]) * 1.6
+		var spec: String = str(c.get("spec", "Settlement"))
+		var is_winter: bool = (month >= 10 or month <= 2)
+		var is_autumn: bool = (month >= 7 and month <= 9)
+		var is_summer: bool = (month >= 4 and month <= 6)
+		var food_mult: float = 1.30 if is_autumn else (0.72 if is_winter else 1.0)
+		var gold_mult: float = 1.25 if (is_summer or spec == "Market") else (1.18 if spec == "Port" else 1.0)
+		k["food"] = float(k["food"]) + (3.6 + float(c["tier"]) * 1.6) * food_mult * (1.22 if spec == "Port" else 1.0)
 		k["wood"] = float(k["wood"]) + 2.8 + float(c["tier"]) * 1.2
-		k["stone"] = float(k["stone"]) + 1.4 + float(c["tier"]) * 0.8
-		k["gold"] = float(k["gold"]) + 2.0 + float(c["tier"]) * 1.3
+		k["stone"] = float(k["stone"]) + (1.4 + float(c["tier"]) * 0.8) * (1.40 if spec == "Foundry" else 1.0)
+		k["gold"] = float(k["gold"]) + (2.0 + float(c["tier"]) * 1.3) * gold_mult
+		# Sanctuary cities gently heal garrison/wounded allies; Foundries speed up tech!
+		if spec == "Sanctuary" and rng.randf() < 0.25:
+			_heal_units_and_cities(world.tile_to_world(cp.x, cp.y), 76.0, 10.0, 8.0)
+		if spec == "Foundry" and int(k["tech"]) < 3 and float(k["stone"]) > 120.0 and rng.randf() < 0.04:
+			k["tech"] = mini(3, int(k["tech"]) + 1)
+			k["stone"] = float(k["stone"]) - 60.0
+			_log("Y%d: %s forged Tech %s!" % [year, str(k["name"]), TECH_ROMAN[int(k["tech"])]], k["color"] as Color, world.tile_to_world(cp.x, cp.y), "magic")
+		# Low stability can organically trigger a local civil breakaway!
+		if float(k.get("stability", 75.0)) < 28.0 and not bool(c["is_capital"]) and kingdoms.size() < MAX_KINGDOMS and rng.randf() < 0.06:
+			var rcol := Color(rng.randf_range(0.35, 1.0), rng.randf_range(0.35, 1.0), rng.randf_range(0.35, 1.0))
+			var rk_s: Dictionary = _create_kingdom("Free " + str(c["name"]), race, rcol)
+			var nkid: int = int(rk_s["id"])
+			c["kingdom_id"] = nkid
+			c["is_capital"] = true
+			c["spec"] = "Capital"
+			rk_s["capital_id"] = int(c["id"])
+			var rwp_s: Vector2 = world.tile_to_world(cp.x, cp.y)
+			capital_pos_map[nkid] = rwp_s
+			_claim_rebel_territory(c, kid, nkid)
+			set_relation(nkid, kid, Relation.WAR)
+			k["stability"] = 58.0
+			_log("Y%d: Unrest! %s declared independence!" % [year, str(c["name"])], rcol, rwp_s, "flame")
+			continue
 
 		if race == Race.BLIGHT and rng.randf() < 0.35:
 			var bx: int = cp.x + rng.randi_range(-int(c["radius"]) - 1, int(c["radius"]) + 1)
@@ -1267,9 +1396,14 @@ func _tick_diplomacy() -> void:
 	var is_blight: bool = int(a["race"]) == Race.BLIGHT or int(b["race"]) == Race.BLIGHT
 	var pos_a: Vector2 = capital_pos_map.get(ida, WORLD_CENTER) as Vector2
 	var r: float = rng.randf()
+	var tkey: String = "%d_%d" % [mini(ida, idb), maxi(ida, idb)]
+	var has_truce: bool = truce_years.has(tkey)
+	var arch_a: String = str(a.get("archetype", ""))
+	var temp_a: String = str(a.get("temperament", ""))
+	var exh_max: float = maxf(float(a.get("war_exhaustion", 0.0)), float(b.get("war_exhaustion", 0.0)))
 
 	if is_blight:
-		if rel != Relation.WAR and r < 0.65:
+		if rel != Relation.WAR and not has_truce and r < 0.65:
 			set_relation(ida, idb, Relation.WAR)
 			_log("Y%d: %s marched against %s!" % [year, str(a["name"]), str(b["name"])], Color(0.96, 0.34, 0.30), pos_a, "flame")
 			sound_cue.emit("dusk")
@@ -1277,32 +1411,38 @@ func _tick_diplomacy() -> void:
 
 	match rel:
 		Relation.NEUTRAL:
-			if r < 0.25:
+			var trade_p: float = 0.34 if (arch_a == "Mercantile" or temp_a == "Merchant" or temp_a == "Scholar") else 0.24
+			var war_p: float = 0.26 if (arch_a == "Expansionist" or arch_a == "Predator" or temp_a == "Warmonger") else 0.14
+			if r < trade_p:
 				set_relation(ida, idb, Relation.TRADE)
 				_log("Y%d: %s & %s opened Trade." % [year, str(a["name"]), str(b["name"])], Color(0.55, 0.88, 0.96), pos_a, "gold")
-			elif r < 0.44:
+			elif not has_truce and r < trade_p + war_p:
 				set_relation(ida, idb, Relation.WAR)
 				var wn: String = _get_war_name(ida, idb)
 				_log("Y%d: %s erupted (%s vs %s)!" % [year, wn, str(a["name"]), str(b["name"])], Color(0.98, 0.34, 0.28), pos_a, "flame")
 				sound_cue.emit("dusk")
 		Relation.TRADE:
-			if r < 0.24:
+			if r < 0.26:
 				set_relation(ida, idb, Relation.ALLIANCE)
 				_log("Y%d: Alliance: %s + %s!" % [year, str(a["name"]), str(b["name"])], Color(0.45, 0.98, 0.62), pos_a, "shield")
 				sound_cue.emit("dawn")
-			elif r < 0.31:
+			elif not has_truce and temp_a == "Warmonger" and r < 0.34:
 				set_relation(ida, idb, Relation.WAR)
 				_log("Y%d: Betrayal! %s attacked %s!" % [year, str(a["name"]), str(b["name"])], Color(1.0, 0.42, 0.24), pos_a, "flame")
 				sound_cue.emit("alert")
 		Relation.WAR:
-			if r < 0.16:
+			var peace_p: float = 0.55 if exh_max >= 65.0 else (0.30 if exh_max >= 40.0 else 0.14)
+			if r < peace_p:
 				set_relation(ida, idb, Relation.TRUCE)
+				truce_years[tkey] = rng.randi_range(4, 8)
+				a["war_exhaustion"] = maxf(0.0, float(a.get("war_exhaustion", 0.0)) - 25.0)
+				b["war_exhaustion"] = maxf(0.0, float(b.get("war_exhaustion", 0.0)) - 25.0)
 				_log("Y%d: Peace truce: %s & %s." % [year, str(a["name"]), str(b["name"])], Color(0.92, 0.88, 0.65), pos_a, "scroll")
 		Relation.TRUCE:
-			if r < 0.35:
+			if not has_truce:
 				set_relation(ida, idb, Relation.NEUTRAL)
 		Relation.ALLIANCE:
-			if r < 0.04:
+			if r < 0.035:
 				set_relation(ida, idb, Relation.HOSTILE)
 				_log("Y%d: Pact broken: %s & %s." % [year, str(a["name"]), str(b["name"])], Color(0.98, 0.72, 0.28), pos_a, "scroll")
 
@@ -1994,7 +2134,17 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 						a["combat_target_id"] = -1
 						var new_kills: int = int(a["kills"]) + 1
 						a["kills"] = new_kills
+						a["xp"] = int(a.get("xp", 0)) + 25
 						total_deaths += 1
+						# Upgrade Gear Tier automatically on combat mastery!
+						var cur_gt: int = int(a.get("gear_tier", 0))
+						var target_gt: int = 4 if new_kills >= 10 else (3 if new_kills >= 6 else (2 if new_kills >= 3 else (1 if new_kills >= 1 else 0)))
+						if target_gt > cur_gt:
+							a["gear_tier"] = target_gt
+							a["dmg"] = float(a["dmg"]) + 2.5
+							a["max_hp"] = float(a["max_hp"]) + 8.0
+							a["hp"] = minf(float(a["max_hp"]), float(a["hp"]) + 12.0)
+							add_agent_deed(a, "Forged %s Gear" % GEAR_NAMES[target_gt])
 						var foe_name: String = str(foe.get("name", "a foe"))
 						add_agent_deed(a, "Slayed %s" % foe_name)
 						visual_fx_cue.emit("kill", foe["pos"] as Vector2, kingdom_color_map.get(int(foe["kingdom_id"]), Color(0.95, 0.45, 0.35)) as Color)
@@ -2204,56 +2354,38 @@ func _rebuild_border_image() -> void:
 	border_dirty = false
 	if border_image == null:
 		return
+	# v8.0.0 GPU-driven anti-aliased borders: encode raw (R, G, B, kid+1) ONLY when dirty!
+	# Zero CPU neighbor loops; territory_border.gdshader handles smooth rounded SDF edges on GPU!
 	var sz: int = RealmWorldGen.MAP_SIZE
+	var total: int = sz * sz
 	var owners: PackedInt32Array = world.owner_grid
-	for y in range(sz):
-		var row: int = y * sz
-		var row_up: int = (y - 1) * sz
-		var row_dn: int = (y + 1) * sz
-		for x in range(sz):
-			var idx: int = row + x
-			var off: int = idx * 4
-			var kid: int = owners[idx]
-			if kid < 0 or not kingdom_color_map.has(kid):
-				_border_buf[off] = 0
-				_border_buf[off + 1] = 0
-				_border_buf[off + 2] = 0
-				_border_buf[off + 3] = 0
-				continue
-			var is_outer: bool = false
-			if x == 0 or x == sz - 1 or y == 0 or y == sz - 1:
-				is_outer = true
-			elif owners[idx - 1] != kid or owners[idx + 1] != kid or owners[row_up + x] != kid or owners[row_dn + x] != kid:
-				is_outer = true
-
-			if is_outer:
-				# Cartographic dark ink outer stroke!
-				_border_buf[off] = 15
-				_border_buf[off + 1] = 13
-				_border_buf[off + 2] = 20
-				_border_buf[off + 3] = 220
-				continue
-
-			# 2nd inward ring -> bright kingdom rim! (safe bounds: x in 1..sz-2, y in 1..sz-2)
-			var is_inner_rim: bool = false
-			if owners[row_up + x - 1] != kid or owners[row_up + x + 1] != kid or owners[row_dn + x - 1] != kid or owners[row_dn + x + 1] != kid:
-				is_inner_rim = true
-			elif (x >= 2 and owners[idx - 2] != kid) or (x <= sz - 3 and owners[idx + 2] != kid) or (y >= 2 and owners[(y - 2) * sz + x] != kid) or (y <= sz - 3 and owners[(y + 2) * sz + x] != kid):
-				is_inner_rim = true
-
-			var col: Color = kingdom_color_map[kid] as Color
-			if is_inner_rim:
-				var bc: Color = col.lerp(Color.WHITE, 0.16)
-				_border_buf[off] = clampi(int(bc.r * 255.0), 0, 255)
-				_border_buf[off + 1] = clampi(int(bc.g * 255.0), 0, 255)
-				_border_buf[off + 2] = clampi(int(bc.b * 255.0), 0, 255)
-				_border_buf[off + 3] = 215
-			else:
-				# Ultra-subtle interior wash so painted fantasy terrain shines through!
-				_border_buf[off] = clampi(int(col.r * 255.0), 0, 255)
-				_border_buf[off + 1] = clampi(int(col.g * 255.0), 0, 255)
-				_border_buf[off + 2] = clampi(int(col.b * 255.0), 0, 255)
-				_border_buf[off + 3] = 16
+	var cached_r := PackedByteArray()
+	var cached_g := PackedByteArray()
+	var cached_b := PackedByteArray()
+	cached_r.resize(256)
+	cached_g.resize(256)
+	cached_b.resize(256)
+	for kid_var in kingdom_color_map.keys():
+		var kid_i: int = int(kid_var)
+		if kid_i >= 0 and kid_i < 254:
+			var cc: Color = kingdom_color_map[kid_var] as Color
+			cached_r[kid_i + 1] = clampi(int(cc.r * 255.0), 0, 255)
+			cached_g[kid_i + 1] = clampi(int(cc.g * 255.0), 0, 255)
+			cached_b[kid_i + 1] = clampi(int(cc.b * 255.0), 0, 255)
+	for idx in range(total):
+		var off: int = idx * 4
+		var kid: int = owners[idx]
+		if kid < 0 or kid >= 254:
+			_border_buf[off] = 0
+			_border_buf[off + 1] = 0
+			_border_buf[off + 2] = 0
+			_border_buf[off + 3] = 0
+		else:
+			var slot: int = kid + 1
+			_border_buf[off] = cached_r[slot]
+			_border_buf[off + 1] = cached_g[slot]
+			_border_buf[off + 2] = cached_b[slot]
+			_border_buf[off + 3] = slot
 	border_image.set_data(sz, sz, false, Image.FORMAT_RGBA8, _border_buf)
 	border_version += 1
 
@@ -2532,3 +2664,169 @@ func promote_agent(aid: int) -> Dictionary:
 	world_event_fx.emit("magic", pos, pcol)
 	sound_cue.emit("upgrade")
 	return {"ok": true, "msg": "%s Crowned!" % str(a["name"]), "color": pcol, "pos": pos}
+
+
+# --- v8.0.0 Full World Serialization (Compressed Atomic Save/Load) ---
+
+func get_save_data() -> Dictionary:
+	var bld_saved: Array[Dictionary] = []
+	for b: Dictionary in buildings:
+		var bc: Dictionary = b.duplicate(false)
+		bc.erase("tex_ref") # never serialize Texture2D objects!
+		bld_saved.append(bc)
+	var total_pop_m: int = 0
+	for c: Dictionary in cities:
+		total_pop_m += int(c["pop"])
+	return {
+		"world_seed": world.world_seed,
+		"year": year,
+		"month": month,
+		"season_time": season_time,
+		"weather": weather,
+		"total_sim_time": total_sim_time,
+		"total_wars": total_wars,
+		"total_deaths": total_deaths,
+		"era_name": era_name,
+		"next_kingdom_id": _next_kingdom_id,
+		"next_city_id": _next_city_id,
+		"next_agent_id": _next_agent_id,
+		"next_bld_id": _next_bld_id,
+		"biomes": world.biomes.duplicate(),
+		"elevation": world.elevation.duplicate(),
+		"coast_dist": world.coast_dist.duplicate(),
+		"owner_grid": world.owner_grid.duplicate(),
+		"road_grid": world.road_grid.duplicate(),
+		"prop_grid": world.prop_grid.duplicate(),
+		"bridges": world.bridges.duplicate(true),
+		"landmarks": world.landmarks.duplicate(true),
+		"kingdoms": kingdoms.duplicate(true),
+		"cities": cities.duplicate(true),
+		"buildings": bld_saved,
+		"agents": agents.duplicate(true),
+		"caravans": caravans.duplicate(true),
+		"birds": birds.duplicate(true),
+		"cats": cats.duplicate(true),
+		"relations": relations.duplicate(true),
+		"active_wars": active_wars.duplicate(true),
+		"truce_years": truce_years.duplicate(true),
+		"chronicle": chronicle.duplicate(true),
+		"meta_alive_empires": get_alive_kingdoms_count(),
+		"meta_cities": cities.size(),
+		"meta_pop": total_pop_m,
+	}
+
+
+func load_save_data(d: Dictionary) -> bool:
+	if d.is_empty() or not d.has("owner_grid") or not d.has("kingdoms"):
+		return false
+	prepare_world_boot()
+	world.world_seed = int(d.get("world_seed", 42))
+	rng.seed = world.world_seed + 42
+	year = int(d.get("year", 1))
+	month = int(d.get("month", 1))
+	season_time = float(d.get("season_time", 0.0))
+	weather = int(d.get("weather", 0))
+	total_sim_time = float(d.get("total_sim_time", 0.0))
+	total_wars = int(d.get("total_wars", 0))
+	total_deaths = int(d.get("total_deaths", 0))
+	era_name = str(d.get("era_name", "Age of Dawn"))
+	_next_kingdom_id = int(d.get("next_kingdom_id", 0))
+	_next_city_id = int(d.get("next_city_id", 0))
+	_next_agent_id = int(d.get("next_agent_id", 0))
+	_next_bld_id = int(d.get("next_bld_id", 0))
+
+	world.biomes = (d["biomes"] as PackedByteArray).duplicate() if d.has("biomes") else world.biomes
+	world.elevation = (d["elevation"] as PackedFloat32Array).duplicate() if d.has("elevation") else world.elevation
+	world.coast_dist = (d["coast_dist"] as PackedByteArray).duplicate() if d.has("coast_dist") else world.coast_dist
+	world.owner_grid = (d["owner_grid"] as PackedInt32Array).duplicate()
+	world.road_grid = (d["road_grid"] as PackedByteArray).duplicate() if d.has("road_grid") else world.road_grid
+	world.prop_grid = (d["prop_grid"] as PackedByteArray).duplicate() if d.has("prop_grid") else world.prop_grid
+	if d.has("bridges") and d["bridges"] is Array:
+		world.bridges.clear()
+		for bv in (d["bridges"] as Array):
+			world.bridges.append(bv as Dictionary)
+	if d.has("landmarks") and d["landmarks"] is Array:
+		world.landmarks.clear()
+		for lv in (d["landmarks"] as Array):
+			world.landmarks.append(lv as Dictionary)
+
+	kingdoms.clear()
+	kingdom_map.clear()
+	kingdom_color_map.clear()
+	kingdom_race_map.clear()
+	for kv in (d["kingdoms"] as Array):
+		var kd: Dictionary = kv as Dictionary
+		kingdoms.append(kd)
+		var kid: int = int(kd["id"])
+		kingdom_map[kid] = kd
+		kingdom_color_map[kid] = kd["color"] as Color
+		kingdom_race_map[kid] = int(kd["race"])
+
+	cities.clear()
+	city_map.clear()
+	capital_pos_map.clear()
+	if d.has("cities") and d["cities"] is Array:
+		for cv in (d["cities"] as Array):
+			var cd: Dictionary = cv as Dictionary
+			cities.append(cd)
+			city_map[int(cd["id"])] = cd
+			if bool(cd.get("is_capital", false)):
+				var ct: Vector2i = cd["tile"] as Vector2i
+				capital_pos_map[int(cd["kingdom_id"])] = world.tile_to_world(ct.x, ct.y)
+
+	buildings.clear()
+	for ci in range(RealmWorldGen.TOTAL_CHUNKS):
+		(chunk_buildings[ci] as Array).clear()
+	if d.has("buildings") and d["buildings"] is Array:
+		for bv2 in (d["buildings"] as Array):
+			var bd: Dictionary = bv2 as Dictionary
+			var sp_n: String = str(bd.get("sprite", ""))
+			bd["tex_ref"] = atlas.get_building_tex(sp_n)
+			buildings.append(bd)
+			var bp: Vector2 = bd["pos"] as Vector2
+			var bt: Vector2i = world.world_to_tile(bp)
+			var bci: int = world.get_chunk_idx(bt.x, bt.y)
+			if bci >= 0 and bci < chunk_buildings.size():
+				(chunk_buildings[bci] as Array).append(bd)
+
+	agents.clear()
+	if d.has("agents") and d["agents"] is Array:
+		for av in (d["agents"] as Array):
+			agents.append(av as Dictionary)
+	caravans.clear()
+	if d.has("caravans") and d["caravans"] is Array:
+		for cv2 in (d["caravans"] as Array):
+			caravans.append(cv2 as Dictionary)
+	birds.clear()
+	if d.has("birds") and d["birds"] is Array:
+		for bv3 in (d["birds"] as Array):
+			birds.append(bv3 as Dictionary)
+	cats.clear()
+	if d.has("cats") and d["cats"] is Array:
+		for ct2 in (d["cats"] as Array):
+			cats.append(ct2 as Dictionary)
+	projectiles.clear()
+	ghosts.clear()
+	relations = (d.get("relations", {}) as Dictionary).duplicate(true)
+	active_wars = (d.get("active_wars", {}) as Dictionary).duplicate(true)
+	truce_years = (d.get("truce_years", {}) as Dictionary).duplicate(true)
+	chronicle.clear()
+	if d.has("chronicle") and d["chronicle"] is Array:
+		for chv in (d["chronicle"] as Array):
+			chronicle.append(chv as Dictionary)
+
+	_rebuild_spatial_hash(agents.size())
+	world._n_detail = FastNoiseLite.new()
+	world._n_detail.seed = world.world_seed + 4243
+	world._n_detail.noise_type = FastNoiseLite.TYPE_VALUE_CUBIC
+	world._n_detail.frequency = 0.09
+	world._n_macro = FastNoiseLite.new()
+	world._n_macro.seed = world.world_seed + 9187
+	world._n_macro.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	world._n_macro.frequency = 0.042
+	world._build_water_mask()
+	world._bake_all_chunks()
+	border_image = Image.create(RealmWorldGen.MAP_SIZE, RealmWorldGen.MAP_SIZE, false, Image.FORMAT_RGBA8)
+	_recount_wars()
+	_rebuild_border_image()
+	return true

@@ -94,6 +94,7 @@ var _vig_last: float = 0.30
 
 var _border_sprite: Sprite2D = null
 var _border_tex: ImageTexture = null
+var _border_mat: ShaderMaterial = null
 var _last_border_ver: int = -1
 
 var _shadow_mm: MultiMeshInstance2D = null
@@ -307,13 +308,22 @@ func _build_layers() -> void:
 			_water_sprite.material = _water_mat
 	add_child(_water_sprite)
 
-	# Layer 2: Cartographic double-stroked kingdom borders + persistent power ground decals
+	# Layer 2: GPU-smoothed rounded cartographic territory borders + persistent ground decals
 	_border_sprite = Sprite2D.new()
 	_border_sprite.name = "TerritoryBorders"
 	_border_sprite.centered = false
 	_border_sprite.scale = Vector2(float(RealmWorldGen.TILE_PX), float(RealmWorldGen.TILE_PX))
 	_border_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_border_sprite.z_index = 2
+	if ResourceLoader.exists("res://assets/shaders/territory_border.gdshader"):
+		var bs: Shader = load("res://assets/shaders/territory_border.gdshader") as Shader
+		if bs != null:
+			_border_mat = ShaderMaterial.new()
+			_border_mat.shader = bs
+			_border_mat.set_shader_parameter("map_size", float(RealmWorldGen.MAP_SIZE))
+			_border_mat.set_shader_parameter("inner_wash_alpha", 0.08)
+			_border_mat.set_shader_parameter("show_borders", 1.0)
+			_border_sprite.material = _border_mat
 	add_child(_border_sprite)
 
 	var decal_root := Node2D.new()
@@ -1121,6 +1131,8 @@ func render_frame(delta: float, alpha: float) -> void:
 	var show_b: bool = show_borders and lens != Lens.BIOMES
 	if _border_sprite.visible != show_b:
 		_border_sprite.visible = show_b
+	if _border_mat != null:
+		_border_mat.set_shader_parameter("show_borders", 1.0 if show_b else 0.0)
 	if show_b and _border_tex != null and sim.border_image != null and _last_border_ver != sim.border_version:
 		_border_tex.update(sim.border_image)
 		_last_border_ver = sim.border_version
@@ -1770,7 +1782,7 @@ func _update_props(vp: Rect2, z: float) -> void:
 		var max_t: int = RealmWorldGen.MAP_SIZE - 1
 		var t_min_raw: Vector2i = sim.world.world_to_tile(vp.position)
 		var t_max_raw: Vector2i = sim.world.world_to_tile(vp.position + vp.size)
-		var step: int = 1 if z >= 1.35 else 2
+		var step: int = 1 if z >= 1.55 else 2
 		var x0: int = maxi(0, (maxi(t_min_raw.x, 0) / step) * step)
 		var y0: int = maxi(0, (maxi(t_min_raw.y, 0) / step) * step)
 		var x1: int = clampi(t_max_raw.x, 0, max_t)
@@ -1946,10 +1958,10 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int, gl_idx: int)
 					sc_f = clampf((24.0 * sc_mult) / nh, 0.48, 1.05)
 					off = Vector2(0.0, -nh * 0.44)
 					flp = facing.x < -0.1
+					# v8.0.0 Zero rigid tumbling! Clean quantized upright stride matching animated sheets.
 					if state == "walk":
-						var phase: float = _anim_time * 10.5 + float(aid) * 1.7
-						draw_pos = pos + Vector2(0.0, -absf(sin(phase)) * 1.6)
-						rot = sin(phase) * deg_to_rad(4.0)
+						var phase: float = _anim_time * 9.0 + float(aid) * 1.7
+						draw_pos = pos + Vector2(0.0, -roundf(absf(sin(phase)) * 1.4))
 			else:
 				tex = _resolve_agent_tex(sp_id, state, facing, aid)
 				if tex != null:
@@ -1996,39 +2008,38 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int, gl_idx: int)
 			if tex != null:
 				var sq_x: float = 1.0
 				var sq_y: float = 1.0
-				var phase_a: float = _anim_time * 10.5 + float(aid) * 1.7
+				var phase_a: float = _anim_time * 9.0 + float(aid) * 1.7
+				var is_static_mutant: bool = (sp_id == "spore_boar" or sp_id == "stalker_jaguar" or sp_id == "acid_spitter" or sp_id == "armored_ape" or sp_id == "apex_alpha")
+				# v8.0.0 Consistent upright animation: ZERO drunken rotation wobble on walk!
 				if sp_id.begins_with("slime"):
-					var jell: float = sin(_anim_time * 5.8 + float(aid) * 1.3)
-					sq_x = 1.0 + jell * 0.10
-					sq_y = 1.0 - jell * 0.10
+					var jell: float = sin(_anim_time * 5.2 + float(aid) * 1.3)
+					sq_x = 1.0 + jell * 0.065
+					sq_y = 1.0 - jell * 0.065
 				elif state == "walk":
-					var hop: float = absf(sin(phase_a))
-					if not use_rpg_npc:
-						draw_pos = draw_pos + Vector2(0.0, -hop * 2.1)
-						rot += clampf(facing.x, -1.0, 1.0) * 0.07 + sin(phase_a) * 0.032
-					sq_y = 1.0 + hop * 0.075 - 0.025
-					sq_x = 1.0 / sq_y
-					if (is_hero or kills_a >= 3) and z >= 0.72 and fposmod(_anim_time + float(aid) * 0.37, 0.34) < 0.022 and _active_fx_particles.size() < 110:
-						_burst_particles(pos, 1, 16.0, Color(0.92, 0.86, 0.70, 0.45), 2.5, 0.38, -8.0)
+					if is_static_mutant or use_rpg_npc:
+						var hop: float = absf(sin(phase_a))
+						draw_pos = pos + Vector2(0.0, -roundf(hop * 1.5))
+						sq_y = 1.0 + hop * 0.045 - 0.015
+						sq_x = 1.0 / sq_y
+					if (is_hero or kills_a >= 3) and z >= 0.72 and fposmod(_anim_time + float(aid) * 0.37, 0.38) < 0.020 and _active_fx_particles.size() < 110:
+						_burst_particles(pos, 1, 14.0, Color(0.92, 0.86, 0.70, 0.42), 2.3, 0.36, -6.0)
 				elif state == "attack":
 					var atk_t: float = clampf(float(a.get("atk_timer", 0.0)) / maxf(RealmWorldSim.ATTACK_LUNGE_TIME, 0.01), 0.0, 1.0)
 					var lunge: float = sin(atk_t * PI)
 					var fnorm: Vector2 = facing.normalized() if facing.length_squared() > 0.01 else Vector2.RIGHT
-					draw_pos = pos + fnorm * (lunge * 6.5)
-					rot = signf(fnorm.x if absf(fnorm.x) > 0.05 else 1.0) * lunge * 0.24
-					sq_x = 1.0 + lunge * 0.16
-					sq_y = 1.0 - lunge * 0.10
+					draw_pos = pos + fnorm * (lunge * 4.5)
+					sq_x = 1.0 + lunge * 0.09
+					sq_y = 1.0 - lunge * 0.05
 				else:
-					var br: float = sin(_anim_time * 3.1 + float(aid) * 2.1)
-					sq_y = 1.0 + br * 0.038
-					sq_x = 1.0 - br * 0.024
+					var br: float = sin(_anim_time * 2.8 + float(aid) * 2.1)
+					sq_y = 1.0 + br * 0.022
+					sq_x = 1.0 - br * 0.014
 				if hit_flash:
-					sq_x *= 1.18
-					sq_y *= 0.84
-					rot += (-0.18 if facing.x >= 0.0 else 0.18)
+					sq_x *= 1.10
+					sq_y *= 0.92
 				var base_tint: Color = a.get("tint", Color.WHITE) as Color
-				var mod_c: Color = Color(1.0, 0.55, 0.55) if hit_flash else base_tint
-				_apply_sp(_agent_pool[sp_idx], tex, draw_pos, Vector2(sc_f * sq_x, sc_f * sq_y), off, mod_c, flp, rot)
+				var mod_c: Color = Color(1.0, 0.52, 0.52) if hit_flash else base_tint
+				_apply_sp(_agent_pool[sp_idx], tex, draw_pos, Vector2(sc_f * sq_x, sc_f * sq_y), off, mod_c, flp, 0.0)
 				sp_idx += 1
 				if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES:
 					var ss: float = (9.5 if is_hero else (13.5 if sp_id == "apex_alpha" else 6.2)) * sc_mult
@@ -2169,8 +2180,7 @@ func _update_badges_fires_and_glows(vp: Rect2, z: float, gl_idx: int) -> int:
 		var kcol: Color = sim.kingdom_color_map.get(kid, Color.GOLD) as Color
 		var bsc: float = clampf(1.15 / maxf(z, 0.55), 0.85, 1.85)
 		var top_y: float = -42.0 if is_cap else -32.0
-		var k_dict: Dictionary = sim.get_kingdom(kid)
-		var race: int = int(k_dict.get("race", 0))
+		var race: int = int(sim.kingdom_race_map.get(kid, 0))
 
 		if bn_idx < _banner_pool.size():
 			var btex: Texture2D = _atlas.get_banner_tex(kid, kcol)

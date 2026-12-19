@@ -11,6 +11,7 @@ signal chronicle_added(entry: Dictionary)
 signal world_event_fx(kind: String, pos: Vector2, color: Color)
 signal power_fx_triggered(payload: Dictionary)
 signal sound_cue(sfx_name: String)
+signal visual_fx_cue(kind: String, pos: Vector2, color: Color)
 
 enum Race { HUMANS, SYLVAN, ASHVEIL, IRONKIN, BLIGHT, ORCS }
 enum Relation { WAR, HOSTILE, NEUTRAL, TRUCE, TRADE, ALLIANCE }
@@ -1839,6 +1840,7 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 				var gk_p: Dictionary = get_kingdom(my_kid)
 				if not gk_p.is_empty():
 					gk_p["gold"] = float(gk_p["gold"]) + 2.5
+					visual_fx_cue.emit("coin", pos + Vector2(0.0, -14.0), Color(1.0, 0.86, 0.28))
 			if is_pacifist and my_kid >= 0:
 				var pk_p: Dictionary = get_kingdom(my_kid)
 				if not pk_p.is_empty():
@@ -1866,6 +1868,7 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 					ha["hp"] = minf(float(ha["max_hp"]), float(ha["hp"]) + 8.0)
 					if str(ha.get("mood", "")) != "Inspired":
 						ha["mood"] = "Joyful"
+					visual_fx_cue.emit("heal", (ha["pos"] as Vector2) + Vector2(0.0, -10.0), Color(0.38, 0.98, 0.58))
 			var hp_ratio_m: float = float(a["hp"]) / maxf(float(a["max_hp"]), 1.0)
 			if hp_ratio_m < 0.40:
 				a["mood"] = "Wounded"
@@ -1937,11 +1940,20 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 					var dealt: float = float(a["dmg"]) * tech_mult * (1.3 if bool(a["is_hero"]) else 1.0)
 					foe["hp"] = float(foe["hp"]) - dealt
 					foe["flash"] = 1.0
+					var hit_pos: Vector2 = (foe["pos"] as Vector2) + Vector2(0.0, -6.0)
+					var hit_col: Color = Color(0.55, 1.0, 0.24) if my_race == Race.BLIGHT else (Color(1.0, 0.88, 0.42) if bool(a["is_hero"]) else Color(1.0, 0.94, 0.82))
+					visual_fx_cue.emit("hit", hit_pos, hit_col)
 					if projectiles.size() < MAX_PROJECTILES and (my_species == "acid_spitter" or my_species.begins_with("cult") or bool(a["is_hero"])):
+						var proj_dur: float = 0.28
 						projectiles.append({
 							"pos": pos,
-							"vel": (combat_target_pos - pos).normalized() * 260.0,
-							"life": 0.25,
+							"start_pos": pos,
+							"end_pos": combat_target_pos,
+							"vel": (combat_target_pos - pos).normalized() * (maxf(dist, 12.0) / proj_dur),
+							"arc_h": 22.0 if my_species == "acid_spitter" else (18.0 if bool(a["is_hero"]) else 14.0),
+							"age": 0.0,
+							"life": proj_dur,
+							"ttl": proj_dur,
 							"color": Color(0.55, 1.0, 0.22) if my_race == Race.BLIGHT else Color(1.0, 0.85, 0.35),
 						})
 					if float(foe["hp"]) <= 0.0:
@@ -1951,6 +1963,7 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 						total_deaths += 1
 						var foe_name: String = str(foe.get("name", "a foe"))
 						add_agent_deed(a, "Slayed %s" % foe_name)
+						visual_fx_cue.emit("kill", foe["pos"] as Vector2, kingdom_color_map.get(int(foe["kingdom_id"]), Color(0.95, 0.45, 0.35)) as Color)
 						if traits.has("GREEDY") and not mk_tech.is_empty():
 							mk_tech["gold"] = float(mk_tech["gold"]) + 3.0
 						var okid_dead: int = int(foe["kingdom_id"])
@@ -1979,6 +1992,7 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 							if str(a.get("aura", "")).is_empty():
 								a["aura"] = "crimson"
 							add_agent_deed(a, "Named Slayer (3 kills)")
+							visual_fx_cue.emit("promote", pos, kcol_p)
 							_log("Y%d: %s became a Slayer!" % [year, aname], kcol_p, pos, "sword")
 						elif new_kills == 7:
 							a["title"] = "Legend"
@@ -1989,6 +2003,7 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 							if str(a.get("aura", "")) != "violet" and str(a.get("aura", "")) != "emerald":
 								a["aura"] = "amber"
 							add_agent_deed(a, "Ascended to Legend")
+							visual_fx_cue.emit("promote", pos, Color(1.0, 0.84, 0.32))
 							_log("Y%d: %s rose as a Legend!" % [year, aname], kcol_p, pos, "crown")
 						elif new_kills == 12:
 							a["title"] = "Immortal"
@@ -1997,6 +2012,7 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 							a["dmg"] = float(a["dmg"]) + 8.0
 							a["mood"] = "Inspired"
 							add_agent_deed(a, "Became Immortal")
+							visual_fx_cue.emit("promote", pos, Color(1.0, 0.92, 0.48))
 							_log("Y%d: %s became Immortal!" % [year, aname], Color(1.0, 0.88, 0.42), pos, "crown")
 			else:
 				a["target"] = combat_target_pos
@@ -2138,9 +2154,15 @@ func _siege_city(c: Dictionary, attacker_kid: int, dmg: float) -> void:
 func _tick_projectiles(dt: float) -> void:
 	for i in range(projectiles.size() - 1, -1, -1):
 		var pr: Dictionary = projectiles[i]
-		pr["pos"] = (pr["pos"] as Vector2) + (pr["vel"] as Vector2) * dt
-		pr["life"] = float(pr["life"]) - dt
-		if float(pr["life"]) <= 0.0:
+		var age: float = float(pr.get("age", 0.0)) + dt
+		var ttl: float = maxf(float(pr.get("ttl", 0.25)), 0.01)
+		pr["age"] = age
+		pr["life"] = ttl - age
+		var sp: Vector2 = pr.get("start_pos", pr["pos"] as Vector2) as Vector2
+		var ep: Vector2 = pr.get("end_pos", (pr["pos"] as Vector2) + (pr["vel"] as Vector2) * dt) as Vector2
+		var u: float = clampf(age / ttl, 0.0, 1.0)
+		pr["pos"] = sp.lerp(ep, u)
+		if age >= ttl:
 			projectiles.remove_at(i)
 
 
@@ -2429,6 +2451,7 @@ func bless_agent(aid: int) -> Dictionary:
 	add_agent_deed(a, "Blessed by the Observer")
 	var pos: Vector2 = a["pos"] as Vector2
 	var bcol := Color(1.0, 0.88, 0.40)
+	visual_fx_cue.emit("promote", pos, bcol)
 	world_event_fx.emit("magic", pos, bcol)
 	sound_cue.emit("upgrade")
 	return {"ok": true, "msg": "%s Blessed!" % str(a["name"]), "color": bcol, "pos": pos}
@@ -2471,6 +2494,7 @@ func promote_agent(aid: int) -> Dictionary:
 		a["aura"] = "amber"
 	add_agent_deed(a, "Crowned Champion")
 	_log("Y%d: %s was crowned Champion!" % [year, str(a["name"])], pcol, pos, "crown")
+	visual_fx_cue.emit("promote", pos, pcol)
 	world_event_fx.emit("magic", pos, pcol)
 	sound_cue.emit("upgrade")
 	return {"ok": true, "msg": "%s Crowned!" % str(a["name"]), "color": pcol, "pos": pos}

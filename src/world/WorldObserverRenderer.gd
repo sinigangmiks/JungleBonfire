@@ -89,6 +89,8 @@ var _water_mask_tex: ImageTexture = null
 var _cloud_sprite: Sprite2D = null
 var _cloud_mat: ShaderMaterial = null
 var _vignette_layer: CanvasLayer = null
+var _vig_mat: ShaderMaterial = null
+var _vig_last: float = 0.30
 
 var _border_sprite: Sprite2D = null
 var _border_tex: ImageTexture = null
@@ -166,6 +168,13 @@ var _dusk_glow_mult: float = 0.55
 
 var _anim_time: float = 0.0
 var _shake_mag: float = 0.0
+var _zoom_punch: float = 0.0
+var _sun_shear_x: float = -0.32
+var _sun_len_y: float = 1.0
+var _shadow_alpha: float = 0.28
+var _shadow_col: Color = Color(0.05, 0.07, 0.14, 0.28)
+var _cam_center_cache: Vector2 = Vector2(2560.0, 2560.0)
+var _cue_budget: int = 0
 var _rng := RandomNumberGenerator.new()
 var _last_war_lens: int = -1
 var _last_war_show: bool = false
@@ -500,6 +509,7 @@ func _build_layers() -> void:
 			var vmat := ShaderMaterial.new()
 			vmat.shader = vs
 			vmat.set_shader_parameter("vignette_strength", 0.30)
+			_vig_mat = vmat
 			vrect.material = vmat
 			_vignette_layer.add_child(vrect)
 			add_child(_vignette_layer)
@@ -568,9 +578,15 @@ func _hide_from(pool: Array[Sprite2D], start_idx: int) -> void:
 
 
 func _make_shadow_xf(pos: Vector2, rx: float, ry: float) -> Transform2D:
-	# Cohesive angled NW->SE directional cast shadow!
-	var s_off := Vector2(rx * 0.24, ry * 0.36 + 2.5)
-	return Transform2D(Vector2(rx, ry * 0.08), Vector2(-rx * 0.32, ry), pos + s_off)
+	# Dynamic 2.5D sun-swept directional cast shadow (rotates sunrise -> noon -> dusk -> night)!
+	var eff_ry: float = ry * _sun_len_y
+	var s_off := Vector2(rx * (-_sun_shear_x * 0.45), eff_ry * 0.38 + 2.5)
+	return Transform2D(Vector2(rx, eff_ry * 0.06), Vector2(rx * _sun_shear_x, eff_ry), pos + s_off)
+
+
+func _parallax_off(wp: Vector2, height: float) -> Vector2:
+	var d: Vector2 = (wp - _cam_center_cache) * (height * 0.00055)
+	return Vector2(clampf(d.x, -18.0, 18.0), clampf(d.y, -14.0, 14.0))
 
 
 func attach_sim(world_sim: RealmWorldSim) -> void:
@@ -588,6 +604,8 @@ func attach_sim(world_sim: RealmWorldSim) -> void:
 			sim.world_event_fx.connect(_on_event_fx)
 		if not sim.power_fx_triggered.is_connected(_on_power_fx):
 			sim.power_fx_triggered.connect(_on_power_fx)
+		if not sim.visual_fx_cue.is_connected(_on_visual_fx_cue):
+			sim.visual_fx_cue.connect(_on_visual_fx_cue)
 		_active_sky_fx.clear()
 		_active_impacts.clear()
 		_active_rings.clear()
@@ -779,6 +797,30 @@ func _on_event_fx(kind: String, pos: Vector2, col: Color) -> void:
 		push_world_banner("Apex Alpha!", col, pos)
 
 
+func _on_visual_fx_cue(kind: String, pos: Vector2, col: Color) -> void:
+	if sim == null or camera == null or _cue_budget <= 0:
+		return
+	var vp: Rect2 = _get_view_rect()
+	if not vp.has_point(pos):
+		return
+	_cue_budget -= 1
+	match kind:
+		"hit":
+			_burst_particles_3d(pos, 3, 62.0, col, 2.5, 0.26, 48.0, 210.0, false)
+			_burst_particles(pos, 1, 18.0, Color(1.0, 0.98, 0.90, 0.92), 4.2, 0.12, 0.0)
+		"kill":
+			_spawn_ring(pos, 38.0, Color(col.r, col.g, col.b, 0.85), 0.34)
+			_burst_particles_3d(pos, 7, 74.0, col.lightened(0.25), 2.8, 0.52, 72.0, 220.0, true)
+		"promote":
+			_spawn_ring(pos, 72.0, Color(1.0, 0.88, 0.38, 0.95), 0.52)
+			_spawn_fx_glow("amber", pos + Vector2(0.0, -8.0), 86.0, 0.72, 0.55)
+			_burst_particles(pos, 10, 44.0, Color(1.0, 0.90, 0.44, 0.95), 2.8, 0.70, -56.0)
+		"heal":
+			_burst_particles(pos, 4, 24.0, Color(0.42, 1.0, 0.62, 0.92), 2.8, 0.58, -36.0)
+		"coin":
+			_burst_particles_3d(pos, 2, 28.0, Color(1.0, 0.88, 0.26, 0.95), 2.8, 0.46, 62.0, 190.0, true)
+
+
 func _on_power_fx(payload: Dictionary) -> void:
 	if _atlas == null or sim == null:
 		return
@@ -818,16 +860,18 @@ func _on_power_fx(payload: Dictionary) -> void:
 		_spawn_ring(pos, 140.0, Color(0.72, 0.94, 1.0, 0.95), 0.40)
 		_spawn_fx_glow("amber", pos, 140.0, 0.95, 0.28)
 		_spawn_decal("decal_crater", pos, 0.68, 18.0, 0.0)
-		_burst_particles(pos, 14, 110.0, Color(0.78, 0.95, 1.0, 0.95), 2.8, 0.42, -30.0)
+		_burst_particles_3d(pos, 14, 118.0, Color(0.78, 0.95, 1.0, 0.96), 3.0, 0.52, 92.0, 260.0, true)
 		_shake_mag = maxf(_shake_mag, 7.0)
+		_zoom_punch = maxf(_zoom_punch, 0.032)
 		sim.sound_cue.emit("thunder")
 	elif kind == "quake":
 		_quake_t = 0.9
 		_quake_dur = 0.9
 		_quake_mag = 6.8
+		_zoom_punch = maxf(_zoom_punch, 0.045)
 		_spawn_decal("decal_fissure", pos, 1.55, 22.0, 0.0)
 		_spawn_ring(pos, maxf(radius * 2.2, 200.0), Color(0.86, 0.74, 0.56, 0.88), 0.65)
-		_burst_particles(pos, 18, 95.0, Color(0.76, 0.66, 0.50, 0.85), 4.2, 0.75, -18.0)
+		_burst_particles_3d(pos, 18, 102.0, Color(0.68, 0.56, 0.42, 0.95), 4.4, 0.85, 105.0, 280.0, true)
 		sim.sound_cue.emit("quake")
 	elif kind == "storm":
 		_trigger_sky_flash(Color(0.62, 0.70, 0.86), 0.45)
@@ -930,17 +974,45 @@ func _spawn_fx_glow(kind: String, pos: Vector2, diameter: float, peak_alpha: flo
 
 func _burst_particles(pos: Vector2, count: int, speed: float, col: Color, sz: float, ttl: float, lift: float) -> void:
 	for _i in range(count):
-		if _active_fx_particles.size() >= 96:
+		if _active_fx_particles.size() >= 140:
 			_active_fx_particles.remove_at(0)
 		var ang: float = _fx_rng.randf_range(0.0, TAU)
 		var spd: float = speed * _fx_rng.randf_range(0.35, 1.05)
 		_active_fx_particles.append({
 			"pos": pos + Vector2(_fx_rng.randf_range(-6.0, 6.0), _fx_rng.randf_range(-4.0, 4.0)),
 			"vel": Vector2(cos(ang) * spd, sin(ang) * spd * 0.65 + lift),
+			"z": 0.0,
+			"vz": 0.0,
+			"grav": 0.0,
+			"bounce": false,
+			"rot": _fx_rng.randf_range(0.0, TAU),
+			"vrot": _fx_rng.randf_range(-4.0, 4.0),
 			"color": col,
 			"size": sz * _fx_rng.randf_range(0.75, 1.3),
 			"age": 0.0,
 			"ttl": ttl * _fx_rng.randf_range(0.75, 1.25),
+		})
+
+
+func _burst_particles_3d(pos: Vector2, count: int, speed: float, col: Color, sz: float, ttl: float, up_vz: float, grav: float, do_bounce: bool) -> void:
+	for _i in range(count):
+		if _active_fx_particles.size() >= 140:
+			_active_fx_particles.remove_at(0)
+		var ang: float = _fx_rng.randf_range(0.0, TAU)
+		var spd: float = speed * _fx_rng.randf_range(0.35, 1.08)
+		_active_fx_particles.append({
+			"pos": pos + Vector2(_fx_rng.randf_range(-5.0, 5.0), _fx_rng.randf_range(-3.0, 3.0)),
+			"vel": Vector2(cos(ang) * spd, sin(ang) * spd * 0.56),
+			"z": _fx_rng.randf_range(1.0, 5.0),
+			"vz": up_vz * _fx_rng.randf_range(0.65, 1.25),
+			"grav": grav,
+			"bounce": do_bounce,
+			"rot": _fx_rng.randf_range(0.0, TAU),
+			"vrot": _fx_rng.randf_range(-11.0, 11.0),
+			"color": col,
+			"size": sz * _fx_rng.randf_range(0.72, 1.32),
+			"age": 0.0,
+			"ttl": ttl * _fx_rng.randf_range(0.80, 1.25),
 		})
 
 
@@ -954,6 +1026,7 @@ func render_frame(delta: float, alpha: float) -> void:
 	if sim == null or _atlas == null:
 		return
 	_anim_time += delta
+	_cue_budget = 6
 
 	# Smooth day/dusk/night ambient tint (never pitch black!) + power sky flash
 	_update_day_night_tint(delta)
@@ -990,7 +1063,19 @@ func render_frame(delta: float, alpha: float) -> void:
 			_shake_mag = 0.0
 			if camera.offset != Vector2.ZERO:
 				camera.offset = Vector2.ZERO
+		if _zoom_punch > 0.001:
+			_zoom_punch = lerpf(_zoom_punch, 0.0, clampf(delta * 7.5, 0.0, 1.0))
+		else:
+			_zoom_punch = 0.0
+		var target_vig: float = clampf(0.30 + _zoom_punch * 5.2, 0.30, 0.56)
+		if _vig_mat != null and absf(target_vig - _vig_last) > 0.003:
+			_vig_last = target_vig
+			_vig_mat.set_shader_parameter("vignette_strength", target_vig)
 		clamp_camera()
+		_cam_center_cache = camera.get_screen_center_position()
+		if _cloud_mat != null:
+			var wpx_c: float = maxf(float(RealmWorldGen.WORLD_PX), 1.0)
+			_cloud_mat.set_shader_parameter("parallax_off", (_cam_center_cache / wpx_c) * 0.085)
 
 	var vp: Rect2 = _get_view_rect()
 	var z: float = camera.zoom.x if camera != null else DEFAULT_START_ZOOM
@@ -1022,10 +1107,9 @@ func render_frame(delta: float, alpha: float) -> void:
 	_hide_from(_glow_pool, gl_idx)
 	_update_ghosts(vp)
 	sh_idx = _update_birds(vp, sh_idx)
-
+	sh_idx = _update_fx(vp, sh_idx)
 	if _shadow_mm != null:
 		_shadow_mm.multimesh.visible_instance_count = sh_idx
-	_update_fx(vp)
 	_update_city_labels(vp, z)
 	_update_world_banners(delta)
 
@@ -1061,25 +1145,45 @@ func _update_day_night_tint(delta: float) -> void:
 			var t: float = p / 0.16
 			target_tint = sunrise.lerp(noon, t)
 			_dusk_glow_mult = lerpf(0.85, 0.42, t)
+			_sun_shear_x = lerpf(-0.92, -0.26, t)
+			_sun_len_y = lerpf(1.52, 0.94, t)
+			_shadow_alpha = lerpf(0.26, 0.30, t)
 		elif p < 0.54:
+			var t_m: float = (p - 0.16) / 0.38
 			target_tint = noon
 			_dusk_glow_mult = 0.42
+			_sun_shear_x = lerpf(-0.26, 0.22, t_m)
+			_sun_len_y = lerpf(0.94, 0.88, sin(t_m * PI))
+			_shadow_alpha = 0.30
 		elif p < 0.72:
 			var t2: float = (p - 0.54) / 0.18
 			target_tint = noon.lerp(dusk, t2)
 			_dusk_glow_mult = lerpf(0.42, 0.96, t2)
+			_sun_shear_x = lerpf(0.22, 0.98, t2)
+			_sun_len_y = lerpf(0.94, 1.62, t2)
+			_shadow_alpha = lerpf(0.30, 0.25, t2)
 		elif p < 0.90:
 			var t3: float = (p - 0.72) / 0.18
 			target_tint = dusk.lerp(twilight, sin(t3 * PI * 0.5))
 			_dusk_glow_mult = 1.0
 			cloud_s = 0.45
+			_sun_shear_x = lerpf(0.98, 0.45, t3)
+			_sun_len_y = lerpf(1.62, 1.15, t3)
+			_shadow_alpha = 0.18
 		else:
 			var t4: float = (p - 0.90) / 0.10
 			target_tint = twilight.lerp(sunrise, t4)
 			_dusk_glow_mult = lerpf(1.0, 0.85, t4)
 			cloud_s = lerpf(0.45, 0.85, t4)
+			_sun_shear_x = lerpf(0.45, -0.92, t4)
+			_sun_len_y = lerpf(1.15, 1.52, t4)
+			_shadow_alpha = lerpf(0.18, 0.26, t4)
+		_shadow_col = Color(0.05, 0.06, 0.15, _shadow_alpha)
 	else:
 		_dusk_glow_mult = 0.48
+		_sun_shear_x = -0.32
+		_sun_len_y = 1.0
+		_shadow_col = Color(0.05, 0.07, 0.14, 0.28)
 
 	if sim.weather == 1:
 		target_tint = target_tint * Color(0.82, 0.87, 0.95)
@@ -1125,12 +1229,14 @@ func _update_power_fx(delta: float, gl_idx: int) -> int:
 				var u: float = clampf(age / maxf(ttl, 0.01), 0.0, 1.0)
 				var alpha_f: float = 1.0 - smoothstep(0.75, 1.0, u)
 				var sc_f: float = float(d["scale"])
-				_apply_sp(_decal_pool[d_write], dtex, d["pos"] as Vector2, Vector2(sc_f, sc_f), Vector2.ZERO, Color(1.0, 1.0, 1.0, alpha_f * 0.92), false, rot_v)
+				var dkey: String = str(d["key"])
+				var squash_y: float = 0.60 if dkey == "decal_rune_gold" else 0.78
+				_apply_sp(_decal_pool[d_write], dtex, d["pos"] as Vector2, Vector2(sc_f, sc_f * squash_y), Vector2.ZERO, Color(1.0, 1.0, 1.0, alpha_f * 0.92), false, rot_v)
 		d_write += 1
 	_active_decals.resize(d_write)
 	_hide_from(_decal_pool, d_write)
 
-	# 2. Expanding tinted shockwave rings
+	# 2. Expanding 2.5D foreshortened perspective shockwave rings
 	var r_write: int = 0
 	var ring_tex: Texture2D = _atlas.get_power_tex("fx_shockwave_ring")
 	for i in range(_active_rings.size()):
@@ -1147,7 +1253,7 @@ func _update_power_fx(delta: float, gl_idx: int) -> int:
 			var diam: float = lerpf(18.0, float(r["end_d"]), ease_u)
 			var sc_f: float = diam / maxf(float(ring_tex.get_width()), 1.0)
 			var rc: Color = r["color"] as Color
-			_apply_sp(_ring_pool[r_write], ring_tex, r["pos"] as Vector2, Vector2(sc_f, sc_f), Vector2.ZERO, Color(rc.r, rc.g, rc.b, rc.a * (1.0 - u)))
+			_apply_sp(_ring_pool[r_write], ring_tex, r["pos"] as Vector2, Vector2(sc_f, sc_f * 0.56), Vector2.ZERO, Color(rc.r, rc.g, rc.b, rc.a * (1.0 - u)))
 		r_write += 1
 	_active_rings.resize(r_write)
 	_hide_from(_ring_pool, r_write)
@@ -1199,9 +1305,11 @@ func _update_power_fx(delta: float, gl_idx: int) -> int:
 				_spawn_fx_glow("amber", end_p, irad * 3.0, 0.95, 0.45)
 				_spawn_fx_glow("crimson", end_p, irad * 2.4, 0.85, 0.55)
 				_spawn_decal("decal_crater", end_p, clampf(irad / 42.0, 0.95, 1.45), 24.0, 0.0)
-				_burst_particles(end_p, 12, 115.0, Color(1.0, 0.62, 0.20, 0.95), 3.4, 0.60, -45.0)
-				_burst_particles(end_p, 6, 48.0, Color(0.24, 0.20, 0.20, 0.72), 4.6, 0.85, -34.0)
+				_burst_particles_3d(end_p, 14, 128.0, Color(1.0, 0.64, 0.22, 0.96), 3.6, 0.78, 126.0, 290.0, true)
+				_burst_particles_3d(end_p, 6, 86.0, Color(0.32, 0.24, 0.22, 0.95), 4.2, 0.92, 108.0, 290.0, true)
+				_burst_particles(end_p, 6, 48.0, Color(0.24, 0.20, 0.20, 0.72), 4.8, 0.88, -34.0)
 				_shake_mag = maxf(_shake_mag, 9.5)
+				_zoom_punch = maxf(_zoom_punch, 0.042)
 				sim.sound_cue.emit("explosion")
 				sim.apply_deferred_impact("meteor", end_p, irad)
 				continue
@@ -1221,7 +1329,8 @@ func _update_power_fx(delta: float, gl_idx: int) -> int:
 			if sky_sp_idx < _sky_fx_pool.size():
 				var mtex: Texture2D = _atlas.get_fx_frame("fx_meteor", _anim_time, 12.0, int(fx["seed"]))
 				if mtex != null:
-					_apply_sp(_sky_fx_pool[sky_sp_idx], mtex, cur_p, Vector2(1.18, 1.18), Vector2.ZERO)
+					var m_par: Vector2 = _parallax_off(cur_p, lerpf(26.0, 0.0, u))
+					_apply_sp(_sky_fx_pool[sky_sp_idx], mtex, cur_p + m_par, Vector2(1.18, 1.18), Vector2.ZERO)
 					sky_sp_idx += 1
 			if msh_idx < _meteor_shadow_pool.size() and _meteor_shadow_tex != null:
 				var msc: float = lerpf(0.28, 1.55, u)
@@ -1264,7 +1373,7 @@ func _update_power_fx(delta: float, gl_idx: int) -> int:
 		g_write += 1
 	_active_fx_glows.resize(g_write)
 
-	# 6. Tick transient VFX particles (rendered inside _update_fx via _fx_mm)
+	# 6. Tick transient 2.5D/3D ballistic VFX particles (gravity + bounce + tumble!)
 	var p_write: int = 0
 	for i in range(_active_fx_particles.size()):
 		var p: Dictionary = _active_fx_particles[i]
@@ -1275,12 +1384,31 @@ func _update_power_fx(delta: float, gl_idx: int) -> int:
 		p["age"] = age
 		var vel: Vector2 = p["vel"] as Vector2
 		p["pos"] = (p["pos"] as Vector2) + vel * delta
-		p["vel"] = vel * maxf(0.0, 1.0 - delta * 2.2)
+		var grav_v: float = float(p.get("grav", 0.0))
+		if grav_v > 0.0:
+			var pz: float = float(p.get("z", 0.0))
+			var pvz: float = float(p.get("vz", 0.0)) - grav_v * delta
+			pz += pvz * delta
+			if pz <= 0.0:
+				pz = 0.0
+				if bool(p.get("bounce", false)) and absf(pvz) > 28.0:
+					pvz = -pvz * 0.42
+					vel *= 0.64
+					p["vrot"] = float(p.get("vrot", 0.0)) * 0.55
+				else:
+					pvz = 0.0
+					vel *= 0.72
+			p["z"] = pz
+			p["vz"] = pvz
+			p["vel"] = vel * maxf(0.0, 1.0 - delta * 0.8)
+		else:
+			p["vel"] = vel * maxf(0.0, 1.0 - delta * 2.2)
+		p["rot"] = float(p.get("rot", 0.0)) + float(p.get("vrot", 0.0)) * delta
 		_active_fx_particles[p_write] = p
 		p_write += 1
 	_active_fx_particles.resize(p_write)
 
-	# 7. Pulsing armed targeting reticle
+	# 7. Pulsing 2.5D foreshortened armed targeting reticle
 	if _reticle_sprite != null:
 		if _armed_power_id.is_empty():
 			if _reticle_sprite.visible:
@@ -1293,7 +1421,7 @@ func _update_power_fx(delta: float, gl_idx: int) -> int:
 				var flash_boost: float = 1.0 + (_reticle_flash_t / 0.22) * 0.28
 				var base_sc: float = (maxf(_armed_radius_px * 2.0, 56.0) / maxf(float(_reticle_sprite.texture.get_width()), 1.0)) * pulse * flash_boost
 				var rc: Color = _armed_color.lightened(0.25 if _reticle_flash_t > 0.0 else 0.0)
-				_apply_sp(_reticle_sprite, _reticle_sprite.texture, _reticle_world_pos, Vector2(base_sc, base_sc), Vector2.ZERO, Color(rc.r, rc.g, rc.b, 0.90), false, _anim_time * 0.65)
+				_apply_sp(_reticle_sprite, _reticle_sprite.texture, _reticle_world_pos, Vector2(base_sc, base_sc * 0.58), Vector2.ZERO, Color(rc.r, rc.g, rc.b, 0.92), false, _anim_time * 0.55)
 
 	return gl_idx
 
@@ -1495,12 +1623,20 @@ func _update_landmarks(vp: Rect2, _z: float, sh_idx: int, gl_idx: int) -> Vector
 		var sc_f: float = clampf(target_px / th, 0.35, 1.5)
 		var off_y: float = -th * (0.36 if not anim_key.is_empty() else 0.32)
 		var off: Vector2 = Vector2.ZERO if is_flat else Vector2(0.0, off_y)
-		_apply_sp(_landmark_pool[idx], tex, wp, Vector2(sc_f, sc_f), off)
+		var lm_pos: Vector2 = wp
+		var lm_rot: float = 0.0
+		if is_wonder or not anim_key.is_empty() or kind == "mega_tree":
+			lm_pos = wp + _parallax_off(wp, 14.0 if is_wonder else 10.0)
+		if anim_key.begins_with("cursed_tree"):
+			lm_rot = sin(_anim_time * 1.6 + float(idx) * 1.3) * 0.032
+		elif kind.begins_with("banner_"):
+			lm_rot = sin(_anim_time * 3.8 + float(lt.x)) * 0.055
+		_apply_sp(_landmark_pool[idx], tex, lm_pos, Vector2(sc_f, sc_f), off, Color.WHITE, false, lm_rot)
 		idx += 1
 		if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES and has_shadow:
 			var sw: float = target_px * 0.56
 			sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(wp, sw, sw * 0.36))
-			sh_mm.set_instance_color(sh_idx, Color(0.05, 0.07, 0.14, 0.28))
+			sh_mm.set_instance_color(sh_idx, _shadow_col)
 			sh_idx += 1
 	_hide_from(_landmark_pool, idx)
 	return Vector2i(sh_idx, gl_idx)
@@ -1550,18 +1686,27 @@ func _update_buildings_and_smoke(vp: Rect2, z: float, sh_idx: int) -> int:
 			if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES:
 				var sw: float = 38.0 if is_c else 26.0
 				sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(pos, sw, sw * 0.38))
-				sh_mm.set_instance_color(sh_idx, Color(0.05, 0.07, 0.14, 0.28))
+				sh_mm.set_instance_color(sh_idx, _shadow_col)
 				sh_idx += 1
 
 			if show_smoke and sm_idx < _smoke_pool.size() and SMOKE_SPRITES.has(spr_name):
 				var bid: int = int(b.get("id", sm_idx))
 				var stex: Texture2D = _atlas.get_fx_frame("smoke", _anim_time, 6.0, bid)
 				if stex != null:
-					var sway: float = sin(_anim_time * 1.1 + float(bid) * 0.9) * 3.0
-					var drift_y: float = fmod(_anim_time * 4.5 + float(bid) * 2.7, 7.0)
-					var s_pos: Vector2 = pos + Vector2(9.0 + sway, -32.0 - drift_y)
-					_apply_sp(_smoke_pool[sm_idx], stex, s_pos, Vector2(0.65, 0.65), Vector2(0.0, -16.0), Color(1.0, 1.0, 1.0, 0.60))
+					var wind_dir: float = 18.0 if sim.weather == 2 else (11.0 if sim.weather == 1 else 4.5)
+					var p1: float = fposmod(_anim_time * 0.42 + float(bid) * 0.37, 1.0)
+					var sway1: float = sin(_anim_time * 1.4 + float(bid) * 0.9) * 2.5
+					var s_pos1: Vector2 = pos + Vector2(9.0 + wind_dir * p1 + sway1, -30.0 - p1 * 18.0)
+					var sc1: float = lerpf(0.48, 0.82, p1)
+					_apply_sp(_smoke_pool[sm_idx], stex, s_pos1, Vector2(sc1, sc1), Vector2(0.0, -14.0), Color(1.0, 1.0, 1.0, (1.0 - p1) * 0.65))
 					sm_idx += 1
+					if sm_idx < _smoke_pool.size():
+						var p2: float = fposmod(p1 + 0.5, 1.0)
+						var sway2: float = sin(_anim_time * 1.2 + float(bid) * 1.7 + 1.4) * 3.5
+						var s_pos2: Vector2 = pos + Vector2(9.0 + wind_dir * p2 + sway2, -30.0 - p2 * 22.0)
+						var sc2: float = lerpf(0.55, 0.96, p2)
+						_apply_sp(_smoke_pool[sm_idx], stex, s_pos2, Vector2(sc2, sc2), Vector2(0.0, -14.0), Color(1.0, 1.0, 1.0, (1.0 - p2) * 0.50))
+						sm_idx += 1
 		if b_idx >= _bld_pool.size():
 			break
 
@@ -1596,12 +1741,24 @@ func _update_props(vp: Rect2, z: float) -> void:
 				var h_var: float = 0.88 + float((tx * 31 + ty * 17) & 7) * 0.04
 				var base_h: float = 22.0 if pid >= 100 else (60.0 if (pid >= 55 and pid <= 57) else 48.0)
 				var sc_f: float = clampf((base_h * h_var) / th, 0.24, 1.35)
+				var p_wp: Vector2 = sim.world.tile_to_world(tx, ty)
+				var wind_rot: float = 0.0
+				var sc_x_p: float = sc_f
+				if pid < 100:
+					var w_spd: float = 2.6 if sim.weather == 2 else (1.9 if sim.weather == 1 else 1.25)
+					var w_amp: float = 0.072 if sim.weather == 2 else (0.048 if sim.weather == 1 else 0.026)
+					var wave: float = sin(_anim_time * w_spd + float(tx) * 0.42 + float(ty) * 0.29)
+					wind_rot = wave * w_amp
+					sc_x_p = sc_f * (1.0 + wave * (w_amp * 0.45))
 				_apply_sp(
 					_prop_pool[idx],
 					tex,
-					sim.world.tile_to_world(tx, ty),
-					Vector2(sc_f, sc_f),
-					Vector2(0.0, -th * 0.36)
+					p_wp,
+					Vector2(sc_x_p, sc_f),
+					Vector2(0.0, -th * 0.36),
+					Color.WHITE,
+					false,
+					wind_rot
 				)
 				idx += 1
 			if idx >= _prop_pool.size():
@@ -1623,13 +1780,19 @@ func _update_caravans(vp: Rect2, alpha: float, z: float, sh_idx: int) -> int:
 		if tex == null:
 			continue
 		var sc_f: float = (0.52 if is_boat else 1.0) * clampf(1.05 / maxf(z, 0.65), 0.78, 1.28)
-		var draw_pos: Vector2 = pos + Vector2(0.0, sin(_anim_time * 3.0 + float(idx)) * (1.2 if is_boat else 0.4))
-		var flp: bool = (cv["facing"] as Vector2).x < -0.1
-		_apply_sp(_caravan_pool[idx], tex, draw_pos, Vector2(sc_f, sc_f), Vector2.ZERO, Color.WHITE, flp)
+		var bob_c: float = sin(_anim_time * (2.6 if is_boat else 5.2) + float(idx) * 1.4) * (1.6 if is_boat else 0.65)
+		var draw_pos: Vector2 = pos + Vector2(0.0, bob_c)
+		var facing_cv: Vector2 = cv["facing"] as Vector2
+		var flp: bool = facing_cv.x < -0.1
+		var rot_cv: float = sin(_anim_time * 2.1 + float(idx) * 1.9) * (0.072 if is_boat else 0.022)
+		_apply_sp(_caravan_pool[idx], tex, draw_pos, Vector2(sc_f, sc_f), Vector2.ZERO, Color.WHITE, flp, rot_cv)
+		if is_boat and fposmod(_anim_time + float(idx) * 0.31, 0.26) < 0.030 and _active_fx_particles.size() < 120:
+			var back_dir: Vector2 = -facing_cv.normalized() if facing_cv.length_squared() > 0.01 else Vector2.LEFT
+			_burst_particles(pos + back_dir * 8.0, 2, 14.0, Color(0.90, 0.97, 1.0, 0.58), 2.8, 0.75, 0.0)
 		idx += 1
 		if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES:
 			sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(pos, 14.0, 5.2))
-			sh_mm.set_instance_color(sh_idx, Color(0.05, 0.07, 0.14, 0.26))
+			sh_mm.set_instance_color(sh_idx, _shadow_col)
 			sh_idx += 1
 	_hide_from(_caravan_pool, idx)
 	return sh_idx
@@ -1779,14 +1942,46 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int, gl_idx: int)
 						draw_pos = pos + facing.normalized() * 3.0
 
 			if tex != null:
+				var sq_x: float = 1.0
+				var sq_y: float = 1.0
+				var phase_a: float = _anim_time * 10.5 + float(aid) * 1.7
+				if sp_id.begins_with("slime"):
+					var jell: float = sin(_anim_time * 5.8 + float(aid) * 1.3)
+					sq_x = 1.0 + jell * 0.10
+					sq_y = 1.0 - jell * 0.10
+				elif state == "walk":
+					var hop: float = absf(sin(phase_a))
+					if not use_rpg_npc:
+						draw_pos = draw_pos + Vector2(0.0, -hop * 2.1)
+						rot += clampf(facing.x, -1.0, 1.0) * 0.07 + sin(phase_a) * 0.032
+					sq_y = 1.0 + hop * 0.075 - 0.025
+					sq_x = 1.0 / sq_y
+					if (is_hero or kills_a >= 3) and z >= 0.72 and fposmod(_anim_time + float(aid) * 0.37, 0.34) < 0.022 and _active_fx_particles.size() < 110:
+						_burst_particles(pos, 1, 16.0, Color(0.92, 0.86, 0.70, 0.45), 2.5, 0.38, -8.0)
+				elif state == "attack":
+					var atk_t: float = clampf(float(a.get("atk_timer", 0.0)) / maxf(RealmWorldSim.ATTACK_LUNGE_TIME, 0.01), 0.0, 1.0)
+					var lunge: float = sin(atk_t * PI)
+					var fnorm: Vector2 = facing.normalized() if facing.length_squared() > 0.01 else Vector2.RIGHT
+					draw_pos = pos + fnorm * (lunge * 6.5)
+					rot = signf(fnorm.x if absf(fnorm.x) > 0.05 else 1.0) * lunge * 0.24
+					sq_x = 1.0 + lunge * 0.16
+					sq_y = 1.0 - lunge * 0.10
+				else:
+					var br: float = sin(_anim_time * 3.1 + float(aid) * 2.1)
+					sq_y = 1.0 + br * 0.038
+					sq_x = 1.0 - br * 0.024
+				if hit_flash:
+					sq_x *= 1.18
+					sq_y *= 0.84
+					rot += (-0.18 if facing.x >= 0.0 else 0.18)
 				var base_tint: Color = a.get("tint", Color.WHITE) as Color
 				var mod_c: Color = Color(1.0, 0.55, 0.55) if hit_flash else base_tint
-				_apply_sp(_agent_pool[sp_idx], tex, draw_pos, Vector2(sc_f, sc_f), off, mod_c, flp, rot)
+				_apply_sp(_agent_pool[sp_idx], tex, draw_pos, Vector2(sc_f * sq_x, sc_f * sq_y), off, mod_c, flp, rot)
 				sp_idx += 1
 				if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES:
 					var ss: float = (9.5 if is_hero else (13.5 if sp_id == "apex_alpha" else 6.2)) * sc_mult
 					sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(pos, ss, ss * 0.40))
-					sh_mm.set_instance_color(sh_idx, Color(0.05, 0.07, 0.14, 0.28))
+					sh_mm.set_instance_color(sh_idx, _shadow_col)
 					sh_idx += 1
 				continue
 
@@ -1922,18 +2117,22 @@ func _update_badges_fires_and_glows(vp: Rect2, z: float, gl_idx: int) -> int:
 		if bn_idx < _banner_pool.size():
 			var btex: Texture2D = _atlas.get_banner_tex(kid, kcol)
 			if btex != null:
-				_apply_sp(_banner_pool[bn_idx], btex, wp + Vector2(22.0 if is_cap else 16.0, -18.0), Vector2(bsc * 0.9, bsc * 0.9), Vector2.ZERO)
+				var b_wave: float = sin(_anim_time * 3.4 + float(cid) * 1.1)
+				_apply_sp(_banner_pool[bn_idx], btex, wp + Vector2(22.0 if is_cap else 16.0, -18.0), Vector2(bsc * 0.9 * (1.0 + b_wave * 0.06), bsc * 0.9), Vector2.ZERO, Color.WHITE, false, b_wave * 0.055)
 				bn_idx += 1
 
 		if is_cap and cr_idx < _crown_pool.size() and _atlas.crown_tex != null:
-			_apply_sp(_crown_pool[cr_idx], _atlas.crown_tex, wp + Vector2(0.0, top_y + bob), Vector2(bsc, bsc), Vector2.ZERO)
+			var c_spin: float = 0.86 + 0.14 * absf(cos(_anim_time * 1.9 + float(cid)))
+			var cr_pos: Vector2 = wp + Vector2(0.0, top_y + bob) + _parallax_off(wp, 18.0)
+			_apply_sp(_crown_pool[cr_idx], _atlas.crown_tex, cr_pos, Vector2(bsc * c_spin, bsc), Vector2.ZERO, Color(1.0, 0.98 + 0.02 * c_spin, 0.92), false, sin(_anim_time * 2.1 + float(cid)) * 0.05)
 			cr_idx += 1
 
 		if under_siege:
 			var siege_pulse: float = 0.42 + 0.18 * sin(_anim_time * 6.0 + float(cid))
 			gl_idx = _emit_glow(gl_idx, "crimson", wp + Vector2(0.0, -10.0), 124.0, siege_pulse * maxf(_dusk_glow_mult, 0.72))
 			if sw_idx < _siege_pool.size() and _atlas.swords_tex != null:
-				_apply_sp(_siege_pool[sw_idx], _atlas.swords_tex, wp + Vector2(0.0, top_y - 18.0), Vector2(bsc * pulse, bsc * pulse), Vector2.ZERO)
+				var sw_pos: Vector2 = wp + Vector2(0.0, top_y - 18.0) + _parallax_off(wp, 22.0)
+				_apply_sp(_siege_pool[sw_idx], _atlas.swords_tex, sw_pos, Vector2(bsc * pulse, bsc * pulse), Vector2.ZERO, Color.WHITE, false, sin(_anim_time * 7.5 + float(cid)) * 0.10)
 				sw_idx += 1
 			if fr_idx < _fire_pool.size():
 				var stex: Texture2D = _atlas.get_fx_frame("siege_fire", _anim_time, 10.0, cid)
@@ -2000,31 +2199,46 @@ func _update_birds(vp: Rect2, sh_idx: int) -> int:
 			continue
 		var alt: float = float(b["alt"])
 		var flp: bool = (b["vel"] as Vector2).x < 0.0
-		_apply_sp(_bird_pool[idx], tex, p + Vector2(0.0, -alt), Vector2(0.68, 0.68), Vector2.ZERO, Color(1.0, 0.98, 0.92, 0.92), flp)
+		var b_pos: Vector2 = p + Vector2(0.0, -alt) + _parallax_off(p, alt * 0.75)
+		_apply_sp(_bird_pool[idx], tex, b_pos, Vector2(0.68, 0.68), Vector2.ZERO, Color(1.0, 0.98, 0.92, 0.92), flp)
 		idx += 1
 		if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES:
 			sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(p, 6.5, 2.5))
-			sh_mm.set_instance_color(sh_idx, Color(0.05, 0.07, 0.14, 0.20))
+			sh_mm.set_instance_color(sh_idx, Color(0.05, 0.07, 0.14, _shadow_alpha * 0.72))
 			sh_idx += 1
 	_hide_from(_bird_pool, idx)
 	return sh_idx
 
 
-func _update_fx(vp: Rect2) -> void:
+func _update_fx(vp: Rect2, sh_idx: int) -> int:
 	var mm: MultiMesh = _fx_mm.multimesh
+	var sh_mm: MultiMesh = _shadow_mm.multimesh if _shadow_mm != null else null
 	var idx: int = 0
 	for pr: Dictionary in sim.projectiles:
 		if idx >= MAX_FX_INSTANCES:
 			break
-		var pos: Vector2 = pr["pos"] as Vector2
-		if not vp.has_point(pos):
+		var ground_pos: Vector2 = pr["pos"] as Vector2
+		if not vp.has_point(ground_pos):
 			continue
+		var age_p: float = float(pr.get("age", 0.0))
+		var ttl_p: float = maxf(float(pr.get("ttl", 0.25)), 0.01)
+		var u_p: float = clampf(age_p / ttl_p, 0.0, 1.0)
+		var arc_h: float = float(pr.get("arc_h", 16.0))
+		var z_h: float = 4.0 * arc_h * u_p * (1.0 - u_p)
 		var vel: Vector2 = pr["vel"] as Vector2
-		mm.set_instance_transform_2d(idx, Transform2D(vel.angle(), Vector2(8.0, 2.4), 0.0, pos))
+		var dz_dt: float = 4.0 * arc_h * (1.0 - 2.0 * u_p) / ttl_p
+		var draw_vel: Vector2 = vel + Vector2(0.0, -dz_dt)
+		var air_pos: Vector2 = ground_pos + Vector2(0.0, -z_h)
+		mm.set_instance_transform_2d(idx, Transform2D(draw_vel.angle(), Vector2(8.8, 2.5), 0.0, air_pos))
 		mm.set_instance_color(idx, pr["color"] as Color)
 		idx += 1
+		if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES:
+			var sh_sc: float = lerpf(1.0, 0.55, z_h / maxf(arc_h, 1.0))
+			sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(ground_pos, 4.2 * sh_sc, 1.8 * sh_sc))
+			sh_mm.set_instance_color(sh_idx, Color(0.04, 0.05, 0.12, 0.30 * sh_sc))
+			sh_idx += 1
 
-	# Active God-Power FX particles (meteor trails, explosions, sparks, dust, petals, spores)
+	# Active 2.5D/3D ballistic FX particles (tumbling debris w/ shadows, trails, sparks, dust, petals)
 	for pt: Dictionary in _active_fx_particles:
 		if idx >= MAX_FX_INSTANCES:
 			break
@@ -2032,11 +2246,18 @@ func _update_fx(vp: Rect2) -> void:
 		if not vp.has_point(ppos):
 			continue
 		var pu: float = clampf(float(pt["age"]) / maxf(float(pt["ttl"]), 0.01), 0.0, 1.0)
-		var psz: float = float(pt["size"]) * (1.0 - pu * 0.55)
+		var pz: float = float(pt.get("z", 0.0))
+		var psz: float = float(pt["size"]) * (1.0 - pu * 0.50) * (1.0 + minf(pz, 40.0) * 0.012)
+		var prot: float = float(pt.get("rot", 0.0))
 		var pc: Color = pt["color"] as Color
-		mm.set_instance_transform_2d(idx, Transform2D(0.0, Vector2(psz, psz), 0.0, ppos))
+		mm.set_instance_transform_2d(idx, Transform2D(prot, Vector2(psz, psz), 0.0, ppos + Vector2(0.0, -pz)))
 		mm.set_instance_color(idx, Color(pc.r, pc.g, pc.b, pc.a * (1.0 - pu)))
 		idx += 1
+		if pz > 2.0 and sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES:
+			var ps_a: float = clampf(0.28 * (1.0 - pu) * (1.0 - pz / 90.0), 0.04, 0.28)
+			sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(ppos, maxf(1.8, psz * 0.72), maxf(1.0, psz * 0.34)))
+			sh_mm.set_instance_color(sh_idx, Color(0.04, 0.05, 0.12, ps_a))
+			sh_idx += 1
 
 	# Rising glowing embers over sieged cities!
 	for c: Dictionary in sim.cities:
@@ -2111,8 +2332,9 @@ func _update_fx(vp: Rect2) -> void:
 			var lx: float = vp.position.x + fmod(float(lv * 211 + 19) + _anim_time * 24.0 + sin(_anim_time * 1.8 + float(lv)) * 14.0, vw)
 			var ly: float = vp.position.y + fmod(float(lv * 157 + 41) + _anim_time * 18.0, vh)
 			var lrot: float = _anim_time * 2.4 + float(lv)
-			var lcol: Color = Color(0.92, 0.56, 0.22, 0.68) if (lv & 1) == 0 else Color(0.84, 0.34, 0.20, 0.64)
-			mm.set_instance_transform_2d(idx, Transform2D(lrot, Vector2(4.0, 2.2), 0.0, Vector2(lx, ly)))
+			var flip_3d: float = maxf(0.18, absf(cos(lrot * 1.65)))
+			var lcol: Color = Color(0.92, 0.56, 0.22, 0.72) if (lv & 1) == 0 else Color(0.84, 0.34, 0.20, 0.68)
+			mm.set_instance_transform_2d(idx, Transform2D(lrot, Vector2(4.4 * flip_3d, 2.4), 0.0, Vector2(lx, ly)))
 			mm.set_instance_color(idx, lcol)
 			idx += 1
 	else:
@@ -2126,6 +2348,7 @@ func _update_fx(vp: Rect2) -> void:
 			mm.set_instance_color(idx, Color(1.0, 0.92, 0.58, 0.38))
 			idx += 1
 	mm.visible_instance_count = idx
+	return sh_idx
 
 
 func _update_city_labels(vp: Rect2, z: float) -> void:
@@ -2353,20 +2576,44 @@ func _emit_tap(sp: Vector2) -> void:
 class _SelectionOverlay extends Node2D:
 	var renderer: WorldObserverRenderer = null
 
+	func _draw_ellipse_ring(center: Vector2, rx: float, ry: float, col: Color, width: float, segs: int = 28) -> void:
+		var pts := PackedVector2Array()
+		pts.resize(segs + 1)
+		for i in range(segs + 1):
+			var ang: float = (float(i) / float(segs)) * TAU
+			pts[i] = center + Vector2(cos(ang) * rx, sin(ang) * ry)
+		draw_polyline(pts, col, width, true)
+
+	func _draw_diamond_beacon(top_p: Vector2, sz: float, col: Color) -> void:
+		var pts := PackedVector2Array([
+			top_p + Vector2(0.0, -sz),
+			top_p + Vector2(sz * 0.68, 0.0),
+			top_p + Vector2(0.0, sz),
+			top_p + Vector2(-sz * 0.68, 0.0),
+		])
+		draw_colored_polygon(pts, col)
+
 	func _draw() -> void:
 		if renderer == null or renderer.sim == null:
 			return
 		var s: RealmWorldSim = renderer.sim
-		var pulse: float = 1.0 + 0.08 * sin(renderer._anim_time * 4.5)
+		var t: float = renderer._anim_time
+		var pulse: float = 1.0 + 0.08 * sin(t * 4.5)
 		if renderer.selected_agent_id >= 0:
 			var a: Dictionary = s.get_agent_by_id(renderer.selected_agent_id)
 			if a.is_empty() or float(a["hp"]) <= 0.0:
 				return
 			var awp: Vector2 = a["pos"] as Vector2
 			var ar: float = 16.0 * pulse * float(a.get("scale_mult", 1.0))
-			draw_arc(awp, ar + 2.0, 0.0, TAU, 28, Color(0.05, 0.04, 0.03, 0.65), 3.0)
-			draw_arc(awp, ar, 0.0, TAU, 28, Color(1.0, 0.88, 0.40, 0.96), 2.0)
-			draw_circle(awp + Vector2(0.0, -ar - 5.0), 2.5, Color(1.0, 0.92, 0.50, 0.95))
+			var ary: float = ar * 0.56
+			_draw_ellipse_ring(awp, ar + 2.2, ary + 1.4, Color(0.05, 0.04, 0.03, 0.65), 3.0)
+			_draw_ellipse_ring(awp, ar, ary, Color(1.0, 0.88, 0.40, 0.96), 2.0)
+			for k in range(4):
+				var ka: float = t * 1.4 + float(k) * (TAU * 0.25)
+				var kp: Vector2 = awp + Vector2(cos(ka) * (ar + 3.5), sin(ka) * (ary + 2.0))
+				draw_circle(kp, 2.0, Color(1.0, 0.94, 0.56, 0.92))
+			var bob_d: float = sin(t * 4.0) * 2.5
+			_draw_diamond_beacon(awp + Vector2(0.0, -34.0 * float(a.get("scale_mult", 1.0)) + bob_d), 4.6, Color(1.0, 0.90, 0.42, 0.95))
 			return
 		if renderer.selected_city_id < 0 or not s.city_map.has(renderer.selected_city_id):
 			return
@@ -2375,8 +2622,13 @@ class _SelectionOverlay extends Node2D:
 		var wp: Vector2 = s.world.tile_to_world(ct.x, ct.y)
 		var is_cap: bool = bool(c.get("is_capital", false))
 		var r: float = (44.0 if is_cap else 32.0) * pulse
-		draw_arc(wp, r + 2.5, 0.0, TAU, 36, Color(0.06, 0.05, 0.04, 0.55), 3.6)
-		draw_arc(wp, r, 0.0, TAU, 36, Color(1.0, 0.84, 0.34, 0.92), 2.2)
+		var ry: float = r * 0.56
+		_draw_ellipse_ring(wp, r + 2.5, ry + 1.6, Color(0.06, 0.05, 0.04, 0.58), 3.6, 36)
+		_draw_ellipse_ring(wp, r, ry, Color(1.0, 0.84, 0.34, 0.94), 2.2, 36)
+		for k in range(4):
+			var ka2: float = t * 0.8 + float(k) * (TAU * 0.25)
+			var kp2: Vector2 = wp + Vector2(cos(ka2) * (r + 5.0), sin(ka2) * (ry + 3.0))
+			draw_circle(kp2, 2.6, Color(1.0, 0.92, 0.50, 0.90))
 
 
 class _DiplomacyOverlay extends Node2D:

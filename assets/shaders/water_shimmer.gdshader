@@ -24,10 +24,12 @@ void fragment() {
 		float c_b = dot(texture(caustic_tex, uv_b).rgb, vec3(0.25, 0.55, 0.20));
 		float caustics = smoothstep(0.52, 0.92, (c_a + c_b) * 0.55);
 
-		// Analytical soft ocean swells + sunlit specular wave glints
+		// Analytical soft ocean swells + 3D layered crest highlights + diagonal sun-glint sweep
 		float swell = 0.5 + 0.5 * sin(UV.x * 165.0 + UV.y * 92.0 - TIME * 1.15 + sin(UV.y * 220.0 + TIME * 0.6) * 0.9);
+		float crest_ridge = smoothstep(0.76, 0.98, swell) * (0.30 + 0.70 * deep);
+		float sun_band = smoothstep(0.72, 0.98, sin(UV.x * 38.0 - UV.y * 24.0 - TIME * 0.42));
 		float glint_wave = sin(UV.x * 420.0 - TIME * 2.1 + UV.y * 260.0) * sin(UV.y * 380.0 + TIME * 1.7 - UV.x * 140.0);
-		float glint = smoothstep(0.84, 0.99, glint_wave) * (0.45 + 0.55 * shallow);
+		float glint = smoothstep(0.80, 0.98, glint_wave) * (0.45 + 0.55 * shallow) * (0.55 + 0.85 * sun_band);
 
 		// Rolling animated shoreline white surf foam + crisp wet-edge crest
 		float wobble = sin(UV.x * 260.0 + UV.y * 210.0 + TIME * 0.9) * 0.14;
@@ -44,19 +46,22 @@ void fragment() {
 		vec3 out_rgb = caustic_col;
 		float out_a = 0.0;
 
-		// Subtle deep-ocean swell shadow/highlight
+		// Subtle deep-ocean swell shadow/highlight + 3D crest rim
 		float deep_amt = deep * smoothstep(0.45, 0.95, swell) * 0.16;
 		out_rgb = mix(out_rgb, deep_swell_col, deep_amt * 2.4);
 		out_a += deep_amt;
+		out_rgb = mix(out_rgb, vec3(0.54, 0.88, 0.96), crest_ridge * 0.45);
+		out_a += crest_ridge * 0.14;
 
 		// Turquoise shallow & river caustics
 		float caus_amt = caustics * (0.09 + 0.18 * shallow);
 		out_rgb = mix(out_rgb, caustic_col, caus_amt * 3.0);
 		out_a += caus_amt;
 
-		// Sparkling sunlight glints
-		out_rgb = mix(out_rgb, glint_col, glint * 0.85);
-		out_a += glint * 0.34;
+		// Sparkling sunlight glints + warm diagonal sun shimmer
+		out_rgb = mix(out_rgb, glint_col, glint * 0.88);
+		out_a += glint * 0.38;
+		out_a += sun_band * deep * 0.06;
 
 		// Rolling white shoreline surf foam
 		out_rgb = mix(out_rgb, foam_col, foam * 0.92);

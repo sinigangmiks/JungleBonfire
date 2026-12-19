@@ -1,12 +1,12 @@
 class_name RealmWorldGen
 extends RefCounted
 
-## Living Realms v6.0.0 — Painted-Fantasy 5120x5120 Chunked Continent Atlas (10x10 Chunks @ 256x256).
-## - Cohesive painted-fantasy 12-biome palette with tiled harmonized 32x32 biome textures
-## - Crisp south-facing rocky cliff drop-offs & wet shoreline rims + layered shallow bathymetry
-## - Zero double-trees: soft ambient forest-floor shadows under prop_grid trees (no baked silhouettes!)
-## - Exports water_mask_img (320x320 RGBA8) for GLES3 water_shimmer.gdshader caustics & surf foam
-## - Edge-to-edge 3-style continents, 8-15 tile 3-band beaches, 5 race roads, full-span bridges!
+## Living Realms v9.0.0 — Races, Realms & Frontiers 5120x5120 Chunked Atlas (10x10 @ 256x256).
+## - 19 painted biomes (appended 12..18 for v2 save compat: lava, ash, tundra, savanna, badlands, blossom, oasis)
+## - Ridged multifractal domain-warped mountain ranges with passable saddles
+## - 2-3 spaced active Volcanoes (lava crater + obsidian rim + volcanic ash apron)
+## - Neighbor-aware feathered narrow 3px roads (center dot + directional arms over untouched terrain!)
+## - Soft organic blight tufts, weathered ruin fragments, and exported water_mask_img (320x320 RGBA8)
 
 const MAP_SIZE: int = 320
 const TILE_PX: int = 16
@@ -19,18 +19,25 @@ const CHUNK_WORLD_PX: int = CHUNK_TILES * TILE_PX # 512x512 world px per chunk
 const TOTAL_CHUNKS: int = CHUNKS_PER_SIDE * CHUNKS_PER_SIDE # 100
 
 enum Biome {
-	DEEP_OCEAN,
-	SHALLOW_WATER,
-	RIVER,
-	SAND_BEACH,
-	GRASSLAND,
-	RAINFOREST,
-	DESERT,
-	HIGHLAND,
-	MOUNTAIN,
-	SNOW_PEAK,
-	ASH_SWAMP,
-	BLIGHT,
+	DEEP_OCEAN,    # 0
+	SHALLOW_WATER, # 1
+	RIVER,         # 2
+	SAND_BEACH,    # 3
+	GRASSLAND,     # 4
+	RAINFOREST,    # 5
+	DESERT,        # 6
+	HIGHLAND,      # 7
+	MOUNTAIN,      # 8
+	SNOW_PEAK,     # 9
+	ASH_SWAMP,     # 10
+	BLIGHT,        # 11
+	VOLCANO_LAVA,  # 12
+	VOLCANIC_ASH,  # 13
+	TUNDRA,        # 14
+	SAVANNA,       # 15
+	BADLANDS,      # 16
+	BLOSSOM_GROVE, # 17
+	OASIS,         # 18
 }
 
 var world_seed: int = 0
@@ -40,8 +47,9 @@ var moisture: PackedFloat32Array = PackedFloat32Array()
 var coast_dist: PackedByteArray = PackedByteArray()
 var owner_grid: PackedInt32Array = PackedInt32Array()
 var road_grid: PackedByteArray = PackedByteArray()   # 0 none, 1..5 race roads (road0..road4), 6 farm soil
-var prop_grid: PackedByteArray = PackedByteArray()   # 0 none, 1..50 AssetAtlas.PROP_FILES ID, 100+ rock
+var prop_grid: PackedByteArray = PackedByteArray()   # 0 none, 1..74 AssetAtlas.PROP_FILES ID, 100+ rock
 var bridge_walk: PackedByteArray = PackedByteArray() # 1 if a full-span bridge crosses this water tile
+var volcanoes: Array[Vector2i] = []                  # Caldera centers (2-3 active volcanoes per map)
 
 var chunk_images: Array[Image] = []                  # size 100, each 256x256 RGBA8
 var water_mask_img: Image = null                     # 320x320 RGBA8: R=shallow/river, G=deep, B=shore prox, A=water
@@ -100,6 +108,7 @@ func generate(seed_val: int = -1) -> void:
 	prop_grid.fill(0)
 	bridge_walk.resize(total)
 	bridge_walk.fill(0)
+	volcanoes.clear()
 	bridges.clear()
 	landmarks.clear()
 	dirty_chunks.clear()
@@ -146,6 +155,24 @@ func generate(seed_val: int = -1) -> void:
 	n_arch.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	n_arch.frequency = 0.0155
 	n_arch.fractal_octaves = 3
+
+	var n_ridge := FastNoiseLite.new()
+	n_ridge.seed = world_seed + 3109
+	n_ridge.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_ridge.frequency = 0.0135
+	n_ridge.fractal_octaves = 1
+
+	var n_saddle := FastNoiseLite.new()
+	n_saddle.seed = world_seed + 6143
+	n_saddle.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_saddle.frequency = 0.018
+	n_saddle.fractal_octaves = 2
+
+	var n_grove := FastNoiseLite.new()
+	n_grove.seed = world_seed + 8291
+	n_grove.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_grove.frequency = 0.022
+	n_grove.fractal_octaves = 2
 
 	_n_detail = FastNoiseLite.new()
 	_n_detail.seed = world_seed + 4243
@@ -205,8 +232,21 @@ func generate(seed_val: int = -1) -> void:
 				var mix_e: float = arch * 0.60 + base * 0.40
 				e = 0.405 + (mix_e - 0.5) * 1.88
 
+			# Ridged multifractal domain-warped mountain ranges with passable saddles!
+			if e > 0.34:
+				var wx_m: float = fx + warp * 22.0
+				var wy_m: float = fy + n_inlet.get_noise_2d(fx + 60.0, fy - 35.0) * 18.0
+				var r1: float = 1.0 - absf(n_ridge.get_noise_2d(wx_m, wy_m))
+				var r2: float = 1.0 - absf(n_ridge.get_noise_2d(wx_m * 2.1 + 140.0, wy_m * 2.1 - 95.0))
+				var ridge: float = pow(r1, 2.4) * 0.72 + pow(r2, 2.6) * 0.28
+				var r_mask: float = clampf((n_bay.get_noise_2d(fx + 420.0, fy - 270.0) * 0.5 + 0.5 - 0.38) * 2.2, 0.0, 1.0)
+				var saddle: float = n_saddle.get_noise_2d(fx - 310.0, fy + 180.0) * 0.5 + 0.5
+				if saddle > 0.62:
+					ridge *= 0.36 # Natural passable mountain saddle!
+				e += ridge * r_mask * 0.28 * clampf((e - 0.34) * 4.0, 0.0, 1.0)
+
 			var m: float = n_moist.get_noise_2d(fx, fy) * 0.5 + 0.5
-			var temp: float = (1.0 - lat * 0.70) + n_temp.get_noise_2d(fx, fy) * 0.28
+			var temp: float = (1.0 - lat * 0.72) + n_temp.get_noise_2d(fx, fy) * 0.26
 
 			elevation[idx] = e
 			moisture[idx] = m
@@ -216,21 +256,33 @@ func generate(seed_val: int = -1) -> void:
 				b = Biome.DEEP_OCEAN
 			elif e < 0.305:
 				b = Biome.SHALLOW_WATER
-			elif e > 0.74:
-				b = Biome.SNOW_PEAK if temp < 0.68 else Biome.MOUNTAIN
+			elif e > 0.75:
+				b = Biome.SNOW_PEAK if temp < 0.70 else Biome.MOUNTAIN
 			elif e > 0.64:
 				b = Biome.MOUNTAIN
 			elif e > 0.56:
 				b = Biome.HIGHLAND
 			else:
-				if temp > 0.66 and m < 0.38:
+				if lat > 0.62 or temp < 0.31:
+					b = Biome.TUNDRA
+				elif temp > 0.59 and m < 0.35:
 					b = Biome.DESERT
-				elif m > 0.54 and temp > 0.34:
-					b = Biome.RAINFOREST
-				elif m > 0.49 and e < 0.45 and n_temp.get_noise_2d(float(x) + 400.0, float(y)) > 0.14:
+				elif temp > 0.56 and m < 0.44 and e >= 0.44 and n_saddle.get_noise_2d(fx + 95.0, fy - 140.0) > 0.02:
+					b = Biome.BADLANDS
+				elif temp > 0.55 and m >= 0.35 and m <= 0.51:
+					b = Biome.SAVANNA
+				elif m > 0.54 and temp > 0.35:
+					if temp < 0.66 and e >= 0.36 and (n_grove.get_noise_2d(fx, fy) * 0.5 + 0.5) > 0.72:
+						b = Biome.BLOSSOM_GROVE
+					else:
+						b = Biome.RAINFOREST
+				elif m > 0.49 and e < 0.45 and n_temp.get_noise_2d(fx + 400.0, fy) > 0.14:
 					b = Biome.ASH_SWAMP
 				else:
-					b = Biome.GRASSLAND
+					if temp >= 0.34 and temp <= 0.66 and m >= 0.44 and e >= 0.36 and (n_grove.get_noise_2d(fx, fy) * 0.5 + 0.5) > 0.74:
+						b = Biome.BLOSSOM_GROVE
+					else:
+						b = Biome.GRASSLAND
 			biomes[idx] = b
 
 	# Pass 2: Fast 2-pass chamfer distance from ocean water -> GUARANTEED 8-16 tile wide beaches!
@@ -262,8 +314,9 @@ func generate(seed_val: int = -1) -> void:
 				cur = mini(cur, coast_dist[idx + MAP_SIZE] + 1)
 			coast_dist[idx] = cur
 
-	# Apply wide organic coastal beaches (8-15 tiles on continents, 6-11 on archipelago islands!)
+	# Apply wide organic coastal beaches (leave icy polar tundra shores frosted!)
 	for y in range(MAP_SIZE):
+		var lat_b: float = absf(float(y) - half) / half
 		var row: int = y * MAP_SIZE
 		for x in range(MAP_SIZE):
 			var idx: int = row + x
@@ -271,7 +324,7 @@ func generate(seed_val: int = -1) -> void:
 			if cd == 0:
 				continue
 			var b: int = biomes[idx]
-			if b == Biome.MOUNTAIN or b == Biome.SNOW_PEAK:
+			if b == Biome.MOUNTAIN or b == Biome.SNOW_PEAK or (b == Biome.TUNDRA and lat_b > 0.76):
 				continue
 			var n_bw: float = _n_macro.get_noise_2d(float(x) + 120.0, float(y) - 80.0) * 0.5 + 0.5
 			var beach_w: int = (6 + int(n_bw * 5.5)) if style == 2 else (8 + int(n_bw * 7.5))
@@ -322,7 +375,13 @@ func generate(seed_val: int = -1) -> void:
 			rx = best_x
 			ry = best_y
 
-	# Pass 4: 2 spaced-apart Blight cradles for Sporeborn factions (edge-to-edge margins!)
+	# Pass 4: 2-3 spaced active Volcanoes far from ocean!
+	_place_volcanoes(rng)
+
+	# Pass 4b: Lush Desert Oasis pools (4-6 tiny shallow springs ringed by oasis grass!)
+	_place_oases(rng)
+
+	# Pass 4c: 2 spaced-apart Blight cradles for Sporeborn factions (never overwrite volcanoes!)
 	var blight_centers: Array[Vector2i] = []
 	for _bc in range(2):
 		for _att in range(220):
@@ -330,11 +389,19 @@ func generate(seed_val: int = -1) -> void:
 			var by0: int = rng.randi_range(22, MAP_SIZE - 23)
 			if not is_land(bx0, by0) or coast_dist[by0 * MAP_SIZE + bx0] < 4:
 				continue
+			var b_here: int = biomes[by0 * MAP_SIZE + bx0]
+			if b_here == Biome.VOLCANO_LAVA or b_here == Biome.VOLCANIC_ASH:
+				continue
 			var ok: bool = true
 			for prev: Vector2i in blight_centers:
 				if Vector2(prev).distance_to(Vector2(bx0, by0)) < 75.0:
 					ok = false
 					break
+			if ok:
+				for vc: Vector2i in volcanoes:
+					if Vector2(vc).distance_to(Vector2(bx0, by0)) < 28.0:
+						ok = false
+						break
 			if ok:
 				blight_centers.append(Vector2i(bx0, by0))
 				for dy in range(-14, 15):
@@ -342,10 +409,12 @@ func generate(seed_val: int = -1) -> void:
 						var px: int = bx0 + dx
 						var py: int = by0 + dy
 						if in_bounds(px, py) and is_land(px, py) and sqrt(float(dx * dx + dy * dy)) <= 10.5 + rng.randf() * 3.5:
-							biomes[py * MAP_SIZE + px] = Biome.BLIGHT
+							var p_b: int = biomes[py * MAP_SIZE + px]
+							if p_b != Biome.VOLCANO_LAVA and p_b != Biome.VOLCANIC_ASH and p_b != Biome.OASIS:
+								biomes[py * MAP_SIZE + px] = Biome.BLIGHT
 				break
 
-	# Pass 5: Biome-specific flora placement (mixes v4 trees + v6 ow_* 51..59 + v7.3 assets2 60..64!)
+	# Pass 5: Biome-specific flora placement (mixes v4 + v6 + v7.3 + v9 65..74!)
 	var rf_ids: Array[int] = [1, 2, 3, 4, 5, 15, 16, 17, 45, 46, 49, 50, 51, 55, 56, 57, 60, 61, 62]
 	var gr_ids: Array[int] = [3, 4, 5, 6, 15, 20, 23, 24, 47, 48, 51, 52, 53, 54, 58, 59, 60, 62, 63]
 	var hl_ids: Array[int] = [9, 10, 22, 52, 58, 61, 63, 100, 101, 102]
@@ -358,7 +427,9 @@ func generate(seed_val: int = -1) -> void:
 		for x in range(MAP_SIZE):
 			var idx: int = row + x
 			var b: int = biomes[idx]
-			if b == Biome.DEEP_OCEAN or b == Biome.SHALLOW_WATER or b == Biome.RIVER:
+			if b == Biome.DEEP_OCEAN or b == Biome.SHALLOW_WATER or b == Biome.RIVER or b == Biome.VOLCANO_LAVA:
+				continue
+			if prop_grid[idx] > 0:
 				continue
 			var h: int = absi(x * 73856093 ^ y * 19349663 ^ world_seed)
 			var cd: int = coast_dist[idx]
@@ -383,18 +454,44 @@ func generate(seed_val: int = -1) -> void:
 						prop_grid[idx] = 100 + (h % 16)
 				Biome.SNOW_PEAK:
 					if h % 14 == 0:
-						prop_grid[idx] = 11 if (h % 2 == 0) else 12
+						prop_grid[idx] = 65 if (h % 3 == 0) else (11 if (h % 2 == 0) else 12)
+				Biome.TUNDRA:
+					if h % 14 == 0:
+						prop_grid[idx] = 65 if (h % 2 == 0) else 66
+					elif h % 43 == 0:
+						prop_grid[idx] = 100 + (h % 6)
+				Biome.SAVANNA:
+					if h % 22 == 0:
+						prop_grid[idx] = 67
+					elif h % 47 == 0:
+						prop_grid[idx] = 104 + (h % 4)
+				Biome.BADLANDS:
+					if h % 18 == 0:
+						prop_grid[idx] = 73 if (h % 3 != 0) else 68
+					elif h % 25 == 0:
+						prop_grid[idx] = 104 + (h % 8)
+				Biome.BLOSSOM_GROVE:
+					if h % 7 == 0:
+						prop_grid[idx] = 70 if (h % 2 == 0) else 71
+				Biome.OASIS:
+					if h % 5 == 0:
+						prop_grid[idx] = 69
+				Biome.VOLCANIC_ASH:
+					if h % 11 == 0:
+						prop_grid[idx] = 72 if (h % 3 != 0) else 74
+					elif h % 23 == 0:
+						prop_grid[idx] = 100 + (h % 6)
 				Biome.ASH_SWAMP:
 					if h % 9 == 0:
 						prop_grid[idx] = aw_ids[h % aw_ids.size()]
 				Biome.DESERT:
-					if h % 28 == 0:
-						prop_grid[idx] = 104 + (h % 8)
+					if h % 30 == 0:
+						prop_grid[idx] = 68 if (h % 2 == 0) else (104 + (h % 8))
 				Biome.BLIGHT:
 					if h % 5 == 0:
 						prop_grid[idx] = bl_ids[h % bl_ids.size()]
 
-	# Pass 6: Ancient paved stone ruin courtyards (road3 = Blight/Ruins) with biome-matched ruins!
+	# Pass 6: Weathered ancient ruin fragments (organic scattered stones, zero chunky gray squares!)
 	var ruins_placed: int = 0
 	for _attempt in range(700):
 		if ruins_placed >= 26:
@@ -403,12 +500,16 @@ func generate(seed_val: int = -1) -> void:
 		var ty: int = rng.randi_range(8, MAP_SIZE - 9)
 		var ri: int = ty * MAP_SIZE + tx
 		var rb: int = biomes[ri]
-		if is_land(tx, ty) and rb != Biome.MOUNTAIN and rb != Biome.SNOW_PEAK and coast_dist[ri] >= 3:
-			for ry_o in range(-2, 3):
-				for rx_o in range(-2, 3):
-					var ox: int = tx + rx_o
-					var oy: int = ty + ry_o
-					if in_bounds(ox, oy) and is_land(ox, oy) and (absi(rx_o) + absi(ry_o) <= 3):
+		if is_land(tx, ty) and rb != Biome.MOUNTAIN and rb != Biome.SNOW_PEAK and rb != Biome.VOLCANIC_ASH and coast_dist[ri] >= 3:
+			# Sparse weathered stone fragments (center + organic partial neighbors)
+			road_grid[ri] = 4
+			prop_grid[ri] = 0
+			for dxy: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]:
+				var ox: int = tx + dxy.x
+				var oy: int = ty + dxy.y
+				if in_bounds(ox, oy) and is_land(ox, oy):
+					var is_cardinal: bool = (dxy.x == 0 or dxy.y == 0)
+					if rng.randf() < (0.58 if is_cardinal else 0.28):
 						var oi: int = oy * MAP_SIZE + ox
 						road_grid[oi] = 4
 						prop_grid[oi] = 0
@@ -458,19 +559,111 @@ func generate(seed_val: int = -1) -> void:
 	_bake_all_chunks()
 
 
+func _place_volcanoes(rng: RandomNumberGenerator) -> void:
+	var target: int = rng.randi_range(2, 3)
+	for att in range(600):
+		if volcanoes.size() >= target:
+			break
+		var vx: int = rng.randi_range(26, MAP_SIZE - 27)
+		var vy: int = rng.randi_range(26, MAP_SIZE - 27)
+		var idx: int = vy * MAP_SIZE + vx
+		var min_coast: int = 12 if att < 360 else 8
+		if is_water(vx, vy) or coast_dist[idx] < min_coast:
+			continue
+		var spaced: bool = true
+		for prev: Vector2i in volcanoes:
+			if Vector2(prev).distance_to(Vector2(vx, vy)) < 68.0:
+				spaced = false
+				break
+		if not spaced:
+			continue
+		volcanoes.append(Vector2i(vx, vy))
+		var crater_r: int = rng.randi_range(2, 3)
+		var ash_r: int = rng.randi_range(7, 12)
+		var max_r: int = ash_r + 2
+		for dy in range(-max_r, max_r + 1):
+			for dx in range(-max_r, max_r + 1):
+				var px: int = vx + dx
+				var py: int = vy + dy
+				if not in_bounds(px, py) or is_water(px, py):
+					continue
+				var d: float = sqrt(float(dx * dx + dy * dy))
+				var jitter: float = _n_detail.get_noise_2d(float(px), float(py)) * 1.8 if _n_detail != null else 0.0
+				var pi: int = py * MAP_SIZE + px
+				if d <= float(crater_r) - 0.15:
+					biomes[pi] = Biome.VOLCANO_LAVA
+					elevation[pi] = 0.78
+					prop_grid[pi] = 0
+					road_grid[pi] = 0
+				elif d <= float(crater_r) + 2.4 + jitter * 0.45:
+					biomes[pi] = Biome.MOUNTAIN
+					elevation[pi] = maxf(elevation[pi], 0.72 - (d - float(crater_r)) * 0.03)
+					prop_grid[pi] = 0
+				elif d <= float(ash_r) + jitter:
+					biomes[pi] = Biome.VOLCANIC_ASH
+					elevation[pi] = maxf(elevation[pi], 0.56 - (d / float(ash_r)) * 0.10)
+					prop_grid[pi] = 0
+
+
+func _place_oases(rng: RandomNumberGenerator) -> void:
+	var placed: Array[Vector2i] = []
+	var target: int = rng.randi_range(4, 6)
+	for _att in range(600):
+		if placed.size() >= target:
+			break
+		var ox: int = rng.randi_range(16, MAP_SIZE - 17)
+		var oy: int = rng.randi_range(16, MAP_SIZE - 17)
+		var idx: int = oy * MAP_SIZE + ox
+		var b: int = biomes[idx]
+		if (b != Biome.DESERT and b != Biome.BADLANDS) or coast_dist[idx] < 8:
+			continue
+		var ok: bool = true
+		for prev: Vector2i in placed:
+			if Vector2(prev).distance_to(Vector2(ox, oy)) < 26.0:
+				ok = false
+				break
+		if ok:
+			for vc: Vector2i in volcanoes:
+				if Vector2(vc).distance_to(Vector2(ox, oy)) < 20.0:
+					ok = false
+					break
+		if not ok:
+			continue
+		placed.append(Vector2i(ox, oy))
+		var o_rad: int = rng.randi_range(3, 5)
+		for dy in range(-o_rad - 1, o_rad + 2):
+			for dx in range(-o_rad - 1, o_rad + 2):
+				var px: int = ox + dx
+				var py: int = oy + dy
+				if not in_bounds(px, py):
+					continue
+				var d: float = sqrt(float(dx * dx + dy * dy))
+				var jitter: float = _n_detail.get_noise_2d(float(px), float(py)) * 0.8 if _n_detail != null else 0.0
+				var pi: int = py * MAP_SIZE + px
+				if d <= 1.25:
+					biomes[pi] = Biome.SHALLOW_WATER
+					elevation[pi] = 0.28
+					prop_grid[pi] = 0
+				elif d <= float(o_rad) + jitter and biomes[pi] != Biome.VOLCANO_LAVA and biomes[pi] != Biome.MOUNTAIN:
+					biomes[pi] = Biome.OASIS
+					prop_grid[pi] = 0
+
+
 func _pick_biome_ruin_key(b: int, rng: RandomNumberGenerator, near_wonder: bool) -> String:
 	var n: int = rng.randi_range(1, 3)
 	if near_wonder:
 		return "white_%d" % n
 	match b:
-		Biome.SNOW_PEAK:
+		Biome.SNOW_PEAK, Biome.TUNDRA:
 			return "snow_%d" % n
-		Biome.DESERT, Biome.SAND_BEACH:
+		Biome.DESERT, Biome.SAND_BEACH, Biome.BADLANDS, Biome.SAVANNA, Biome.OASIS:
 			return "sand_%d" % n
 		Biome.SHALLOW_WATER:
 			return "water_%d" % n
-		Biome.HIGHLAND, Biome.MOUNTAIN:
+		Biome.HIGHLAND, Biome.MOUNTAIN, Biome.VOLCANIC_ASH, Biome.VOLCANO_LAVA:
 			return "blue_gray_%d" % n
+		Biome.BLOSSOM_GROVE:
+			return "white_%d" % n
 		Biome.RAINFOREST:
 			return ("yellow_%d" % n) if rng.randf() < 0.55 else ("brown_%d" % n)
 		Biome.ASH_SWAMP, Biome.BLIGHT:
@@ -565,8 +758,18 @@ func try_build_bridge(tx: int, ty: int, style: String = "wood") -> bool:
 	var b2y: int = ey + step_y
 	if in_bounds(b1x, b1y):
 		prop_grid[b1y * MAP_SIZE + b1x] = 0
+		if road_grid[b1y * MAP_SIZE + b1x] >= 1 and road_grid[b1y * MAP_SIZE + b1x] <= 5:
+			var b1ci: int = get_chunk_idx(b1x, b1y)
+			if b1ci >= 0 and b1ci < chunk_images.size():
+				_paint_single_tile_on_chunk(chunk_images[b1ci], b1x, b1y)
+				dirty_chunks[b1ci] = true
 	if in_bounds(b2x, b2y):
 		prop_grid[b2y * MAP_SIZE + b2x] = 0
+		if road_grid[b2y * MAP_SIZE + b2x] >= 1 and road_grid[b2y * MAP_SIZE + b2x] <= 5:
+			var b2ci: int = get_chunk_idx(b2x, b2y)
+			if b2ci >= 0 and b2ci < chunk_images.size():
+				_paint_single_tile_on_chunk(chunk_images[b2ci], b2x, b2y)
+				dirty_chunks[b2ci] = true
 
 	bridges.append({
 		"tile": Vector2i(sx, sy),
@@ -751,7 +954,7 @@ func _place_landmarks(rng: RandomNumberGenerator) -> void:
 		var ex: int = rng.randi_range(6, MAP_SIZE - 7)
 		var ey: int = rng.randi_range(6, MAP_SIZE - 7)
 		var eb: int = get_biome(ex, ey)
-		if extra_ruins < 26 and (eb == Biome.SHALLOW_WATER or eb == Biome.SNOW_PEAK or eb == Biome.DESERT or eb == Biome.HIGHLAND or eb == Biome.RAINFOREST):
+		if extra_ruins < 26 and (eb == Biome.SHALLOW_WATER or eb == Biome.SNOW_PEAK or eb == Biome.DESERT or eb == Biome.HIGHLAND or eb == Biome.RAINFOREST or eb == Biome.BADLANDS or eb == Biome.TUNDRA or eb == Biome.BLOSSOM_GROVE):
 			if not _too_near_landmark(ex, ey, 12.0):
 				if is_land(ex, ey):
 					prop_grid[ey * MAP_SIZE + ex] = 0
@@ -764,7 +967,7 @@ func _place_landmarks(rng: RandomNumberGenerator) -> void:
 					"prop_id": -1,
 				})
 				extra_ruins += 1
-		elif extra_props_placed < 18 and (eb == Biome.BLIGHT or eb == Biome.ASH_SWAMP or eb == Biome.HIGHLAND):
+		elif extra_props_placed < 18 and (eb == Biome.BLIGHT or eb == Biome.ASH_SWAMP or eb == Biome.HIGHLAND or eb == Biome.VOLCANIC_ASH or eb == Biome.BADLANDS):
 			if is_land(ex, ey) and not _too_near_landmark(ex, ey, 13.0):
 				prop_grid[ey * MAP_SIZE + ex] = 0
 				landmarks.append({
@@ -777,7 +980,7 @@ func _place_landmarks(rng: RandomNumberGenerator) -> void:
 					"prop_id": -1,
 				})
 				extra_props_placed += 1
-		elif ow_placed < 26 and (eb == Biome.GRASSLAND or eb == Biome.RAINFOREST or eb == Biome.SAND_BEACH or eb == Biome.DESERT):
+		elif ow_placed < 26 and (eb == Biome.GRASSLAND or eb == Biome.RAINFOREST or eb == Biome.SAND_BEACH or eb == Biome.DESERT or eb == Biome.SAVANNA or eb == Biome.BLOSSOM_GROVE):
 			if is_land(ex, ey) and prop_grid[ey * MAP_SIZE + ex] == 0 and not _too_near_landmark(ex, ey, 9.0):
 				var ok: String = ""
 				if eb == Biome.DESERT:
@@ -823,7 +1026,8 @@ func is_water(x: int, y: int) -> bool:
 
 
 func is_land(x: int, y: int) -> bool:
-	return not is_water(x, y)
+	var b: int = get_biome(x, y)
+	return b != Biome.DEEP_OCEAN and b != Biome.SHALLOW_WATER and b != Biome.RIVER and b != Biome.VOLCANO_LAVA
 
 
 func is_walkable(x: int, y: int) -> bool:
@@ -833,11 +1037,19 @@ func is_walkable(x: int, y: int) -> bool:
 	if bridge_walk[idx] == 1:
 		return true
 	var b: int = biomes[idx]
-	return b != Biome.DEEP_OCEAN and b != Biome.SHALLOW_WATER and b != Biome.MOUNTAIN and b != Biome.SNOW_PEAK
+	return b != Biome.DEEP_OCEAN and b != Biome.SHALLOW_WATER and b != Biome.MOUNTAIN and b != Biome.SNOW_PEAK and b != Biome.VOLCANO_LAVA
+
+
+func _is_road_or_bridge(x: int, y: int) -> bool:
+	if not in_bounds(x, y):
+		return false
+	var idx: int = y * MAP_SIZE + x
+	var rk: int = road_grid[idx]
+	return (rk >= 1 and rk <= 5) or bridge_walk[idx] == 1
 
 
 func set_tile_road(x: int, y: int, kind: int) -> void:
-	if not in_bounds(x, y) or is_water(x, y):
+	if not in_bounds(x, y) or not is_land(x, y):
 		return
 	var idx: int = y * MAP_SIZE + x
 	if road_grid[idx] == kind:
@@ -848,13 +1060,26 @@ func set_tile_road(x: int, y: int, kind: int) -> void:
 	if ci >= 0 and ci < chunk_images.size():
 		_paint_single_tile_on_chunk(chunk_images[ci], x, y)
 		dirty_chunks[ci] = true
+	# Refresh immediate N/S/E/W neighboring road tiles so feathered arms link seamlessly!
+	if kind >= 1 and kind <= 5:
+		for dxy: Vector2i in [Vector2i(0, -1), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(1, 0)]:
+			var nx: int = x + dxy.x
+			var ny: int = y + dxy.y
+			if in_bounds(nx, ny):
+				var nrk: int = road_grid[ny * MAP_SIZE + nx]
+				if nrk >= 1 and nrk <= 5:
+					var nci: int = get_chunk_idx(nx, ny)
+					if nci >= 0 and nci < chunk_images.size():
+						_paint_single_tile_on_chunk(chunk_images[nci], nx, ny)
+						dirty_chunks[nci] = true
 
 
 func set_tile_blight(x: int, y: int) -> void:
 	if not in_bounds(x, y) or not is_land(x, y):
 		return
 	var idx: int = y * MAP_SIZE + x
-	if biomes[idx] == Biome.BLIGHT:
+	var cur_b: int = biomes[idx]
+	if cur_b == Biome.BLIGHT or cur_b == Biome.VOLCANO_LAVA or cur_b == Biome.VOLCANIC_ASH:
 		return
 	biomes[idx] = Biome.BLIGHT
 	_tile_colors[idx] = _biome_color(Biome.BLIGHT, elevation[idx], x, y, coast_dist[idx])
@@ -945,6 +1170,8 @@ func _cache_biome_swatch_bytes() -> void:
 		"grass_a", "grass_b", "forest", "desert", "water",
 		"sand_fine", "sand_dune", "sand_terra", "dirt_loam", "dirt_peat",
 		"stone_granite", "ground_grass_tex",
+		"v9_tundra", "v9_savanna", "v9_badlands", "v9_blossom",
+		"v9_oasis_grass", "v9_volcanic_ash", "v9_lava",
 	]:
 		var im: Image = _atlas.get_biome_tex_image(key)
 		if im != null and not im.is_empty():
@@ -1061,6 +1288,10 @@ func _bake_all_chunks() -> void:
 			dirty_chunks[ci] = true
 
 
+func _get_biome_tex_spec(b: int, cd: int, h: int) -> Array:
+	return _pick_biome_tex_info(b, cd, h)
+
+
 func _pick_biome_tex_info(b: int, cd: int, h: int) -> Array:
 	# Returns [swatch_key, blend_strength] — stone_granite capped <= 0.34 per visual review!
 	match b:
@@ -1081,10 +1312,45 @@ func _pick_biome_tex_info(b: int, cd: int, h: int) -> Array:
 			return ["dirt_peat" if (h & 1) == 0 else "dirt_loam", 0.32]
 		Biome.BLIGHT:
 			return ["dirt_peat", 0.28]
+		Biome.VOLCANO_LAVA:
+			return ["v9_lava", 0.45]
+		Biome.VOLCANIC_ASH:
+			return ["v9_volcanic_ash", 0.38]
+		Biome.TUNDRA:
+			return ["v9_tundra", 0.34]
+		Biome.SAVANNA:
+			return ["v9_savanna", 0.34]
+		Biome.BADLANDS:
+			return ["v9_badlands", 0.36]
+		Biome.BLOSSOM_GROVE:
+			return ["v9_blossom", 0.36]
+		Biome.OASIS:
+			return ["v9_oasis_grass", 0.38]
 		Biome.DEEP_OCEAN, Biome.SHALLOW_WATER, Biome.RIVER:
 			return ["water", 0.22]
 		_:
 			return ["", 0.0]
+
+
+func _road_arm_alpha(px: int, py: int, conn_n: bool, conn_s: bool, conn_w: bool, conn_e: bool) -> float:
+	# Compact centered dot + narrow 3px directional arms ONLY toward neighboring road/bridge tiles!
+	var dx: float = absf(float(px) - 3.5)
+	var dy: float = absf(float(py) - 3.5)
+	var alpha: float = 0.0
+	if dx <= 1.5 and dy <= 1.5:
+		var cd_r: float = sqrt(dx * dx + dy * dy)
+		alpha = 0.92 if cd_r <= 1.25 else 0.56
+	var in_v_arm: bool = (px >= 2 and px <= 4)
+	var in_h_arm: bool = (py >= 2 and py <= 4)
+	if conn_n and in_v_arm and py <= 3:
+		alpha = maxf(alpha, 0.92 if px == 3 else 0.62)
+	if conn_s and in_v_arm and py >= 3:
+		alpha = maxf(alpha, 0.92 if px == 3 else 0.62)
+	if conn_w and in_h_arm and px <= 3:
+		alpha = maxf(alpha, 0.92 if py == 3 else 0.62)
+	if conn_e and in_h_arm and px >= 3:
+		alpha = maxf(alpha, 0.92 if py == 3 else 0.62)
+	return alpha
 
 
 func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int, idx: int) -> void:
@@ -1092,23 +1358,7 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 	var rk: int = road_grid[idx]
 	var col: Color = _tile_colors[idx]
 
-	# 1. Race-specific 8x8 road tiles (1..5 -> road0..road4)
-	if rk >= 1 and rk <= 5 and _atlas != null:
-		var rim: Image = _atlas.get_road_image(rk)
-		if rim != null:
-			for py in range(TEX_SCALE):
-				var row_off: int = ((oy + py) * CHUNK_TEX_PX + ox) * 4
-				for px in range(TEX_SCALE):
-					var tc: Color = rim.get_pixel(px, py)
-					var mc: Color = col.lerp(tc, tc.a)
-					var off: int = row_off + px * 4
-					buf[off] = clampi(int(mc.r * 255.0), 0, 255)
-					buf[off + 1] = clampi(int(mc.g * 255.0), 0, 255)
-					buf[off + 2] = clampi(int(mc.b * 255.0), 0, 255)
-					buf[off + 3] = 255
-			return
-
-	# 2. Tilled farm soil plot (6)
+	# 1. Tilled farm soil plot (6)
 	if rk == 6:
 		for py in range(TEX_SCALE):
 			var row_off2: int = ((oy + py) * CHUNK_TEX_PX + ox) * 4
@@ -1134,18 +1384,18 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 	var b_s: int = get_biome(tx, ty + 1)
 	var b_n: int = get_biome(tx, ty - 1)
 	var s_is_water: bool = (b_s == Biome.DEEP_OCEAN or b_s == Biome.SHALLOW_WATER or b_s == Biome.RIVER)
-	var n_is_high: bool = (b_n == Biome.MOUNTAIN or b_n == Biome.HIGHLAND)
+	var n_is_high: bool = (b_n == Biome.MOUNTAIN or b_n == Biome.HIGHLAND or b_n == Biome.BADLANDS)
 	# Crisp south-facing rocky cliff drop-offs & wet shoreline rims!
-	var cliff_mode: int = 0 # 0 none, 1 mountain/highland rock drop, 2 land->water rim
-	if not is_w:
-		if b == Biome.MOUNTAIN and b_s != Biome.MOUNTAIN and b_s != Biome.SNOW_PEAK:
+	var cliff_mode: int = 0 # 0 none, 1 mountain/highland/badlands rock drop, 2 land->water rim
+	if not is_w and b != Biome.VOLCANO_LAVA:
+		if b == Biome.MOUNTAIN and b_s != Biome.MOUNTAIN and b_s != Biome.SNOW_PEAK and b_s != Biome.VOLCANO_LAVA:
 			cliff_mode = 1
-		elif b == Biome.HIGHLAND and (b_s == Biome.GRASSLAND or b_s == Biome.RAINFOREST or b_s == Biome.SAND_BEACH or b_s == Biome.DESERT or b_s == Biome.ASH_SWAMP or s_is_water):
+		elif (b == Biome.HIGHLAND or b == Biome.BADLANDS) and (b_s == Biome.GRASSLAND or b_s == Biome.RAINFOREST or b_s == Biome.SAND_BEACH or b_s == Biome.DESERT or b_s == Biome.ASH_SWAMP or b_s == Biome.SAVANNA or b_s == Biome.TUNDRA or b_s == Biome.BLOSSOM_GROVE or b_s == Biome.OASIS or s_is_water):
 			cliff_mode = 1
 		elif s_is_water:
 			cliff_mode = 2
 	var water_under_cliff: bool = is_w and is_land(tx, ty - 1)
-	var grass_under_cliff: bool = (not is_w) and (b != Biome.MOUNTAIN and b != Biome.HIGHLAND and b != Biome.SNOW_PEAK) and n_is_high
+	var grass_under_cliff: bool = (not is_w) and (b != Biome.MOUNTAIN and b != Biome.HIGHLAND and b != Biome.SNOW_PEAK and b != Biome.BADLANDS and b != Biome.VOLCANO_LAVA) and n_is_high
 
 	var foam_n: bool = (b == Biome.SHALLOW_WATER or b == Biome.RIVER) and is_land(tx, ty - 1)
 	var foam_s: bool = (b == Biome.SHALLOW_WATER or b == Biome.RIVER) and is_land(tx, ty + 1)
@@ -1173,6 +1423,13 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 			bath_band = -0.055
 		elif ev > 0.275:
 			bath_band = 0.045
+
+	# Neighbor-aware narrow feathered road overlay drawn OVER the untouched biome tile!
+	var road_im: Image = _atlas.get_road_image(rk) if (rk >= 1 and rk <= 5 and _atlas != null) else null
+	var r_conn_n: bool = road_im != null and _is_road_or_bridge(tx, ty - 1)
+	var r_conn_s: bool = road_im != null and _is_road_or_bridge(tx, ty + 1)
+	var r_conn_w: bool = road_im != null and _is_road_or_bridge(tx - 1, ty)
+	var r_conn_e: bool = road_im != null and _is_road_or_bridge(tx + 1, ty)
 
 	for py in range(TEX_SCALE):
 		var wy_i: int = ty * TEX_SCALE + py
@@ -1278,6 +1535,18 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 					pg = lerpf(pg, 0.93, 0.55)
 					pb = lerpf(pb, 0.96, 0.58)
 
+			if road_im != null:
+				var r_mask: float = _road_arm_alpha(px, py, r_conn_n, r_conn_s, r_conn_w, r_conn_e)
+				if r_mask > 0.01:
+					var tc_r: Color = road_im.get_pixel(px, py)
+					if tc_r.a < 0.25:
+						tc_r = road_im.get_pixel(clampi(px, 2, 5), clampi(py, 2, 5))
+					var ra: float = clampf(maxf(tc_r.a, 0.72) * r_mask, 0.0, 1.0)
+					if ra > 0.01:
+						pr = lerpf(pr, tc_r.r, ra)
+						pg = lerpf(pg, tc_r.g, ra)
+						pb = lerpf(pb, tc_r.b, ra)
+
 			var off3: int = row_off3 + px * 4
 			buf[off3] = clampi(int(pr * 255.0), 0, 255)
 			buf[off3 + 1] = clampi(int(pg * 255.0), 0, 255)
@@ -1294,15 +1563,6 @@ func _paint_single_tile_on_chunk(cim: Image, tx: int, ty: int) -> void:
 	var rk: int = road_grid[idx]
 	var col: Color = _tile_colors[idx]
 
-	if rk >= 1 and rk <= 5 and _atlas != null:
-		var rim: Image = _atlas.get_road_image(rk)
-		if rim != null:
-			for py in range(TEX_SCALE):
-				for px in range(TEX_SCALE):
-					var tc: Color = rim.get_pixel(px, py)
-					cim.set_pixel(ox + px, oy + py, col.lerp(tc, tc.a))
-			return
-
 	if rk == 6:
 		for py in range(TEX_SCALE):
 			var furrow: bool = (py % 2 == 0)
@@ -1311,25 +1571,56 @@ func _paint_single_tile_on_chunk(cim: Image, tx: int, ty: int) -> void:
 				cim.set_pixel(ox + px, oy + py, c_f)
 		return
 
-	# Organic blended repaint (smooth neighbor edge feather + pixel micro-grain — zero harsh square patches!)
+	# Organic blended base terrain repaint (smooth neighbor feather + pixel micro-grain!)
 	var base_n: float = _n_detail.get_noise_2d(float(tx), float(ty)) if _n_detail != null else 0.0
+	var b_cur: int = biomes[idx]
+	var h_cur: int = absi(tx * 374761393 + ty * 668265263 + world_seed)
 	var nbr_acc := col * 4.0
 	var nbr_w: float = 4.0
 	for dxy: Vector2i in [Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(0, 1)]:
 		var nx: int = tx + dxy.x
 		var ny: int = ty + dxy.y
-		if in_bounds(nx, ny) and not is_water(nx, ny):
+		if in_bounds(nx, ny) and is_land(nx, ny):
 			nbr_acc += _tile_colors[ny * MAP_SIZE + nx]
 			nbr_w += 1.0
 	var edge_blend: Color = nbr_acc / nbr_w
+
+	var binfo: Array = _pick_biome_tex_info(b_cur, coast_dist[idx], h_cur)
+	var tkey: String = str(binfo[0])
+	var tblend: float = float(binfo[1])
+	var has_btex: bool = (not tkey.is_empty()) and _btex_bytes.has(tkey)
+	var tbytes: PackedByteArray = _btex_bytes[tkey] if has_btex else PackedByteArray()
+	var tdim: Vector2i = _btex_dims[tkey] if has_btex else Vector2i(32, 32)
+
+	var road_im: Image = _atlas.get_road_image(rk) if (rk >= 1 and rk <= 5 and _atlas != null) else null
+	var r_conn_n: bool = road_im != null and _is_road_or_bridge(tx, ty - 1)
+	var r_conn_s: bool = road_im != null and _is_road_or_bridge(tx, ty + 1)
+	var r_conn_w: bool = road_im != null and _is_road_or_bridge(tx - 1, ty)
+	var r_conn_e: bool = road_im != null and _is_road_or_bridge(tx + 1, ty)
+
 	for py in range(TEX_SCALE):
-		var wy_f: float = float(ty * TEX_SCALE + py)
+		var wy_i: int = ty * TEX_SCALE + py
+		var wy_f: float = float(wy_i)
+		var t_row: int = (wy_i % tdim.y) * tdim.x
 		for px in range(TEX_SCALE):
-			var wx_f: float = float(tx * TEX_SCALE + px)
+			var wx_i: int = tx * TEX_SCALE + px
+			var wx_f: float = float(wx_i)
 			var is_rim: bool = (px == 0 or py == 0 or px == TEX_SCALE - 1 or py == TEX_SCALE - 1)
-			var tc: Color = col.lerp(edge_blend, 0.55 if is_rim else 0.16)
-			var grain: float = sin(wx_f * 1.7 + wy_f * 2.3 + base_n * 6.0) * 0.025
-			cim.set_pixel(ox + px, oy + py, Color(clampf(tc.r + grain, 0.0, 1.0), clampf(tc.g + grain, 0.0, 1.0), clampf(tc.b + grain * 0.8, 0.0, 1.0), 1.0))
+			var tc: Color = col.lerp(edge_blend, 0.58 if is_rim else 0.18)
+			if has_btex:
+				var boff: int = (t_row + (wx_i % tdim.x)) * 4
+				var sw_c: Color = Color(float(tbytes[boff]) * 0.0039215686, float(tbytes[boff + 1]) * 0.0039215686, float(tbytes[boff + 2]) * 0.0039215686, 1.0)
+				tc = tc.lerp(sw_c, tblend)
+			var grain: float = sin(wx_f * 1.7 + wy_f * 2.3 + base_n * 6.0) * 0.022
+			var pc := Color(clampf(tc.r + grain, 0.0, 1.0), clampf(tc.g + grain, 0.0, 1.0), clampf(tc.b + grain * 0.8, 0.0, 1.0), 1.0)
+			if road_im != null:
+				var r_mask: float = _road_arm_alpha(px, py, r_conn_n, r_conn_s, r_conn_w, r_conn_e)
+				if r_mask > 0.01:
+					var tc_r: Color = road_im.get_pixel(px, py)
+					if tc_r.a < 0.25:
+						tc_r = road_im.get_pixel(clampi(px, 2, 5), clampi(py, 2, 5))
+					pc = pc.lerp(tc_r, clampf(maxf(tc_r.a, 0.72) * r_mask, 0.0, 1.0))
+			cim.set_pixel(ox + px, oy + py, pc)
 
 
 func _biome_color(b: int, e: float, x: int, y: int, cd: int) -> Color:
@@ -1367,5 +1658,19 @@ func _biome_color(b: int, e: float, x: int, y: int, cd: int) -> Color:
 			return Color(0.255, 0.227, 0.302).lerp(Color(0.333, 0.294, 0.373), t)
 		Biome.BLIGHT:
 			return Color(0.235, 0.329, 0.180).lerp(Color(0.345, 0.459, 0.204), t)
+		Biome.VOLCANO_LAVA:
+			return Color(0.880, 0.310, 0.110).lerp(Color(0.990, 0.640, 0.180), t)
+		Biome.VOLCANIC_ASH:
+			return Color(0.230, 0.215, 0.225).lerp(Color(0.330, 0.305, 0.315), t)
+		Biome.TUNDRA:
+			return Color(0.520, 0.595, 0.585).lerp(Color(0.675, 0.735, 0.725), t)
+		Biome.SAVANNA:
+			return Color(0.620, 0.590, 0.310).lerp(Color(0.745, 0.665, 0.370), t)
+		Biome.BADLANDS:
+			return Color(0.615, 0.345, 0.245).lerp(Color(0.745, 0.455, 0.310), t)
+		Biome.BLOSSOM_GROVE:
+			return Color(0.390, 0.565, 0.335).lerp(Color(0.560, 0.615, 0.440), t)
+		Biome.OASIS:
+			return Color(0.225, 0.545, 0.315).lerp(Color(0.355, 0.660, 0.365), t)
 		_:
 			return Color(0.298, 0.478, 0.259)

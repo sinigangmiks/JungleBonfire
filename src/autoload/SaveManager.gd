@@ -1,6 +1,7 @@
 extends Node
 
-## Living Realms v8.0.0 — Atomic Multi-Slot Compressed Save/Load & Storage Manager.
+## Living Realms v9.0.0 — Atomic Multi-Slot Compressed Save/Load & Storage Manager.
+## Schema v3 persists volcano caldera centers and loads both v2 and v3 saves seamlessly.
 ## Stores compact GZIP-compressed binary world snapshots (`user://lr_slot_<name>.lrs`)
 ## with tiny JSON metadata sidecars (`user://lr_slot_<name>.meta`) so slot menus open
 ## instantaneously with exact Year/Empires/Cities/Pop/KB info!
@@ -12,7 +13,7 @@ signal load_completed(ok: bool, data: Dictionary)
 const SAVE_PATH: String = "user://savegame.json"
 const SAVE_TMP_PATH: String = "user://savegame.tmp"
 const SAVE_BAK_PATH: String = "user://savegame.bak"
-const SAVE_SCHEMA_VERSION: int = 2
+const SAVE_SCHEMA_VERSION: int = 3
 
 const REALM_SLOTS: Array[String] = ["auto", "slot1", "slot2", "slot3"]
 const SLOT_PREFIX: String = "user://lr_"
@@ -146,6 +147,11 @@ func load_realm_slot(slot_id: String, sim_override: RefCounted = null) -> Dictio
 	if env.is_empty():
 		load_completed.emit(false, {})
 		return {"ok": false, "msg": "Save slot empty or unreadable.", "data": {}}
+
+	var schema_ver: int = int(env.get("schema_version", 2))
+	if schema_ver < 1 or schema_ver > SAVE_SCHEMA_VERSION:
+		load_completed.emit(false, {})
+		return {"ok": false, "msg": "Unsupported save schema (v%d)." % schema_ver, "data": {}}
 
 	var data_var: Variant = env.get("data", {})
 	if not (data_var is Dictionary):

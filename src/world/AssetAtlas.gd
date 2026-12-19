@@ -1,7 +1,7 @@
 class_name AssetAtlas
 extends RefCounted
 
-## Living Realms v6.0.0 — Unified Real Pixel-Art Asset Atlas & Animation Registry.
+## Living Realms v9.0.0 — Unified Real Pixel-Art Asset Atlas & Animation Registry.
 ## Loads all staged PNG assets ONCE on boot (TEXTURE_FILTER_NEAREST) with verified
 ## grid bounds and ETC2 decompress()+RGBA8 safety. Zero per-frame allocations!
 
@@ -99,6 +99,16 @@ const PROP_FILES := {
 	62: "trees/a2_tree3.png",
 	63: "trees/a2_tree_autumn.png",
 	64: "trees/a2_tree_blight.png",
+	65: "trees/v9_frost_pine1.png",
+	66: "trees/v9_frost_pine2.png",
+	67: "trees/v9_acacia.png",
+	68: "trees/v9_saguaro.png",
+	69: "trees/v9_oasis_palm.png",
+	70: "trees/v9_sakura_tree1.png",
+	71: "trees/v9_sakura_tree2.png",
+	72: "trees/v9_obsidian_spire.png",
+	73: "trees/v9_canyon_spire.png",
+	74: "trees/v9_volcano_vent.png",
 }
 
 const OCEAN_FILES := {
@@ -246,7 +256,40 @@ const BIOME_TEX_FILES := {
 	"wood_planks": "tiles/biomes/wood_planks.png",
 	"water_caustic": "tiles/biomes/water_caustic.png",
 	"ground_grass_tex": "tiles/biomes/ground_grass_tex.png",
+	"v9_tundra": "tiles/biomes/v9_tundra.png",
+	"v9_savanna": "tiles/biomes/v9_savanna.png",
+	"v9_badlands": "tiles/biomes/v9_badlands.png",
+	"v9_blossom": "tiles/biomes/v9_blossom.png",
+	"v9_oasis_grass": "tiles/biomes/v9_oasis_grass.png",
+	"v9_volcanic_ash": "tiles/biomes/v9_volcanic_ash.png",
+	"v9_lava": "tiles/biomes/v9_lava.png",
 }
+
+const V9_BUILDING_FILES: Array[String] = [
+	# Humans (6)
+	"v9_hum_keep.png", "v9_hum_cathedral.png", "v9_hum_windmill.png",
+	"v9_hum_manor.png", "v9_hum_watchtower.png", "v9_hum_market.png",
+	# Sylvan (6)
+	"v9_syl_great_tree.png", "v9_syl_leaf_hut.png", "v9_syl_canopy_tower.png",
+	"v9_syl_conservatory.png", "v9_syl_root_shrine.png", "v9_syl_grove_hall.png",
+	# Ashveil (6)
+	"v9_ash_blood_spire.png", "v9_ash_mausoleum.png", "v9_ash_belfry.png",
+	"v9_ash_observatory.png", "v9_ash_velvet_manor.png", "v9_ash_lantern_gate.png",
+	# Ironkin (6)
+	"v9_irn_citadel.png", "v9_irn_foundry.png", "v9_irn_stone_hall.png",
+	"v9_irn_clocktower.png", "v9_irn_bastion.png", "v9_irn_smelter.png",
+	# Sporeborn/Blight (6)
+	"v9_blt_spore_hive.png", "v9_blt_bulb_dome.png", "v9_blt_chitin_spire.png",
+	"v9_blt_pustule_nest.png", "v9_blt_acid_pit.png", "v9_blt_mycel_gate.png",
+	# Orcs (6)
+	"v9_orc_warhall.png", "v9_orc_skull_tent.png", "v9_orc_longhouse.png",
+	"v9_orc_bone_forge.png", "v9_orc_palisade_tower.png", "v9_orc_war_pit.png",
+	# Biome overrides (8)
+	"v9_bio_tundra_lodge.png", "v9_bio_tundra_hall.png",
+	"v9_bio_desert_adobe.png", "v9_bio_desert_bazaar.png",
+	"v9_bio_volc_shrine.png", "v9_bio_volc_forge.png",
+	"v9_bio_sakura_pagoda.png", "v9_bio_sakura_teahouse.png",
+]
 
 const BRIDGE_STYLES: Array[String] = ["wood", "stone", "rope", "blight"]
 const BRIDGE_DIRS: Array[String] = ["h", "v"]
@@ -298,6 +341,7 @@ func bake_all() -> void:
 	_load_rpg_npcs()
 	_load_animations()
 	_load_fx_strips()
+	_prewarm_v9_buildings()
 
 
 func _load_tex(rel: String) -> Texture2D:
@@ -325,11 +369,15 @@ func _load_img(rel: String) -> Image:
 
 
 func _load_tiles() -> void:
-	# 5 race-specific road tiles (road0=Ashveil, road1=Sylvan, road2=Ironkin, road3=Blight/Ruins, road4=Humans)
+	# 5 feathered narrow race road tiles (v9_road0..4.png with fallback to legacy road%d_fill.png)
+	# 0=Ashveil, 1=Sylvan, 2=Ironkin, 3=Blight/Orcs/Ruins, 4=Humans
 	for i in range(5):
-		var rim: Image = _load_img("tiles/roads/road%d_fill.png" % i)
+		var rim: Image = _load_img("tiles/roads/v9_road%d.png" % i)
+		if rim == null:
+			rim = _load_img("tiles/roads/road%d_fill.png" % i)
 		if rim != null:
-			rim.resize(8, 8, Image.INTERPOLATE_NEAREST)
+			if rim.get_width() != 8 or rim.get_height() != 8:
+				rim.resize(8, 8, Image.INTERPOLATE_NEAREST)
 			_tile_imgs["road%d" % i] = rim
 
 	for pair: Array in [
@@ -341,6 +389,11 @@ func _load_tiles() -> void:
 		if im != null:
 			im.resize(8, 8, Image.INTERPOLATE_NEAREST)
 			_tile_imgs[str(pair[0])] = im
+
+
+func _prewarm_v9_buildings() -> void:
+	for fn: String in V9_BUILDING_FILES:
+		get_building_tex(fn)
 
 
 func _load_biome_textures() -> void:
@@ -621,6 +674,7 @@ func _load_fx_strips() -> void:
 		["fx_bloom", "fx/powers/fx_bloom_strip.png", 6, 64, 64],
 		["fx_spore", "fx/powers/fx_spore_strip.png", 6, 64, 64],
 		["fx_portal", "fx/powers/fx_portal_strip.png", 6, 64, 64],
+		["volcano_lava", "fx/v9_lava_strip.png", 4, 32, 32],
 	]:
 		_reg_fx_strip(str(spec[0]), str(spec[1]), int(spec[2]), int(spec[3]), int(spec[4]))
 

@@ -1,10 +1,10 @@
 class_name MinimapWidget
 extends Control
 
-## Brass compass-rose minimap for Living Realms v6.0.0.
+## Brass compass-rose minimap for Living Realms v9.0.0.
 ## Framed inside compass_bezel.png (160x160 with clear 128x128 viewport @ (16,16)),
-## downsampling terrain chunks + ownership overlay when dirty, with 4 Hz siege pulses
-## and smooth click/drag camera glides. Keeps lazy/gated redraws!
+## downsampling terrain chunks (incl. tundra/savanna/badlands/blossom/oasis/ash/lava)
+## with 4 Hz siege & volcano caldera pulse markers and smooth camera glides.
 
 signal jump_requested(world_pos: Vector2)
 
@@ -71,11 +71,12 @@ func refresh(delta: float) -> void:
 	_pulse_t += delta
 	if _pulse_t >= PULSE_INTERVAL:
 		_pulse_t = 0.0
-		var any_siege: bool = false
-		for c: Dictionary in sim.cities:
-			if bool(c["under_siege"]):
-				any_siege = true
-				break
+		var any_siege: bool = not sim.world.volcanoes.is_empty()
+		if not any_siege:
+			for c: Dictionary in sim.cities:
+				if bool(c["under_siege"]):
+					any_siege = true
+					break
 		if any_siege or any_siege != _has_siege:
 			_pulse_on = not _pulse_on
 			_has_siege = any_siege
@@ -118,6 +119,21 @@ func _bake_mini() -> void:
 			if src == null:
 				continue
 			var col: Color = src.get_pixel(px, py)
+			var bm: int = sim.world.biomes[row_t + tx]
+			if bm == RealmWorldGen.Biome.VOLCANO_LAVA:
+				col = Color(0.98, 0.36, 0.12, 1.0)
+			elif bm == RealmWorldGen.Biome.VOLCANIC_ASH:
+				col = col.lerp(Color(0.24, 0.21, 0.24, 1.0), 0.32)
+			elif bm == RealmWorldGen.Biome.TUNDRA:
+				col = col.lerp(Color(0.76, 0.82, 0.86, 1.0), 0.20)
+			elif bm == RealmWorldGen.Biome.SAVANNA:
+				col = col.lerp(Color(0.78, 0.68, 0.36, 1.0), 0.20)
+			elif bm == RealmWorldGen.Biome.BADLANDS:
+				col = col.lerp(Color(0.68, 0.36, 0.24, 1.0), 0.24)
+			elif bm == RealmWorldGen.Biome.BLOSSOM_GROVE:
+				col = col.lerp(Color(0.92, 0.62, 0.72, 1.0), 0.26)
+			elif bm == RealmWorldGen.Biome.OASIS:
+				col = col.lerp(Color(0.26, 0.82, 0.72, 1.0), 0.32)
 			var kid: int = sim.world.owner_grid[row_t + tx]
 			if kid >= 0 and sim.kingdom_color_map.has(kid):
 				var kc: Color = sim.kingdom_color_map[kid] as Color
@@ -151,6 +167,14 @@ func _draw() -> void:
 				draw_circle(p, 2.2, Color(1.0, 0.92, 0.40, 1.0))
 			else:
 				draw_circle(p, 1.3, Color(0.96, 0.95, 0.92, 0.86))
+
+		# Glowing amber/red volcano caldera markers
+		for vt: Vector2i in sim.world.volcanoes:
+			var vwp: Vector2 = sim.world.tile_to_world(vt.x, vt.y)
+			var vp_m := Vector2(mr.position.x + vwp.x * inv_w, mr.position.y + vwp.y * inv_h)
+			draw_circle(vp_m, 4.6 if _pulse_on else 3.6, Color(1.0, 0.34, 0.12, 0.38))
+			draw_circle(vp_m, 2.3 if _pulse_on else 1.8, Color(1.0, 0.50, 0.14, 1.0))
+			draw_circle(vp_m, 0.9, Color(1.0, 0.90, 0.44, 1.0))
 
 		# Camera viewport box
 		if camera != null:

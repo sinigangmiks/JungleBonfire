@@ -25,6 +25,8 @@ const MAX_CARAVAN_SPRITES: int = 24
 const MAX_FIRE_SPRITES: int = 44
 const MAX_SMOKE_SPRITES: int = 40
 const MAX_GLOW_SPRITES: int = 76
+const MAX_VOLCANO_LAVA: int = 8
+const MAX_VOLCANO_SMOKE: int = 12
 const MAX_GHOST_SPRITES: int = 16
 const MAX_BIRD_SPRITES: int = 16
 const MAX_CAT_SPRITES: int = 16
@@ -66,6 +68,7 @@ var camera: Camera2D = null
 var mod_tint: CanvasModulate = null
 var lens: int = Lens.POLITICAL
 var show_borders: bool = true
+var user_borders_enabled: bool = true
 var show_labels: bool = true
 var show_war_lines: bool = true
 var show_day_night: bool = true
@@ -112,6 +115,8 @@ var _caravan_pool: Array[Sprite2D] = []
 var _cat_pool: Array[Sprite2D] = []
 var _fire_pool: Array[Sprite2D] = []
 var _smoke_pool: Array[Sprite2D] = []
+var _volcano_lava_pool: Array[Sprite2D] = []
+var _volcano_smoke_pool: Array[Sprite2D] = []
 var _glow_pool: Array[Sprite2D] = []
 var _ghost_pool: Array[Sprite2D] = []
 var _bird_pool: Array[Sprite2D] = []
@@ -321,10 +326,17 @@ func _build_layers() -> void:
 			_border_mat = ShaderMaterial.new()
 			_border_mat.shader = bs
 			_border_mat.set_shader_parameter("map_size", float(RealmWorldGen.MAP_SIZE))
-			_border_mat.set_shader_parameter("inner_wash_alpha", 0.08)
+			_border_mat.set_shader_parameter("inner_wash_alpha", 0.0)
 			_border_mat.set_shader_parameter("show_borders", 1.0)
 			_border_sprite.material = _border_mat
 	add_child(_border_sprite)
+
+	var v_lava_root := Node2D.new()
+	v_lava_root.name = "VolcanoLavaFX"
+	v_lava_root.z_index = 2
+	v_lava_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	add_child(v_lava_root)
+	_fill_pool(v_lava_root, _volcano_lava_pool, MAX_VOLCANO_LAVA)
 
 	var decal_root := Node2D.new()
 	decal_root.name = "PowerDecals"
@@ -377,6 +389,7 @@ func _build_layers() -> void:
 	fx_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	add_child(fx_sp)
 	_fill_pool(fx_sp, _smoke_pool, MAX_SMOKE_SPRITES)
+	_fill_pool(fx_sp, _volcano_smoke_pool, MAX_VOLCANO_SMOKE)
 	_fill_pool(fx_sp, _fire_pool, MAX_FIRE_SPRITES)
 	_fill_pool(fx_sp, _ghost_pool, MAX_GHOST_SPRITES)
 	_fill_pool(fx_sp, _banner_pool, MAX_BADGE_SPRITES)
@@ -841,6 +854,16 @@ func _on_visual_fx_cue(kind: String, pos: Vector2, col: Color) -> void:
 			_burst_particles(pos, 4, 24.0, Color(0.42, 1.0, 0.62, 0.92), 2.8, 0.58, -36.0)
 		"coin":
 			_burst_particles_3d(pos, 2, 28.0, Color(1.0, 0.88, 0.26, 0.95), 2.8, 0.46, 62.0, 190.0, true)
+		"volcano_ember":
+			_spawn_ring(pos, 96.0, Color(1.0, 0.46, 0.14, 0.85), 0.62)
+			_spawn_fx_glow("amber", pos, 168.0, 0.92, 0.85)
+			_burst_particles_3d(pos, 10, 88.0, Color(1.0, 0.56, 0.16, 0.96), 3.4, 0.82, 118.0, 210.0, false)
+			_shake_mag = maxf(_shake_mag, 3.6)
+		"spore":
+			_burst_particles(pos, 7, 36.0, Color(0.58, 0.94, 0.34, 0.86), 3.0, 0.85, -24.0)
+			_spawn_fx_glow("emerald", pos, 68.0, 0.42, 0.60)
+		"decal_blight_pool":
+			_spawn_decal("decal_blight_pool", pos, 1.35, 28.0, 0.0)
 
 
 func _on_power_fx(payload: Dictionary) -> void:
@@ -1128,7 +1151,7 @@ func render_frame(delta: float, alpha: float) -> void:
 
 	_update_terrain_chunks(vp, delta)
 
-	var show_b: bool = show_borders and lens != Lens.BIOMES
+	var show_b: bool = user_borders_enabled and show_borders and lens != Lens.BIOMES
 	if _border_sprite.visible != show_b:
 		_border_sprite.visible = show_b
 	if _border_mat != null:
@@ -1139,6 +1162,7 @@ func render_frame(delta: float, alpha: float) -> void:
 
 	var sh_idx: int = 0
 	var gl_idx: int = 0
+	gl_idx = _update_volcanoes(vp, gl_idx)
 	_update_bridges(vp)
 	var lm_res: Vector2i = _update_landmarks(vp, z, sh_idx, gl_idx)
 	sh_idx = lm_res.x
@@ -1538,6 +1562,43 @@ func _emit_glow(gl_idx: int, kind: String, pos: Vector2, diameter_px: float, alp
 	return gl_idx + 1
 
 
+func _update_volcanoes(vp: Rect2, gl_idx: int) -> int:
+	var lava_idx: int = 0
+	var smoke_idx: int = 0
+	var volcs: Array[Vector2i] = sim.world.volcanoes
+	if not volcs.is_empty():
+		var padded: Rect2 = vp.grow(140.0)
+		for i in range(volcs.size()):
+			var vt: Vector2i = volcs[i]
+			var vwp: Vector2 = sim.world.tile_to_world(vt.x, vt.y)
+			if not padded.has_point(vwp):
+				continue
+			if lava_idx < _volcano_lava_pool.size():
+				var ltex: Texture2D = _atlas.get_fx_frame("volcano_lava", _anim_time, 5.5, i)
+				if ltex != null:
+					var l_pulse: float = 1.0 + 0.045 * sin(_anim_time * 3.1 + float(i) * 1.4)
+					var l_sc: float = 2.4 * l_pulse
+					_apply_sp(_volcano_lava_pool[lava_idx], ltex, vwp, Vector2(l_sc, l_sc), Vector2.ZERO, Color(1.0, 0.94, 0.84, 0.94))
+					lava_idx += 1
+			var g_alpha: float = (0.42 + 0.14 * sin(_anim_time * 2.8 + float(i) * 1.7)) * maxf(_dusk_glow_mult, 0.72)
+			gl_idx = _emit_glow(gl_idx, "amber", vwp + Vector2(0.0, -6.0), 156.0, g_alpha)
+			var stex: Texture2D = _atlas.get_fx_frame("smoke", _anim_time, 5.0, i * 3)
+			if stex != null:
+				for p_i in range(2):
+					if smoke_idx >= _volcano_smoke_pool.size():
+						break
+					var ph: float = fposmod(_anim_time * 0.24 + float(i) * 0.37 + float(p_i) * 0.5, 1.0)
+					var sway: float = sin(_anim_time * 0.9 + float(i) + float(p_i) * 2.1) * 9.0
+					var spos: Vector2 = vwp + Vector2(sway + ph * 26.0, -14.0 - ph * 64.0)
+					var s_sc: float = lerpf(1.05, 2.35, ph)
+					var s_col := Color(0.28, 0.22, 0.24, (1.0 - ph) * 0.52)
+					_apply_sp(_volcano_smoke_pool[smoke_idx], stex, spos, Vector2(s_sc, s_sc), Vector2(0.0, -16.0), s_col)
+					smoke_idx += 1
+	_hide_from(_volcano_lava_pool, lava_idx)
+	_hide_from(_volcano_smoke_pool, smoke_idx)
+	return gl_idx
+
+
 func _update_bridges(vp: Rect2) -> void:
 	var idx: int = 0
 	var padded: Rect2 = vp.grow(64.0)
@@ -1800,12 +1861,12 @@ func _update_props(vp: Rect2, z: float) -> void:
 					continue
 				var th: float = maxf(float(tex.get_height()), 1.0)
 				var h_var: float = 0.88 + float((tx * 31 + ty * 17) & 7) * 0.04
-				var base_h: float = 22.0 if pid >= 100 else (60.0 if (pid >= 55 and pid <= 57) else 48.0)
+				var base_h: float = 22.0 if pid >= 100 else (60.0 if (pid >= 55 and pid <= 57) else (52.0 if (pid == 72 or pid == 73) else (28.0 if pid == 74 else 48.0)))
 				var sc_f: float = clampf((base_h * h_var) / th, 0.24, 1.35)
 				var p_wp: Vector2 = sim.world.tile_to_world(tx, ty)
 				var wind_rot: float = 0.0
 				var sc_x_p: float = sc_f
-				if pid < 100:
+				if pid < 100 and (pid < 72 or pid > 74):
 					var w_spd: float = 2.6 if sim.weather == 2 else (1.9 if sim.weather == 1 else 1.25)
 					var w_amp: float = 0.072 if sim.weather == 2 else (0.048 if sim.weather == 1 else 0.026)
 					var wave: float = sin(_anim_time * w_spd + float(tx) * 0.42 + float(ty) * 0.29)

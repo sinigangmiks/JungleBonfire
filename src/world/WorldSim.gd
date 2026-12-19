@@ -1,11 +1,11 @@
 class_name RealmWorldSim
 extends RefCounted
 
-## Living Realms v5.0.0 — Massive 5120x5120 Edge-to-Edge Chunk-Bucketed Civilization Simulator!
+## Living Realms v9.0.0 — Races, Realms & Frontiers (5120x5120 Chunk-Bucketed Simulator)!
 ## - 12 starting kingdoms (2x Humans, Sylvan, Ashveil, Ironkin, Sporeborn, Orcs)
-## - Animated Orcs (orc1..3), Vampire Ashveil Champions (vamp1..3), Wild & Blight Slimes (slime1..3)
-## - Persistent duel targets across round-robin fast ticks, stale-war purging, clean rebel resets,
-##   tangent steering for agents/caravans, and explicit border-image bounds guards!
+## - 36 race-unique v9_* buildings + 8 biome-matched architectural overrides
+## - Road-only territory footprint (4-connected terrain-steering roads, pure biomes)
+## - Volcano safety clearances, yearly tremor/ember events, and schema v3 save support
 
 signal chronicle_added(entry: Dictionary)
 signal world_event_fx(kind: String, pos: Vector2, color: Color)
@@ -48,39 +48,57 @@ const KINGDOM_PRESETS: Array[Dictionary] = [
 
 const BUILDING_POOL_BY_RACE := {
 	Race.HUMANS: [
-		"small_wooden_cottage.png", "farmers_house.png", "bakery.png", "general_store.png",
-		"mill_house.png", "stable.png", "church.png", "guard_house.png", "mansion.png",
-		"merchant_house.png", "tavern.png", "butcher_shop.png", "cheese_makers_house.png",
-		"tailors_house.png", "school_house.png", "post_house.png", "musicians_house.png",
-		"toy_makers_house.png", "mayors_residence.png", "town_hall.png", "orphanage.png", "paid_cottage_a.png",
+		"v9_hum_cathedral.png", "v9_hum_windmill.png", "v9_hum_manor.png",
+		"v9_hum_watchtower.png", "v9_hum_market.png", "v9_hum_keep.png",
 	],
 	Race.SYLVAN: [
-		"herbalist_house.png", "lumberjack_house.png", "hunters_cabin.png", "fishermans_hut.png",
-		"beekeepers_hut.png", "florists_house.png", "brewers_house.png", "potters_house.png",
-		"carpenters_house.png", "adventurers_guild.png", "abandoned_tower.png", "wizard_hut.png",
-		"doctors_house.png", "painters_house.png", "perfumers_house.png",
+		"v9_syl_leaf_hut.png", "v9_syl_canopy_tower.png", "v9_syl_conservatory.png",
+		"v9_syl_root_shrine.png", "v9_syl_grove_hall.png", "v9_syl_great_tree.png",
 	],
 	Race.ASHVEIL: [
-		"wizard_hut.png", "temple_building.png", "observatory.png", "library.png",
-		"bookbinders_house.png", "scribes_house.png", "fortune_tellers_tent.png",
-		"thieves_hideout.png", "abandoned_house.png", "abandoned_house_2.png", "abandoned_tower.png",
-		"prison_jail_house.png", "doctors_house.png", "mapmakers_house.png",
+		"v9_ash_mausoleum.png", "v9_ash_belfry.png", "v9_ash_observatory.png",
+		"v9_ash_velvet_manor.png", "v9_ash_lantern_gate.png", "v9_ash_blood_spire.png",
 	],
 	Race.IRONKIN: [
-		"stone_village_house.png", "blacksmith_house.png", "mine_entrance_building.png",
-		"storage_house.png", "clock_tower_building.png", "guard_house.png", "noble_house.png",
-		"jewelers_house.png", "glassmakers_house.png", "watchmakers_house.png", "workshop_house.png",
-		"town_house.png", "prison_jail_house.png",
+		"v9_irn_foundry.png", "v9_irn_stone_hall.png", "v9_irn_clocktower.png",
+		"v9_irn_bastion.png", "v9_irn_smelter.png", "v9_irn_citadel.png",
 	],
 	Race.BLIGHT: [
-		"abandoned_house.png", "abandoned_house_2.png", "abandoned_tower.png",
-		"temple_building.png", "thieves_hideout.png", "prison_jail_house.png",
+		"v9_blt_bulb_dome.png", "v9_blt_chitin_spire.png", "v9_blt_pustule_nest.png",
+		"v9_blt_acid_pit.png", "v9_blt_mycel_gate.png", "v9_blt_spore_hive.png",
 	],
 	Race.ORCS: [
-		"lumberjack_house.png", "hunters_cabin.png", "blacksmith_house.png", "guard_house.png",
-		"prison_jail_house.png", "mine_entrance_building.png", "abandoned_tower.png",
-		"thieves_hideout.png", "workshop_house.png",
+		"v9_orc_skull_tent.png", "v9_orc_longhouse.png", "v9_orc_bone_forge.png",
+		"v9_orc_palisade_tower.png", "v9_orc_war_pit.png", "v9_orc_warhall.png",
 	],
+}
+
+const CENTER_BUILDING_BY_RACE := {
+	Race.HUMANS: "v9_hum_keep.png",
+	Race.SYLVAN: "v9_syl_great_tree.png",
+	Race.ASHVEIL: "v9_ash_blood_spire.png",
+	Race.IRONKIN: "v9_irn_citadel.png",
+	Race.BLIGHT: "v9_blt_spore_hive.png",
+	Race.ORCS: "v9_orc_warhall.png",
+}
+
+const LEGACY_BUILDING_FALLBACK_BY_RACE := {
+	Race.HUMANS: "mayors_residence.png",
+	Race.SYLVAN: "adventurers_guild.png",
+	Race.ASHVEIL: "observatory.png",
+	Race.IRONKIN: "clock_tower_building.png",
+	Race.BLIGHT: "temple_building.png",
+	Race.ORCS: "guard_house.png",
+}
+
+const BIOME_BUILDING_OVERRIDES := {
+	RealmWorldGen.Biome.TUNDRA: ["v9_bio_tundra_lodge.png", "v9_bio_tundra_hall.png"],
+	RealmWorldGen.Biome.SNOW_PEAK: ["v9_bio_tundra_lodge.png", "v9_bio_tundra_hall.png"],
+	RealmWorldGen.Biome.DESERT: ["v9_bio_desert_adobe.png", "v9_bio_desert_bazaar.png"],
+	RealmWorldGen.Biome.OASIS: ["v9_bio_desert_adobe.png", "v9_bio_desert_bazaar.png"],
+	RealmWorldGen.Biome.BADLANDS: ["v9_bio_desert_adobe.png", "v9_bio_desert_bazaar.png"],
+	RealmWorldGen.Biome.VOLCANIC_ASH: ["v9_bio_volc_shrine.png", "v9_bio_volc_forge.png"],
+	RealmWorldGen.Biome.BLOSSOM_GROVE: ["v9_bio_sakura_pagoda.png", "v9_bio_sakura_teahouse.png"],
 }
 
 const CITY_SYLLABLES_A: Array[String] = ["Sol", "Val", "Kor", "Ash", "Syl", "Iron", "Moss", "Dawn", "Vex", "Red", "Briar", "Oakh", "Frost", "Dread", "Fern", "Gold", "Raven", "Star", "Dun", "Crest", "Grom", "Skar"]
@@ -349,7 +367,7 @@ func _spawn_farm_cluster(kid: int, cid: int, center: Vector2i) -> void:
 		for dx in range(-2, 3):
 			var tx: int = fx + dx
 			var ty: int = fy + dy
-			if world.in_bounds(tx, ty) and world.is_land(tx, ty):
+			if _is_passable_land(tx, ty):
 				world.set_tile_road(tx, ty, 6)
 	var herd_count: int = rng.randi_range(2, 3)
 	var plot_wp: Vector2 = world.tile_to_world(fx, fy)
@@ -372,21 +390,21 @@ func _find_kingdom_spawn(race: int) -> Vector2i:
 		var y: int = rng.randi_range(12, RealmWorldGen.MAP_SIZE - 13)
 		if not world.is_land(x, y):
 			continue
-		var b: int = world.get_biome(x, y)
-		if b == RealmWorldGen.Biome.MOUNTAIN or b == RealmWorldGen.Biome.SNOW_PEAK:
+		if not _is_safe_from_volcanoes(x, y, 5.0):
 			continue
+		var b: int = world.get_biome(x, y)
 		if attempt < 420:
 			if race == Race.BLIGHT and b != RealmWorldGen.Biome.BLIGHT and b != RealmWorldGen.Biome.ASH_SWAMP:
 				continue
-			if race == Race.SYLVAN and b != RealmWorldGen.Biome.RAINFOREST and b != RealmWorldGen.Biome.GRASSLAND:
+			if race == Race.SYLVAN and b != RealmWorldGen.Biome.RAINFOREST and b != RealmWorldGen.Biome.GRASSLAND and b != RealmWorldGen.Biome.BLOSSOM_GROVE:
 				continue
-			if race == Race.IRONKIN and b != RealmWorldGen.Biome.HIGHLAND and b != RealmWorldGen.Biome.GRASSLAND:
+			if race == Race.IRONKIN and b != RealmWorldGen.Biome.HIGHLAND and b != RealmWorldGen.Biome.GRASSLAND and b != RealmWorldGen.Biome.VOLCANIC_ASH and b != RealmWorldGen.Biome.TUNDRA:
 				continue
-			if race == Race.ASHVEIL and b != RealmWorldGen.Biome.ASH_SWAMP and b != RealmWorldGen.Biome.DESERT and b != RealmWorldGen.Biome.GRASSLAND:
+			if race == Race.ASHVEIL and b != RealmWorldGen.Biome.ASH_SWAMP and b != RealmWorldGen.Biome.DESERT and b != RealmWorldGen.Biome.GRASSLAND and b != RealmWorldGen.Biome.VOLCANIC_ASH and b != RealmWorldGen.Biome.BADLANDS:
 				continue
-			if race == Race.ORCS and b != RealmWorldGen.Biome.HIGHLAND and b != RealmWorldGen.Biome.DESERT and b != RealmWorldGen.Biome.ASH_SWAMP and b != RealmWorldGen.Biome.GRASSLAND:
+			if race == Race.ORCS and b != RealmWorldGen.Biome.HIGHLAND and b != RealmWorldGen.Biome.DESERT and b != RealmWorldGen.Biome.ASH_SWAMP and b != RealmWorldGen.Biome.GRASSLAND and b != RealmWorldGen.Biome.BADLANDS and b != RealmWorldGen.Biome.SAVANNA:
 				continue
-			if race == Race.HUMANS and b != RealmWorldGen.Biome.GRASSLAND and b != RealmWorldGen.Biome.SAND_BEACH:
+			if race == Race.HUMANS and b != RealmWorldGen.Biome.GRASSLAND and b != RealmWorldGen.Biome.SAND_BEACH and b != RealmWorldGen.Biome.SAVANNA and b != RealmWorldGen.Biome.OASIS and b != RealmWorldGen.Biome.BLOSSOM_GROVE:
 				continue
 		var min_sep: float = 42.0 if attempt < 480 else 32.0
 		var too_close: bool = false
@@ -446,9 +464,13 @@ func _pick_city_spec(tile: Vector2i, race: int, is_capital: bool) -> String:
 			if world.in_bounds(tile.x + dx, tile.y + dy) and world.is_water(tile.x + dx, tile.y + dy):
 				return "Port"
 	var bm: int = world.get_biome(tile.x, tile.y)
-	if race == Race.IRONKIN or bm == RealmWorldGen.Biome.HIGHLAND:
+	if race == Race.IRONKIN or bm == RealmWorldGen.Biome.HIGHLAND or bm == RealmWorldGen.Biome.VOLCANIC_ASH:
 		return "Foundry"
-	if race == Race.SYLVAN or race == Race.ASHVEIL:
+	if bm == RealmWorldGen.Biome.BADLANDS:
+		return "Fortress"
+	if bm == RealmWorldGen.Biome.OASIS:
+		return "Market"
+	if race == Race.SYLVAN or race == Race.ASHVEIL or bm == RealmWorldGen.Biome.BLOSSOM_GROVE:
 		return "Sanctuary"
 	if race == Race.ORCS or race == Race.BLIGHT:
 		return "Fortress"
@@ -491,7 +513,7 @@ func _create_city(kingdom_id: int, tile: Vector2i, is_capital: bool) -> Dictiona
 	# Generous starter district yard (>= 5 tiles away from center so zero cramming!)
 	for off: Vector2i in [Vector2i(-5, -2), Vector2i(5, -2)]:
 		var bt: Vector2i = tile + off
-		if world.in_bounds(bt.x, bt.y) and world.is_land(bt.x, bt.y):
+		if _is_passable_land(bt.x, bt.y):
 			_place_city_building(c, bt, false)
 			_pave_road_line(tile, bt, rk, bstyle)
 	if is_capital:
@@ -523,20 +545,29 @@ func _place_city_building(c: Dictionary, tile: Vector2i, is_center: bool) -> voi
 	var race: int = int(k["race"])
 	var pool: Array = BUILDING_POOL_BY_RACE.get(race, BUILDING_POOL_BY_RACE[Race.HUMANS])
 	var sprite_name: String = str(pool[rng.randi() % pool.size()])
+	var used_biome_override: bool = false
 	if is_center:
-		match race:
-			Race.HUMANS:
-				sprite_name = "mayors_residence.png"
-			Race.BLIGHT:
-				sprite_name = "temple_building.png"
-			Race.ASHVEIL:
-				sprite_name = "observatory.png"
-			Race.IRONKIN:
-				sprite_name = "clock_tower_building.png"
-			Race.SYLVAN:
-				sprite_name = "adventurers_guild.png"
-			Race.ORCS:
-				sprite_name = "guard_house.png" if rng.randf() < 0.5 else "abandoned_tower.png"
+		sprite_name = str(CENTER_BUILDING_BY_RACE.get(race, "v9_hum_keep.png"))
+	else:
+		var bm: int = world.get_biome(tile.x, tile.y)
+		if BIOME_BUILDING_OVERRIDES.has(bm) and rng.randf() < 0.40:
+			var bpool: Array = BIOME_BUILDING_OVERRIDES[bm] as Array
+			if not bpool.is_empty():
+				sprite_name = str(bpool[rng.randi() % bpool.size()])
+				used_biome_override = true
+	var tex_ref: Texture2D = atlas.get_building_tex(sprite_name)
+	if tex_ref == null and used_biome_override:
+		var race_pick: String = str(pool[rng.randi() % pool.size()])
+		var race_tex: Texture2D = atlas.get_building_tex(race_pick)
+		if race_tex != null:
+			sprite_name = race_pick
+			tex_ref = race_tex
+	if tex_ref == null:
+		var fallback_name: String = str(LEGACY_BUILDING_FALLBACK_BY_RACE.get(race, "mayors_residence.png"))
+		var fb_tex: Texture2D = atlas.get_building_tex(fallback_name)
+		if fb_tex != null:
+			sprite_name = fallback_name
+			tex_ref = fb_tex
 	var b: Dictionary = {
 		"id": _next_bld_id,
 		"city_id": int(c["id"]),
@@ -544,7 +575,7 @@ func _place_city_building(c: Dictionary, tile: Vector2i, is_center: bool) -> voi
 		"tile": tile,
 		"pos": world.tile_to_world(tile.x, tile.y),
 		"sprite": sprite_name,
-		"tex_ref": atlas.get_building_tex(sprite_name),
+		"tex_ref": tex_ref,
 		"is_center": is_center,
 		"is_fire": is_center and rng.randf() < 0.85,
 	}
@@ -573,6 +604,73 @@ func _is_tile_clear_of_buildings(tx: int, ty: int, min_dist: float) -> bool:
 				if pt.distance_squared_to(Vector2(b["tile"] as Vector2i)) < md2:
 					return false
 	return true
+
+
+func _get_volcanoes() -> Array:
+	var v_var: Variant = world.get("volcanoes")
+	if v_var is Array:
+		return v_var as Array
+	return []
+
+
+func _get_volcanoes_copy() -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for vv in _get_volcanoes():
+		if vv is Vector2i:
+			out.append(vv as Vector2i)
+	return out
+
+
+func _derive_volcanoes_from_biomes() -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var sz: int = RealmWorldGen.MAP_SIZE
+	if world.biomes.size() < sz * sz:
+		return out
+	for y in range(sz):
+		var row: int = y * sz
+		for x in range(sz):
+			if world.biomes[row + x] != RealmWorldGen.Biome.VOLCANO_LAVA:
+				continue
+			var pt := Vector2(float(x), float(y))
+			var merged: bool = false
+			for existing: Vector2i in out:
+				if pt.distance_squared_to(Vector2(existing)) <= 144.0:
+					merged = true
+					break
+			if not merged:
+				out.append(Vector2i(x, y))
+	return out
+
+
+func _is_passable_land(tx: int, ty: int) -> bool:
+	if not world.in_bounds(tx, ty) or not world.is_land(tx, ty):
+		return false
+	var bm: int = world.get_biome(tx, ty)
+	return bm != RealmWorldGen.Biome.MOUNTAIN and bm != RealmWorldGen.Biome.SNOW_PEAK and bm != RealmWorldGen.Biome.VOLCANO_LAVA
+
+
+func _is_safe_from_volcanoes(tx: int, ty: int, min_dist: float = 5.0) -> bool:
+	if not _is_passable_land(tx, ty):
+		return false
+	var min_d2: float = min_dist * min_dist
+	var pt := Vector2(float(tx), float(ty))
+	for vv in _get_volcanoes():
+		if vv is Vector2i and pt.distance_squared_to(Vector2(vv as Vector2i)) < min_d2:
+			return false
+	return true
+
+
+func _has_nearby_blight_prop(tx: int, ty: int) -> bool:
+	var sz: int = RealmWorldGen.MAP_SIZE
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			var nx: int = tx + dx
+			var ny: int = ty + dy
+			if world.in_bounds(nx, ny):
+				var pid: int = world.prop_grid[ny * sz + nx]
+				if pid >= 33 and pid <= 42:
+					return true
+	return false
 
 
 func _pick_npc_idx(race: int, role: String, seed_id: int) -> int:
@@ -886,7 +984,7 @@ func _spawn_wildlife() -> void:
 		var tx: int = rng.randi_range(6, RealmWorldGen.MAP_SIZE - 7)
 		var ty: int = rng.randi_range(6, RealmWorldGen.MAP_SIZE - 7)
 		var ti: int = ty * RealmWorldGen.MAP_SIZE + tx
-		if world.is_land(tx, ty) and world.owner_grid[ti] == -1:
+		if world.is_land(tx, ty) and world.is_walkable(tx, ty) and world.owner_grid[ti] == -1:
 			var bm: int = world.biomes[ti]
 			var sp: String = WILD_SPECIES[rng.randi() % WILD_SPECIES.size()]
 			if rng.randf() < 0.45:
@@ -894,7 +992,7 @@ func _spawn_wildlife() -> void:
 					sp = "slime1"
 				elif bm == RealmWorldGen.Biome.SAND_BEACH or world.road_grid[ti] == 4:
 					sp = "slime2"
-				elif bm == RealmWorldGen.Biome.HIGHLAND or bm == RealmWorldGen.Biome.DESERT or bm == RealmWorldGen.Biome.BLIGHT:
+				elif bm == RealmWorldGen.Biome.HIGHLAND or bm == RealmWorldGen.Biome.DESERT or bm == RealmWorldGen.Biome.BLIGHT or bm == RealmWorldGen.Biome.BADLANDS or bm == RealmWorldGen.Biome.VOLCANIC_ASH:
 					sp = "slime3"
 			var a: Dictionary = _spawn_agent(-1, -1, -1, "wildlife", world.tile_to_world(tx, ty), false, false)
 			if not a.is_empty():
@@ -1062,6 +1160,25 @@ func _on_new_year() -> void:
 			var kp: Vector2 = capital_pos_map.get(kid, WORLD_CENTER) as Vector2
 			_log("Y%d: %s succeeded %s (%s, %s)." % [year, new_r, old_r, str(k["dynasty"]), str(k["temperament"])], k["color"] as Color, kp, "crown")
 
+	# Rare ambient volcano tremor / ember drift event (10% chance per year)
+	var volcs: Array = _get_volcanoes()
+	if not volcs.is_empty() and rng.randf() < 0.10:
+		var pick_v: Variant = volcs[rng.randi() % volcs.size()]
+		if pick_v is Vector2i:
+			var vt: Vector2i = pick_v as Vector2i
+			var vwp: Vector2 = world.tile_to_world(vt.x, vt.y)
+			visual_fx_cue.emit("volcano_ember", vwp, Color(1.0, 0.48, 0.16))
+			var nearest_c_name: String = ""
+			var nearest_d2: float = 18.0 * 18.0
+			for c: Dictionary in cities:
+				var ct: Vector2i = c["tile"] as Vector2i
+				var d2_v: float = Vector2(vt).distance_squared_to(Vector2(ct))
+				if d2_v <= nearest_d2:
+					nearest_d2 = d2_v
+					nearest_c_name = str(c["name"])
+			if not nearest_c_name.is_empty():
+				_log("Y%d: Volcanic tremors rattled %s as embers drifted skyward." % [year, nearest_c_name], Color(1.0, 0.56, 0.22), vwp, "ember")
+
 	_recount_wars()
 	# Clean automatic background save every 5 in-game years!
 	if year > 1 and (year % 5) == 0:
@@ -1140,10 +1257,15 @@ func _tick_cities_and_expansion() -> void:
 			_log("Y%d: Unrest! %s declared independence!" % [year, str(c["name"])], rcol, rwp_s, "flame")
 			continue
 
-		if race == Race.BLIGHT and rng.randf() < 0.35:
+		if race == Race.BLIGHT and rng.randf() < 0.22:
 			var bx: int = cp.x + rng.randi_range(-int(c["radius"]) - 1, int(c["radius"]) + 1)
 			var by: int = cp.y + rng.randi_range(-int(c["radius"]) - 1, int(c["radius"]) + 1)
-			world.set_tile_blight(bx, by)
+			if _is_passable_land(bx, by):
+				var b_idx: int = by * RealmWorldGen.MAP_SIZE + bx
+				if world.road_grid[b_idx] == 0 and world.prop_grid[b_idx] == 0 and not _has_nearby_blight_prop(bx, by) and _is_tile_clear_of_buildings(bx, by, 2.0):
+					world.prop_grid[b_idx] = rng.randi_range(33, 42)
+					if rng.randf() < 0.35:
+						visual_fx_cue.emit("spore", world.tile_to_world(bx, by), Color(0.54, 0.94, 0.24))
 
 		if float(k["food"]) >= 12.0:
 			c["grow_timer"] = float(c["grow_timer"]) + 1.0
@@ -1182,7 +1304,7 @@ func _tick_cities_and_expansion() -> void:
 						world.owner_grid[idx] = kid
 						border_dirty = true
 					# Proportionate spacing: >= 5.0 tiles between buildings (chunk-bucket lookup!)
-					if float(k["wood"]) >= 16.0 and rng.randf() < 0.46 and _is_tile_clear_of_buildings(tx, ty, 5.0):
+					if float(k["wood"]) >= 16.0 and rng.randf() < 0.46 and _is_passable_land(tx, ty) and _is_tile_clear_of_buildings(tx, ty, 5.0):
 						k["wood"] = float(k["wood"]) - 14.0
 						_place_city_building(c, Vector2i(tx, ty), false)
 						_pave_road_line(cp, Vector2i(tx, ty), _race_road_kind(race), _race_bridge_style(race))
@@ -1220,8 +1342,7 @@ func _find_new_city_site(origin: Vector2i, pending: Array[Dictionary]) -> Vector
 		var y: int = clampi(int(round(float(origin.y) + sin(ang) * d)), 10, RealmWorldGen.MAP_SIZE - 11)
 		if not world.is_land(x, y):
 			continue
-		var bm: int = world.get_biome(x, y)
-		if bm == RealmWorldGen.Biome.MOUNTAIN or bm == RealmWorldGen.Biome.SNOW_PEAK:
+		if not _is_safe_from_volcanoes(x, y, 5.0):
 			continue
 		var clear: bool = true
 		for ec: Dictionary in cities:
@@ -1239,20 +1360,73 @@ func _find_new_city_site(origin: Vector2i, pending: Array[Dictionary]) -> Vector
 
 
 func _pave_road_line(a: Vector2i, b: Vector2i, road_kind: int = 5, bridge_style: String = "wood") -> void:
-	var steps: int = maxi(absi(b.x - a.x), absi(b.y - a.y))
-	if steps <= 0 or steps > 72:
+	var total_dx: int = b.x - a.x
+	var total_dy: int = b.y - a.y
+	var cheb: int = maxi(absi(total_dx), absi(total_dy))
+	if cheb <= 0 or cheb > 72:
 		return
-	for s in range(steps + 1):
-		var t: float = float(s) / float(steps)
-		var x: int = int(round(lerpf(float(a.x), float(b.x), t)))
-		var y: int = int(round(lerpf(float(a.y), float(b.y), t)))
-		if not world.in_bounds(x, y):
-			continue
-		if world.is_water(x, y):
-			if world.get_biome(x, y) == RealmWorldGen.Biome.RIVER:
-				world.try_build_bridge(x, y, bridge_style)
-		elif world.road_grid[y * RealmWorldGen.MAP_SIZE + x] == 0:
-			world.set_tile_road(x, y, road_kind)
+	var perp: Vector2i = Vector2i(0, 1) if absi(total_dx) >= absi(total_dy) else Vector2i(1, 0)
+	var cur: Vector2i = a
+	var visited: Dictionary = {cur: true}
+	var max_steps: int = absi(total_dx) + absi(total_dy) + 12
+	var sz: int = RealmWorldGen.MAP_SIZE
+	for _s in range(max_steps + 1):
+		if world.in_bounds(cur.x, cur.y):
+			if world.is_water(cur.x, cur.y):
+				if world.get_biome(cur.x, cur.y) == RealmWorldGen.Biome.RIVER:
+					world.try_build_bridge(cur.x, cur.y, bridge_style)
+			elif _is_passable_land(cur.x, cur.y) and world.road_grid[cur.y * sz + cur.x] == 0:
+				world.set_tile_road(cur.x, cur.y, road_kind)
+		if cur == b:
+			break
+		var rem_x: int = b.x - cur.x
+		var rem_y: int = b.y - cur.y
+		var cands: Array[Vector2i] = []
+		if rem_x != 0:
+			cands.append(Vector2i(cur.x + (1 if rem_x > 0 else -1), cur.y))
+		if rem_y != 0:
+			cands.append(Vector2i(cur.x, cur.y + (1 if rem_y > 0 else -1)))
+		if cands.size() == 2:
+			var e0: int = absi((cands[0].x - a.x) * total_dy - (cands[0].y - a.y) * total_dx)
+			var e1: int = absi((cands[1].x - a.x) * total_dy - (cands[1].y - a.y) * total_dx)
+			if e1 < e0:
+				var tmp: Vector2i = cands[0]
+				cands[0] = cands[1]
+				cands[1] = tmp
+		var next_tile: Vector2i = cur
+		var found: bool = false
+		for pass_i in range(2):
+			for cand: Vector2i in cands:
+				if not world.in_bounds(cand.x, cand.y):
+					continue
+				if pass_i == 0 and visited.has(cand):
+					continue
+				if _is_road_step_traversable(cand.x, cand.y):
+					next_tile = cand
+					found = true
+					break
+			if found:
+				break
+		if not found:
+			# 1-tile perpendicular detour check around MOUNTAIN / SNOW_PEAK / VOLCANO_LAVA
+			for side: int in [1, -1]:
+				var det: Vector2i = cur + perp * side
+				if world.in_bounds(det.x, det.y) and not visited.has(det) and _is_road_step_traversable(det.x, det.y):
+					next_tile = det
+					found = true
+					break
+		if not found:
+			# Skip blocked obstacle tile along primary direction without drawing on it
+			next_tile = cands[0]
+		visited[next_tile] = true
+		cur = next_tile
+
+
+func _is_road_step_traversable(tx: int, ty: int) -> bool:
+	if not world.in_bounds(tx, ty):
+		return false
+	var bm: int = world.get_biome(tx, ty)
+	return bm != RealmWorldGen.Biome.MOUNTAIN and bm != RealmWorldGen.Biome.SNOW_PEAK and bm != RealmWorldGen.Biome.VOLCANO_LAVA
 
 
 func _try_spawn_caravan() -> void:
@@ -1647,11 +1821,28 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 			return {"ok": true, "msg": "Founded %s!" % str(nc["name"]), "color": rcol, "city_id": ncid}
 
 		"blight_seed":
-			var brad: int = 7
+			var brad: int = 4
 			for dy in range(-brad, brad + 1):
 				for dx in range(-brad, brad + 1):
-					if dx * dx + dy * dy <= brad * brad:
-						world.set_tile_blight(base_tile.x + dx, base_tile.y + dy)
+					if dx * dx + dy * dy <= brad * brad and rng.randf() < 0.22:
+						var tx_b: int = base_tile.x + dx
+						var ty_b: int = base_tile.y + dy
+						if _is_passable_land(tx_b, ty_b):
+							world.set_tile_blight(tx_b, ty_b)
+			var flora_target: int = rng.randi_range(6, 10)
+			var flora_placed: int = 0
+			for _fp in range(48):
+				if flora_placed >= flora_target:
+					break
+				var fx_b: int = base_tile.x + rng.randi_range(-6, 6)
+				var fy_b: int = base_tile.y + rng.randi_range(-6, 6)
+				if (fx_b - base_tile.x) * (fx_b - base_tile.x) + (fy_b - base_tile.y) * (fy_b - base_tile.y) > 36:
+					continue
+				if _is_passable_land(fx_b, fy_b):
+					var f_idx: int = fy_b * sz + fx_b
+					if world.road_grid[f_idx] == 0 and world.prop_grid[f_idx] == 0 and _is_tile_clear_of_buildings(fx_b, fy_b, 1.5):
+						world.prop_grid[f_idx] = rng.randi_range(33, 42)
+						flora_placed += 1
 			var bkid: int = _find_blight_kingdom_id()
 			var r_cnt: int = rng.randi_range(2, 3)
 			for _ri in range(r_cnt):
@@ -1661,7 +1852,8 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 					ra["species"] = "slime3" if rng.randf() < 0.5 else "spore_boar"
 			_damage_units_aoe(clamped_wp, 110.0, 22.0, 24.0, 0.0, true, bkid)
 			var pcol_b := Color(0.58, 0.96, 0.24)
-			_emit_power_fx("blight_seed", clamped_wp, float(brad * RealmWorldGen.TILE_PX), pcol_b, r_cnt)
+			visual_fx_cue.emit("decal_blight_pool", clamped_wp, pcol_b)
+			_emit_power_fx("blight_seed", clamped_wp, float(6 * RealmWorldGen.TILE_PX), pcol_b, r_cnt)
 			_log("Y%d: Blight spore cloud bloomed!" % year, pcol_b, clamped_wp, "skull")
 			return {"ok": true, "msg": "Blight Seeded!", "color": pcol_b, "city_id": -1}
 
@@ -1770,7 +1962,7 @@ func _emit_power_fx(kind: String, pos: Vector2, radius: float, col: Color, count
 
 
 func _find_nearest_land_tile(origin: Vector2i, max_r: int = 14) -> Vector2i:
-	if world.in_bounds(origin.x, origin.y) and world.is_land(origin.x, origin.y):
+	if world.in_bounds(origin.x, origin.y) and world.is_land(origin.x, origin.y) and world.get_biome(origin.x, origin.y) != RealmWorldGen.Biome.VOLCANO_LAVA:
 		return origin
 	for r in range(1, max_r + 1):
 		for dy in range(-r, r + 1):
@@ -1779,7 +1971,7 @@ func _find_nearest_land_tile(origin: Vector2i, max_r: int = 14) -> Vector2i:
 					continue
 				var tx: int = origin.x + dx
 				var ty: int = origin.y + dy
-				if world.in_bounds(tx, ty) and world.is_land(tx, ty):
+				if world.in_bounds(tx, ty) and world.is_land(tx, ty) and world.get_biome(tx, ty) != RealmWorldGen.Biome.VOLCANO_LAVA:
 					return Vector2i(tx, ty)
 	return Vector2i(-1, -1)
 
@@ -1795,8 +1987,7 @@ func _find_clear_city_tile_near(origin: Vector2i, max_r: int, min_city_dist: flo
 				var ty: int = origin.y + dy
 				if not world.in_bounds(tx, ty) or not world.is_land(tx, ty):
 					continue
-				var bm: int = world.get_biome(tx, ty)
-				if bm == RealmWorldGen.Biome.MOUNTAIN or bm == RealmWorldGen.Biome.SNOW_PEAK:
+				if not _is_safe_from_volcanoes(tx, ty, 5.0):
 					continue
 				var clear: bool = true
 				for ec: Dictionary in cities:
@@ -2666,7 +2857,7 @@ func promote_agent(aid: int) -> Dictionary:
 	return {"ok": true, "msg": "%s Crowned!" % str(a["name"]), "color": pcol, "pos": pos}
 
 
-# --- v8.0.0 Full World Serialization (Compressed Atomic Save/Load) ---
+# --- v9.0.0 Full World Serialization (Schema v3, backwards-compatible with v2) ---
 
 func get_save_data() -> Dictionary:
 	var bld_saved: Array[Dictionary] = []
@@ -2699,6 +2890,7 @@ func get_save_data() -> Dictionary:
 		"prop_grid": world.prop_grid.duplicate(),
 		"bridges": world.bridges.duplicate(true),
 		"landmarks": world.landmarks.duplicate(true),
+		"volcanoes": _get_volcanoes_copy(),
 		"kingdoms": kingdoms.duplicate(true),
 		"cities": cities.duplicate(true),
 		"buildings": bld_saved,
@@ -2749,6 +2941,19 @@ func load_save_data(d: Dictionary) -> bool:
 		world.landmarks.clear()
 		for lv in (d["landmarks"] as Array):
 			world.landmarks.append(lv as Dictionary)
+	var restored_volcanoes: Array[Vector2i] = []
+	if d.has("volcanoes") and d["volcanoes"] is Array:
+		for vv in (d["volcanoes"] as Array):
+			if vv is Vector2i:
+				restored_volcanoes.append(vv as Vector2i)
+	else:
+		restored_volcanoes = _derive_volcanoes_from_biomes()
+	var wv_var: Variant = world.get("volcanoes")
+	if wv_var is Array:
+		var wv_arr: Array = wv_var as Array
+		wv_arr.clear()
+		for vt: Vector2i in restored_volcanoes:
+			wv_arr.append(vt)
 
 	kingdoms.clear()
 	kingdom_map.clear()
@@ -2781,7 +2986,18 @@ func load_save_data(d: Dictionary) -> bool:
 		for bv2 in (d["buildings"] as Array):
 			var bd: Dictionary = bv2 as Dictionary
 			var sp_n: String = str(bd.get("sprite", ""))
-			bd["tex_ref"] = atlas.get_building_tex(sp_n)
+			var b_tex: Texture2D = atlas.get_building_tex(sp_n)
+			if b_tex == null:
+				var b_kid: int = int(bd.get("kingdom_id", -1))
+				var b_race: int = int(kingdom_race_map.get(b_kid, Race.HUMANS))
+				var fb_sp: String = str(CENTER_BUILDING_BY_RACE.get(b_race, "v9_hum_keep.png"))
+				b_tex = atlas.get_building_tex(fb_sp)
+				if b_tex == null:
+					fb_sp = str(LEGACY_BUILDING_FALLBACK_BY_RACE.get(b_race, "mayors_residence.png"))
+					b_tex = atlas.get_building_tex(fb_sp)
+				if b_tex != null:
+					bd["sprite"] = fb_sp
+			bd["tex_ref"] = b_tex
 			buildings.append(bd)
 			var bp: Vector2 = bd["pos"] as Vector2
 			var bt: Vector2i = world.world_to_tile(bp)

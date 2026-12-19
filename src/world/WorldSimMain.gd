@@ -74,6 +74,7 @@ var _saves_panel: PanelContainer = null
 var _saves_list: VBoxContainer = null
 var _saves_storage_lbl: Label = null
 var _saves_btn: Button = null
+var _borders_btn: Button = null
 var _last_era_txt: String = ""
 var _last_season_txt: String = ""
 var _last_stats_txt: String = ""
@@ -520,7 +521,7 @@ func _build_v8_studio_ui() -> void:
 	_toast_pill.add_child(_toast_lbl)
 	_hud_root.add_child(_toast_pill)
 
-	# 3. Insert "Saves & Storage" button into MenuPanel cleanly
+	# 3. Insert "Saves & Storage" and "Borders: ON/OFF" buttons into MenuPanel cleanly
 	var menu_vbox: Node = _menu_panel.get_node_or_null("Margin/VBox")
 	if menu_vbox != null:
 		_saves_btn = Button.new()
@@ -534,6 +535,20 @@ func _build_v8_studio_ui() -> void:
 		)
 		menu_vbox.add_child(_saves_btn)
 		menu_vbox.move_child(_saves_btn, 2)
+
+		_borders_btn = Button.new()
+		_borders_btn.custom_minimum_size = Vector2(0, 40)
+		_borders_btn.text = "Borders: ON" if _renderer.user_borders_enabled else "Borders: OFF"
+		_borders_btn.pressed.connect(func() -> void:
+			_bounce_btn(_borders_btn)
+			_renderer.user_borders_enabled = not _renderer.user_borders_enabled
+			_borders_btn.text = "Borders: ON" if _renderer.user_borders_enabled else "Borders: OFF"
+			if audio != null:
+				audio.play("tap", -12.0)
+			_show_toast("Territory borders shown" if _renderer.user_borders_enabled else "Territory borders hidden")
+		)
+		menu_vbox.add_child(_borders_btn)
+		menu_vbox.move_child(_borders_btn, 4)
 
 	# 4. Ornate 4-Slot Saves & Storage Manager Modal
 	_saves_panel = PanelContainer.new()

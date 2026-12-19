@@ -1,7 +1,7 @@
 class_name RealmWorldSim
 extends RefCounted
 
-## Living Realms v11.0.0 — Shaped Worlds, Bounded A* Roads & Cool 60 FPS Simulator (768x768 @ 8px)!
+## Living Realms v11.1.0 — Fun Gameplay, Player Agency & Bug-Hardened Simulator (768x768 @ 8px)!
 ## - 12 starting kingdoms, 44 v9_* buildings, 100% animated cit_*/v10_* roster
 ## - Real bounded 8-way A* road pathfinding (min-heap, 1600-node cap, trunk reuse 0.58,
 ##   Douglas-Peucker simplification + centripetal Catmull-Rom alpha=0.5, zero loops/ocean stubs)
@@ -160,6 +160,7 @@ const MAX_BIRDS: int = 16
 const MAX_GHOSTS: int = 16
 const MAX_CATS: int = 18
 const MAX_PROJECTILES: int = 90
+const MAX_TORNADOES: int = 3
 const MAX_ROAD_PATHS: int = 480
 const MAX_CHRONICLE: int = 60
 
@@ -201,6 +202,7 @@ var ghosts: Array[Dictionary] = []
 var birds: Array[Dictionary] = []
 var cats: Array[Dictionary] = []
 var projectiles: Array[Dictionary] = []
+var tornadoes: Array[Dictionary] = [] # {"pos", "vel", "age", "ttl", "radius", "phase"}
 var relations: Dictionary = {}
 var active_wars: Dictionary = {} # "min_max" -> {name, start_year, casualties, a, b}
 var chronicle: Array[Dictionary] = []
@@ -308,6 +310,7 @@ func generate_terrain_step(seed_val: int = -1) -> void:
 	birds.clear()
 	cats.clear()
 	projectiles.clear()
+	tornadoes.clear()
 	relations.clear()
 	active_wars.clear()
 	chronicle.clear()
@@ -1183,6 +1186,7 @@ func step_fast(dt: float, is_fast: bool) -> void:
 	_tick_birds(dt)
 	_tick_cats(dt)
 	_tick_projectiles(dt)
+	_tick_tornadoes(dt)
 
 
 func rebuild_border_if_dirty() -> void:
@@ -1312,6 +1316,8 @@ func _check_landmarks() -> void:
 		if not bool(lm.get("is_wonder", false)):
 			continue
 		var lt: Vector2i = lm["tile"]
+		if not world.in_bounds(lt.x, lt.y):
+			continue
 		var owner_now: int = world.owner_grid[lt.y * sz + lt.x]
 		var prev_owner: int = int(lm.get("owner", -1))
 		if owner_now >= 0 and owner_now != prev_owner:
@@ -1699,14 +1705,16 @@ func _pave_road_line(a: Vector2i, b: Vector2i, road_kind: int = 5, bridge_style:
 	if not found:
 		return false
 
-	# Reconstruct tile chain a -> b
+	# Reconstruct tile chain a -> b (bounded against corrupt parent chains)
 	var path_tiles: Array[Vector2i] = []
 	var walk_id: int = goal_id
-	while walk_id != start_id:
+	while walk_id != start_id and path_tiles.size() < MAX_EXPANSIONS + 4:
 		path_tiles.append(Vector2i(walk_id % sz, walk_id / sz))
 		if not parent.has(walk_id):
 			return false
 		walk_id = int(parent[walk_id])
+	if walk_id != start_id:
+		return false
 	path_tiles.append(a)
 	path_tiles.reverse()
 	if path_tiles.size() < 2:
@@ -1715,6 +1723,8 @@ func _pave_road_line(a: Vector2i, b: Vector2i, road_kind: int = 5, bridge_style:
 	# Stamp road_grid underneath for walkability & river bridges
 	var raw_pts: Array[Vector2] = []
 	for pt_t: Vector2i in path_tiles:
+		if not world.in_bounds(pt_t.x, pt_t.y):
+			continue
 		if world.is_water(pt_t.x, pt_t.y):
 			if world.get_biome(pt_t.x, pt_t.y) == RealmWorldGen.Biome.RIVER:
 				world.try_build_bridge(pt_t.x, pt_t.y, bridge_style)
@@ -1723,11 +1733,13 @@ func _pave_road_line(a: Vector2i, b: Vector2i, road_kind: int = 5, bridge_style:
 		raw_pts.append(world.tile_to_world(pt_t.x, pt_t.y))
 
 	# Douglas-Peucker simplification + centripetal Catmull-Rom (alpha=0.5, zero overshoot loops!)
+	if raw_pts.size() < 2:
+		return false
 	var simplified: Array[Vector2] = _simplify_path_dp(raw_pts, 4.5)
 	if simplified.size() < 2:
 		return false
 	var smooth_pts: PackedVector2Array = _subdivide_centripetal_catmull_rom(simplified, 3)
-	if smooth_pts.size() < 2:
+	if smooth_pts.size() < 2 or smooth_pts[0].distance_squared_to(smooth_pts[smooth_pts.size() - 1]) < 16.0:
 		return false
 	road_paths.append({"points": smooth_pts, "race_kind": road_kind})
 	_road_keys[rkey] = true
@@ -1942,6 +1954,54 @@ func _unlock_milestone(mid: String, title: String, detail: String, pos: Vector2)
 	milestone_unlocked.emit(mid, title, detail)
 	_log("Y%d: Milestone — %s! (%s)" % [year, title, detail], Color(1.0, 0.88, 0.38), pos, "crown")
 	sound_cue.emit("upgrade")
+
+
+func get_milestone_progress() -> Dictionary:
+	const TOTAL_MS: int = 9
+	var unlocked_cnt: int = 0
+	var all_ids: Array[String] = [
+		"first_great_city", "road_builder", "trade_network",
+		"century_survived", "peacekeeper", "mythic_legend",
+		"apex_slain", "festival_host", "volcano_watcher",
+	]
+	for mid: String in all_ids:
+		if milestones_unlocked.has(mid):
+			unlocked_cnt += 1
+	var next_label: String = "All Milestones Complete!"
+	if not milestones_unlocked.has("road_builder"):
+		next_label = "Road Builder (%d/15)" % mini(road_paths.size(), 15)
+	elif not milestones_unlocked.has("festival_host"):
+		next_label = "Festival Host (Throw a Feast)"
+	elif not milestones_unlocked.has("trade_network"):
+		var tp: int = 0
+		for rk_m in relations.keys():
+			var rv_m: int = int(relations[rk_m])
+			if rv_m == Relation.TRADE or rv_m == Relation.ALLIANCE:
+				tp += 1
+		next_label = "Trade Network (%d/6)" % mini(maxi(caravans.size(), tp), 6)
+	elif not milestones_unlocked.has("volcano_watcher"):
+		next_label = "Volcano Watcher (Trigger Eruption)"
+	elif not milestones_unlocked.has("first_great_city"):
+		var best_pop: int = 0
+		for c_m: Dictionary in cities:
+			best_pop = maxi(best_pop, int(c_m.get("pop", 0)))
+		next_label = "First Great City (Pop %d/64)" % mini(best_pop, 64)
+	elif not milestones_unlocked.has("peacekeeper"):
+		var al_m: int = 0
+		for ak_m in relations.keys():
+			if int(relations[ak_m]) == Relation.ALLIANCE:
+				al_m += 1
+		next_label = "Peacekeeper (%d/3)" % mini(al_m, 3)
+	elif not milestones_unlocked.has("mythic_legend"):
+		var best_k: int = 0
+		for a_m: Dictionary in agents:
+			best_k = maxi(best_k, int(a_m.get("kills", 0)))
+		next_label = "Mythic Legend (%d/10)" % mini(best_k, 10)
+	elif not milestones_unlocked.has("apex_slain"):
+		next_label = "Apex Slain (Defeat Apex Alpha)"
+	elif not milestones_unlocked.has("century_survived"):
+		next_label = "Century Survived (Y%d/100)" % mini(year, 100)
+	return {"unlocked": unlocked_cnt, "total": TOTAL_MS, "next_label": next_label}
 
 
 func _check_world_milestones() -> void:
@@ -2501,6 +2561,61 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 			_log("Y%d: Wild herd gathered (%d creatures)." % [year, h_cnt], hcol, h_wp, "scroll")
 			return {"ok": true, "msg": "Spawned %d creatures" % h_cnt, "color": hcol, "city_id": -1}
 
+		"tornado":
+			var t_ang: float = rng.randf() * TAU
+			var t_vel := Vector2(cos(t_ang), sin(t_ang)) * rng.randf_range(34.0, 52.0)
+			if tornadoes.size() >= MAX_TORNADOES:
+				tornadoes.pop_front()
+			tornadoes.append({
+				"pos": clamped_wp,
+				"vel": t_vel,
+				"age": 0.0,
+				"ttl": 7.5,
+				"radius": 64.0,
+				"phase": rng.randf() * TAU,
+			})
+			var tcol := Color(0.76, 0.86, 0.94)
+			visual_fx_cue.emit("tornado", clamped_wp, tcol)
+			_emit_power_fx("tornado", clamped_wp, 64.0, tcol, 1)
+			sound_cue.emit("thunder")
+			_log("Y%d: A swirling tornado swept across the realm!" % year, tcol, clamped_wp, "storm")
+			return {"ok": true, "msg": "Tornado Unleashed!", "color": tcol, "city_id": -1}
+
+		"festival":
+			var fc: Dictionary = _find_city_near(clamped_wp)
+			if fc.is_empty():
+				return {"ok": false, "msg": "No city found nearby.", "color": Color(0.72, 0.70, 0.65), "city_id": -1}
+			var fres: Dictionary = city_feast(int(fc["id"]))
+			return {"ok": bool(fres["ok"]), "msg": str(fres["msg"]), "color": fres["color"] as Color, "city_id": int(fres.get("city_id", -1))}
+
+		"erupt":
+			var e_tile: Vector2i = base_tile
+			var best_vd2: float = 200.0 * 200.0
+			var found_volc: bool = false
+			for vv in _get_volcanoes():
+				if vv is Vector2i:
+					var vt_e: Vector2i = vv as Vector2i
+					var vwp_e: Vector2 = world.tile_to_world(vt_e.x, vt_e.y)
+					var vd2: float = clamped_wp.distance_squared_to(vwp_e)
+					if vd2 <= best_vd2:
+						best_vd2 = vd2
+						e_tile = vt_e
+						found_volc = true
+			var ewp: Vector2 = world.tile_to_world(e_tile.x, e_tile.y)
+			if world.in_bounds(e_tile.x, e_tile.y):
+				world.stamp_scorch(e_tile.x, e_tile.y)
+			fertility_years["%d_%d" % [e_tile.x, e_tile.y]] = 2
+			_damage_units_aoe(ewp, 72.0, 28.0, 48.0, 18.0, false, -1, "Survived Eruption")
+			var ecol := Color(1.0, 0.44, 0.14)
+			visual_fx_cue.emit("erupt", ewp, ecol)
+			_emit_power_fx("erupt", ewp, 110.0, ecol, 5)
+			world_event_fx.emit("eruption", ewp, ecol)
+			sound_cue.emit("quake")
+			_unlock_milestone("volcano_watcher", "Volcano Watcher", "Witnessed a magma eruption & ash bloom!", ewp)
+			var elabel: String = "Volcano Eruption!" if found_volc else "Lava Geyser!"
+			_log("Y%d: %s Ash enriches nearby farms (+35%% crops for 2 yrs)!" % [year, elabel], ecol, ewp, "ember")
+			return {"ok": true, "msg": elabel, "color": ecol, "city_id": -1}
+
 	return {"ok": false, "msg": "Unknown power.", "color": Color.GRAY, "city_id": -1}
 
 
@@ -2736,7 +2851,7 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 			continue
 		a["prev_pos"] = a["pos"]
 		if float(a["cooldown"]) > 0.0:
-			a["cooldown"] = float(a["cooldown"]) - dt
+			a["cooldown"] = maxf(0.0, float(a["cooldown"]) - dt)
 		if float(a["atk_timer"]) > 0.0:
 			a["atk_timer"] = maxf(0.0, float(a["atk_timer"]) - dt)
 		if float(a["flash"]) > 0.0:
@@ -2755,8 +2870,8 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 		var traits: Array = a.get("traits", []) as Array
 		var is_pacifist: bool = traits.has("PACIFIST")
 
-		# Throttled passive trait ticks + reactive mood updates (zero per-frame overhead)
-		var p_timer: float = float(a.get("passive_timer", 1.5)) - dt
+		# Throttled passive trait ticks + reactive mood updates (uses step_dt for staggered wildlife!)
+		var p_timer: float = float(a.get("passive_timer", 1.5)) - step_dt
 		if p_timer <= 0.0:
 			a["passive_timer"] = 2.5
 			if traits.has("BLESSED") and float(a["hp"]) < float(a["max_hp"]):
@@ -3082,6 +3197,11 @@ func _siege_city(c: Dictionary, attacker_kid: int, dmg: float) -> void:
 				old_k["alive"] = false
 				old_k["capital_id"] = -1
 			capital_pos_map.erase(old_kid)
+			# Purge dead kingdom's in-flight caravans so gold never flows to fallen realms
+			for cvi in range(caravans.size() - 1, -1, -1):
+				var cv_d: Dictionary = caravans[cvi]
+				if int(cv_d.get("kid", -1)) == old_kid or int(cv_d.get("dest_kid", -1)) == old_kid:
+					caravans.remove_at(cvi)
 			_recount_wars()
 			_log("Y%d: %s has FALLEN!" % [year, str(old_k.get("name", "?"))], Color(0.95, 0.25, 0.35), c_wp, "skull")
 			sound_cue.emit("gameover")
@@ -3090,6 +3210,48 @@ func _siege_city(c: Dictionary, attacker_kid: int, dmg: float) -> void:
 			old_k["capital_id"] = int(best_rem["id"])
 			var bt: Vector2i = best_rem["tile"]
 			capital_pos_map[old_kid] = world.tile_to_world(bt.x, bt.y)
+
+
+func _tick_tornadoes(dt: float) -> void:
+	if tornadoes.is_empty():
+		return
+	var max_w: float = float(RealmWorldGen.WORLD_PX) - 32.0
+	for i in range(tornadoes.size() - 1, -1, -1):
+		var td: Dictionary = tornadoes[i]
+		var age: float = float(td["age"]) + dt
+		var ttl: float = float(td["ttl"])
+		if age >= ttl:
+			tornadoes.remove_at(i)
+			continue
+		var phase: float = float(td["phase"]) + dt * 2.4
+		var vel: Vector2 = td["vel"] as Vector2
+		var wobble := Vector2(sin(phase) * 18.0, cos(phase * 0.8) * 18.0)
+		var pos: Vector2 = (td["pos"] as Vector2) + (vel + wobble) * dt
+		if pos.x < 32.0 or pos.x > max_w:
+			vel.x = -vel.x
+		if pos.y < 32.0 or pos.y > max_w:
+			vel.y = -vel.y
+		pos = Vector2(clampf(pos.x, 32.0, max_w), clampf(pos.y, 32.0, max_w))
+		td["age"] = age
+		td["phase"] = phase
+		td["vel"] = vel
+		td["pos"] = pos
+		var rad: float = float(td["radius"])
+		var r2: float = rad * rad
+		for a: Dictionary in agents:
+			if float(a["hp"]) <= 0.0:
+				continue
+			var ap: Vector2 = a["pos"] as Vector2
+			var diff: Vector2 = ap - pos
+			var d2: float = diff.length_squared()
+			if d2 > 1.0 and d2 <= r2:
+				var d: float = sqrt(d2)
+				var radial: Vector2 = diff / d
+				var swirl := Vector2(-radial.y, radial.x)
+				var push: Vector2 = (swirl * 38.0 + radial * 18.0) * (1.0 - d / maxf(rad, 1.0)) * dt
+				var np: Vector2 = ap + push
+				a["pos"] = Vector2(clampf(np.x, 8.0, float(RealmWorldGen.WORLD_PX) - 8.0), clampf(np.y, 8.0, float(RealmWorldGen.WORLD_PX) - 8.0))
+				a["hp"] = maxf(1.0, float(a["hp"]) - 2.2 * dt)
 
 
 func _tick_projectiles(dt: float) -> void:
@@ -3249,6 +3411,19 @@ func _recount_wars() -> void:
 			stale_keys.append(wk)
 	for sk: String in stale_keys:
 		active_wars.erase(sk)
+	# Also purge truces involving dead/missing kingdoms
+	var stale_tr: Array[String] = []
+	for tk_var in truce_years.keys():
+		var tk_parts: PackedStringArray = str(tk_var).split("_")
+		if tk_parts.size() != 2:
+			stale_tr.append(str(tk_var))
+			continue
+		var tka: Dictionary = get_kingdom(tk_parts[0].to_int())
+		var tkb: Dictionary = get_kingdom(tk_parts[1].to_int())
+		if tka.is_empty() or tkb.is_empty() or not bool(tka["alive"]) or not bool(tkb["alive"]):
+			stale_tr.append(str(tk_var))
+	for stk: String in stale_tr:
+		truce_years.erase(stk)
 
 	var war_cnt: int = 0
 	for i in range(kingdoms.size()):
@@ -3360,8 +3535,9 @@ func bless_agent(aid: int) -> Dictionary:
 	var a: Dictionary = get_agent_by_id(aid)
 	if a.is_empty() or float(a["hp"]) <= 0.0:
 		return {"ok": false, "msg": "Unit has fallen.", "color": Color(0.75, 0.72, 0.65), "pos": WORLD_CENTER}
-	a["max_hp"] = float(a["max_hp"]) + 10.0
+	a["max_hp"] = float(a["max_hp"]) + 12.0
 	a["hp"] = a["max_hp"]
+	a["dmg"] = float(a["dmg"]) + 2.0
 	a["mood"] = "Inspired"
 	var role: String = str(a["role"])
 	if role != "farm" and role != "wildlife":
@@ -3369,15 +3545,154 @@ func bless_agent(aid: int) -> Dictionary:
 		if not traits.has("BLESSED") and traits.size() < 2:
 			traits.append("BLESSED")
 			a["traits"] = traits
-	if str(a.get("aura", "")).is_empty():
-		a["aura"] = "amber"
-	add_agent_deed(a, "Blessed by the Observer")
+	a["aura"] = "amber"
+	add_agent_deed(a, "Favored of the Gods")
 	var pos: Vector2 = a["pos"] as Vector2
 	var bcol := Color(1.0, 0.88, 0.40)
+	visual_fx_cue.emit("bless", pos, bcol)
 	visual_fx_cue.emit("promote", pos, bcol)
 	world_event_fx.emit("magic", pos, bcol)
 	sound_cue.emit("upgrade")
 	return {"ok": true, "msg": "%s Blessed!" % str(a["name"]), "color": bcol, "pos": pos}
+
+
+func _find_city_near(wp: Vector2) -> Dictionary:
+	var best: Dictionary = {}
+	var best_d2: float = INF
+	for c: Dictionary in cities:
+		var ct: Vector2i = c["tile"] as Vector2i
+		var d2: float = wp.distance_squared_to(world.tile_to_world(ct.x, ct.y))
+		if d2 < best_d2:
+			best_d2 = d2
+			best = c
+	return best
+
+
+func city_feast(city_id: int) -> Dictionary:
+	var c: Dictionary = get_city(city_id)
+	if c.is_empty():
+		return {"ok": false, "msg": "City not found.", "color": Color(0.72, 0.70, 0.65), "city_id": -1}
+	var k: Dictionary = get_kingdom(int(c["kingdom_id"]))
+	var ct: Vector2i = c["tile"] as Vector2i
+	var cwp: Vector2 = world.tile_to_world(ct.x, ct.y)
+	c["pop"] = int(c["pop"]) + 2
+	if not k.is_empty():
+		k["stability"] = clampf(float(k.get("stability", 78.0)) + 12.0, 5.0, 100.0)
+	_heal_units_and_cities(cwp, 130.0, 45.0, 20.0, "Celebrated Grand Feast", "Joyful")
+	for a: Dictionary in agents:
+		if int(a["city_id"]) == city_id and bool(a["is_hero"]):
+			a["mood"] = "Inspired"
+	var fcol := Color(1.0, 0.84, 0.34)
+	visual_fx_cue.emit("festival", cwp, fcol)
+	_emit_power_fx("festival", cwp, 120.0, fcol, 1)
+	sound_cue.emit("dawn")
+	_unlock_milestone("festival_host", "Festival Host", "Celebrated a grand festival in %s!" % str(c["name"]), cwp)
+	_log("Y%d: Golden festival lit up %s (+2 pop, +12 stability)!" % [year, str(c["name"])], fcol, cwp, "crown")
+	return {"ok": true, "msg": "Festival in %s!" % str(c["name"]), "color": fcol, "city_id": city_id}
+
+
+func city_recruit(city_id: int) -> Dictionary:
+	var c: Dictionary = get_city(city_id)
+	if c.is_empty():
+		return {"ok": false, "msg": "City not found.", "color": Color(0.72, 0.70, 0.65), "agent_id": -1}
+	if agents.size() >= MAX_AGENTS:
+		return {"ok": false, "msg": "Population cap reached (%d)." % MAX_AGENTS, "color": Color(0.78, 0.68, 0.48), "agent_id": -1}
+	var kid: int = int(c["kingdom_id"])
+	var k: Dictionary = get_kingdom(kid)
+	if k.is_empty():
+		return {"ok": false, "msg": "Kingdom has fallen.", "color": Color(0.72, 0.70, 0.65), "agent_id": -1}
+	var race: int = int(k["race"])
+	var ct: Vector2i = c["tile"] as Vector2i
+	var cwp: Vector2 = world.tile_to_world(ct.x, ct.y) + Vector2(rng.randf_range(-18.0, 18.0), rng.randf_range(-18.0, 18.0))
+	var make_champ: bool = int(c.get("tier", 0)) >= 2
+	var unit: Dictionary = _spawn_agent(kid, city_id, race, "hero" if make_champ else "soldier", cwp, make_champ, false)
+	if unit.is_empty():
+		return {"ok": false, "msg": "Could not recruit defender.", "color": Color(0.72, 0.70, 0.65), "agent_id": -1}
+	unit["mood"] = "Inspired"
+	add_agent_deed(unit, "Sworn Defender of %s" % str(c["name"]))
+	var col: Color = k["color"] as Color
+	visual_fx_cue.emit("levelup", cwp, col)
+	sound_cue.emit("upgrade")
+	if make_champ:
+		_log("Y%d: Champion %s enlisted to defend %s!" % [year, str(unit["name"]), str(c["name"])], col, cwp, "shield")
+	return {"ok": true, "msg": "Recruited %s (%s)!" % [str(unit["name"]), "Champion" if make_champ else "Guard"], "color": col, "agent_id": int(unit["id"])}
+
+
+func city_diplo_shift(city_id: int) -> Dictionary:
+	var c: Dictionary = get_city(city_id)
+	if c.is_empty():
+		return {"ok": false, "msg": "City not found.", "color": Color(0.72, 0.70, 0.65), "city_id": -1}
+	var ka: Dictionary = get_kingdom(int(c["kingdom_id"]))
+	if ka.is_empty() or not bool(ka["alive"]):
+		return {"ok": false, "msg": "Empire has fallen.", "color": Color(0.72, 0.70, 0.65), "city_id": -1}
+	var ida: int = int(ka["id"])
+	var cap_a: Vector2 = capital_pos_map.get(ida, world.tile_to_world((c["tile"] as Vector2i).x, (c["tile"] as Vector2i).y)) as Vector2
+	var kb: Dictionary = {}
+	var best_kd2: float = INF
+	for ok: Dictionary in kingdoms:
+		if not bool(ok["alive"]) or int(ok["id"]) == ida:
+			continue
+		var kp: Vector2 = capital_pos_map.get(int(ok["id"]), WORLD_CENTER) as Vector2
+		var kd2: float = cap_a.distance_squared_to(kp)
+		if kd2 < best_kd2:
+			best_kd2 = kd2
+			kb = ok
+	if kb.is_empty():
+		return {"ok": false, "msg": "No living rival empire.", "color": Color(0.72, 0.70, 0.65), "city_id": city_id}
+	var idb: int = int(kb["id"])
+	var cap_b: Vector2 = capital_pos_map.get(idb, WORLD_CENTER) as Vector2
+	var was_war: bool = (get_relation(ida, idb) == Relation.WAR)
+	if was_war:
+		set_relation(ida, idb, Relation.TRUCE)
+		truce_years["%d_%d" % [mini(ida, idb), maxi(ida, idb)]] = 4
+		var tcol := Color(0.38, 0.92, 0.62)
+		_emit_power_fx("spark_war", cap_a, 64.0, tcol, 0, cap_b)
+		_log("Y%d: Truce forged: %s & %s!" % [year, str(ka["name"]), str(kb["name"])], tcol, cap_a, "scroll")
+		return {"ok": true, "msg": "Truce: %s & %s" % [str(ka["name"]), str(kb["name"])], "color": tcol, "city_id": city_id}
+	set_relation(ida, idb, Relation.WAR)
+	var wcol := Color(0.96, 0.30, 0.28)
+	_emit_power_fx("spark_war", cap_a, 64.0, wcol, 1, cap_b)
+	_log("Y%d: %s declared war on %s!" % [year, str(ka["name"]), str(kb["name"])], wcol, cap_a, "flame")
+	return {"ok": true, "msg": "War: %s vs %s!" % [str(ka["name"]), str(kb["name"])], "color": wcol, "city_id": city_id}
+
+
+func get_best_hotspot() -> Dictionary:
+	# Priority: siege > boss > active battle > tornado > eruption/fertility > high-kill hero > capital
+	var best_siege: Dictionary = {}
+	var best_st: float = 0.0
+	for c: Dictionary in cities:
+		if bool(c.get("under_siege", false)) and float(c.get("siege_timer", 0.0)) > best_st:
+			best_st = float(c["siege_timer"])
+			best_siege = c
+	if not best_siege.is_empty():
+		var st: Vector2i = best_siege["tile"] as Vector2i
+		return {"pos": world.tile_to_world(st.x, st.y), "label": "Siege of %s!" % str(best_siege["name"]), "zoom": 1.6, "city_id": int(best_siege["id"]), "agent_id": -1}
+	for a: Dictionary in agents:
+		if float(a["hp"]) > 0.0 and str(a.get("species", "")) == "apex_alpha":
+			return {"pos": a["pos"] as Vector2, "label": "Apex Alpha Sighting!", "zoom": 1.8, "city_id": -1, "agent_id": int(a["id"])}
+	for a2: Dictionary in agents:
+		if float(a2["hp"]) > 0.0 and int(a2.get("combat_target_id", -1)) >= 0 and float(a2.get("atk_timer", 0.0)) > 0.0:
+			return {"pos": a2["pos"] as Vector2, "label": "Skirmish: %s!" % str(a2.get("name", "Warrior")), "zoom": 1.7, "city_id": int(a2.get("city_id", -1)), "agent_id": int(a2["id"])}
+	if not tornadoes.is_empty():
+		return {"pos": tornadoes[0]["pos"] as Vector2, "label": "Swirling Tornado!", "zoom": 1.3, "city_id": -1, "agent_id": -1}
+	for fk_h in fertility_years.keys():
+		if int(fertility_years[fk_h]) > 0:
+			var fp: PackedStringArray = str(fk_h).split("_")
+			if fp.size() == 2:
+				return {"pos": world.tile_to_world(fp[0].to_int(), fp[1].to_int()), "label": "Fertile Ash Bloom!", "zoom": 1.1, "city_id": -1, "agent_id": -1}
+	var best_hero: Dictionary = {}
+	var best_kills: int = 2
+	for ah: Dictionary in agents:
+		if float(ah["hp"]) > 0.0 and int(ah.get("kills", 0)) > best_kills:
+			best_kills = int(ah["kills"])
+			best_hero = ah
+	if not best_hero.is_empty():
+		return {"pos": best_hero["pos"] as Vector2, "label": "%s (%d kills)" % [str(best_hero["name"]), best_kills], "zoom": 1.8, "city_id": int(best_hero.get("city_id", -1)), "agent_id": int(best_hero["id"])}
+	for c_cap: Dictionary in cities:
+		if bool(c_cap.get("is_capital", false)):
+			var cap_t: Vector2i = c_cap["tile"] as Vector2i
+			return {"pos": world.tile_to_world(cap_t.x, cap_t.y), "label": "Capital: %s" % str(c_cap["name"]), "zoom": 1.2, "city_id": int(c_cap["id"]), "agent_id": -1}
+	return {"pos": WORLD_CENTER, "label": "Heart of the Realm", "zoom": 0.65, "city_id": -1, "agent_id": -1}
 
 
 func promote_agent(aid: int) -> Dictionary:
@@ -3623,18 +3938,24 @@ func load_save_data(d: Dictionary) -> bool:
 	world.bridges.clear()
 	if d.has("bridges") and d["bridges"] is Array:
 		for bv in (d["bridges"] as Array):
+			if not (bv is Dictionary):
+				continue
 			var br: Dictionary = (bv as Dictionary).duplicate(true)
+			var bt_raw: Variant = br.get("tile", Vector2i.ZERO)
+			if not (bt_raw is Vector2i):
+				continue
+			var bt_old: Vector2i = bt_raw as Vector2i
 			if need_rescale:
-				var bt_old: Vector2i = br.get("tile", Vector2i.ZERO) as Vector2i
-				var bt_new := Vector2i(clampi(int(round(float(bt_old.x) * tile_scale)), 0, target_sz - 1), clampi(int(round(float(bt_old.y) * tile_scale)), 0, target_sz - 1))
-				br["tile"] = bt_new
+				br["tile"] = Vector2i(clampi(int(round(float(bt_old.x) * tile_scale)), 0, target_sz - 1), clampi(int(round(float(bt_old.y) * tile_scale)), 0, target_sz - 1))
 				br["span"] = maxi(1, int(round(float(int(br.get("span", 1))) * tile_scale)))
 				if br.has("center_wp") and br["center_wp"] is Vector2:
 					br["center_wp"] = (br["center_wp"] as Vector2) * world_scale
+			else:
+				br["tile"] = Vector2i(clampi(bt_old.x, 0, target_sz - 1), clampi(bt_old.y, 0, target_sz - 1))
 			var bsx: int = 1 if str(br.get("dir", "h")) == "h" else 0
 			var bsy: int = 0 if bsx == 1 else 1
-			var btile: Vector2i = br.get("tile", Vector2i.ZERO) as Vector2i
-			for bk in range(int(br.get("span", 1))):
+			var btile: Vector2i = br["tile"] as Vector2i
+			for bk in range(maxi(1, int(br.get("span", 1)))):
 				var bwx: int = btile.x + bsx * bk
 				var bwy: int = btile.y + bsy * bk
 				if world.in_bounds(bwx, bwy):
@@ -3644,10 +3965,17 @@ func load_save_data(d: Dictionary) -> bool:
 	world.landmarks.clear()
 	if d.has("landmarks") and d["landmarks"] is Array:
 		for lv in (d["landmarks"] as Array):
+			if not (lv is Dictionary):
+				continue
 			var ld: Dictionary = (lv as Dictionary).duplicate(true)
-			if need_rescale and ld.has("tile") and ld["tile"] is Vector2i:
+			if ld.has("tile") and ld["tile"] is Vector2i:
 				var lt_old: Vector2i = ld["tile"] as Vector2i
-				ld["tile"] = Vector2i(clampi(int(round(float(lt_old.x) * tile_scale)), 0, target_sz - 1), clampi(int(round(float(lt_old.y) * tile_scale)), 0, target_sz - 1))
+				if need_rescale:
+					ld["tile"] = Vector2i(clampi(int(round(float(lt_old.x) * tile_scale)), 0, target_sz - 1), clampi(int(round(float(lt_old.y) * tile_scale)), 0, target_sz - 1))
+				else:
+					ld["tile"] = Vector2i(clampi(lt_old.x, 0, target_sz - 1), clampi(lt_old.y, 0, target_sz - 1))
+			else:
+				continue
 			world.landmarks.append(ld)
 
 	var restored_volcanoes: Array[Vector2i] = []
@@ -3657,6 +3985,8 @@ func load_save_data(d: Dictionary) -> bool:
 				var vt_raw: Vector2i = vv as Vector2i
 				if need_rescale:
 					vt_raw = Vector2i(clampi(int(round(float(vt_raw.x) * tile_scale)), 0, target_sz - 1), clampi(int(round(float(vt_raw.y) * tile_scale)), 0, target_sz - 1))
+				else:
+					vt_raw = Vector2i(clampi(vt_raw.x, 0, target_sz - 1), clampi(vt_raw.y, 0, target_sz - 1))
 				restored_volcanoes.append(vt_raw)
 	else:
 		restored_volcanoes = _derive_volcanoes_from_biomes()
@@ -3671,43 +4001,68 @@ func load_save_data(d: Dictionary) -> bool:
 	kingdom_map.clear()
 	kingdom_color_map.clear()
 	kingdom_race_map.clear()
-	for kv in (d["kingdoms"] as Array):
-		var kd: Dictionary = (kv as Dictionary).duplicate(true)
-		kingdoms.append(kd)
-		var kid: int = int(kd["id"])
-		kingdom_map[kid] = kd
-		kingdom_color_map[kid] = kd["color"] as Color
-		kingdom_race_map[kid] = int(kd["race"])
+	if d["kingdoms"] is Array:
+		for kv in (d["kingdoms"] as Array):
+			if not (kv is Dictionary):
+				continue
+			var kd: Dictionary = (kv as Dictionary).duplicate(true)
+			if not kd.has("id") or not (kd.get("color", null) is Color):
+				continue
+			kingdoms.append(kd)
+			var kid: int = int(kd["id"])
+			kingdom_map[kid] = kd
+			kingdom_color_map[kid] = kd["color"] as Color
+			kingdom_race_map[kid] = int(kd.get("race", Race.HUMANS))
 
 	cities.clear()
 	city_map.clear()
 	capital_pos_map.clear()
 	if d.has("cities") and d["cities"] is Array:
 		for cv in (d["cities"] as Array):
+			if not (cv is Dictionary):
+				continue
 			var cd: Dictionary = (cv as Dictionary).duplicate(true)
-			if need_rescale and cd.has("tile") and cd["tile"] is Vector2i:
-				var ct_old: Vector2i = cd["tile"] as Vector2i
+			if not cd.has("id") or not (cd.get("tile", null) is Vector2i):
+				continue
+			var ct_old: Vector2i = cd["tile"] as Vector2i
+			if need_rescale:
 				cd["tile"] = Vector2i(clampi(int(round(float(ct_old.x) * tile_scale)), 0, target_sz - 1), clampi(int(round(float(ct_old.y) * tile_scale)), 0, target_sz - 1))
-				cd["radius"] = int(round(float(int(cd.get("radius", 7))) * tile_scale))
+				cd["radius"] = maxi(6, int(round(float(int(cd.get("radius", 7))) * tile_scale)))
+			else:
+				cd["tile"] = Vector2i(clampi(ct_old.x, 0, target_sz - 1), clampi(ct_old.y, 0, target_sz - 1))
+				cd["radius"] = maxi(6, int(cd.get("radius", 14)))
+			cd["pop"] = maxi(1, int(cd.get("pop", 6)))
+			cd["max_hp"] = maxf(20.0, float(cd.get("max_hp", 140.0)))
+			cd["hp"] = clampf(float(cd.get("hp", cd["max_hp"])), 1.0, float(cd["max_hp"]))
 			cities.append(cd)
 			city_map[int(cd["id"])] = cd
 			if bool(cd.get("is_capital", false)):
 				var ct: Vector2i = cd["tile"] as Vector2i
-				capital_pos_map[int(cd["kingdom_id"])] = world.tile_to_world(ct.x, ct.y)
+				capital_pos_map[int(cd.get("kingdom_id", -1))] = world.tile_to_world(ct.x, ct.y)
 
 	buildings.clear()
 	for ci in range(RealmWorldGen.TOTAL_CHUNKS):
 		(chunk_buildings[ci] as Array).clear()
 	if d.has("buildings") and d["buildings"] is Array:
 		for bv2 in (d["buildings"] as Array):
+			if not (bv2 is Dictionary):
+				continue
 			var bd: Dictionary = (bv2 as Dictionary).duplicate(true)
-			if need_rescale and bd.has("tile") and bd["tile"] is Vector2i:
+			if bd.has("tile") and bd["tile"] is Vector2i:
 				var bt_o: Vector2i = bd["tile"] as Vector2i
-				var bt_n := Vector2i(clampi(int(round(float(bt_o.x) * tile_scale)), 0, target_sz - 1), clampi(int(round(float(bt_o.y) * tile_scale)), 0, target_sz - 1))
+				var bt_n: Vector2i = Vector2i(
+					clampi(int(round(float(bt_o.x) * tile_scale)) if need_rescale else bt_o.x, 0, target_sz - 1),
+					clampi(int(round(float(bt_o.y) * tile_scale)) if need_rescale else bt_o.y, 0, target_sz - 1)
+				)
 				bd["tile"] = bt_n
-				bd["pos"] = world.tile_to_world(bt_n.x, bt_n.y)
-			elif need_rescale and bd.has("pos") and bd["pos"] is Vector2:
-				bd["pos"] = (bd["pos"] as Vector2) * world_scale
+				if need_rescale or not (bd.get("pos", null) is Vector2):
+					bd["pos"] = world.tile_to_world(bt_n.x, bt_n.y)
+			elif bd.has("pos") and bd["pos"] is Vector2:
+				var bp_raw: Vector2 = (bd["pos"] as Vector2) * (world_scale if need_rescale else 1.0)
+				bd["pos"] = Vector2(clampf(bp_raw.x, 8.0, max_w), clampf(bp_raw.y, 8.0, max_w))
+				bd["tile"] = world.world_to_tile(bd["pos"] as Vector2)
+			else:
+				continue
 			var sp_n: String = str(bd.get("sprite", ""))
 			var b_tex: Texture2D = atlas.get_building_tex(sp_n)
 			if b_tex == null:
@@ -3731,12 +4086,21 @@ func load_save_data(d: Dictionary) -> bool:
 	agents.clear()
 	if d.has("agents") and d["agents"] is Array:
 		for av in (d["agents"] as Array):
+			if not (av is Dictionary):
+				continue
 			var ad: Dictionary = (av as Dictionary).duplicate(true)
-			if need_rescale:
-				for pkey: String in ["pos", "prev_pos", "target"]:
-					if ad.has(pkey) and ad[pkey] is Vector2:
-						var np: Vector2 = (ad[pkey] as Vector2) * world_scale
-						ad[pkey] = Vector2(clampf(np.x, 8.0, max_w), clampf(np.y, 8.0, max_w))
+			if not (ad.get("pos", null) is Vector2):
+				continue
+			var hp_max_l: float = maxf(1.0, float(ad.get("max_hp", 24.0)))
+			var hp_l: float = float(ad.get("hp", hp_max_l))
+			if is_nan(hp_l) or is_nan(hp_max_l) or hp_l <= 0.0:
+				continue
+			ad["max_hp"] = hp_max_l
+			ad["hp"] = clampf(hp_l, 0.5, hp_max_l)
+			for pkey: String in ["pos", "prev_pos", "target"]:
+				if ad.has(pkey) and ad[pkey] is Vector2:
+					var np: Vector2 = (ad[pkey] as Vector2) * (world_scale if need_rescale else 1.0)
+					ad[pkey] = Vector2(clampf(np.x, 8.0, max_w), clampf(np.y, 8.0, max_w))
 			# Migrate legacy static rpg_npc citizens to animated v10 cit_* sheets!
 			if str(ad.get("species", "")) == "rpg_npc":
 				var arace: int = int(ad.get("race", Race.HUMANS))
@@ -3747,32 +4111,42 @@ func load_save_data(d: Dictionary) -> bool:
 	caravans.clear()
 	if d.has("caravans") and d["caravans"] is Array:
 		for cv2 in (d["caravans"] as Array):
+			if not (cv2 is Dictionary):
+				continue
 			var cvd: Dictionary = (cv2 as Dictionary).duplicate(true)
-			if need_rescale:
-				for ckey: String in ["pos", "prev_pos", "dest"]:
-					if cvd.has(ckey) and cvd[ckey] is Vector2:
-						var cp_n: Vector2 = (cvd[ckey] as Vector2) * world_scale
-						cvd[ckey] = Vector2(clampf(cp_n.x, 8.0, max_w), clampf(cp_n.y, 8.0, max_w))
+			if not (cvd.get("pos", null) is Vector2) or not (cvd.get("dest", null) is Vector2):
+				continue
+			for ckey: String in ["pos", "prev_pos", "dest"]:
+				if cvd.has(ckey) and cvd[ckey] is Vector2:
+					var cp_n: Vector2 = (cvd[ckey] as Vector2) * (world_scale if need_rescale else 1.0)
+					cvd[ckey] = Vector2(clampf(cp_n.x, 8.0, max_w), clampf(cp_n.y, 8.0, max_w))
 			caravans.append(cvd)
 	birds.clear()
 	if d.has("birds") and d["birds"] is Array:
 		for bv3 in (d["birds"] as Array):
+			if not (bv3 is Dictionary):
+				continue
 			var bvd: Dictionary = (bv3 as Dictionary).duplicate(true)
-			if need_rescale and bvd.has("pos") and bvd["pos"] is Vector2:
-				var bp_n: Vector2 = (bvd["pos"] as Vector2) * world_scale
-				bvd["pos"] = Vector2(clampf(bp_n.x, 28.0, max_w - 20.0), clampf(bp_n.y, 28.0, max_w - 20.0))
+			if not (bvd.get("pos", null) is Vector2):
+				continue
+			var bp_n: Vector2 = (bvd["pos"] as Vector2) * (world_scale if need_rescale else 1.0)
+			bvd["pos"] = Vector2(clampf(bp_n.x, 28.0, max_w - 20.0), clampf(bp_n.y, 28.0, max_w - 20.0))
 			birds.append(bvd)
 	cats.clear()
 	if d.has("cats") and d["cats"] is Array:
 		for ct2 in (d["cats"] as Array):
+			if not (ct2 is Dictionary):
+				continue
 			var ctd: Dictionary = (ct2 as Dictionary).duplicate(true)
-			if need_rescale:
-				for k_ct: String in ["pos", "target"]:
-					if ctd.has(k_ct) and ctd[k_ct] is Vector2:
-						var ctp: Vector2 = (ctd[k_ct] as Vector2) * world_scale
-						ctd[k_ct] = Vector2(clampf(ctp.x, 8.0, max_w), clampf(ctp.y, 8.0, max_w))
+			if not (ctd.get("pos", null) is Vector2) or not city_map.has(int(ctd.get("city_id", -1))):
+				continue
+			for k_ct: String in ["pos", "target"]:
+				if ctd.has(k_ct) and ctd[k_ct] is Vector2:
+					var ctp: Vector2 = (ctd[k_ct] as Vector2) * (world_scale if need_rescale else 1.0)
+					ctd[k_ct] = Vector2(clampf(ctp.x, 8.0, max_w), clampf(ctp.y, 8.0, max_w))
 			cats.append(ctd)
 	projectiles.clear()
+	tornadoes.clear()
 	ghosts.clear()
 	relations = (d.get("relations", {}) as Dictionary).duplicate(true)
 	active_wars = (d.get("active_wars", {}) as Dictionary).duplicate(true)
@@ -3812,12 +4186,24 @@ func load_save_data(d: Dictionary) -> bool:
 	farm_meta.clear()
 	if d.has("farm_meta") and d["farm_meta"] is Dictionary:
 		for fmid in (d["farm_meta"] as Dictionary).keys():
-			var fmd: Dictionary = ((d["farm_meta"] as Dictionary)[fmid] as Dictionary).duplicate(true)
-			if need_rescale and fmd.has("center") and fmd["center"] is Vector2i:
-				var fmc: Vector2i = fmd["center"] as Vector2i
+			var fcid_k: int = int(fmid)
+			if not city_map.has(fcid_k):
+				continue
+			var fm_raw: Variant = (d["farm_meta"] as Dictionary)[fmid]
+			if not (fm_raw is Dictionary):
+				continue
+			var fmd: Dictionary = (fm_raw as Dictionary).duplicate(true)
+			if not (fmd.get("center", null) is Vector2i):
+				continue
+			var fmc: Vector2i = fmd["center"] as Vector2i
+			if need_rescale:
 				fmd["center"] = Vector2i(clampi(int(round(float(fmc.x) * tile_scale)), 0, target_sz - 1), clampi(int(round(float(fmc.y) * tile_scale)), 0, target_sz - 1))
-				fmd["tiles"] = int(round(float(int(fmd.get("tiles", 0))) * tile_scale * tile_scale))
-			farm_meta[int(fmid)] = fmd
+				fmd["tiles"] = maxi(0, int(round(float(int(fmd.get("tiles", 0))) * tile_scale * tile_scale)))
+			else:
+				fmd["center"] = Vector2i(clampi(fmc.x, 0, target_sz - 1), clampi(fmc.y, 0, target_sz - 1))
+				fmd["tiles"] = maxi(0, int(fmd.get("tiles", 0)))
+			if int(fmd["tiles"]) > 0:
+				farm_meta[fcid_k] = fmd
 	else:
 		for fc_ld: Dictionary in cities:
 			var fcid: int = int(fc_ld["id"])

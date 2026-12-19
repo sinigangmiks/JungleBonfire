@@ -1,7 +1,7 @@
 class_name AssetAtlas
 extends RefCounted
 
-## Living Realms v11.0.0 — Unified Real Pixel-Art Asset Atlas & Animation Registry.
+## Living Realms v11.1.0 — Unified Real Pixel-Art Asset Atlas & Animation Registry.
 ## Loads all staged PNG assets ONCE on boot (TEXTURE_FILTER_NEAREST) with verified
 ## grid bounds and ETC2 decompress()+RGBA8 safety. Zero per-frame allocations!
 
@@ -245,6 +245,13 @@ const POWER_IDS: Array[String] = [
 	"blight_seed", "apex_raid", "spark_war", "spawn_herd",
 ]
 
+# Safe icon fallbacks for v11.1.0 god powers reusing verified existing PNGs (zero missing res:// refs).
+const POWER_ICON_FALLBACKS := {
+	"tornado": "ui/ic_storm.png",
+	"festival": "ui_frames/ic_star.png",
+	"erupt": "ui/ic_flame_red.png",
+}
+
 const BIOME_TEX_FILES := {
 	"grass_a": "tiles/biomes/grass_a.png",
 	"grass_b": "tiles/biomes/grass_b.png",
@@ -364,11 +371,16 @@ func _load_tex(rel: String) -> Texture2D:
 func _ensure_rgba8(im: Image) -> Image:
 	if im == null or im.is_empty():
 		return null
-	if im.is_compressed():
-		im.decompress()
-	if im.get_format() != Image.FORMAT_RGBA8:
-		im.convert(Image.FORMAT_RGBA8)
-	return im
+	var copy: Image = im.duplicate() as Image
+	if copy == null or copy.is_empty():
+		return null
+	if copy.is_compressed():
+		var err: Error = copy.decompress()
+		if err != OK or copy.is_compressed():
+			return null
+	if copy.get_format() != Image.FORMAT_RGBA8:
+		copy.convert(Image.FORMAT_RGBA8)
+	return copy
 
 
 func _load_img(rel: String) -> Image:
@@ -436,6 +448,12 @@ func _load_power_assets() -> void:
 		var it: Texture2D = _load_tex("ui_frames/pwr_%s.png" % pid)
 		if it != null:
 			_power_icon_cache[pid] = it
+	for fb_key_var in POWER_ICON_FALLBACKS.keys():
+		var fb_key: String = str(fb_key_var)
+		if not _power_icon_cache.has(fb_key):
+			var ft: Texture2D = _load_tex(str(POWER_ICON_FALLBACKS[fb_key_var]))
+			if ft != null:
+				_power_icon_cache[fb_key] = ft
 
 
 func _load_tufts() -> void:
@@ -696,20 +714,28 @@ func _load_animations() -> void:
 
 func _reg_anim(key: String, rel: String, cols: int, rows: int, cw: int, ch: int, fps: float, row_counts: Array, dir_mode: int) -> void:
 	var tex: Texture2D = _load_tex(rel)
-	if tex == null:
+	if tex == null or cw <= 0 or ch <= 0:
 		return
+	var tw: int = tex.get_width()
+	var th: int = tex.get_height()
 	var r_arr: Array = []
 	for r in range(rows):
+		if (r + 1) * ch > th:
+			break
 		var cmax: int = int(row_counts[r]) if r < row_counts.size() else cols
 		var f_arr: Array = []
 		for c in range(cmax):
+			if (c + 1) * cw > tw:
+				break
 			var at := AtlasTexture.new()
 			at.atlas = tex
 			at.region = Rect2(float(c * cw), float(r * ch), float(cw), float(ch))
 			at.filter_clip = true
 			f_arr.append(at)
 		r_arr.append(f_arr)
-	_anims[key] = {"rows": r_arr, "fps": fps, "size": cw, "dir_mode": dir_mode, "row_count": rows}
+	if r_arr.is_empty():
+		return
+	_anims[key] = {"rows": r_arr, "fps": fps, "size": cw, "dir_mode": dir_mode, "row_count": r_arr.size()}
 
 
 func _load_fx_strips() -> void:
@@ -743,16 +769,20 @@ func _load_fx_strips() -> void:
 
 func _reg_fx_strip(key: String, rel: String, cnt: int, cw: int, ch: int) -> void:
 	var tex: Texture2D = _load_tex(rel)
-	if tex == null:
+	if tex == null or cw <= 0 or ch <= 0 or ch > tex.get_height():
 		return
+	var tw: int = tex.get_width()
 	var frames: Array[AtlasTexture] = []
 	for i in range(cnt):
+		if (i + 1) * cw > tw:
+			break
 		var at := AtlasTexture.new()
 		at.atlas = tex
 		at.region = Rect2(float(i * cw), 0.0, float(cw), float(ch))
 		at.filter_clip = true
 		frames.append(at)
-	_fx_strips[key] = frames
+	if not frames.is_empty():
+		_fx_strips[key] = frames
 
 
 func _bake_badges() -> void:
@@ -893,6 +923,11 @@ func get_power_tex(key: String) -> Texture2D:
 func get_power_icon(power_id: String) -> Texture2D:
 	if _power_icon_cache.has(power_id):
 		return _power_icon_cache[power_id] as Texture2D
+	if POWER_ICON_FALLBACKS.has(power_id):
+		var fb_tex: Texture2D = _load_tex(str(POWER_ICON_FALLBACKS[power_id]))
+		if fb_tex != null:
+			_power_icon_cache[power_id] = fb_tex
+			return fb_tex
 	return null
 
 
@@ -939,6 +974,8 @@ func get_ocean_tex(key: String) -> Texture2D:
 
 
 func get_building_tex(filename: String) -> Texture2D:
+	if filename.is_empty():
+		return null
 	if _bld_cache.has(filename):
 		return _bld_cache[filename] as Texture2D
 	var t: Texture2D = _load_tex("buildings/" + filename)
@@ -990,7 +1027,9 @@ func get_anim_frame(key: String, facing: Vector2, time_s: float, seed_id: int) -
 				r = 2 if facing.x >= 0.0 else 1
 			else:
 				r = 0 if facing.y >= 0.0 else 3
-	var frames: Array = rows[clampi(r, 0, rc - 1)]
+	if rows.is_empty():
+		return null
+	var frames: Array = rows[clampi(r, 0, rows.size() - 1)]
 	if frames.is_empty():
 		return null
 	var fps: float = float(an["fps"])

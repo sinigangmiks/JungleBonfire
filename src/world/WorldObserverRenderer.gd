@@ -1,10 +1,10 @@
 class_name WorldObserverRenderer
 extends Node2D
 
-## Living Realms v11.0.0 — Shaped Worlds, Single-Draw-Call Road Ribbons & Cool 60 FPS Renderer.
-## Preserves zero-GC pre-allocated pools & studio shaders, adds UV-mapped v11 road atlas
-## ribbons, cached farm props + seasonal crop tints, 10 Hz label/banner throttling,
-## particle caps, bridge/prop scan caching, and Cool Mode shader/FX scaling.
+## Living Realms v11.1.0 — Fun Gameplay, Player Agency & Cool 60 FPS Renderer.
+## Adds zero-GC tornado funnels, festival fireworks, parabolic magma eruption bombs,
+## golden bless halos, has_active_fx()/is_camera_active() hooks for smart FPS throttling,
+## and full cache resets on reload.
 
 signal world_tapped(world_pos: Vector2, tile: Vector2i)
 signal user_interacted()
@@ -233,6 +233,8 @@ var _drag_moved: bool = false
 var _last_pan: Vector2 = Vector2.ZERO
 var _pan_vel: Vector2 = Vector2.ZERO
 var _last_move_usec: int = 0
+var _interact_grace_t: float = 0.0
+var _tornado_emit_t: float = 0.0
 var _zoom_target: float = -1.0
 var _zoom_pivot: Vector2 = Vector2.ZERO
 var _last_tap_t: float = -10.0
@@ -734,8 +736,11 @@ func sync_textures_full() -> void:
 	_last_road_ver = -1
 	_farm_cache.clear()
 	_farm_cache_seed = -1
+	_farm_prop_texs.clear()
 	_last_scan_z = -1.0
 	_last_prop_z = -1.0
+	_last_prop_dirty = -1
+	_last_bridge_cnt = -1
 	if _road_mesh_inst != null:
 		_road_mesh_inst.mesh = null
 	if _road_mat != null and _atlas != null and _atlas.has_method("get_road_atlas_tex"):
@@ -944,6 +949,25 @@ func _on_visual_fx_cue(kind: String, pos: Vector2, col: Color) -> void:
 			_spawn_fx_glow("emerald", pos, 68.0, 0.42, 0.60)
 		"decal_blight_pool":
 			_spawn_decal("decal_blight_pool", pos, 1.35, 28.0, 0.0)
+		"bless", "levelup":
+			_spawn_ring(pos, 68.0, Color(1.0, 0.90, 0.42, 0.94), 0.50)
+			_spawn_fx_glow("amber", pos + Vector2(0.0, -8.0), 88.0, 0.78, 0.62)
+			_burst_particles(pos, 10, 42.0, Color(1.0, 0.92, 0.48, 0.95), 2.8, 0.72, -58.0)
+			_burst_particles(pos, 4, 24.0, Color(1.0, 1.0, 0.88, 0.92), 2.4, 0.56, -66.0)
+		"festival":
+			_spawn_ring(pos, 132.0, Color(1.0, 0.86, 0.34, 0.92), 0.62)
+			_spawn_fx_glow("amber", pos + Vector2(0.0, -10.0), 146.0, 0.86, 0.95)
+			_burst_particles_3d(pos + Vector2(0.0, -18.0), 12, 82.0, Color(1.0, 0.86, 0.28, 0.96), 3.0, 0.76, 118.0, 195.0, false)
+			_burst_particles_3d(pos + Vector2(0.0, -18.0), 8, 72.0, Color(1.0, 0.44, 0.56, 0.94), 2.8, 0.72, 112.0, 195.0, false)
+		"tornado":
+			_spawn_ring(pos, 96.0, Color(0.84, 0.80, 0.70, 0.78), 0.46)
+			_burst_particles_3d(pos, 8, 68.0, Color(0.80, 0.74, 0.62, 0.86), 3.2, 0.58, 72.0, 180.0, true)
+		"erupt":
+			_spawn_ring(pos, 152.0, Color(1.0, 0.42, 0.14, 0.94), 0.64)
+			_spawn_fx_glow("crimson", pos, 158.0, 0.90, 0.92)
+			_spawn_fx_glow("amber", pos, 174.0, 0.86, 0.85)
+			_burst_particles_3d(pos, 12, 98.0, Color(1.0, 0.56, 0.16, 0.96), 3.6, 0.86, 134.0, 230.0, true)
+			_shake_mag = maxf(_shake_mag, 5.2)
 
 
 func _on_power_fx(payload: Dictionary) -> void:
@@ -1048,6 +1072,60 @@ func _on_power_fx(payload: Dictionary) -> void:
 	elif kind == "spawn_herd":
 		_spawn_ring(pos, 84.0, Color(0.84, 0.74, 0.54, 0.75), 0.42)
 		_burst_particles(pos, 8, 42.0, Color(0.86, 0.76, 0.58, 0.78), 3.0, 0.52, -16.0)
+	elif kind == "tornado":
+		_spawn_ring(pos, 120.0, Color(0.84, 0.82, 0.74, 0.82), 0.54)
+		_burst_particles_3d(pos, 12, 82.0, Color(0.80, 0.74, 0.60, 0.88), 3.4, 0.68, 86.0, 185.0, true)
+		_shake_mag = maxf(_shake_mag, 3.8)
+	elif kind == "festival":
+		_spawn_decal("decal_rune_gold", pos, 1.25, 6.0, 0.75)
+		_spawn_ring(pos, 168.0, Color(1.0, 0.86, 0.32, 0.95), 0.68)
+		_spawn_fx_glow("amber", pos + Vector2(0.0, -10.0), 178.0, 0.92, 1.15)
+		_burst_particles_3d(pos + Vector2(0.0, -16.0), 14, 96.0, Color(1.0, 0.88, 0.30, 0.98), 3.0, 0.82, 132.0, 195.0, false)
+		_burst_particles_3d(pos + Vector2(0.0, -16.0), 10, 88.0, Color(1.0, 0.42, 0.60, 0.96), 2.8, 0.78, 124.0, 195.0, false)
+		var fw_cols: Array[Color] = [
+			Color(0.40, 0.96, 0.72, 0.98),
+			Color(0.48, 0.82, 1.0, 0.98),
+			Color(1.0, 0.72, 0.28, 0.98),
+		]
+		for fi in range(3):
+			if _active_sky_fx.size() < MAX_SKY_FX:
+				var foff := Vector2(_fx_rng.randf_range(-48.0, 48.0), _fx_rng.randf_range(-52.0, -18.0))
+				_active_sky_fx.append({
+					"kind": "firework",
+					"pos": pos + foff,
+					"delay": 0.24 + float(fi) * 0.28,
+					"age": 0.0,
+					"dur": 0.1,
+					"color": fw_cols[fi],
+				})
+	elif kind == "erupt":
+		_quake_t = 0.75
+		_quake_dur = 0.75
+		_quake_mag = 6.2
+		_zoom_punch = maxf(_zoom_punch, 0.040)
+		_spawn_decal("decal_fissure", pos, 1.35, 24.0, 0.0)
+		_spawn_decal("decal_crater", pos, 1.15, 26.0, 0.0)
+		_spawn_ring(pos, 196.0, Color(1.0, 0.44, 0.12, 0.96), 0.68)
+		_spawn_fx_glow("crimson", pos, 185.0, 0.96, 1.05)
+		_spawn_fx_glow("amber", pos, 210.0, 0.92, 0.90)
+		_burst_particles_3d(pos, 16, 118.0, Color(1.0, 0.56, 0.14, 0.98), 4.0, 0.92, 152.0, 240.0, true)
+		for bi in range(4):
+			if _active_sky_fx.size() < MAX_SKY_FX:
+				var bang: float = float(bi) * (TAU * 0.25) + _fx_rng.randf_range(-0.35, 0.35)
+				var bdist: float = _fx_rng.randf_range(46.0, 108.0)
+				var end_bp: Vector2 = pos + Vector2(cos(bang) * bdist, sin(bang) * bdist * 0.72)
+				_active_sky_fx.append({
+					"kind": "magma_bomb",
+					"start_pos": pos + Vector2(0.0, -18.0),
+					"end_pos": end_bp,
+					"pos": pos + Vector2(0.0, -18.0),
+					"delay": float(bi) * 0.09,
+					"age": 0.0,
+					"dur": _fx_rng.randf_range(0.55, 0.80),
+					"peak_h": _fx_rng.randf_range(76.0, 112.0),
+					"emit_t": 0.0,
+					"seed": bi + 3,
+				})
 
 
 func _spawn_sky_fx(kind: String, pos: Vector2, dur: float, sc: float, off: Vector2) -> void:
@@ -1145,6 +1223,37 @@ func _trigger_sky_flash(col: Color, dur: float) -> void:
 	_sky_flash_col = col
 	_sky_flash_dur = maxf(dur, 0.05)
 	_sky_flash_t = _sky_flash_dur
+
+
+func _has_sim_tornadoes() -> bool:
+	if sim == null:
+		return false
+	var t_var: Variant = sim.get("tornadoes")
+	return (t_var is Array) and not (t_var as Array).is_empty()
+
+
+func has_active_fx() -> bool:
+	return (
+		not _active_sky_fx.is_empty()
+		or not _active_impacts.is_empty()
+		or not _active_rings.is_empty()
+		or not _active_fx_glows.is_empty()
+		or not _active_fx_particles.is_empty()
+		or _quake_t > 0.0
+		or _sky_flash_t > 0.0
+		or _has_sim_tornadoes()
+	)
+
+
+func is_camera_active() -> bool:
+	return (
+		_glide_active
+		or _mouse_dragging
+		or not _touches.is_empty()
+		or _zoom_target >= 0.0
+		or _pan_vel.length_squared() > 16.0
+		or _interact_grace_t > 0.0
+	)
 
 
 func set_cool_mode(enabled: bool) -> void:
@@ -1246,6 +1355,7 @@ func render_frame(delta: float, alpha: float) -> void:
 	if sim == null or _atlas == null:
 		return
 	_anim_time += delta
+	_interact_grace_t = maxf(0.0, _interact_grace_t - delta)
 	_cue_budget = 6
 
 	# Smooth day/dusk/night ambient tint (never pitch black!) + power sky flash
@@ -1603,6 +1713,59 @@ func _update_power_fx(delta: float, gl_idx: int) -> int:
 				var msc: float = lerpf(0.28, 1.55, u)
 				_apply_sp(_meteor_shadow_pool[msh_idx], _meteor_shadow_tex, end_p, Vector2(msc, msc), Vector2.ZERO, Color(1.0, 1.0, 1.0, lerpf(0.18, 0.62, u)))
 				msh_idx += 1
+		elif kind == "magma_bomb":
+			var b_dly: float = float(fx["delay"]) - delta
+			if b_dly > 0.0:
+				fx["delay"] = b_dly
+				_active_sky_fx[sky_write] = fx
+				sky_write += 1
+				continue
+			var b_age: float = float(fx["age"]) + delta
+			var b_dur: float = float(fx["dur"])
+			var b_end: Vector2 = fx["end_pos"] as Vector2
+			if b_age >= b_dur:
+				_spawn_impact(b_end, 1.05, 0.44)
+				_spawn_ring(b_end, 78.0, Color(1.0, 0.50, 0.16, 0.90), 0.38)
+				_spawn_fx_glow("amber", b_end, 92.0, 0.85, 0.40)
+				_spawn_decal("decal_crater", b_end, 0.68, 20.0, 0.0)
+				_burst_particles_3d(b_end, 8, 92.0, Color(1.0, 0.56, 0.14, 0.96), 3.2, 0.66, 98.0, 260.0, true)
+				_shake_mag = maxf(_shake_mag, 4.2)
+				continue
+			fx["age"] = b_age
+			var bu: float = clampf(b_age / maxf(b_dur, 0.01), 0.0, 1.0)
+			var b_start: Vector2 = fx["start_pos"] as Vector2
+			var b_arc: float = float(fx["peak_h"]) * 4.0 * bu * (1.0 - bu)
+			var b_cur: Vector2 = b_start.lerp(b_end, bu) + Vector2(0.0, -b_arc)
+			fx["pos"] = b_cur
+			var b_emit: float = float(fx["emit_t"]) + delta
+			if b_emit >= 0.045:
+				b_emit = 0.0
+				_burst_particles(b_cur, 1, 20.0, Color(1.0, 0.52, 0.16, 0.92), 3.0, 0.30, -10.0)
+			fx["emit_t"] = b_emit
+			_active_sky_fx[sky_write] = fx
+			sky_write += 1
+			if sky_sp_idx < _sky_fx_pool.size():
+				var bm_tex: Texture2D = _atlas.get_fx_frame("fx_meteor", _anim_time, 14.0, int(fx["seed"]))
+				if bm_tex != null:
+					_apply_sp(_sky_fx_pool[sky_sp_idx], bm_tex, b_cur, Vector2(0.76, 0.76), Vector2.ZERO)
+					sky_sp_idx += 1
+			if msh_idx < _meteor_shadow_pool.size() and _meteor_shadow_tex != null:
+				var bm_sc: float = lerpf(0.24, 0.92, bu)
+				_apply_sp(_meteor_shadow_pool[msh_idx], _meteor_shadow_tex, b_end, Vector2(bm_sc, bm_sc), Vector2.ZERO, Color(1.0, 1.0, 1.0, lerpf(0.16, 0.52, bu)))
+				msh_idx += 1
+		elif kind == "firework":
+			var f_dly: float = float(fx["delay"]) - delta
+			if f_dly > 0.0:
+				fx["delay"] = f_dly
+				_active_sky_fx[sky_write] = fx
+				sky_write += 1
+				continue
+			var fp: Vector2 = fx["pos"] as Vector2
+			var fcol: Color = fx.get("color", Color(1.0, 0.88, 0.34, 0.98)) as Color
+			_spawn_ring(fp, 86.0, fcol, 0.44)
+			_spawn_fx_glow("amber", fp, 96.0, 0.78, 0.48)
+			_burst_particles_3d(fp, 12, 88.0, fcol, 2.8, 0.68, 92.0, 175.0, false)
+			continue
 		else:
 			var age2: float = float(fx["age"]) + delta
 			var dur2: float = float(fx["dur"])
@@ -1622,6 +1785,46 @@ func _update_power_fx(delta: float, gl_idx: int) -> int:
 					_apply_sp(_sky_fx_pool[sky_sp_idx], stex, fx["pos"] as Vector2, Vector2(sc2, sc2), fx["offset"] as Vector2, Color(1.0, 1.0, 1.0, fade2))
 					sky_sp_idx += 1
 	_active_sky_fx.resize(sky_write)
+
+	# 4b. Live roaming tornado funnels from sim.tornadoes (spinning smoke stack + shadow + dust!)
+	var t_var: Variant = sim.get("tornadoes") if sim != null else null
+	if t_var is Array and not (t_var as Array).is_empty():
+		_tornado_emit_t += delta
+		var do_dust: bool = _tornado_emit_t >= 0.095 and (not cool_mode or _active_fx_particles.size() < 32)
+		if do_dust:
+			_tornado_emit_t = 0.0
+		for ti in range((t_var as Array).size()):
+			var td_var: Variant = (t_var as Array)[ti]
+			if not (td_var is Dictionary):
+				continue
+			var td: Dictionary = td_var as Dictionary
+			var tpos: Vector2 = td.get("pos", Vector2.ZERO) as Vector2
+			var t_ttl: float = maxf(float(td.get("ttl", 7.5)), 0.1)
+			var t_age: float = float(td.get("age", 0.0))
+			var fade_t: float = clampf(minf(t_age / 0.4, (t_ttl - t_age) / 0.7), 0.25, 1.0)
+			if msh_idx < _meteor_shadow_pool.size() and _meteor_shadow_tex != null:
+				var tsc: float = (0.95 + 0.12 * sin(_anim_time * 9.0 + float(ti))) * fade_t
+				_apply_sp(_meteor_shadow_pool[msh_idx], _meteor_shadow_tex, tpos, Vector2(tsc, tsc * 0.75), Vector2.ZERO, Color(1.0, 1.0, 1.0, 0.46 * fade_t))
+				msh_idx += 1
+			for ring_i in range(3):
+				if sky_sp_idx >= _sky_fx_pool.size():
+					break
+				var ftex: Texture2D = _atlas.get_fx_frame("smoke", _anim_time * 1.4, 9.0, ti * 7 + ring_i * 3)
+				if ftex == null:
+					break
+				var phase_t: float = _anim_time * (10.5 - float(ring_i) * 1.8) + float(ti) * 2.1 + float(ring_i) * 1.6
+				var sway := Vector2(sin(phase_t) * (3.0 + float(ring_i) * 3.5), -6.0 - float(ring_i) * 17.0)
+				var fsc: float = (0.92 + float(ring_i) * 0.48) * fade_t
+				var fcol := Color(0.86, 0.84, 0.78, (0.86 - float(ring_i) * 0.12) * fade_t)
+				_apply_sp(_sky_fx_pool[sky_sp_idx], ftex, tpos + sway, Vector2(fsc * 1.25, fsc * 0.85), Vector2.ZERO, fcol, (int(floor(_anim_time * 14.0)) + ring_i) % 2 == 1)
+				sky_sp_idx += 1
+			if do_dust:
+				var orbit_a: float = _anim_time * 9.0 + float(ti) * 1.7
+				var dust_p: Vector2 = tpos + Vector2(cos(orbit_a) * 18.0, sin(orbit_a) * 9.0)
+				_burst_particles_3d(dust_p, 1, 56.0, Color(0.82, 0.74, 0.58, 0.84), 3.0, 0.44, 62.0, 140.0, false)
+	else:
+		_tornado_emit_t = 0.0
+
 	_hide_from(_sky_fx_pool, sky_sp_idx)
 	_hide_from(_meteor_shadow_pool, msh_idx)
 
@@ -2994,12 +3197,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
 			_glide_active = false
 			_pan_vel = Vector2.ZERO
+			_interact_grace_t = 0.65
 			_queue_zoom(1.18, mb.position)
 			user_interacted.emit()
 			get_viewport().set_input_as_handled()
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
 			_glide_active = false
 			_pan_vel = Vector2.ZERO
+			_interact_grace_t = 0.65
 			_queue_zoom(0.84, mb.position)
 			user_interacted.emit()
 			get_viewport().set_input_as_handled()
@@ -3028,6 +3233,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_drag_moved = true
 				_glide_active = false
 				_zoom_target = -1.0
+				_interact_grace_t = 0.65
 				follow_kingdom_id = -1
 				follow_agent_id = -1
 				user_interacted.emit()
@@ -3077,6 +3283,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_touches[sd.index]["moved"] = true
 				_glide_active = false
 				_zoom_target = -1.0
+				_interact_grace_t = 0.65
 				follow_kingdom_id = -1
 				follow_agent_id = -1
 				user_interacted.emit()

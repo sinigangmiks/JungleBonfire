@@ -1,14 +1,12 @@
 extends Node2D
 
-## Living Realms v11.0.0 — Shaped Worlds, A* Roads, Cool 60 FPS & Clean Architecture!
+## Living Realms v11.1.0 — Fun Gameplay, Player Agency & Bug Hunt!
 ## Features:
-## - Perf Mode selector (60 FPS / 30 Cool / Max) persisted to user://prefs.cfg + Auto Idle Throttle
-## - 2 Hz calm minimap refresh throttle + milestone toast notifications
-## - Inspector city metrics (Roads, Farms, Trade Routes, Bridges, Crop Bonus)
-## - Decluttered 3-pill floating HUD with ornate 9-patch brushed-gold/obsidian frames
-## - OFL Cinzel display & Inter body typography via PixelTheme
-## - Time-sliced frame-budget governor (4.5 ms cap) + dirty-gated DiploDrawer
-## - Reuses SimManager.audio (zero OpenSL/AAudio stream race crashes!)
+## - 15 God Powers (adds Tornado, Festival, Erupt) across Sky / Bless / Chaos tabs
+## - Hotspot Action-Jump pill + City/Unit quick actions (Feast, Recruit, War/Peace, Bless)
+## - DiploDrawer Milestones progress header + fallen-empire click toast
+## - Smart FPS throttle (keeps 60 FPS during active FX/camera glide/drag even if paused!)
+## - Android-safe micro-haptics (gated by Cool mode) + full stale-ID reload cleanup
 
 const TICK_DT: float = 0.1
 const MAX_FRAME_DELTA: float = 0.05
@@ -26,18 +24,21 @@ const POWER_DEFS: Dictionary = {
 		{"id": "lightning", "label": "Bolt", "radius": 46.0, "color": Color(0.42, 0.88, 1.0, 1.0)},
 		{"id": "quake", "label": "Quake", "radius": 130.0, "color": Color(0.86, 0.66, 0.34, 1.0)},
 		{"id": "storm", "label": "Storm", "radius": 140.0, "color": Color(0.56, 0.72, 0.94, 1.0)},
+		{"id": "tornado", "label": "Tornado", "radius": 88.0, "color": Color(0.84, 0.82, 0.74, 1.0)},
 	],
 	"Bless": [
 		{"id": "golden_age", "label": "Golden Age", "radius": 120.0, "color": Color(1.0, 0.84, 0.30, 1.0)},
 		{"id": "bloom", "label": "Bloom", "radius": 176.0, "color": Color(0.36, 0.90, 0.48, 1.0)},
 		{"id": "spawn_champion", "label": "Hero", "radius": 52.0, "color": Color(0.98, 0.86, 0.44, 1.0)},
 		{"id": "raise_city", "label": "Outpost", "radius": 72.0, "color": Color(0.94, 0.76, 0.34, 1.0)},
+		{"id": "festival", "label": "Festival", "radius": 96.0, "color": Color(1.0, 0.78, 0.32, 1.0)},
 	],
 	"Chaos": [
 		{"id": "blight_seed", "label": "Blight", "radius": 112.0, "color": Color(0.66, 0.96, 0.28, 1.0)},
 		{"id": "apex_raid", "label": "Apex Raid", "radius": 64.0, "color": Color(0.96, 0.28, 0.36, 1.0)},
 		{"id": "spark_war", "label": "War/Peace", "radius": 96.0, "color": Color(0.96, 0.42, 0.30, 1.0)},
 		{"id": "spawn_herd", "label": "Wild Herd", "radius": 84.0, "color": Color(0.82, 0.68, 0.42, 1.0)},
+		{"id": "erupt", "label": "Erupt", "radius": 118.0, "color": Color(1.0, 0.40, 0.14, 1.0)},
 	],
 }
 
@@ -64,7 +65,9 @@ var _diplo_last_tab: int = -1
 var _diplo_dirty: bool = true
 var _title_orbit_t: float = 0.0
 var _inspected_kingdom_id: int = -1
+var _inspected_city_id: int = -1
 var _inspected_agent_id: int = -1
+var _insp_quick_btns: Array[Button] = []
 var _panel_rest_pos: Dictionary = {}
 var _insp_bar: ProgressBar = null
 var _insp_bar_fill: StyleBoxFlat = null
@@ -106,6 +109,7 @@ var _ghost_btn_sb: StyleBox = null
 @onready var _spd_row: HBoxContainer = $HUDLayer/Root/TopCenterPill/SpeedRow
 
 @onready var _top_right_pill: PanelContainer = $HUDLayer/Root/TopRightPill
+@onready var _action_btn: Button = $HUDLayer/Root/TopRightPill/ActionRow/ActionBtn
 @onready var _dir_btn: Button = $HUDLayer/Root/TopRightPill/ActionRow/DirectorBtn
 @onready var _diplo_btn: Button = $HUDLayer/Root/TopRightPill/ActionRow/DiploBtn
 @onready var _events_btn: Button = $HUDLayer/Root/TopRightPill/ActionRow/EventsBtn
@@ -138,6 +142,7 @@ var _ghost_btn_sb: StyleBox = null
 @onready var _powers_grid_row: HBoxContainer = $HUDLayer/Root/PowersDock/Margin/VBox/GridRow
 
 @onready var _diplo_drawer: PanelContainer = $HUDLayer/Root/DiploDrawer
+@onready var _milestones_lbl: Label = $HUDLayer/Root/DiploDrawer/Margin/MilestonesLbl
 @onready var _diplo_tabs: TabContainer = $HUDLayer/Root/DiploDrawer/Margin/Tabs
 @onready var _emp_vbox: VBoxContainer = $HUDLayer/Root/DiploDrawer/Margin/Tabs/Empires/VBox
 @onready var _war_vbox: VBoxContainer = $HUDLayer/Root/DiploDrawer/Margin/Tabs/Wars/VBox
@@ -235,6 +240,10 @@ func _ready() -> void:
 		if _diplo_drawer.visible:
 			_refresh_diplo()
 	)
+	_action_btn.pressed.connect(func() -> void:
+		_bounce_btn(_action_btn)
+		_jump_to_hotspot()
+	)
 	_dir_btn.pressed.connect(func() -> void:
 		_bounce_btn(_dir_btn)
 		var on: bool = director.toggle()
@@ -296,6 +305,7 @@ func _ready() -> void:
 	)
 	_insp_close_btn.pressed.connect(func() -> void:
 		_inspected_agent_id = -1
+		_inspected_city_id = -1
 		_renderer.set_selected_city(-1)
 		_renderer.set_selected_agent(-1)
 		_renderer.follow_agent_id = -1
@@ -409,6 +419,8 @@ func _apply_v6_styling() -> void:
 	_stats_lbl.add_theme_color_override("font_color", Color(0.92, 0.88, 0.78, 0.94))
 	_fps_lbl.add_theme_color_override("font_color", Color(0.76, 0.80, 0.74, 0.82))
 	_insp_title.add_theme_font_override("font", disp_f)
+	_milestones_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
+	_action_btn.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
 	_menu_title.add_theme_font_override("font", disp_f)
 	_menu_title.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
 
@@ -681,8 +693,42 @@ func _apply_perf_mode(mode: int, persist: bool) -> void:
 		_save_prefs()
 
 
+func _haptic(ms: int = 22) -> void:
+	if OS.get_name() == "Android" and _perf_mode != 1:
+		Input.vibrate_handheld(ms)
+
+
+func _jump_to_hotspot() -> void:
+	if sim == null or not sim.has_method("get_best_hotspot"):
+		return
+	var hs: Dictionary = sim.get_best_hotspot()
+	if hs.is_empty():
+		return
+	var wp: Vector2 = hs.get("pos", WORLD_CENTER) as Vector2
+	var zm: float = maxf(float(hs.get("zoom", 1.35)), _renderer.get_min_zoom())
+	var cid: int = int(hs.get("city_id", -1))
+	var aid: int = int(hs.get("agent_id", -1))
+	director.disable()
+	_dir_btn.text = "Cam"
+	_style_toggle_btn(_dir_btn, false)
+	_renderer.follow_kingdom_id = -1
+	_renderer.follow_agent_id = -1
+	if aid >= 0:
+		_renderer.set_selected_city(-1)
+		_renderer.set_selected_agent(aid)
+	elif cid >= 0:
+		_renderer.set_selected_agent(-1)
+		_renderer.set_selected_city(cid)
+	_renderer.glide_to(wp, zm)
+	_show_toast(str(hs.get("label", "Heading to action!")), 3.0)
+	_haptic(18)
+	if audio != null:
+		audio.play("tap", -12.0)
+
+
 func _on_milestone_unlocked(_mid: String, title: String, _detail: String) -> void:
 	_show_toast("Milestone: %s" % title, 4.0)
+	_haptic(28)
 
 
 func _refresh_saves_panel() -> void:
@@ -766,7 +812,12 @@ func _load_realm_from_slot(slot_id: String) -> void:
 	_hide_panel_animated(_saves_panel)
 	_hide_panel_animated(_inspector_panel)
 	_inspected_agent_id = -1
+	_inspected_city_id = -1
 	_inspected_kingdom_id = -1
+	_renderer.set_selected_city(-1)
+	_renderer.set_selected_agent(-1)
+	_renderer.follow_agent_id = -1
+	_renderer.follow_kingdom_id = -1
 	director.disable()
 	_dir_btn.text = "Cam"
 	_style_toggle_btn(_dir_btn, false)
@@ -931,7 +982,7 @@ func _refresh_powers_grid() -> void:
 		var is_armed: bool = (_armed_power == pid)
 		var btn := Button.new()
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.custom_minimum_size = Vector2(96, 68)
+		btn.custom_minimum_size = Vector2(88, 68)
 		btn.text = label_txt
 		btn.icon = _get_power_icon_safe(pid)
 		btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
@@ -947,61 +998,118 @@ func _refresh_powers_grid() -> void:
 
 
 func _build_inspector_quick_powers() -> void:
-	var quick_defs: Array[Array] = [
-		["golden_age", "Bless"],
-		["spawn_champion", "Hero"],
-		["spark_war", "War"],
-		["meteor_shower", "Meteor"],
-	]
-	for qd: Array in quick_defs:
-		var pid: String = str(qd[0])
-		var lbl: String = str(qd[1])
+	_insp_quick_btns.clear()
+	for i in range(4):
 		var btn := Button.new()
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.custom_minimum_size = Vector2(0, 32)
-		btn.text = lbl
-		btn.icon = _get_power_icon_safe(pid)
 		btn.add_theme_font_size_override("font_size", 10)
+		var slot: int = i
 		btn.pressed.connect(func() -> void:
 			_bounce_btn(btn)
-			if _inspected_agent_id >= 0:
-				var ag: Dictionary = sim.get_agent_by_id(_inspected_agent_id)
-				if ag.is_empty() or float(ag["hp"]) <= 0.0:
-					return
-				var ap: Vector2 = ag["pos"] as Vector2
-				if pid == "golden_age":
-					var bres: Dictionary = sim.bless_agent(_inspected_agent_id)
-					_renderer.push_world_banner(str(bres.get("msg", "Blessed!")), bres.get("color", PixelTheme.COL_GOLD) as Color, ap)
-					_render_agent_inspector(sim.get_agent_by_id(_inspected_agent_id))
-				elif pid == "spawn_champion":
-					var pres: Dictionary = sim.promote_agent(_inspected_agent_id)
-					_renderer.push_world_banner(str(pres.get("msg", "Crowned!")), pres.get("color", PixelTheme.COL_GOLD) as Color, ap)
-					_render_agent_inspector(sim.get_agent_by_id(_inspected_agent_id))
-				elif pid == "spark_war":
-					var akid: int = int(ag["kingdom_id"])
-					if akid < 0:
-						_renderer.push_world_banner("Wild creature has no realm.", Color(0.85, 0.72, 0.62, 1.0), ap)
-					else:
-						var kp: Vector2 = sim.capital_pos_map.get(akid, ap) as Vector2
-						var wres: Dictionary = sim.cast_power("spark_war", kp)
-						if bool(wres.get("ok", false)):
-							_diplo_dirty = true
-						_renderer.push_world_banner(str(wres.get("msg", lbl)), wres.get("color", PixelTheme.COL_GOLD) as Color, kp)
-				else:
-					var mres: Dictionary = sim.cast_power(pid, ap)
-					_renderer.push_world_banner(str(mres.get("msg", lbl)), mres.get("color", PixelTheme.COL_GOLD) as Color, ap)
-				return
-			if _inspected_kingdom_id < 0:
-				return
-			var target_p: Vector2 = sim.capital_pos_map.get(_inspected_kingdom_id, WORLD_CENTER) as Vector2
-			var res: Dictionary = sim.cast_power(pid, target_p)
-			if bool(res.get("ok", false)):
-				_diplo_dirty = true
-				_renderer.push_world_banner(str(res.get("msg", lbl)), res.get("color", PixelTheme.COL_GOLD) as Color, target_p)
-			else:
-				_renderer.push_world_banner(str(res.get("msg", "Blocked")), Color(0.85, 0.72, 0.62, 1.0), target_p)
+			_on_inspector_quick_slot(slot)
 		)
 		_insp_quick_row.add_child(btn)
+		_insp_quick_btns.append(btn)
+	_update_inspector_quick_buttons()
+
+
+func _update_inspector_quick_buttons() -> void:
+	if _insp_quick_btns.size() < 4:
+		return
+	var defs: Array[Array]
+	if _inspected_agent_id < 0 and _inspected_city_id >= 0:
+		defs = [
+			["festival", "Feast"],
+			["spawn_champion", "Recruit"],
+			["spark_war", "War/Peace"],
+			["meteor_shower", "Meteor"],
+		]
+	else:
+		defs = [
+			["golden_age", "Bless"],
+			["spawn_champion", "Hero"],
+			["spark_war", "War"],
+			["meteor_shower", "Meteor"],
+		]
+	for i in range(4):
+		var b: Button = _insp_quick_btns[i]
+		b.text = str(defs[i][1])
+		b.icon = _get_power_icon_safe(str(defs[i][0]))
+
+
+func _on_inspector_quick_slot(slot: int) -> void:
+	if _inspected_agent_id >= 0:
+		var ag: Dictionary = sim.get_agent_by_id(_inspected_agent_id)
+		if ag.is_empty() or float(ag["hp"]) <= 0.0:
+			return
+		var ap: Vector2 = ag["pos"] as Vector2
+		if slot == 0:
+			var bres: Dictionary = sim.bless_agent(_inspected_agent_id)
+			_renderer.push_world_banner(str(bres.get("msg", "Blessed!")), bres.get("color", PixelTheme.COL_GOLD) as Color, ap)
+			_render_agent_inspector(sim.get_agent_by_id(_inspected_agent_id))
+			if bool(bres.get("ok", false)):
+				_haptic(20)
+		elif slot == 1:
+			var pres: Dictionary = sim.promote_agent(_inspected_agent_id)
+			_renderer.push_world_banner(str(pres.get("msg", "Crowned!")), pres.get("color", PixelTheme.COL_GOLD) as Color, ap)
+			_render_agent_inspector(sim.get_agent_by_id(_inspected_agent_id))
+			if bool(pres.get("ok", false)):
+				_haptic(22)
+		elif slot == 2:
+			var akid: int = int(ag["kingdom_id"])
+			if akid < 0:
+				_renderer.push_world_banner("Wild creature has no realm.", Color(0.85, 0.72, 0.62, 1.0), ap)
+			else:
+				var kp: Vector2 = sim.capital_pos_map.get(akid, ap) as Vector2
+				var wres: Dictionary = sim.cast_power("spark_war", kp)
+				if bool(wres.get("ok", false)):
+					_diplo_dirty = true
+					_haptic(22)
+				_renderer.push_world_banner(str(wres.get("msg", "War")), wres.get("color", PixelTheme.COL_GOLD) as Color, kp)
+		else:
+			var mres: Dictionary = sim.cast_power("meteor_shower", ap)
+			if bool(mres.get("ok", false)):
+				_haptic(24)
+			_renderer.push_world_banner(str(mres.get("msg", "Meteor")), mres.get("color", PixelTheme.COL_GOLD) as Color, ap)
+		return
+
+	if _inspected_city_id >= 0:
+		var city_d: Dictionary = sim.city_map.get(_inspected_city_id, {}) as Dictionary
+		if not city_d.is_empty():
+			var ct: Vector2i = city_d["tile"] as Vector2i
+			var cwp: Vector2 = sim.world.tile_to_world(ct.x, ct.y)
+			var cres: Dictionary = {}
+			if slot == 0 and sim.has_method("city_feast"):
+				cres = sim.city_feast(_inspected_city_id)
+			elif slot == 1 and sim.has_method("city_recruit"):
+				cres = sim.city_recruit(_inspected_city_id)
+			elif slot == 2 and sim.has_method("city_diplo_shift"):
+				cres = sim.city_diplo_shift(_inspected_city_id)
+			else:
+				cres = sim.cast_power("meteor_shower", cwp)
+			var ok_c: bool = bool(cres.get("ok", false))
+			if ok_c:
+				_diplo_dirty = true
+				_haptic(22)
+			_renderer.push_world_banner(str(cres.get("msg", "Done" if ok_c else "Blocked")), cres.get("color", PixelTheme.COL_GOLD) as Color, cwp)
+			var live_c: Dictionary = sim.city_map.get(_inspected_city_id, {}) as Dictionary
+			if not live_c.is_empty():
+				_render_kingdom_city_inspector(int(live_c["kingdom_id"]), live_c)
+			return
+
+	if _inspected_kingdom_id < 0:
+		return
+	var k_pids: Array[String] = ["golden_age", "spawn_champion", "spark_war", "meteor_shower"]
+	var pid: String = k_pids[clampi(slot, 0, 3)]
+	var target_p: Vector2 = sim.capital_pos_map.get(_inspected_kingdom_id, WORLD_CENTER) as Vector2
+	var res: Dictionary = sim.cast_power(pid, target_p)
+	if bool(res.get("ok", false)):
+		_diplo_dirty = true
+		_haptic(22)
+		_renderer.push_world_banner(str(res.get("msg", pid)), res.get("color", PixelTheme.COL_GOLD) as Color, target_p)
+	else:
+		_renderer.push_world_banner(str(res.get("msg", "Blocked")), Color(0.85, 0.72, 0.62, 1.0), target_p)
 
 
 func _generate_new_world() -> void:
@@ -1011,9 +1119,12 @@ func _generate_new_world() -> void:
 	_dir_btn.text = "Cam"
 	_style_toggle_btn(_dir_btn, false)
 	_inspected_agent_id = -1
+	_inspected_city_id = -1
 	_inspected_kingdom_id = -1
+	_renderer.set_selected_city(-1)
 	_renderer.set_selected_agent(-1)
 	_renderer.follow_agent_id = -1
+	_renderer.follow_kingdom_id = -1
 	_hide_panel_animated(_inspector_panel)
 	for ch: Node in _chronicle_vbox.get_children():
 		ch.queue_free()
@@ -1041,15 +1152,16 @@ func _open_updates() -> void:
 func _process(delta: float) -> void:
 	if _boot_loading:
 		return
-	# Auto Idle Throttle: drop to 30 FPS when paused or behind full-view overlays
-	var idle_throttle: bool = (
+	# Smart FPS Throttle: keep 60 FPS (or user cap) during active FX, glides, drags or zooms even while paused!
+	var force_smooth: bool = _renderer.has_active_fx() or _renderer.is_camera_active()
+	var idle_throttle: bool = (not force_smooth) and (
 		is_paused
 		or _title_overlay.visible
 		or _menu_panel.visible
 		or _diplo_drawer.visible
 		or (_saves_panel != null and _saves_panel.visible)
 	)
-	var target_fps: int = 30 if (idle_throttle or _perf_mode == 1) else (60 if _perf_mode == 0 else 0)
+	var target_fps: int = 30 if (_perf_mode == 1 or idle_throttle) else (60 if _perf_mode == 0 else 0)
 	if target_fps != _last_max_fps:
 		_last_max_fps = target_fps
 		Engine.max_fps = target_fps
@@ -1187,6 +1299,9 @@ func _on_chronicle_added(entry: Dictionary) -> void:
 	# Surface major world banners softly in-world during active play
 	if not _title_overlay.visible and (icon_key == "sword" or icon_key == "flame" or icon_key == "skull"):
 		_renderer.push_world_banner(msg, accent, wp)
+		var msg_lc: String = msg.to_lower()
+		if msg_lc.contains("captured") or msg_lc.contains("fell to") or msg_lc.contains("conquered") or msg_lc.contains("seized"):
+			_haptic(26)
 	if director.enabled and (icon_key == "crown" or icon_key == "flame" or icon_key == "skull"):
 		director.notify_event(wp, msg.substr(0, 32), 1.56, 118.0)
 
@@ -1234,6 +1349,7 @@ func _on_world_tapped(wp: Vector2, tile: Vector2i) -> void:
 		var msg: String = str(res.get("msg", _armed_power_label))
 		if bool(res.get("ok", false)):
 			_diplo_dirty = true
+			_haptic(22)
 			_renderer.push_world_banner(msg, res.get("color", _armed_power_color) as Color, wp)
 		else:
 			_renderer.push_world_banner(msg, Color(0.86, 0.72, 0.62, 1.0), wp)
@@ -1244,8 +1360,11 @@ func _on_world_tapped(wp: Vector2, tile: Vector2i) -> void:
 	var hit_agent: Dictionary = sim.find_agent_near(wp, tap_r)
 	if not hit_agent.is_empty() and (_camera.zoom.x >= 0.78 or bool(hit_agent.get("is_hero", false)) or int(hit_agent.get("kills", 0)) >= 3):
 		_inspected_agent_id = int(hit_agent["id"])
+		_inspected_city_id = -1
 		_inspected_kingdom_id = int(hit_agent["kingdom_id"])
+		_renderer.set_selected_city(-1)
 		_renderer.set_selected_agent(_inspected_agent_id)
+		_update_inspector_quick_buttons()
 		_render_agent_inspector(hit_agent)
 		_show_panel_animated(_inspector_panel, Vector2(0.0, 14.0))
 		if audio != null:
@@ -1256,7 +1375,8 @@ func _on_world_tapped(wp: Vector2, tile: Vector2i) -> void:
 	_renderer.set_selected_agent(-1)
 	_insp_follow_btn.text = "Follow Empire"
 
-	var kid: int = sim.world.owner_grid[tile.y * RealmWorldGen.MAP_SIZE + tile.x]
+	var tile_idx: int = tile.y * RealmWorldGen.MAP_SIZE + tile.x
+	var kid: int = sim.world.owner_grid[tile_idx] if tile_idx >= 0 and tile_idx < sim.world.owner_grid.size() else -1
 	var near_city: Dictionary = {}
 	var best_d: float = 10.0
 	for c: Dictionary in sim.cities:
@@ -1265,18 +1385,31 @@ func _on_world_tapped(wp: Vector2, tile: Vector2i) -> void:
 			best_d = d
 			near_city = c
 	if kid < 0 and near_city.is_empty():
+		_inspected_city_id = -1
 		_renderer.set_selected_city(-1)
 		_hide_panel_animated(_inspector_panel)
 		return
 	if not near_city.is_empty():
 		kid = int(near_city["kingdom_id"])
-		_renderer.set_selected_city(int(near_city.get("id", -1)))
+		_inspected_city_id = int(near_city.get("id", -1))
+		_renderer.set_selected_city(_inspected_city_id)
 	else:
+		_inspected_city_id = -1
 		_renderer.set_selected_city(-1)
 	var k: Dictionary = sim.get_kingdom(kid)
 	if k.is_empty():
 		return
+	_update_inspector_quick_buttons()
+	_render_kingdom_city_inspector(kid, near_city)
+	_show_panel_animated(_inspector_panel, Vector2(0.0, 14.0))
+	if audio != null:
+		audio.play("tap", -12.0)
 
+
+func _render_kingdom_city_inspector(kid: int, near_city: Dictionary) -> void:
+	var k: Dictionary = sim.get_kingdom(kid)
+	if k.is_empty():
+		return
 	_inspected_kingdom_id = kid
 	var rname: String = str(RealmWorldSim.RACE_NAMES.get(int(k["race"]), "?"))
 	var city_cnt: int = 0
@@ -1323,9 +1456,6 @@ func _on_world_tapped(wp: Vector2, tile: Vector2i) -> void:
 		", ".join(allies) if not allies.is_empty() else "None",
 		", ".join(wars) if not wars.is_empty() else "None",
 	]
-	_show_panel_animated(_inspector_panel, Vector2(0.0, 14.0))
-	if audio != null:
-		audio.play("tap", -12.0)
 
 
 func _render_agent_inspector(a: Dictionary) -> void:
@@ -1402,6 +1532,14 @@ func _refresh_diplo() -> void:
 	_diplo_dirty = false
 	_diplo_last_refresh_t = _diplo_elapsed
 	_diplo_last_tab = _diplo_tabs.current_tab
+	if sim.has_method("get_milestone_progress"):
+		var mp: Dictionary = sim.get_milestone_progress()
+		var unl: int = int(mp.get("unlocked", 0))
+		var tot: int = int(mp.get("total", 9))
+		var nxt: String = str(mp.get("next_label", "All Complete!"))
+		_milestones_lbl.text = "Milestones %d/%d · Next: %s" % [unl, tot, nxt]
+	else:
+		_milestones_lbl.text = "Milestones %d/9" % sim.milestones_unlocked.size()
 	for ch: Node in _emp_vbox.get_children(): ch.queue_free()
 	for ch: Node in _war_vbox.get_children(): ch.queue_free()
 	for ch: Node in _won_vbox.get_children(): ch.queue_free()
@@ -1438,6 +1576,8 @@ func _refresh_diplo() -> void:
 				_renderer.glide_to(sim.world.tile_to_world(ct.x, ct.y), 1.6)
 				_renderer.follow_kingdom_id = kid
 				_hide_panel_animated(_diplo_drawer)
+			else:
+				_show_toast("Empire has fallen.")
 		)
 		_emp_vbox.add_child(btn)
 
@@ -1461,6 +1601,11 @@ func _refresh_diplo() -> void:
 			]
 			var target_p: Vector2 = sim.capital_pos_map.get(int(wd["a"]), WORLD_CENTER) as Vector2
 			wb.pressed.connect(func() -> void:
+				director.disable()
+				_dir_btn.text = "Cam"
+				_style_toggle_btn(_dir_btn, false)
+				_renderer.follow_kingdom_id = -1
+				_renderer.follow_agent_id = -1
 				_renderer.glide_to(target_p, 1.35)
 				_hide_panel_animated(_diplo_drawer)
 			)
@@ -1479,6 +1624,11 @@ func _refresh_diplo() -> void:
 		lbtn.text = "%s (+%s) — %s" % [str(lm["name"]), str(lm["bonus"]), str(ok["name"]) if not ok.is_empty() else "Unclaimed"]
 		var lt: Vector2i = lm["tile"]
 		lbtn.pressed.connect(func() -> void:
+			director.disable()
+			_dir_btn.text = "Cam"
+			_style_toggle_btn(_dir_btn, false)
+			_renderer.follow_kingdom_id = -1
+			_renderer.follow_agent_id = -1
 			_renderer.glide_to(sim.world.tile_to_world(lt.x, lt.y), 1.65)
 			_hide_panel_animated(_diplo_drawer)
 		)

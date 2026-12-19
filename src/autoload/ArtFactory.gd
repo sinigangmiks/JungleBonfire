@@ -69,6 +69,8 @@ var fx_ring_tex: ImageTexture = null
 var edge_arrow_tex: ImageTexture = null
 
 var _baked: bool = false
+var _lightweight_mode: bool = false
+var _lazy_enemy_attempted: Dictionary = {}
 
 
 func _ready() -> void:
@@ -79,6 +81,12 @@ func bake_all() -> void:
 	if _baked:
 		return
 	_baked = true
+	var main_scene: String = str(ProjectSettings.get_setting("application/run/main_scene", ""))
+	if main_scene.find("WorldSimMain") != -1:
+		_lightweight_mode = true
+		var wp: Image = _new_img(4, 4, Color.WHITE)
+		white_pixel_tex = _to_tex(wp)
+		return
 	_bake_utility()
 	_bake_tiles()
 	_load_deco_props()
@@ -177,10 +185,14 @@ func get_villager_variant_texture(role: int, villager_id: int) -> Texture2D:
 
 
 func get_enemy_texture(species_id: String) -> Texture2D:
+	if _lightweight_mode and not enemy_textures.has(species_id):
+		_lazy_load_enemy(species_id)
 	return enemy_textures.get(species_id, enemy_textures.get("boar", null)) as Texture2D
 
 
 func get_enemy_anim_texture(species_id: String, facing: Vector2, anim_time: float, seed_id: int) -> Texture2D:
+	if _lightweight_mode and not _enemy_anims.has(species_id) and not enemy_textures.has(species_id):
+		_lazy_load_enemy(species_id)
 	if _enemy_anims.has(species_id):
 		var anim: Dictionary = _enemy_anims[species_id]
 		var rows: Array = anim["frames"]
@@ -197,6 +209,41 @@ func get_enemy_anim_texture(species_id: String, facing: Vector2, anim_time: floa
 		var frame_idx: int = int(floor(anim_time * fps + float(seed_id) * 0.7)) % maxi(cols, 1)
 		return row_arr[frame_idx] as Texture2D
 	return get_enemy_texture(species_id)
+
+
+func _lazy_load_enemy(species_id: String) -> void:
+	if not _lightweight_mode or _lazy_enemy_attempted.has(species_id):
+		return
+	_lazy_enemy_attempted[species_id] = true
+	match species_id:
+		"boar":
+			_register_enemy_anim("boar", DIR_ANIMALS + "boar_run.png", 5, 9.0, 2, 3)
+			if not enemy_textures.has("boar"):
+				enemy_textures["boar"] = _to_tex(_bake_boar(false))
+		"jaguar":
+			_register_enemy_anim("jaguar", DIR_ANIMALS + "fox_run.png", 6, 11.0, 3, 2)
+			if not enemy_textures.has("jaguar"):
+				enemy_textures["jaguar"] = _to_tex(_bake_jaguar())
+		"swarm":
+			_register_enemy_anim("swarm", DIR_ANIMALS + "grouse_flight.png", 6, 12.0, 2, 3)
+			if not enemy_textures.has("swarm"):
+				enemy_textures["swarm"] = _to_tex(_bake_swarm())
+		"deer":
+			_register_enemy_anim("deer", DIR_ANIMALS + "deer_run.png", 6, 8.0, 2, 3)
+		"viper":
+			enemy_textures["viper"] = _to_tex(_bake_viper())
+		"spore_boar":
+			enemy_textures["spore_boar"] = _to_tex(_bake_boar(true))
+		"stalker_jaguar":
+			enemy_textures["stalker_jaguar"] = _to_tex(_bake_stalker_jaguar())
+		"acid_spitter":
+			enemy_textures["acid_spitter"] = _to_tex(_bake_acid_spitter())
+		"armored_ape":
+			enemy_textures["armored_ape"] = _to_tex(_bake_armored_ape())
+		"apex_alpha":
+			enemy_textures["apex_alpha"] = _to_tex(_bake_apex_alpha())
+		_:
+			pass
 
 
 func get_tree_texture(is_ironwood: bool, hash_seed: int) -> Texture2D:

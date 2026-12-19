@@ -1,12 +1,12 @@
 class_name RealmWorldSim
 extends RefCounted
 
-## Living Realms v10.0.0 — Vast Random Realms, Living Sprites & Diagonal Roads (768x768 @ 8px)!
-## - 12 starting kingdoms (2x Humans, Sylvan, Ashveil, Ironkin, Sporeborn, Orcs)
-## - 36 race-unique v9_* buildings + 8 biome-matched architectural overrides
-## - 8-directional curved diagonal road_paths (Catmull-Rom smoothed polylines + walkability grid)
-## - 100% animated citizens (cit_*), mutants/bosses (v10_*), and 13 biome wildlife species
-## - Schema v4 saves with automatic 320x320 -> 768x768 migration for legacy v1..v3 slots
+## Living Realms v11.0.0 — Shaped Worlds, Bounded A* Roads & Cool 60 FPS Simulator (768x768 @ 8px)!
+## - 12 starting kingdoms, 44 v9_* buildings, 100% animated cit_*/v10_* roster
+## - Real bounded 8-way A* road pathfinding (min-heap, 1600-node cap, trunk reuse 0.58,
+##   Douglas-Peucker simplification + centripetal Catmull-Rom alpha=0.5, zero loops/ocean stubs)
+## - Road speed boost (+35%), seasonal farm bonuses, volcanic fertility boom, 7 milestones,
+##   staggered idle wildlife ticks on 4x/8x, and schema v5 saves (1..5 compatible)
 
 signal chronicle_added(entry: Dictionary)
 signal world_event_fx(kind: String, pos: Vector2, color: Color)
@@ -14,6 +14,7 @@ signal power_fx_triggered(payload: Dictionary)
 signal sound_cue(sfx_name: String)
 signal visual_fx_cue(kind: String, pos: Vector2, color: Color)
 signal auto_save_requested()
+signal milestone_unlocked(milestone_id: String, title: String, detail: String)
 
 enum Race { HUMANS, SYLVAN, ASHVEIL, IRONKIN, BLIGHT, ORCS }
 enum Relation { WAR, HOSTILE, NEUTRAL, TRUCE, TRADE, ALLIANCE }
@@ -191,6 +192,9 @@ var buildings: Array[Dictionary] = []
 var chunk_buildings: Array = [] # size 144 (each holds Array[Dictionary] inside that chunk!)
 var road_paths: Array[Dictionary] = [] # {"points": PackedVector2Array, "race_kind": int}
 var road_version: int = 0
+var milestones_unlocked: Dictionary = {} # mid -> {"title", "year", "detail"}
+var fertility_years: Dictionary = {} # "x_y" -> int years remaining (+35% food yield!)
+var farm_meta: Dictionary = {} # city_id -> {"center": Vector2i, "tiles": int, "crop_kind": int}
 var agents: Array[Dictionary] = []
 var caravans: Array[Dictionary] = []
 var ghosts: Array[Dictionary] = []
@@ -229,11 +233,15 @@ var _event_timer: float = 0.0
 var _wildlife_timer: float = 0.0
 var _siege_fx_cooldown: float = 0.0
 var _rr_parity: int = 0
+var _tick_parity: int = 0
 var _dead_indices: Array[int] = []
 var _agent_idx_by_id: Dictionary = {}
 var _hash_buckets: Array = []
 var _dirty_buckets: Array[int] = []
 var _border_buf: PackedByteArray = PackedByteArray()
+var _astar_hf: PackedFloat32Array = PackedFloat32Array()
+var _astar_hn: PackedInt32Array = PackedInt32Array()
+var _road_keys: Dictionary = {}
 
 
 func _init() -> void:
@@ -281,6 +289,7 @@ func generate_terrain_step(seed_val: int = -1) -> void:
 	_wildlife_timer = 0.0
 	_siege_fx_cooldown = 0.0
 	_rr_parity = 0
+	_tick_parity = 0
 
 	kingdoms.clear()
 	cities.clear()
@@ -289,6 +298,10 @@ func generate_terrain_step(seed_val: int = -1) -> void:
 		(chunk_buildings[ci] as Array).clear()
 	road_paths.clear()
 	road_version = 0
+	_road_keys.clear()
+	milestones_unlocked.clear()
+	fertility_years.clear()
+	farm_meta.clear()
 	agents.clear()
 	caravans.clear()
 	ghosts.clear()
@@ -353,6 +366,10 @@ func finalize_world_step() -> void:
 		_spawn_wildlife()
 	_init_birds()
 
+	# Connect starter allied/trade empires within highway range cleanly via A*
+	for c_init: Dictionary in cities:
+		_connect_city_highways(c_init, 2)
+
 	_recount_wars()
 	_rebuild_border_image()
 	_log("Year 1: %d kingdoms awaken across a vast new continent." % kingdoms.size(), Color(0.98, 0.86, 0.42), WORLD_CENTER, "crown")
@@ -374,12 +391,20 @@ func _spawn_farm_cluster(kid: int, cid: int, center: Vector2i) -> void:
 	# Proportionate 10x8 tilled farm plot (768x768 @ 8px) offset cleanly from city center + 2-3 farm animals!
 	var fx: int = center.x + (12 if rng.randf() < 0.5 else -12)
 	var fy: int = center.y + 10
+	var tile_cnt: int = 0
 	for dy in range(-4, 4):
 		for dx in range(-4, 6):
 			var tx: int = fx + dx
 			var ty: int = fy + dy
 			if _is_passable_land(tx, ty):
 				world.set_tile_road(tx, ty, 6)
+				tile_cnt += 1
+	if tile_cnt > 0:
+		farm_meta[cid] = {
+			"center": Vector2i(fx, fy),
+			"tiles": tile_cnt,
+			"crop_kind": posmod(cid, 3), # 0 soil, 1 wheat, 2 greens
+		}
 	var herd_count: int = rng.randi_range(2, 3)
 	var plot_wp: Vector2 = world.tile_to_world(fx, fy)
 	for _a in range(herd_count):
@@ -526,7 +551,10 @@ func _create_city(kingdom_id: int, tile: Vector2i, is_capital: bool) -> Dictiona
 		var bt: Vector2i = tile + off
 		if _is_passable_land(bt.x, bt.y):
 			_place_city_building(c, bt, false)
-			_pave_road_line(tile, bt, rk, bstyle)
+			var anchor_t: Vector2i = _find_nearest_road_tile(bt, 18)
+			if anchor_t.x < 0 or anchor_t == bt:
+				anchor_t = tile
+			_pave_road_line(anchor_t, bt, rk, bstyle)
 	if is_capital:
 		capital_pos_map[kingdom_id] = world.tile_to_world(tile.x, tile.y)
 	return c
@@ -1086,6 +1114,7 @@ func step(dt: float) -> void:
 
 func step_fast(dt: float, is_fast: bool) -> void:
 	_rr_parity = 1 - _rr_parity
+	_tick_parity += 1
 	total_sim_time += dt
 	season_time += dt
 	if season_time >= 2.8:
@@ -1227,25 +1256,50 @@ func _on_new_year() -> void:
 			var kp: Vector2 = capital_pos_map.get(kid, WORLD_CENTER) as Vector2
 			_log("Y%d: %s succeeded %s (%s, %s)." % [year, new_r, old_r, str(k["dynasty"]), str(k["temperament"])], k["color"] as Color, kp, "crown")
 
-	# Rare ambient volcano tremor / ember drift event (10% chance per year)
-	var volcs: Array = _get_volcanoes()
-	if not volcs.is_empty() and rng.randf() < 0.10:
-		var pick_v: Variant = volcs[rng.randi() % volcs.size()]
-		if pick_v is Vector2i:
-			var vt: Vector2i = pick_v as Vector2i
-			var vwp: Vector2 = world.tile_to_world(vt.x, vt.y)
-			visual_fx_cue.emit("volcano_ember", vwp, Color(1.0, 0.48, 0.16))
-			var nearest_c_name: String = ""
-			var nearest_d2: float = 36.0 * 36.0
-			for c: Dictionary in cities:
-				var ct: Vector2i = c["tile"] as Vector2i
-				var d2_v: float = Vector2(vt).distance_squared_to(Vector2(ct))
-				if d2_v <= nearest_d2:
-					nearest_d2 = d2_v
-					nearest_c_name = str(c["name"])
-			if not nearest_c_name.is_empty():
-				_log("Y%d: Volcanic tremors rattled %s as embers drifted skyward." % [year, nearest_c_name], Color(1.0, 0.56, 0.22), vwp, "ember")
+	# Decrement active volcanic fertility windows (2-year +35% farm/food boom after eruptions)
+	var expired_fert: Array[String] = []
+	for fk_var in fertility_years.keys():
+		var fk: String = str(fk_var)
+		var f_left: int = int(fertility_years[fk_var]) - 1
+		if f_left <= 0:
+			expired_fert.append(fk)
+		else:
+			fertility_years[fk_var] = f_left
+	for efk: String in expired_fert:
+		fertility_years.erase(efk)
 
+	# Rare ambient volcano tremor (10%/yr) & major eruption fertility arc (4%/yr)
+	var volcs: Array = _get_volcanoes()
+	if not volcs.is_empty():
+		var v_roll: float = rng.randf()
+		if v_roll < 0.04:
+			var pick_e: Variant = volcs[rng.randi() % volcs.size()]
+			if pick_e is Vector2i:
+				var et: Vector2i = pick_e as Vector2i
+				var ewp: Vector2 = world.tile_to_world(et.x, et.y)
+				fertility_years["%d_%d" % [et.x, et.y]] = 2
+				visual_fx_cue.emit("volcano_ember", ewp, Color(1.0, 0.40, 0.10))
+				world_event_fx.emit("eruption", ewp, Color(1.0, 0.46, 0.14))
+				sound_cue.emit("quake")
+				_log("Y%d: Eruption! Volcanic ash enriches nearby farms (+35%% crops for 2 yrs)!" % year, Color(1.0, 0.52, 0.18), ewp, "ember")
+		elif v_roll < 0.14:
+			var pick_v: Variant = volcs[rng.randi() % volcs.size()]
+			if pick_v is Vector2i:
+				var vt: Vector2i = pick_v as Vector2i
+				var vwp: Vector2 = world.tile_to_world(vt.x, vt.y)
+				visual_fx_cue.emit("volcano_ember", vwp, Color(1.0, 0.48, 0.16))
+				var nearest_c_name: String = ""
+				var nearest_d2: float = 36.0 * 36.0
+				for c: Dictionary in cities:
+					var ct: Vector2i = c["tile"] as Vector2i
+					var d2_v: float = Vector2(vt).distance_squared_to(Vector2(ct))
+					if d2_v <= nearest_d2:
+						nearest_d2 = d2_v
+						nearest_c_name = str(c["name"])
+				if not nearest_c_name.is_empty():
+					_log("Y%d: Volcanic tremors rattled %s as embers drifted skyward." % [year, nearest_c_name], Color(1.0, 0.56, 0.22), vwp, "ember")
+
+	_check_world_milestones()
 	_recount_wars()
 	# Clean automatic background save every 5 in-game years!
 	if year > 1 and (year % 5) == 0:
@@ -1291,10 +1345,10 @@ func _tick_cities_and_expansion() -> void:
 		var cp: Vector2i = c["tile"]
 
 		var spec: String = str(c.get("spec", "Settlement"))
-		var is_winter: bool = (month >= 10 or month <= 2)
-		var is_autumn: bool = (month >= 7 and month <= 9)
+		var season_mult: float = _get_season_farm_mult()
+		var farm_info: Dictionary = _get_city_farm_bonus(int(c["id"]), cp)
+		var food_mult: float = season_mult * float(farm_info["crop_factor"])
 		var is_summer: bool = (month >= 4 and month <= 6)
-		var food_mult: float = 1.30 if is_autumn else (0.72 if is_winter else 1.0)
 		var gold_mult: float = 1.25 if (is_summer or spec == "Market") else (1.18 if spec == "Port" else 1.0)
 		k["food"] = float(k["food"]) + (3.6 + float(c["tier"]) * 1.6) * food_mult * (1.22 if spec == "Port" else 1.0)
 		k["wood"] = float(k["wood"]) + 2.8 + float(c["tier"]) * 1.2
@@ -1373,8 +1427,12 @@ func _tick_cities_and_expansion() -> void:
 					# Proportionate spacing: >= 10.0 tiles between buildings on 768x768 @ 8px!
 					if float(k["wood"]) >= 16.0 and rng.randf() < 0.46 and _is_passable_land(tx, ty) and _is_tile_clear_of_buildings(tx, ty, 10.0):
 						k["wood"] = float(k["wood"]) - 14.0
-						_place_city_building(c, Vector2i(tx, ty), false)
-						_pave_road_line(cp, Vector2i(tx, ty), _race_road_kind(race), _race_bridge_style(race))
+						var bt_new := Vector2i(tx, ty)
+						_place_city_building(c, bt_new, false)
+						var r_anchor: Vector2i = _find_nearest_road_tile(bt_new, 18)
+						if r_anchor.x < 0 or r_anchor == bt_new:
+							r_anchor = cp
+						_pave_road_line(r_anchor, bt_new, _race_road_kind(race), _race_bridge_style(race))
 				elif world.get_biome(tx, ty) == RealmWorldGen.Biome.RIVER and rng.randf() < 0.42:
 					world.try_build_bridge(tx, ty, _race_bridge_style(race))
 
@@ -1395,10 +1453,13 @@ func _tick_cities_and_expansion() -> void:
 		var r_race: int = int(rk["race"])
 		var nc: Dictionary = _create_city(rkid, st_tile, false)
 		_pave_road_line(req["origin"] as Vector2i, st_tile, _race_road_kind(r_race), _race_bridge_style(r_race))
+		_connect_city_highways(nc, 2)
 		if r_race != Race.BLIGHT:
 			_spawn_farm_cluster(rkid, int(nc["id"]), st_tile)
 		_log("Y%d: %s founded %s!" % [year, str(rk["name"]), str(nc["name"])], rk["color"] as Color, world.tile_to_world(st_tile.x, st_tile.y), "gold")
 		sound_cue.emit("build")
+
+	_check_world_milestones()
 
 
 func _find_new_city_site(origin: Vector2i, pending: Array[Dictionary]) -> Vector2i:
@@ -1426,126 +1487,313 @@ func _find_new_city_site(origin: Vector2i, pending: Array[Dictionary]) -> Vector
 	return Vector2i(-1, -1)
 
 
-func _pave_road_line(a: Vector2i, b: Vector2i, road_kind: int = 5, bridge_style: String = "wood") -> void:
-	var total_dx: int = b.x - a.x
-	var total_dy: int = b.y - a.y
-	var cheb: int = maxi(absi(total_dx), absi(total_dy))
-	if cheb <= 0 or cheb > 144:
-		return
-	var line_len: float = maxf(Vector2(float(total_dx), float(total_dy)).length(), 1.0)
-	var perp_f := Vector2(-float(total_dy), float(total_dx)) / line_len
-	var sway_sign: float = 1.0 if ((a.x * 31 + b.y * 17 + a.y * 13) & 1) == 0 else -1.0
-	var sway_amp: float = (minf(float(cheb) * 0.14, 7.5) * sway_sign) if cheb >= 12 else 0.0
-	var cur: Vector2i = a
-	var visited: Dictionary = {cur: true}
-	var raw_segments: Array = []
-	var cur_seg: Array[Vector2i] = []
-	var max_steps: int = cheb * 2 + 16
+func _is_tile_road_or_bridge(tx: int, ty: int) -> bool:
+	if not world.in_bounds(tx, ty):
+		return false
+	var idx: int = ty * RealmWorldGen.MAP_SIZE + tx
+	if world.bridge_walk[idx] == 1:
+		return true
+	var rk: int = world.road_grid[idx]
+	return rk >= 1 and rk <= 5
+
+
+func _find_nearest_road_tile(origin: Vector2i, max_r: int = 18) -> Vector2i:
 	var sz: int = RealmWorldGen.MAP_SIZE
+	for r in range(1, max_r + 1):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if absi(dx) != r and absi(dy) != r:
+					continue
+				var tx: int = origin.x + dx
+				var ty: int = origin.y + dy
+				if world.in_bounds(tx, ty):
+					var rk: int = world.road_grid[ty * sz + tx]
+					if rk >= 1 and rk <= 5:
+						return Vector2i(tx, ty)
+	return Vector2i(-1, -1)
 
-	for _s in range(max_steps + 1):
-		var on_ocean: bool = false
-		if world.in_bounds(cur.x, cur.y):
-			var bm_here: int = world.get_biome(cur.x, cur.y)
-			if world.is_water(cur.x, cur.y):
-				if bm_here == RealmWorldGen.Biome.RIVER:
-					world.try_build_bridge(cur.x, cur.y, bridge_style)
-				else:
-					on_ocean = true
-			elif _is_passable_land(cur.x, cur.y) and world.road_grid[cur.y * sz + cur.x] == 0:
-				world.set_tile_road(cur.x, cur.y, road_kind)
-		if on_ocean or not _is_road_step_traversable(cur.x, cur.y):
-			if cur_seg.size() >= 2:
-				raw_segments.append(cur_seg)
-			cur_seg = []
+
+func _connect_city_highways(c: Dictionary, max_links: int = 2) -> void:
+	if c.is_empty():
+		return
+	var cid: int = int(c["id"])
+	var kid: int = int(c["kingdom_id"])
+	var k: Dictionary = get_kingdom(kid)
+	var race: int = int(k.get("race", Race.HUMANS))
+	var ta: Vector2i = c["tile"] as Vector2i
+	var max_d2: float = 144.0 * 144.0
+	var cands: Array[Dictionary] = []
+	for oc: Dictionary in cities:
+		if int(oc["id"]) == cid:
+			continue
+		var okid: int = int(oc["kingdom_id"])
+		var rel: int = get_relation(kid, okid)
+		if okid != kid and rel != Relation.TRADE and rel != Relation.ALLIANCE:
+			continue
+		var d2: float = Vector2(ta).distance_squared_to(Vector2(oc["tile"] as Vector2i))
+		if d2 >= 4.0 and d2 <= max_d2:
+			cands.append({"tile": oc["tile"] as Vector2i, "d2": d2})
+	cands.sort_custom(func(x: Dictionary, y: Dictionary) -> bool: return float(x["d2"]) < float(y["d2"]))
+	var linked: int = 0
+	for cand: Dictionary in cands:
+		if linked >= max_links:
+			break
+		if _pave_road_line(ta, cand["tile"] as Vector2i, _race_road_kind(race), _race_bridge_style(race)):
+			linked += 1
+
+
+func _road_pair_key(a: Vector2i, b: Vector2i) -> String:
+	var ax: int = a.x / 2
+	var ay: int = a.y / 2
+	var bx: int = b.x / 2
+	var by: int = b.y / 2
+	if ax < bx or (ax == bx and ay < by):
+		return "%d_%d_%d_%d" % [ax, ay, bx, by]
+	return "%d_%d_%d_%d" % [bx, by, ax, ay]
+
+
+func _heap_clear() -> void:
+	_astar_hf.clear()
+	_astar_hn.clear()
+
+
+func _heap_push(f: float, node_id: int) -> void:
+	var idx: int = _astar_hf.size()
+	_astar_hf.append(f)
+	_astar_hn.append(node_id)
+	while idx > 0:
+		var par: int = (idx - 1) >> 1
+		if _astar_hf[idx] < _astar_hf[par]:
+			var tf: float = _astar_hf[idx]
+			var tn: int = _astar_hn[idx]
+			_astar_hf[idx] = _astar_hf[par]
+			_astar_hn[idx] = _astar_hn[par]
+			_astar_hf[par] = tf
+			_astar_hn[par] = tn
+			idx = par
 		else:
-			cur_seg.append(cur)
-
-		if cur == b:
 			break
 
-		var rem_v := Vector2(float(b.x - cur.x), float(b.y - cur.y))
-		var prog: float = clampf(1.0 - rem_v.length() / line_len, 0.0, 1.0)
-		var target_f: Vector2 = Vector2(float(b.x), float(b.y))
-		if rem_v.length() > 8.0 and sway_amp != 0.0:
-			var ahead_t: float = minf(1.0, prog + 0.22)
-			target_f = Vector2(float(a.x), float(a.y)).lerp(Vector2(float(b.x), float(b.y)), ahead_t) + perp_f * (sin(ahead_t * PI) * sway_amp)
-		var desired_dir: Vector2 = (target_f - Vector2(float(cur.x), float(cur.y))).normalized()
-		var goal_dir: Vector2 = rem_v.normalized()
-		var cur_d_to_b: float = rem_v.length()
 
-		var best_cand: Vector2i = cur
-		var best_score: float = -INF
-		var found: bool = false
+func _heap_pop() -> int:
+	var top: int = _astar_hn[0]
+	var last_i: int = _astar_hf.size() - 1
+	if last_i <= 0:
+		_astar_hf.clear()
+		_astar_hn.clear()
+		return top
+	_astar_hf[0] = _astar_hf[last_i]
+	_astar_hn[0] = _astar_hn[last_i]
+	_astar_hf.resize(last_i)
+	_astar_hn.resize(last_i)
+	var idx: int = 0
+	var n: int = last_i
+	while true:
+		var l: int = (idx << 1) + 1
+		var r: int = l + 1
+		var sm: int = idx
+		if l < n and _astar_hf[l] < _astar_hf[sm]:
+			sm = l
+		if r < n and _astar_hf[r] < _astar_hf[sm]:
+			sm = r
+		if sm == idx:
+			break
+		var tf: float = _astar_hf[idx]
+		var tn: int = _astar_hn[idx]
+		_astar_hf[idx] = _astar_hf[sm]
+		_astar_hn[idx] = _astar_hn[sm]
+		_astar_hf[sm] = tf
+		_astar_hn[sm] = tn
+		idx = sm
+	return top
+
+
+func _road_tile_cost(tx: int, ty: int) -> float:
+	if not world.in_bounds(tx, ty):
+		return -1.0
+	var idx: int = ty * RealmWorldGen.MAP_SIZE + tx
+	if world.bridge_walk[idx] == 1:
+		return 0.58
+	var bm: int = world.biomes[idx]
+	if bm == RealmWorldGen.Biome.DEEP_OCEAN or bm == RealmWorldGen.Biome.SHALLOW_WATER or bm == RealmWorldGen.Biome.MOUNTAIN or bm == RealmWorldGen.Biome.SNOW_PEAK or bm == RealmWorldGen.Biome.VOLCANO_LAVA:
+		return -1.0
+	var rk: int = world.road_grid[idx]
+	if rk >= 1 and rk <= 5:
+		return 0.58
+	if bm == RealmWorldGen.Biome.RIVER:
+		return 2.6
+	if bm == RealmWorldGen.Biome.HIGHLAND or bm == RealmWorldGen.Biome.BADLANDS:
+		return 1.4
+	return 1.0
+
+
+func _pave_road_line(a: Vector2i, b: Vector2i, road_kind: int = 5, bridge_style: String = "wood") -> bool:
+	var cheb: int = maxi(absi(b.x - a.x), absi(b.y - a.y))
+	if cheb < 2 or cheb > 160 or road_paths.size() >= MAX_ROAD_PATHS:
+		return false
+	if not world.in_bounds(a.x, a.y) or not world.in_bounds(b.x, b.y):
+		return false
+	if _road_tile_cost(a.x, a.y) < 0.0 or _road_tile_cost(b.x, b.y) < 0.0:
+		return false
+	var rkey: String = _road_pair_key(a, b)
+	if _road_keys.has(rkey):
+		return false
+
+	# Bounded 8-directional A* (octile heuristic, binary min-heap, hard cap 1600 expansions!)
+	var sz: int = RealmWorldGen.MAP_SIZE
+	var start_id: int = a.y * sz + a.x
+	var goal_id: int = b.y * sz + b.x
+	_heap_clear()
+	var g_score: Dictionary = {start_id: 0.0}
+	var parent: Dictionary = {}
+	var closed: Dictionary = {}
+	var h0_dx: int = absi(b.x - a.x)
+	var h0_dy: int = absi(b.y - a.y)
+	var h0: float = (float(maxi(h0_dx, h0_dy)) + 0.41421356 * float(mini(h0_dx, h0_dy))) * 0.85
+	_heap_push(h0, start_id)
+
+	var found: bool = false
+	var expansions: int = 0
+	const MAX_EXPANSIONS: int = 1600
+
+	while not _astar_hn.is_empty() and expansions < MAX_EXPANSIONS:
+		var cur_id: int = _heap_pop()
+		if closed.has(cur_id):
+			continue
+		if cur_id == goal_id:
+			found = true
+			break
+		closed[cur_id] = true
+		expansions += 1
+		var cx: int = cur_id % sz
+		var cy: int = cur_id / sz
+		var cur_g: float = float(g_score[cur_id])
+
 		for oy in range(-1, 2):
 			for ox in range(-1, 2):
 				if ox == 0 and oy == 0:
 					continue
-				var cand := Vector2i(cur.x + ox, cur.y + oy)
-				if not world.in_bounds(cand.x, cand.y) or visited.has(cand):
+				var nx: int = cx + ox
+				var ny: int = cy + oy
+				var nid: int = ny * sz + nx
+				if closed.has(nid):
 					continue
-				if not _is_road_step_traversable(cand.x, cand.y):
+				var tcost: float = _road_tile_cost(nx, ny)
+				if tcost < 0.0:
 					continue
-				var cand_d_to_b: float = Vector2(float(b.x - cand.x), float(b.y - cand.y)).length()
-				if cand_d_to_b > cur_d_to_b + 2.2:
+				# Prevent diagonal corner cutting through cliffs/lava/ocean
+				var is_diag: bool = (ox != 0 and oy != 0)
+				if is_diag and _road_tile_cost(cx + ox, cy) < 0.0 and _road_tile_cost(cx, cy + oy) < 0.0:
 					continue
-				var step_v := Vector2(float(ox), float(oy)).normalized()
-				var score: float = step_v.dot(desired_dir) * 1.15 + step_v.dot(goal_dir) * 0.75
-				if world.is_water(cand.x, cand.y):
-					var cbm: int = world.get_biome(cand.x, cand.y)
-					score -= 0.35 if cbm == RealmWorldGen.Biome.RIVER else 10.0
-				elif world.road_grid[cand.y * sz + cand.x] > 0 and world.road_grid[cand.y * sz + cand.x] <= 5:
-					score += 0.10
-				if score > best_score:
-					best_score = score
-					best_cand = cand
-					found = true
+				var step_cost: float = tcost * (1.41421356 if is_diag else 1.0)
+				var tent_g: float = cur_g + step_cost
+				if not g_score.has(nid) or tent_g < float(g_score[nid]):
+					g_score[nid] = tent_g
+					parent[nid] = cur_id
+					var hdx: int = absi(b.x - nx)
+					var hdy: int = absi(b.y - ny)
+					var h: float = (float(maxi(hdx, hdy)) + 0.41421356 * float(mini(hdx, hdy))) * 0.85
+					_heap_push(tent_g + h, nid)
 
-		if not found:
-			# Fallback step toward destination if boxed in by peaks/lava
-			var sx: int = 0 if b.x == cur.x else (1 if b.x > cur.x else -1)
-			var sy: int = 0 if b.y == cur.y else (1 if b.y > cur.y else -1)
-			best_cand = Vector2i(cur.x + sx, cur.y + sy)
-		visited[best_cand] = true
-		cur = best_cand
+	# No path = no road! Zero circles, zero dead-end ocean stubs!
+	if not found:
+		return false
 
-	if cur_seg.size() >= 2:
-		raw_segments.append(cur_seg)
+	# Reconstruct tile chain a -> b
+	var path_tiles: Array[Vector2i] = []
+	var walk_id: int = goal_id
+	while walk_id != start_id:
+		path_tiles.append(Vector2i(walk_id % sz, walk_id / sz))
+		if not parent.has(walk_id):
+			return false
+		walk_id = int(parent[walk_id])
+	path_tiles.append(a)
+	path_tiles.reverse()
+	if path_tiles.size() < 2:
+		return false
 
-	for seg_var in raw_segments:
-		if road_paths.size() >= MAX_ROAD_PATHS:
-			break
-		var seg_tiles: Array = seg_var as Array
-		var ctrl: Array[Vector2] = []
-		var n_t: int = seg_tiles.size()
-		var stride: int = maxi(2, n_t / 10)
-		for ti in range(0, n_t, stride):
-			var tv: Vector2i = seg_tiles[ti] as Vector2i
-			ctrl.append(world.tile_to_world(tv.x, tv.y))
-		var last_tv: Vector2i = seg_tiles[n_t - 1] as Vector2i
-		var last_wp: Vector2 = world.tile_to_world(last_tv.x, last_tv.y)
-		if ctrl.is_empty() or ctrl[ctrl.size() - 1].distance_squared_to(last_wp) > 4.0:
-			ctrl.append(last_wp)
-		if ctrl.size() < 2:
-			continue
-		var smooth_pts: PackedVector2Array = _subdivide_catmull_rom(ctrl, 3)
-		if smooth_pts.size() >= 2:
-			road_paths.append({"points": smooth_pts, "race_kind": road_kind})
-			road_version += 1
+	# Stamp road_grid underneath for walkability & river bridges
+	var raw_pts: Array[Vector2] = []
+	for pt_t: Vector2i in path_tiles:
+		if world.is_water(pt_t.x, pt_t.y):
+			if world.get_biome(pt_t.x, pt_t.y) == RealmWorldGen.Biome.RIVER:
+				world.try_build_bridge(pt_t.x, pt_t.y, bridge_style)
+		elif _is_passable_land(pt_t.x, pt_t.y) and world.road_grid[pt_t.y * sz + pt_t.x] == 0:
+			world.set_tile_road(pt_t.x, pt_t.y, road_kind)
+		raw_pts.append(world.tile_to_world(pt_t.x, pt_t.y))
 
-
-func _catmull_rom_point(p0: Vector2, p1: Vector2, p2: Vector2, p3: Vector2, t: float) -> Vector2:
-	var t2: float = t * t
-	var t3: float = t2 * t
-	return 0.5 * (
-		(2.0 * p1)
-		+ (-p0 + p2) * t
-		+ (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
-		+ (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
-	)
+	# Douglas-Peucker simplification + centripetal Catmull-Rom (alpha=0.5, zero overshoot loops!)
+	var simplified: Array[Vector2] = _simplify_path_dp(raw_pts, 4.5)
+	if simplified.size() < 2:
+		return false
+	var smooth_pts: PackedVector2Array = _subdivide_centripetal_catmull_rom(simplified, 3)
+	if smooth_pts.size() < 2:
+		return false
+	road_paths.append({"points": smooth_pts, "race_kind": road_kind})
+	_road_keys[rkey] = true
+	road_version += 1
+	return true
 
 
-func _subdivide_catmull_rom(ctrl: Array[Vector2], segs_per_span: int = 3) -> PackedVector2Array:
+func _point_to_seg_dist_sq(p: Vector2, a: Vector2, b: Vector2) -> float:
+	var ab: Vector2 = b - a
+	var len2: float = ab.length_squared()
+	if len2 < 0.0001:
+		return p.distance_squared_to(a)
+	var t: float = clampf((p - a).dot(ab) / len2, 0.0, 1.0)
+	return p.distance_squared_to(a + ab * t)
+
+
+func _simplify_path_dp(pts: Array[Vector2], epsilon: float) -> Array[Vector2]:
+	var n: int = pts.size()
+	if n <= 2:
+		return pts
+	var keep := PackedByteArray()
+	keep.resize(n)
+	keep[0] = 1
+	keep[n - 1] = 1
+	var eps2: float = epsilon * epsilon
+	var stack: Array[Vector2i] = [Vector2i(0, n - 1)]
+	while not stack.is_empty():
+		var seg: Vector2i = stack.pop_back() as Vector2i
+		var s_i: int = seg.x
+		var e_i: int = seg.y
+		var max_d2: float = -1.0
+		var max_idx: int = s_i
+		for k in range(s_i + 1, e_i):
+			var d2: float = _point_to_seg_dist_sq(pts[k], pts[s_i], pts[e_i])
+			if d2 > max_d2:
+				max_d2 = d2
+				max_idx = k
+		if max_d2 > eps2 and max_idx > s_i and max_idx < e_i:
+			keep[max_idx] = 1
+			stack.append(Vector2i(s_i, max_idx))
+			stack.append(Vector2i(max_idx, e_i))
+	var out: Array[Vector2] = []
+	for i in range(n):
+		if keep[i] == 1:
+			if out.is_empty() or out[out.size() - 1].distance_squared_to(pts[i]) >= 4.0:
+				out.append(pts[i])
+	if out.size() >= 1 and out[out.size() - 1].distance_squared_to(pts[n - 1]) > 0.25:
+		out.append(pts[n - 1])
+	return out
+
+
+func _centripetal_cr_point(p0: Vector2, p1: Vector2, p2: Vector2, p3: Vector2, u: float) -> Vector2:
+	var t0: float = 0.0
+	var t1: float = t0 + maxf(sqrt(maxf(p0.distance_to(p1), 0.0)), 0.01)
+	var t2: float = t1 + maxf(sqrt(maxf(p1.distance_to(p2), 0.0)), 0.01)
+	var t3: float = t2 + maxf(sqrt(maxf(p2.distance_to(p3), 0.0)), 0.01)
+	var t: float = lerpf(t1, t2, u)
+	var a1: Vector2 = ((t1 - t) / (t1 - t0)) * p0 + ((t - t0) / (t1 - t0)) * p1
+	var a2: Vector2 = ((t2 - t) / (t2 - t1)) * p1 + ((t - t1) / (t2 - t1)) * p2
+	var a3: Vector2 = ((t3 - t) / (t3 - t2)) * p2 + ((t - t2) / (t3 - t2)) * p3
+	var b1: Vector2 = ((t2 - t) / (t2 - t0)) * a1 + ((t - t0) / (t2 - t0)) * a2
+	var b2: Vector2 = ((t3 - t) / (t3 - t1)) * a2 + ((t - t1) / (t3 - t1)) * a3
+	return ((t2 - t) / (t2 - t1)) * b1 + ((t - t1) / (t2 - t1)) * b2
+
+
+func _subdivide_centripetal_catmull_rom(ctrl: Array[Vector2], segs_per_span: int = 3) -> PackedVector2Array:
 	var out := PackedVector2Array()
 	var n: int = ctrl.size()
 	if n < 2:
@@ -1556,23 +1804,205 @@ func _subdivide_catmull_rom(ctrl: Array[Vector2], segs_per_span: int = 3) -> Pac
 		out.append(Vector2(clampf(ctrl[1].x, 4.0, max_w), clampf(ctrl[1].y, 4.0, max_w)))
 		return out
 	for i in range(n - 1):
-		var p0: Vector2 = ctrl[maxi(0, i - 1)]
 		var p1: Vector2 = ctrl[i]
 		var p2: Vector2 = ctrl[i + 1]
-		var p3: Vector2 = ctrl[mini(n - 1, i + 2)]
+		var p0: Vector2 = (p1 + (p1 - p2)) if i == 0 else ctrl[i - 1]
+		var p3: Vector2 = (p2 + (p2 - p1)) if (i + 2 >= n) else ctrl[i + 2]
 		for s in range(segs_per_span):
-			var pt: Vector2 = _catmull_rom_point(p0, p1, p2, p3, float(s) / float(segs_per_span))
+			var pt: Vector2 = _centripetal_cr_point(p0, p1, p2, p3, float(s) / float(segs_per_span))
 			out.append(Vector2(clampf(pt.x, 4.0, max_w), clampf(pt.y, 4.0, max_w)))
 	var pend: Vector2 = ctrl[n - 1]
 	out.append(Vector2(clampf(pend.x, 4.0, max_w), clampf(pend.y, 4.0, max_w)))
 	return out
 
 
-func _is_road_step_traversable(tx: int, ty: int) -> bool:
-	if not world.in_bounds(tx, ty):
+func _are_road_paths_valid() -> bool:
+	if cities.size() >= 2 and road_paths.is_empty():
 		return false
-	var bm: int = world.get_biome(tx, ty)
-	return bm != RealmWorldGen.Biome.MOUNTAIN and bm != RealmWorldGen.Biome.SNOW_PEAK and bm != RealmWorldGen.Biome.VOLCANO_LAVA
+	var max_w: float = float(RealmWorldGen.WORLD_PX)
+	for rpv: Dictionary in road_paths:
+		var pts_var: Variant = rpv.get("points", PackedVector2Array())
+		if not (pts_var is PackedVector2Array):
+			return false
+		var pts: PackedVector2Array = pts_var as PackedVector2Array
+		if pts.size() < 2:
+			return false
+		if pts.size() >= 6 and pts[0].distance_to(pts[pts.size() - 1]) < 12.0:
+			return false
+		for i in range(pts.size()):
+			var p: Vector2 = pts[i]
+			if p.x < 0.0 or p.y < 0.0 or p.x > max_w or p.y > max_w:
+				return false
+			if i > 0 and p.distance_squared_to(pts[i - 1]) > 64.0 * 64.0:
+				return false
+	return true
+
+
+func _is_road_step_traversable(tx: int, ty: int) -> bool:
+	return _road_tile_cost(tx, ty) >= 0.0
+
+
+func _get_season_farm_mult() -> float:
+	if month <= 3:
+		return 1.05 # Spring
+	if month <= 6:
+		return 1.25 # Summer
+	if month <= 9:
+		return 1.40 # Autumn
+	return 0.72 # Winter
+
+
+func _is_city_volcanic_fertile(cp: Vector2i) -> bool:
+	if fertility_years.is_empty():
+		return false
+	var cp_f := Vector2(float(cp.x), float(cp.y))
+	for fk_var in fertility_years.keys():
+		if int(fertility_years[fk_var]) <= 0:
+			continue
+		var parts: PackedStringArray = str(fk_var).split("_")
+		if parts.size() != 2:
+			continue
+		var vt := Vector2(float(parts[0].to_int()), float(parts[1].to_int()))
+		if cp_f.distance_squared_to(vt) <= 28.0 * 28.0:
+			return true
+	return false
+
+
+func _get_city_farm_bonus(cid: int, cp: Vector2i) -> Dictionary:
+	var fm_tiles: int = 0
+	if farm_meta.has(cid):
+		var fm: Dictionary = farm_meta[cid] as Dictionary
+		fm_tiles = int(fm.get("tiles", 0))
+	var farm_factor: float = 1.0 + clampf(float(fm_tiles) * 0.004, 0.0, 0.35)
+	var fertile: bool = _is_city_volcanic_fertile(cp)
+	if fertile:
+		farm_factor *= 1.35
+	return {"tiles": fm_tiles, "crop_factor": farm_factor, "fertile": fertile}
+
+
+func get_city_metrics(city_id: int) -> Dictionary:
+	var c: Dictionary = get_city(city_id)
+	if c.is_empty():
+		return {"roads": 0, "farms": 0, "trade_routes": 0, "bridges": 0, "crop_bonus": 1.0, "fertile": false, "season_mult": _get_season_farm_mult()}
+	var cp: Vector2i = c["tile"] as Vector2i
+	var kid: int = int(c["kingdom_id"])
+	var rad: int = int(c.get("radius", 14))
+	var sz: int = RealmWorldGen.MAP_SIZE
+	var roads_cnt: int = 0
+	var farms_cnt: int = 0
+	for dy in range(-rad, rad + 1, 2):
+		var ty: int = cp.y + dy
+		if ty < 0 or ty >= sz:
+			continue
+		var row: int = ty * sz
+		for dx in range(-rad, rad + 1, 2):
+			var tx: int = cp.x + dx
+			if tx < 0 or tx >= sz:
+				continue
+			var rk: int = world.road_grid[row + tx]
+			if rk >= 1 and rk <= 5:
+				roads_cnt += 1
+			elif rk == 6:
+				farms_cnt += 1
+	var trade_cnt: int = 0
+	for cv: Dictionary in caravans:
+		if int(cv["kid"]) == kid or int(cv["dest_kid"]) == kid:
+			trade_cnt += 1
+	for ok: Dictionary in kingdoms:
+		var okid: int = int(ok["id"])
+		if okid != kid and bool(ok["alive"]):
+			var r_k: int = get_relation(kid, okid)
+			if r_k == Relation.TRADE or r_k == Relation.ALLIANCE:
+				trade_cnt += 1
+	var bridge_cnt: int = 0
+	var br_max_d2: float = float((rad + 12) * (rad + 12))
+	var cp_f := Vector2(float(cp.x), float(cp.y))
+	for br: Dictionary in world.bridges:
+		var bt: Vector2i = br.get("tile", Vector2i.ZERO) as Vector2i
+		if cp_f.distance_squared_to(Vector2(bt)) <= br_max_d2:
+			bridge_cnt += 1
+	var fm_info: Dictionary = _get_city_farm_bonus(city_id, cp)
+	var s_mult: float = _get_season_farm_mult()
+	var total_farms: int = maxi(int(fm_info["tiles"]), farms_cnt * 4)
+	return {
+		"roads": roads_cnt,
+		"farms": total_farms,
+		"trade_routes": trade_cnt,
+		"bridges": bridge_cnt,
+		"crop_bonus": snappedf(s_mult * float(fm_info["crop_factor"]), 0.01),
+		"fertile": bool(fm_info["fertile"]),
+		"season_mult": s_mult,
+	}
+
+
+func _unlock_milestone(mid: String, title: String, detail: String, pos: Vector2) -> void:
+	if milestones_unlocked.has(mid):
+		return
+	milestones_unlocked[mid] = {"title": title, "year": year, "detail": detail}
+	milestone_unlocked.emit(mid, title, detail)
+	_log("Y%d: Milestone — %s! (%s)" % [year, title, detail], Color(1.0, 0.88, 0.38), pos, "crown")
+	sound_cue.emit("upgrade")
+
+
+func _check_world_milestones() -> void:
+	if not milestones_unlocked.has("first_great_city"):
+		for c: Dictionary in cities:
+			if int(c.get("tier", 0)) >= 4 or int(c.get("pop", 0)) >= 64:
+				var ct: Vector2i = c["tile"] as Vector2i
+				_unlock_milestone("first_great_city", "First Great City", "%s reached Citadel status!" % str(c["name"]), world.tile_to_world(ct.x, ct.y))
+				break
+	if not milestones_unlocked.has("road_builder") and road_paths.size() >= 15:
+		_unlock_milestone("road_builder", "Road Builder", "%d curved highways span the continent!" % road_paths.size(), WORLD_CENTER)
+	if not milestones_unlocked.has("trade_network"):
+		var trade_pairs: int = 0
+		for rk_var in relations.keys():
+			var rv: int = int(relations[rk_var])
+			if rv == Relation.TRADE or rv == Relation.ALLIANCE:
+				trade_pairs += 1
+		if caravans.size() >= 6 or trade_pairs >= 6:
+			_unlock_milestone("trade_network", "Trade Network", "Thriving merchant routes link the realms!", WORLD_CENTER)
+	if not milestones_unlocked.has("century_survived") and year >= 100:
+		_unlock_milestone("century_survived", "Century Survived", "A hundred years of living history!", WORLD_CENTER)
+	if not milestones_unlocked.has("peacekeeper"):
+		var alliances: int = 0
+		for ak_var in relations.keys():
+			if int(relations[ak_var]) == Relation.ALLIANCE:
+				alliances += 1
+		if alliances >= 3:
+			_unlock_milestone("peacekeeper", "Peacekeeper", "%d grand alliances endure!" % alliances, WORLD_CENTER)
+	if not milestones_unlocked.has("mythic_legend"):
+		for a: Dictionary in agents:
+			if float(a["hp"]) > 0.0 and int(a.get("kills", 0)) >= 10:
+				_unlock_milestone("mythic_legend", "Mythic Legend", "%s claimed 10+ foes!" % str(a.get("name", "Champion")), a["pos"] as Vector2)
+				break
+
+
+func _bias_caravan_toward_road(pos: Vector2, base_dir: Vector2) -> Vector2:
+	var ct: Vector2i = world.world_to_tile(pos)
+	var sz: int = RealmWorldGen.MAP_SIZE
+	var best_dot: float = 0.25
+	var best_vec := Vector2.ZERO
+	for dy in range(-3, 4):
+		var ny: int = ct.y + dy
+		if ny < 0 or ny >= sz:
+			continue
+		var row: int = ny * sz
+		for dx in range(-3, 4):
+			if dx == 0 and dy == 0:
+				continue
+			var nx: int = ct.x + dx
+			if nx < 0 or nx >= sz:
+				continue
+			var rk: int = world.road_grid[row + nx]
+			if (rk >= 1 and rk <= 5) or world.bridge_walk[row + nx] == 1:
+				var rv := Vector2(float(dx), float(dy)).normalized()
+				var dp: float = rv.dot(base_dir)
+				if dp > best_dot:
+					best_dot = dp
+					best_vec = rv
+	if best_vec != Vector2.ZERO:
+		return (base_dir * 0.65 + best_vec * 0.35).normalized()
+	return base_dir
 
 
 func _try_spawn_caravan() -> void:
@@ -1633,10 +2063,14 @@ func _tick_caravans(dt: float) -> void:
 			caravans.remove_at(i)
 		else:
 			var dir: Vector2 = diff.normalized()
-			var spd: float = float(cv["speed"])
+			var cur_ct: Vector2i = world.world_to_tile(pos)
 			var is_boat: bool = (str(cv["kind"]) == "boat")
+			var on_road_cv: bool = (not is_boat) and _is_tile_road_or_bridge(cur_ct.x, cur_ct.y)
+			var spd: float = float(cv["speed"]) * (1.35 if on_road_cv else 1.0)
 			var steer_dir: Vector2 = dir
-			var nxt: Vector2 = pos + dir * spd * dt
+			if (not is_boat) and diff.length() > 48.0:
+				steer_dir = _bias_caravan_toward_road(pos, dir)
+			var nxt: Vector2 = pos + steer_dir * spd * dt
 			var nt: Vector2i = world.world_to_tile(nxt)
 			var ok: bool = world.is_water(nt.x, nt.y) if is_boat else world.is_walkable(nt.x, nt.y)
 			if not ok and diff.length() > 72.0:
@@ -1945,17 +2379,8 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 				_spawn_agent(rkid, ncid, rrace, role_c, nwp + Vector2(rng.randf_range(-20.0, 20.0), rng.randf_range(-20.0, 20.0)), false, false)
 			if rrace != Race.BLIGHT:
 				_spawn_farm_cluster(rkid, ncid, site_t)
-			# Connect to nearest existing city of same kingdom if within 128 tiles
-			var best_peer: Vector2i = Vector2i(-1, -1)
-			var best_d2: float = 128.0 * 128.0
-			for oc: Dictionary in cities:
-				if int(oc["id"]) != ncid and int(oc["kingdom_id"]) == rkid:
-					var d2_c: float = Vector2(site_t).distance_squared_to(Vector2(oc["tile"] as Vector2i))
-					if d2_c < best_d2:
-						best_d2 = d2_c
-						best_peer = oc["tile"] as Vector2i
-			if best_peer.x >= 0:
-				_pave_road_line(best_peer, site_t, _race_road_kind(rrace), _race_bridge_style(rrace))
+			# Connect newly raised city to 1-2 nearest reachable same-kingdom / allied / trade cities via A*
+			_connect_city_highways(nc, 2)
 			var rcol := Color(0.96, 0.80, 0.36)
 			_emit_power_fx("raise_city", nwp, 72.0, rcol, 1)
 			_log("Y%d: %s raised %s!" % [year, str(rk["name"]), str(nc["name"])], rcol, nwp, "gold")
@@ -2319,6 +2744,10 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 
 		var pos: Vector2 = a["pos"]
 		var role: String = str(a["role"])
+		# Thermal optimization: stagger idle wildlife on 4x/8x fast-forward frames!
+		if is_fast and role == "wildlife" and int(a["combat_target_id"]) < 0 and float(a["flash"]) <= 0.0 and ((i & 1) != (_tick_parity & 1)):
+			continue
+		var step_dt: float = (dt * 2.0) if (is_fast and role == "wildlife" and int(a["combat_target_id"]) < 0 and float(a["flash"]) <= 0.0) else dt
 		var my_kid: int = int(a["kingdom_id"])
 		var my_race: int = int(a["race"])
 		var my_species: String = str(a["species"])
@@ -2469,6 +2898,10 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 							add_agent_deed(a, "Forged %s Gear" % GEAR_NAMES[target_gt])
 						var foe_name: String = str(foe.get("name", "a foe"))
 						add_agent_deed(a, "Slayed %s" % foe_name)
+						if str(foe.get("species", "")) == "apex_alpha":
+							_unlock_milestone("apex_slain", "Apex Slain", "%s defeated the Apex Alpha!" % str(a.get("name", "Champion")), foe["pos"] as Vector2)
+						if new_kills >= 10:
+							_unlock_milestone("mythic_legend", "Mythic Legend", "%s claimed 10+ foes!" % str(a.get("name", "Champion")), pos)
 						visual_fx_cue.emit("kill", foe["pos"] as Vector2, kingdom_color_map.get(int(foe["kingdom_id"]), Color(0.95, 0.45, 0.35)) as Color)
 						if traits.has("GREEDY") and not mk_tech.is_empty():
 							mk_tech["gold"] = float(mk_tech["gold"]) + 3.0
@@ -2565,8 +2998,10 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 		if float(a["atk_timer"]) <= 0.0:
 			if diff.length_squared() > 25.0:
 				var dir: Vector2 = diff.normalized()
-				var spd_a: float = float(a["speed"])
-				var nxt: Vector2 = pos + dir * spd_a * dt
+				var cur_at: Vector2i = world.world_to_tile(pos)
+				var on_road_a: bool = _is_tile_road_or_bridge(cur_at.x, cur_at.y)
+				var spd_a: float = float(a["speed"]) * (1.35 if on_road_a else 1.0)
+				var nxt: Vector2 = pos + dir * spd_a * step_dt
 				var nt: Vector2i = world.world_to_tile(nxt)
 				var can_fly: bool = (my_species == "swarm")
 				if can_fly or world.is_walkable(nt.x, nt.y):
@@ -3041,7 +3476,14 @@ func _resample_float32_grid(src: PackedFloat32Array, src_sz: int, dst_sz: int) -
 
 func _rebuild_road_paths_from_cities() -> void:
 	road_paths.clear()
-	var linked_pairs: Dictionary = {}
+	_road_keys.clear()
+	# Clear legacy road markings (1..5) while keeping farm soil plots (6) untouched!
+	for idx in range(world.road_grid.size()):
+		var rk_old: int = world.road_grid[idx]
+		if rk_old >= 1 and rk_old <= 5:
+			world.road_grid[idx] = 0
+	for c: Dictionary in cities:
+		_connect_city_highways(c, 2)
 	for b: Dictionary in buildings:
 		if bool(b.get("is_center", false)):
 			continue
@@ -3052,28 +3494,11 @@ func _rebuild_road_paths_from_cities() -> void:
 		var race: int = int(k.get("race", Race.HUMANS))
 		var ct: Vector2i = hc["tile"] as Vector2i
 		var bt: Vector2i = b["tile"] as Vector2i
-		if bt != ct:
-			_pave_road_line(ct, bt, _race_road_kind(race), _race_bridge_style(race))
-	for i in range(cities.size()):
-		var ca: Dictionary = cities[i]
-		var kid: int = int(ca["kingdom_id"])
-		var ta: Vector2i = ca["tile"] as Vector2i
-		var best_j: int = -1
-		var best_d2: float = 144.0 * 144.0
-		for j in range(cities.size()):
-			if i == j or int(cities[j]["kingdom_id"]) != kid:
-				continue
-			var d2: float = Vector2(ta).distance_squared_to(Vector2(cities[j]["tile"] as Vector2i))
-			if d2 < best_d2:
-				best_d2 = d2
-				best_j = j
-		if best_j >= 0:
-			var pkey: String = "%d_%d" % [mini(i, best_j), maxi(i, best_j)]
-			if not linked_pairs.has(pkey):
-				linked_pairs[pkey] = true
-				var k2: Dictionary = get_kingdom(kid)
-				var r2: int = int(k2.get("race", Race.HUMANS))
-				_pave_road_line(ta, cities[best_j]["tile"] as Vector2i, _race_road_kind(r2), _race_bridge_style(r2))
+		if maxi(absi(bt.x - ct.x), absi(bt.y - ct.y)) >= 2:
+			var r_anchor: Vector2i = _find_nearest_road_tile(bt, 18)
+			if r_anchor.x < 0 or r_anchor == bt:
+				r_anchor = ct
+			_pave_road_line(r_anchor, bt, _race_road_kind(race), _race_bridge_style(race))
 	road_version += 1
 
 
@@ -3087,6 +3512,7 @@ func get_save_data() -> Dictionary:
 	for c: Dictionary in cities:
 		total_pop_m += int(c["pop"])
 	return {
+		"save_schema": 5,
 		"map_size": RealmWorldGen.MAP_SIZE,
 		"world_seed": world.world_seed,
 		"year": year,
@@ -3111,6 +3537,9 @@ func get_save_data() -> Dictionary:
 		"landmarks": world.landmarks.duplicate(true),
 		"volcanoes": _get_volcanoes_copy(),
 		"road_paths": road_paths.duplicate(true),
+		"milestones_unlocked": milestones_unlocked.duplicate(true),
+		"fertility_years": fertility_years.duplicate(true),
+		"farm_meta": farm_meta.duplicate(true),
 		"kingdoms": kingdoms.duplicate(true),
 		"cities": cities.duplicate(true),
 		"buildings": bld_saved,
@@ -3366,15 +3795,62 @@ func load_save_data(d: Dictionary) -> bool:
 	world._n_macro.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	world._n_macro.frequency = 0.021
 
+	milestones_unlocked = (d.get("milestones_unlocked", {}) as Dictionary).duplicate(true)
+	fertility_years.clear()
+	if d.has("fertility_years") and d["fertility_years"] is Dictionary:
+		for fk_ld in (d["fertility_years"] as Dictionary).keys():
+			var yrs_left: int = int((d["fertility_years"] as Dictionary)[fk_ld])
+			if yrs_left > 0:
+				if need_rescale:
+					var fpts: PackedStringArray = str(fk_ld).split("_")
+					if fpts.size() == 2:
+						var fx_n: int = clampi(int(round(float(fpts[0].to_int()) * tile_scale)), 0, target_sz - 1)
+						var fy_n: int = clampi(int(round(float(fpts[1].to_int()) * tile_scale)), 0, target_sz - 1)
+						fertility_years["%d_%d" % [fx_n, fy_n]] = yrs_left
+				else:
+					fertility_years[str(fk_ld)] = yrs_left
+	farm_meta.clear()
+	if d.has("farm_meta") and d["farm_meta"] is Dictionary:
+		for fmid in (d["farm_meta"] as Dictionary).keys():
+			var fmd: Dictionary = ((d["farm_meta"] as Dictionary)[fmid] as Dictionary).duplicate(true)
+			if need_rescale and fmd.has("center") and fmd["center"] is Vector2i:
+				var fmc: Vector2i = fmd["center"] as Vector2i
+				fmd["center"] = Vector2i(clampi(int(round(float(fmc.x) * tile_scale)), 0, target_sz - 1), clampi(int(round(float(fmc.y) * tile_scale)), 0, target_sz - 1))
+				fmd["tiles"] = int(round(float(int(fmd.get("tiles", 0))) * tile_scale * tile_scale))
+			farm_meta[int(fmid)] = fmd
+	else:
+		for fc_ld: Dictionary in cities:
+			var fcid: int = int(fc_ld["id"])
+			var fcp: Vector2i = fc_ld["tile"] as Vector2i
+			var fcnt: int = 0
+			var fsum := Vector2.ZERO
+			for dy_f in range(-18, 19):
+				for dx_f in range(-18, 19):
+					var ftx: int = fcp.x + dx_f
+					var fty: int = fcp.y + dy_f
+					if world.in_bounds(ftx, fty) and world.road_grid[fty * target_sz + ftx] == 6:
+						fcnt += 1
+						fsum += Vector2(float(ftx), float(fty))
+			if fcnt > 0:
+				var favg: Vector2 = fsum / float(fcnt)
+				farm_meta[fcid] = {"center": Vector2i(int(round(favg.x)), int(round(favg.y))), "tiles": fcnt, "crop_kind": posmod(fcid, 3)}
+
 	road_paths.clear()
-	if (not need_rescale) and d.has("road_paths") and d["road_paths"] is Array:
+	_road_keys.clear()
+	var saved_schema: int = int(d.get("save_schema", 0))
+	if (not need_rescale) and saved_schema >= 5 and d.has("road_paths") and d["road_paths"] is Array:
 		for rpv in (d["road_paths"] as Array):
 			if rpv is Dictionary:
 				var rpd: Dictionary = rpv as Dictionary
 				var pts_var: Variant = rpd.get("points", PackedVector2Array())
 				if pts_var is PackedVector2Array and (pts_var as PackedVector2Array).size() >= 2:
-					road_paths.append({"points": (pts_var as PackedVector2Array).duplicate(), "race_kind": int(rpd.get("race_kind", 5))})
-		road_version += 1
+					var dup_pts: PackedVector2Array = (pts_var as PackedVector2Array).duplicate()
+					road_paths.append({"points": dup_pts, "race_kind": int(rpd.get("race_kind", 5))})
+					_road_keys[_road_pair_key(world.world_to_tile(dup_pts[0]), world.world_to_tile(dup_pts[dup_pts.size() - 1]))] = true
+		if _are_road_paths_valid():
+			road_version += 1
+		else:
+			_rebuild_road_paths_from_cities()
 	else:
 		_rebuild_road_paths_from_cities()
 

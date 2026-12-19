@@ -1,14 +1,13 @@
 extends Node2D
 
-## Living Realms v6.0.0 — Studio Painted-Fantasy Overhaul!
+## Living Realms v11.0.0 — Shaped Worlds, A* Roads, Cool 60 FPS & Clean Architecture!
 ## Features:
+## - Perf Mode selector (60 FPS / 30 Cool / Max) persisted to user://prefs.cfg + Auto Idle Throttle
+## - 2 Hz calm minimap refresh throttle + milestone toast notifications
+## - Inspector city metrics (Roads, Farms, Trade Routes, Bridges, Crop Bonus)
 ## - Decluttered 3-pill floating HUD with ornate 9-patch brushed-gold/obsidian frames
 ## - OFL Cinzel display & Inter body typography via PixelTheme
-## - Frameless atmospheric Title Screen with crest emblem & filigree divider
-## - Brass compass-rose MinimapWidget + tucked Lens pills
-## - Sleek translucent Chronicle feed cards with colored accent bars & smooth glides
-## - Tactile Tween transitions on drawers, inspector, title overlay & button bounces
-## - Time-sliced 8x frame-budget governor (4.5 ms cap) + dirty-gated DiploDrawer
+## - Time-sliced frame-budget governor (4.5 ms cap) + dirty-gated DiploDrawer
 ## - Reuses SimManager.audio (zero OpenSL/AAudio stream race crashes!)
 
 const TICK_DT: float = 0.1
@@ -16,6 +15,8 @@ const MAX_FRAME_DELTA: float = 0.05
 const SIM_BUDGET_USEC: int = 4500
 const BORDER_REBUILD_INTERVAL: float = 1.5
 const DIPLO_REFRESH_CAP: float = 2.5
+const MINIMAP_CALM_INTERVAL: float = 0.5
+const PREFS_PATH: String = "user://prefs.cfg"
 const WORLD_CENTER: Vector2 = Vector2(3072.0, 3072.0)
 
 const POWER_TABS: Array[String] = ["Sky", "Bless", "Chaos"]
@@ -75,6 +76,12 @@ var _saves_list: VBoxContainer = null
 var _saves_storage_lbl: Label = null
 var _saves_btn: Button = null
 var _borders_btn: Button = null
+var _perf_mode_btn: Button = null
+var _perf_mode: int = 0 # 0=60 FPS, 1=30 Cool, 2=Max
+var _last_max_fps: int = -1
+var _minimap_calm_t: float = 0.0
+var _minimap_last_cam: Vector2 = Vector2(-99999.0, -99999.0)
+var _minimap_last_zoom: float = -1.0
 var _last_era_txt: String = ""
 var _last_season_txt: String = ""
 var _last_stats_txt: String = ""
@@ -182,6 +189,8 @@ func _ready() -> void:
 	)
 
 	sim.chronicle_added.connect(_on_chronicle_added)
+	if sim.has_signal("milestone_unlocked"):
+		sim.milestone_unlocked.connect(_on_milestone_unlocked)
 	sim.auto_save_requested.connect(func() -> void:
 		if SaveManager != null:
 			var sres: Dictionary = SaveManager.save_realm_slot("auto", sim)
@@ -217,6 +226,8 @@ func _ready() -> void:
 	_build_powers_dock()
 	_build_inspector_quick_powers()
 	_build_v8_studio_ui()
+	_load_prefs()
+	_apply_perf_mode(_perf_mode, false)
 	_armed_cancel_btn.pressed.connect(func() -> void: _disarm_power())
 	_powers_close_btn.pressed.connect(func() -> void: _hide_panel_animated(_powers_dock))
 
@@ -550,6 +561,19 @@ func _build_v8_studio_ui() -> void:
 		menu_vbox.add_child(_borders_btn)
 		menu_vbox.move_child(_borders_btn, 4)
 
+		_perf_mode_btn = Button.new()
+		_perf_mode_btn.custom_minimum_size = Vector2(0, 40)
+		_perf_mode_btn.text = _get_perf_mode_label(_perf_mode)
+		_perf_mode_btn.pressed.connect(func() -> void:
+			_bounce_btn(_perf_mode_btn)
+			_apply_perf_mode((_perf_mode + 1) % 3, true)
+			if audio != null:
+				audio.play("tap", -12.0)
+			_show_toast(_get_perf_mode_label(_perf_mode))
+		)
+		menu_vbox.add_child(_perf_mode_btn)
+		menu_vbox.move_child(_perf_mode_btn, 5)
+
 	# 4. Ornate 4-Slot Saves & Storage Manager Modal
 	_saves_panel = PanelContainer.new()
 	_saves_panel.name = "SavesPanel"
@@ -612,13 +636,53 @@ func _build_v8_studio_ui() -> void:
 	_hud_root.add_child(_saves_panel)
 
 
-func _show_toast(msg: String) -> void:
+func _show_toast(msg: String, duration: float = 2.6) -> void:
 	if _toast_pill == null or _toast_lbl == null:
 		return
 	_toast_lbl.text = msg
 	_toast_pill.visible = true
 	_toast_pill.modulate.a = 1.0
-	_toast_t = 2.6
+	_toast_t = duration
+
+
+func _get_perf_mode_label(mode: int) -> String:
+	match mode:
+		1:
+			return "Perf: 30 Cool"
+		2:
+			return "Perf: Max"
+		_:
+			return "Perf: 60 FPS"
+
+
+func _load_prefs() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(PREFS_PATH) == OK:
+		_perf_mode = clampi(int(cfg.get_value("display", "perf_mode", 0)), 0, 2)
+
+
+func _save_prefs() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("display", "perf_mode", _perf_mode)
+	cfg.save(PREFS_PATH)
+
+
+func _apply_perf_mode(mode: int, persist: bool) -> void:
+	_perf_mode = clampi(mode, 0, 2)
+	if _perf_mode_btn != null:
+		_perf_mode_btn.text = _get_perf_mode_label(_perf_mode)
+	if _renderer != null and _renderer.has_method("set_cool_mode"):
+		_renderer.set_cool_mode(_perf_mode == 1)
+	var target_fps: int = 30 if _perf_mode == 1 else (60 if _perf_mode == 0 else 0)
+	if target_fps != _last_max_fps:
+		_last_max_fps = target_fps
+		Engine.max_fps = target_fps
+	if persist:
+		_save_prefs()
+
+
+func _on_milestone_unlocked(_mid: String, title: String, _detail: String) -> void:
+	_show_toast("Milestone: %s" % title, 4.0)
 
 
 func _refresh_saves_panel() -> void:
@@ -977,6 +1041,18 @@ func _open_updates() -> void:
 func _process(delta: float) -> void:
 	if _boot_loading:
 		return
+	# Auto Idle Throttle: drop to 30 FPS when paused or behind full-view overlays
+	var idle_throttle: bool = (
+		is_paused
+		or _title_overlay.visible
+		or _menu_panel.visible
+		or _diplo_drawer.visible
+		or (_saves_panel != null and _saves_panel.visible)
+	)
+	var target_fps: int = 30 if (idle_throttle or _perf_mode == 1) else (60 if _perf_mode == 0 else 0)
+	if target_fps != _last_max_fps:
+		_last_max_fps = target_fps
+		Engine.max_fps = target_fps
 	if audio != null:
 		audio.update_ambience(
 			GameConstants.DayPhase.NIGHT if (sim.month >= 10 or sim.month <= 2) else GameConstants.DayPhase.DAY,
@@ -1029,7 +1105,19 @@ func _process(delta: float) -> void:
 
 	var alpha: float = clampf(_accum / TICK_DT, 0.0, 1.0)
 	_renderer.render_frame(delta, alpha)
-	_minimap.refresh(delta)
+	# Minimap 2 Hz calm throttle (instant refresh while camera pans or zooms)
+	_minimap_calm_t += delta
+	var cam_moved: bool = true
+	if _camera != null:
+		var cur_cam: Vector2 = _camera.get_screen_center_position()
+		var cur_z: float = _camera.zoom.x
+		cam_moved = (cur_cam.distance_to(_minimap_last_cam) > 2.0) or (absf(cur_z - _minimap_last_zoom) > 0.01)
+		if cam_moved:
+			_minimap_last_cam = cur_cam
+			_minimap_last_zoom = cur_z
+	if cam_moved or _minimap_calm_t >= MINIMAP_CALM_INTERVAL:
+		_minimap.refresh(_minimap_calm_t)
+		_minimap_calm_t = 0.0
 
 	_diplo_elapsed += delta
 	if _diplo_drawer.visible:
@@ -1220,6 +1308,13 @@ func _on_world_tapped(wp: Vector2, tile: Vector2i) -> void:
 		var t_idx: int = clampi(int(near_city["tier"]), 0, RealmWorldSim.CITY_TIERS.size() - 1)
 		var spec_s: String = str(near_city.get("spec", "Settlement"))
 		city_line = "City: %s [%s · %s · Pop %d]\n" % [str(near_city["name"]), spec_s, RealmWorldSim.CITY_TIERS[t_idx], int(near_city["pop"])]
+		if sim.has_method("get_city_metrics"):
+			var cm: Dictionary = sim.get_city_metrics(int(near_city["id"]))
+			var fert_tag: String = " · Ash Fertile" if bool(cm.get("fertile", false)) else ""
+			city_line += "Roads %d · Farms %d · Trade %d · Bridges %d · Crop x%.2f%s\n" % [
+				int(cm.get("roads", 0)), int(cm.get("farms", 0)), int(cm.get("trade_routes", 0)),
+				int(cm.get("bridges", 0)), float(cm.get("crop_bonus", 1.0)), fert_tag,
+			]
 	_insp_body.text = "%s%s · %s (Age %d · %s)\nTech %s · Stability %d%% · Exh %d%% · %s\nCities %d · Pop %d · Kills %d · Wins %d\nFood %d · Wood %d · Stone %d · Gold %d\nAllies: %s\nWars: %s" % [
 		city_line, str(k["leader"]), str(k.get("dynasty", "House")), int(k.get("ruler_age", 30)), str(k.get("temperament", "Balanced")),
 		tech_s, int(round(stab_v)), exh_v, str(k["archetype"]),
@@ -1258,7 +1353,7 @@ func _render_agent_inspector(a: Dictionary) -> void:
 		var kk: Dictionary = sim.get_kingdom(kid)
 		_insp_banner.texture = sim.atlas.get_banner_tex(kid, kk.get("color", Color.GOLD) as Color)
 	else:
-		_insp_banner.texture = PixelTheme.get_ui_frame_icon("scroll")
+		_insp_banner.texture = load("res://assets/ui/ic_scroll.png") as Texture2D if ResourceLoader.exists("res://assets/ui/ic_scroll.png") else null
 
 	var kcol: Color = sim.kingdom_color_map.get(kid, Color(0.92, 0.84, 0.60)) as Color
 	var full_title: String = ("%s %s" % [nm, ep]) if not ep.is_empty() else nm

@@ -1,11 +1,10 @@
 class_name WorldObserverRenderer
 extends Node2D
 
-## Living Realms v7.0.0 — Studio Atmospheric & God-Powers VFX Renderer.
-## Adds zero-GC pre-allocated VFX pools for all 12 powers (staggered meteors w/ telegraph
-## shadows, fireballs, lightning sky flashes, quakes, sunbeams, bloom, spores, crimson
-## portals, shockwave rings, persistent craters/fissures/blight/runes, armed reticle)
-## ticking in real time even when paused (0x), preserving all v4-v6 studio features!
+## Living Realms v11.0.0 — Shaped Worlds, Single-Draw-Call Road Ribbons & Cool 60 FPS Renderer.
+## Preserves zero-GC pre-allocated pools & studio shaders, adds UV-mapped v11 road atlas
+## ribbons, cached farm props + seasonal crop tints, 10 Hz label/banner throttling,
+## particle caps, bridge/prop scan caching, and Cool Mode shader/FX scaling.
 
 signal world_tapped(world_pos: Vector2, tile: Vector2i)
 signal user_interacted()
@@ -32,6 +31,9 @@ const MAX_SMOKE_SPRITES: int = 40
 const MAX_GLOW_SPRITES: int = 76
 const MAX_VOLCANO_LAVA: int = 8
 const MAX_VOLCANO_SMOKE: int = 12
+const MAX_FARM_PROPS: int = 96
+const MAX_FARM_TINTS: int = 40
+const MAX_FX_PARTICLES: int = 64
 const MAX_GHOST_SPRITES: int = 16
 const MAX_BIRD_SPRITES: int = 16
 const MAX_CAT_SPRITES: int = 16
@@ -77,6 +79,7 @@ var user_borders_enabled: bool = true
 var show_labels: bool = true
 var show_war_lines: bool = true
 var show_day_night: bool = true
+var cool_mode: bool = false
 var follow_kingdom_id: int = -1
 var follow_agent_id: int = -1
 var selected_city_id: int = -1
@@ -105,7 +108,23 @@ var _border_tex: ImageTexture = null
 var _border_mat: ShaderMaterial = null
 var _last_border_ver: int = -1
 var _road_mesh_inst: MeshInstance2D = null
+var _road_mat: ShaderMaterial = null
+var _road_atlas_tex: Texture2D = null
 var _last_road_ver: int = -1
+var _farm_prop_pool: Array[Sprite2D] = []
+var _farm_tint_pool: Array[Sprite2D] = []
+var _farm_cache: Dictionary = {}
+var _farm_cache_seed: int = -1
+var _farm_prop_texs: Dictionary = {}
+var _last_cloud_par: Vector2 = Vector2(-99.0, -99.0)
+var _last_scan_vp: Rect2 = Rect2()
+var _last_scan_z: float = -1.0
+var _last_bridge_cnt: int = -1
+var _last_prop_vp: Rect2 = Rect2()
+var _last_prop_z: float = -1.0
+var _last_prop_dirty: int = -1
+var _label_tick_t: float = 0.0
+var _banner_tick_t: float = 0.0
 
 var _shadow_mm: MultiMeshInstance2D = null
 var _dots_mm: MultiMeshInstance2D = null
@@ -326,8 +345,24 @@ func _build_layers() -> void:
 	_road_mesh_inst = MeshInstance2D.new()
 	_road_mesh_inst.name = "RoadRibbons"
 	_road_mesh_inst.z_index = 1
-	_road_mesh_inst.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_road_mesh_inst.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	if ResourceLoader.exists("res://assets/shaders/road_ribbon.gdshader") and ResourceLoader.exists("res://assets/tiles/roads/v11_road_atlas.png"):
+		var rsh: Shader = load("res://assets/shaders/road_ribbon.gdshader") as Shader
+		var rtex: Texture2D = load("res://assets/tiles/roads/v11_road_atlas.png") as Texture2D
+		if rsh != null and rtex != null:
+			_road_atlas_tex = rtex
+			_road_mat = ShaderMaterial.new()
+			_road_mat.shader = rsh
+			_road_mat.set_shader_parameter("road_atlas", rtex)
+			_road_mesh_inst.material = _road_mat
 	add_child(_road_mesh_inst)
+
+	# Layer 1c: Subtle seasonal crop tint planes under farm fences/props
+	var farm_tint_root := Node2D.new()
+	farm_tint_root.name = "FarmSeasonTints"
+	farm_tint_root.z_index = 1
+	add_child(farm_tint_root)
+	_fill_pool(farm_tint_root, _farm_tint_pool, MAX_FARM_TINTS)
 
 	# Layer 2: Luminous inward-glow empire frontier borders + sculpted volcanoes + decals
 	_border_sprite = Sprite2D.new()
@@ -406,6 +441,7 @@ func _build_layers() -> void:
 
 	_fill_pool(objs, _landmark_pool, MAX_LANDMARK_SPRITES)
 	_fill_pool(objs, _prop_pool, MAX_PROP_SPRITES)
+	_fill_pool(objs, _farm_prop_pool, MAX_FARM_PROPS)
 	_fill_pool(objs, _bld_pool, MAX_BLD_SPRITES)
 	_fill_pool(objs, _caravan_pool, MAX_CARAVAN_SPRITES)
 	_fill_pool(objs, _cat_pool, MAX_CAT_SPRITES)
@@ -692,8 +728,17 @@ func sync_textures_full() -> void:
 	_dirty_upload_timer = 0.0
 
 	_last_road_ver = -1
+	_farm_cache.clear()
+	_farm_cache_seed = -1
+	_last_scan_z = -1.0
+	_last_prop_z = -1.0
 	if _road_mesh_inst != null:
 		_road_mesh_inst.mesh = null
+	if _road_mat != null and _atlas != null and _atlas.has_method("get_road_atlas_tex"):
+		var rtex2: Texture2D = _atlas.get_road_atlas_tex()
+		if rtex2 != null:
+			_road_atlas_tex = rtex2
+			_road_mat.set_shader_parameter("road_atlas", rtex2)
 	if sim.border_image != null:
 		_border_tex = ImageTexture.create_from_image(sim.border_image)
 		if _border_sprite.texture != _border_tex:
@@ -1050,7 +1095,7 @@ func _spawn_fx_glow(kind: String, pos: Vector2, diameter: float, peak_alpha: flo
 
 func _burst_particles(pos: Vector2, count: int, speed: float, col: Color, sz: float, ttl: float, lift: float) -> void:
 	for _i in range(count):
-		if _active_fx_particles.size() >= 140:
+		if _active_fx_particles.size() >= MAX_FX_PARTICLES:
 			_active_fx_particles.remove_at(0)
 		var ang: float = _fx_rng.randf_range(0.0, TAU)
 		var spd: float = speed * _fx_rng.randf_range(0.35, 1.05)
@@ -1072,7 +1117,7 @@ func _burst_particles(pos: Vector2, count: int, speed: float, col: Color, sz: fl
 
 func _burst_particles_3d(pos: Vector2, count: int, speed: float, col: Color, sz: float, ttl: float, up_vz: float, grav: float, do_bounce: bool) -> void:
 	for _i in range(count):
-		if _active_fx_particles.size() >= 140:
+		if _active_fx_particles.size() >= MAX_FX_PARTICLES:
 			_active_fx_particles.remove_at(0)
 		var ang: float = _fx_rng.randf_range(0.0, TAU)
 		var spd: float = speed * _fx_rng.randf_range(0.35, 1.08)
@@ -1096,6 +1141,101 @@ func _trigger_sky_flash(col: Color, dur: float) -> void:
 	_sky_flash_col = col
 	_sky_flash_dur = maxf(dur, 0.05)
 	_sky_flash_t = _sky_flash_dur
+
+
+func set_cool_mode(enabled: bool) -> void:
+	cool_mode = enabled
+	if _water_mat != null:
+		_water_mat.set_shader_parameter("shimmer_strength", 0.72 if enabled else 1.0)
+	_last_prop_z = -1.0
+
+
+func _update_farm_props(vp: Rect2, z: float) -> void:
+	if _atlas == null or sim == null:
+		return
+	if _farm_cache_seed != sim.world.world_seed:
+		_farm_cache_seed = sim.world.world_seed
+		_farm_cache.clear()
+	if _farm_prop_texs.is_empty():
+		for fk in ["v11_farm_fence", "v11_farm_hay", "v11_farm_scarecrow"]:
+			var ft: Texture2D = _atlas.get_extra_prop_tex(fk)
+			if ft == null and ResourceLoader.exists("res://assets/props/%s.png" % fk):
+				ft = load("res://assets/props/%s.png" % fk) as Texture2D
+			if ft != null:
+				_farm_prop_texs[fk] = ft
+
+	var p_idx: int = 0
+	var t_idx: int = 0
+	if z >= 0.45:
+		var padded: Rect2 = vp.grow(80.0)
+		var season_tint: Color
+		if sim.month >= 10 or sim.month <= 2:
+			season_tint = Color(0.84, 0.92, 1.0, 0.17)
+		elif sim.month >= 7 and sim.month <= 9:
+			season_tint = Color(0.96, 0.68, 0.28, 0.15)
+		elif sim.month >= 4 and sim.month <= 6:
+			season_tint = Color(0.98, 0.88, 0.42, 0.11)
+		else:
+			season_tint = Color(0.68, 0.92, 0.52, 0.09)
+
+		var sz: int = RealmWorldGen.MAP_SIZE
+		for c: Dictionary in sim.cities:
+			var cid: int = int(c["id"])
+			var ct: Vector2i = c["tile"]
+			var cwp: Vector2 = sim.world.tile_to_world(ct.x, ct.y)
+			if not padded.has_point(cwp):
+				continue
+			if not _farm_cache.has(cid):
+				var min_x: int = sz
+				var min_y: int = sz
+				var max_x: int = -1
+				var max_y: int = -1
+				var x0: int = maxi(0, ct.x - 28)
+				var x1: int = mini(sz - 1, ct.x + 28)
+				var y0: int = maxi(0, ct.y - 28)
+				var y1: int = mini(sz - 1, ct.y + 28)
+				for ty in range(y0, y1 + 1):
+					var row: int = ty * sz
+					for tx in range(x0, x1 + 1):
+						if sim.world.road_grid[row + tx] == 6:
+							if tx < min_x: min_x = tx
+							if ty < min_y: min_y = ty
+							if tx > max_x: max_x = tx
+							if ty > max_y: max_y = ty
+				if max_x >= min_x and max_y >= min_y:
+					var tl_wp: Vector2 = sim.world.tile_to_world(min_x, min_y)
+					var br_wp: Vector2 = sim.world.tile_to_world(max_x, max_y)
+					var fcenter: Vector2 = (tl_wp + br_wp) * 0.5
+					var fsize: Vector2 = (br_wp - tl_wp) + Vector2(float(RealmWorldGen.TILE_PX), float(RealmWorldGen.TILE_PX))
+					var items: Array[Dictionary] = [
+						{"key": "v11_farm_fence", "pos": Vector2(fcenter.x - fsize.x * 0.22, tl_wp.y - 3.0), "sc": 0.95},
+						{"key": "v11_farm_fence", "pos": Vector2(fcenter.x + fsize.x * 0.22, tl_wp.y - 3.0), "sc": 0.95},
+						{"key": "v11_farm_hay", "pos": Vector2(br_wp.x - 6.0, tl_wp.y + 10.0), "sc": 0.85},
+						{"key": "v11_farm_scarecrow", "pos": Vector2(fcenter.x, fcenter.y), "sc": 0.92},
+					]
+					_farm_cache[cid] = {"center": fcenter, "size": fsize, "items": items}
+				else:
+					_farm_cache[cid] = {}
+			var info: Dictionary = _farm_cache[cid] as Dictionary
+			if info.is_empty():
+				continue
+			if t_idx < _farm_tint_pool.size() and ArtFactory.white_pixel_tex != null:
+				_apply_sp(_farm_tint_pool[t_idx], ArtFactory.white_pixel_tex, info["center"] as Vector2, info["size"] as Vector2, Vector2.ZERO, season_tint)
+				t_idx += 1
+			var items_arr: Array = info["items"] as Array
+			for it_var in items_arr:
+				if p_idx >= _farm_prop_pool.size():
+					break
+				var it: Dictionary = it_var as Dictionary
+				var fkey: String = str(it["key"])
+				var ftex: Texture2D = _farm_prop_texs.get(fkey, null) as Texture2D
+				if ftex == null:
+					continue
+				var fsc: float = float(it["sc"])
+				_apply_sp(_farm_prop_pool[p_idx], ftex, it["pos"] as Vector2, Vector2(fsc, fsc), Vector2(0.0, -float(ftex.get_height()) * 0.35))
+				p_idx += 1
+	_hide_from(_farm_prop_pool, p_idx)
+	_hide_from(_farm_tint_pool, t_idx)
 
 
 func render_frame(delta: float, alpha: float) -> void:
@@ -1175,7 +1315,10 @@ func render_frame(delta: float, alpha: float) -> void:
 		_cam_center_cache = camera.get_screen_center_position()
 		if _cloud_mat != null:
 			var wpx_c: float = maxf(float(RealmWorldGen.WORLD_PX), 1.0)
-			_cloud_mat.set_shader_parameter("parallax_off", (_cam_center_cache / wpx_c) * 0.085)
+			var npar: Vector2 = (_cam_center_cache / wpx_c) * 0.085
+			if npar.distance_squared_to(_last_cloud_par) > 0.000004:
+				_last_cloud_par = npar
+				_cloud_mat.set_shader_parameter("parallax_off", npar)
 
 	var vp: Rect2 = _get_view_rect()
 	var z: float = camera.zoom.x if camera != null else DEFAULT_START_ZOOM
@@ -1199,10 +1342,15 @@ func render_frame(delta: float, alpha: float) -> void:
 	var vc_res: Vector2i = _update_volcanoes(vp, sh_idx, gl_idx)
 	sh_idx = vc_res.x
 	gl_idx = vc_res.y
-	_update_bridges(vp)
+	if _last_scan_z != z or _last_bridge_cnt != sim.world.bridges.size() or _last_scan_vp.position.distance_squared_to(vp.position) > 0.25 or _last_scan_vp.size.distance_squared_to(vp.size) > 0.25:
+		_last_scan_vp = vp
+		_last_scan_z = z
+		_last_bridge_cnt = sim.world.bridges.size()
+		_update_bridges(vp)
 	var lm_res: Vector2i = _update_landmarks(vp, z, sh_idx, gl_idx)
 	sh_idx = lm_res.x
 	gl_idx = lm_res.y
+	_update_farm_props(vp, z)
 	sh_idx = _update_buildings_and_smoke(vp, z, sh_idx)
 	_update_props(vp, z)
 	sh_idx = _update_caravans(vp, alpha, z, sh_idx)
@@ -1218,8 +1366,15 @@ func render_frame(delta: float, alpha: float) -> void:
 	sh_idx = _update_fx(vp, sh_idx)
 	if _shadow_mm != null:
 		_shadow_mm.multimesh.visible_instance_count = sh_idx
-	_update_city_labels(vp, z)
-	_update_world_banners(delta)
+	_label_tick_t += delta
+	if _label_tick_t >= 0.10:
+		_label_tick_t = 0.0
+		_update_city_labels(vp, z)
+	_banner_tick_t += delta
+	if _banner_tick_t >= 0.10:
+		var b_dt: float = _banner_tick_t
+		_banner_tick_t = 0.0
+		_update_world_banners(b_dt)
 
 	if _sel_overlay != null and (selected_city_id >= 0 or selected_agent_id >= 0):
 		_sel_redraw_t += delta
@@ -1306,7 +1461,7 @@ func _update_day_night_tint(delta: float) -> void:
 
 	mod_tint.color = mod_tint.color.lerp(target_tint, clampf(delta * 1.4, 0.0, 1.0))
 	if _cloud_mat != null:
-		_cloud_mat.set_shader_parameter("cloud_strength", cloud_s)
+		_cloud_mat.set_shader_parameter("cloud_strength", cloud_s * (0.70 if cool_mode else 1.0))
 
 
 func _tick_quake_and_sky_flash(delta: float) -> void:
@@ -1605,10 +1760,82 @@ func _rebuild_road_mesh() -> void:
 	if paths.is_empty():
 		_road_mesh_inst.mesh = null
 		return
+	var use_tex: bool = (_road_mat != null and _road_atlas_tex != null)
 	var verts := PackedVector2Array()
+	var uvs := PackedVector2Array()
 	var cols := PackedColorArray()
 	var indices := PackedInt32Array()
-	# Two-pass ArrayMesh in 1 draw call: Pass 0 = wide feathered casing, Pass 1 = race inner track!
+
+	if use_tex:
+		# Single-pass UV-mapped road ribbon atlas (1 draw call, miter-clamped <= 1.8x!)
+		var half_w: float = 5.4
+		for p_idx in range(paths.size()):
+			var entry: Dictionary = paths[p_idx]
+			var pts: PackedVector2Array = entry.get("points", PackedVector2Array()) as PackedVector2Array
+			if pts.size() < 2:
+				continue
+			var rk: int = int(entry.get("race_kind", 4))
+			var col_idx: int = posmod(rk - 1, 5) if rk >= 1 and rk <= 5 else posmod(rk, 5)
+			var row_v: float = float(col_idx) * 0.2
+			var base_v: int = verts.size()
+			var n: int = pts.size()
+			var arc_px: float = 0.0
+			for i in range(n):
+				var p: Vector2 = pts[i]
+				if i > 0:
+					arc_px += p.distance_to(pts[i - 1])
+				var u: float = arc_px / 24.0
+				var nrm: Vector2
+				var miter_len: float = half_w
+				if i == 0:
+					var d_f: Vector2 = (pts[1] - p).normalized()
+					nrm = Vector2(-d_f.y, d_f.x)
+				elif i == n - 1:
+					var d_l: Vector2 = (p - pts[n - 2]).normalized()
+					nrm = Vector2(-d_l.y, d_l.x)
+				else:
+					var d0: Vector2 = (p - pts[i - 1]).normalized()
+					var d1: Vector2 = (pts[i + 1] - p).normalized()
+					var tan_v: Vector2 = d0 + d1
+					tan_v = d1 if tan_v.length_squared() < 0.0001 else tan_v.normalized()
+					nrm = Vector2(-tan_v.y, tan_v.x)
+					var n0 := Vector2(-d0.y, d0.x)
+					var denom: float = maxf(absf(nrm.dot(n0)), 0.555)
+					miter_len = clampf(half_w / denom, half_w, half_w * 1.8)
+				var grain: float = 0.93 + float((i * 13 + p_idx * 7) & 7) * 0.018
+				var vc := Color(row_v, grain, 1.0, 1.0)
+				verts.append(p + nrm * miter_len)
+				verts.append(p - nrm * miter_len)
+				uvs.append(Vector2(u, 0.0))
+				uvs.append(Vector2(u, 1.0))
+				cols.append(vc)
+				cols.append(vc)
+				if i > 0:
+					var a: int = base_v + (i - 1) * 2
+					indices.append(a)
+					indices.append(a + 1)
+					indices.append(a + 2)
+					indices.append(a + 1)
+					indices.append(a + 3)
+					indices.append(a + 2)
+			var cap_c := Color(row_v, 1.0, 1.0, 1.0)
+			_add_road_cap_uv(verts, uvs, cols, indices, pts[0], (pts[0] - pts[1]).normalized(), half_w, 0.0, cap_c)
+			_add_road_cap_uv(verts, uvs, cols, indices, pts[n - 1], (pts[n - 1] - pts[n - 2]).normalized(), half_w, arc_px / 24.0, cap_c)
+		if verts.is_empty():
+			_road_mesh_inst.mesh = null
+			return
+		var arrays_t: Array = []
+		arrays_t.resize(Mesh.ARRAY_MAX)
+		arrays_t[Mesh.ARRAY_VERTEX] = verts
+		arrays_t[Mesh.ARRAY_TEX_UV] = uvs
+		arrays_t[Mesh.ARRAY_COLOR] = cols
+		arrays_t[Mesh.ARRAY_INDEX] = indices
+		var amt := ArrayMesh.new()
+		amt.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays_t)
+		_road_mesh_inst.mesh = amt
+		return
+
+	# Untextured fallback if road_ribbon.gdshader or v11_road_atlas.png is unavailable
 	for pass_i in range(2):
 		var is_inner: bool = (pass_i == 1)
 		var half_w: float = 2.1 if is_inner else 3.9
@@ -1633,10 +1860,7 @@ func _rebuild_road_mesh() -> void:
 					var d0: Vector2 = (p - pts[i - 1]).normalized()
 					var d1: Vector2 = (pts[i + 1] - p).normalized()
 					tan_v = d0 + d1
-					if tan_v.length_squared() < 0.0001:
-						tan_v = d1
-					else:
-						tan_v = tan_v.normalized()
+					tan_v = d1 if tan_v.length_squared() < 0.0001 else tan_v.normalized()
 				var nrm := Vector2(-tan_v.y, tan_v.x)
 				var grain: float = 0.92 + float((i * 13 + p_idx * 7) & 7) * 0.022
 				var vc := Color(clampf(base_col.r * grain, 0.0, 1.0), clampf(base_col.g * grain, 0.0, 1.0), clampf(base_col.b * grain, 0.0, 1.0), base_col.a)
@@ -1652,7 +1876,6 @@ func _rebuild_road_mesh() -> void:
 					indices.append(a + 1)
 					indices.append(a + 3)
 					indices.append(a + 2)
-			# Rounded end caps at start and end of polyline
 			var d_start: Vector2 = (pts[0] - pts[1]).normalized()
 			_add_road_cap(verts, cols, indices, pts[0], d_start, half_w, base_col)
 			var d_end: Vector2 = (pts[n - 1] - pts[n - 2]).normalized()
@@ -1668,6 +1891,34 @@ func _rebuild_road_mesh() -> void:
 	var am := ArrayMesh.new()
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	_road_mesh_inst.mesh = am
+
+
+func _add_road_cap_uv(
+	verts: PackedVector2Array,
+	uvs: PackedVector2Array,
+	cols: PackedColorArray,
+	indices: PackedInt32Array,
+	center: Vector2,
+	out_dir: Vector2,
+	half_w: float,
+	u_end: float,
+	col: Color
+) -> void:
+	var c_idx: int = verts.size()
+	verts.append(center)
+	uvs.append(Vector2(u_end, 0.5))
+	cols.append(col)
+	var base_ang: float = out_dir.angle() - PI * 0.5
+	for s in range(4):
+		var frac: float = float(s) / 3.0
+		var ang: float = base_ang + frac * PI
+		verts.append(center + Vector2(cos(ang), sin(ang)) * half_w)
+		uvs.append(Vector2(u_end, lerpf(0.15, 0.85, frac)))
+		cols.append(col)
+	for s in range(3):
+		indices.append(c_idx)
+		indices.append(c_idx + 1 + s)
+		indices.append(c_idx + 2 + s)
 
 
 func _add_road_cap(
@@ -2004,6 +2255,11 @@ func _update_buildings_and_smoke(vp: Rect2, z: float, sh_idx: int) -> int:
 
 
 func _update_props(vp: Rect2, z: float) -> void:
+	if cool_mode and _last_prop_z == z and _last_prop_dirty == sim.world.dirty_chunks.size() and _last_prop_vp.position.distance_squared_to(vp.position) < 0.25 and _last_prop_vp.size.distance_squared_to(vp.size) < 0.25:
+		return
+	_last_prop_vp = vp
+	_last_prop_z = z
+	_last_prop_dirty = sim.world.dirty_chunks.size()
 	var idx: int = 0
 	if z >= PROP_ZOOM_THRESHOLD:
 		var max_t: int = RealmWorldGen.MAP_SIZE - 1
@@ -2032,7 +2288,7 @@ func _update_props(vp: Rect2, z: float) -> void:
 				var p_wp: Vector2 = sim.world.tile_to_world(tx, ty)
 				var wind_rot: float = 0.0
 				var sc_x_p: float = sc_f
-				if pid < 100 and (pid < 72 or pid > 74):
+				if (not cool_mode) and pid < 100 and (pid < 72 or pid > 74):
 					var w_spd: float = 2.6 if sim.weather == 2 else (1.9 if sim.weather == 1 else 1.25)
 					var w_amp: float = 0.072 if sim.weather == 2 else (0.048 if sim.weather == 1 else 0.026)
 					var wave: float = sin(_anim_time * w_spd + float(tx) * 0.42 + float(ty) * 0.29)
@@ -2074,7 +2330,7 @@ func _update_caravans(vp: Rect2, alpha: float, z: float, sh_idx: int) -> int:
 		var flp: bool = facing_cv.x < -0.1
 		var rot_cv: float = sin(_anim_time * 2.1 + float(idx) * 1.9) * (0.072 if is_boat else 0.022)
 		_apply_sp(_caravan_pool[idx], tex, draw_pos, Vector2(sc_f, sc_f), Vector2.ZERO, Color.WHITE, flp, rot_cv)
-		if is_boat and fposmod(_anim_time + float(idx) * 0.31, 0.26) < 0.030 and _active_fx_particles.size() < 120:
+		if (not cool_mode) and is_boat and fposmod(_anim_time + float(idx) * 0.31, 0.26) < 0.030 and _active_fx_particles.size() < MAX_FX_PARTICLES:
 			var back_dir: Vector2 = -facing_cv.normalized() if facing_cv.length_squared() > 0.01 else Vector2.LEFT
 			_burst_particles(pos + back_dir * 8.0, 2, 14.0, Color(0.90, 0.97, 1.0, 0.58), 2.8, 0.75, 0.0)
 		idx += 1
@@ -2240,7 +2496,7 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int, gl_idx: int)
 					sq_x = 1.0 + jell * 0.065
 					sq_y = 1.0 - jell * 0.065
 				elif state == "walk":
-					if (is_hero or kills_a >= 3) and z >= 0.72 and fposmod(_anim_time + float(aid) * 0.37, 0.38) < 0.020 and _active_fx_particles.size() < 110:
+					if (not cool_mode) and (is_hero or kills_a >= 3) and z >= 0.72 and fposmod(_anim_time + float(aid) * 0.37, 0.38) < 0.020 and _active_fx_particles.size() < MAX_FX_PARTICLES:
 						_burst_particles(pos, 1, 14.0, Color(0.92, 0.86, 0.70, 0.42), 2.3, 0.36, -6.0)
 				elif state == "attack":
 					var atk_t: float = clampf(float(a.get("atk_timer", 0.0)) / maxf(RealmWorldSim.ATTACK_LUNGE_TIME, 0.01), 0.0, 1.0)

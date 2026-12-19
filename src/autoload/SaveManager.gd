@@ -1,8 +1,8 @@
 extends Node
 
-## Living Realms v10.0.0 — Atomic Multi-Slot Compressed Save/Load & Storage Manager.
-## Schema v4 persists curved diagonal road_paths & volcano calderas for 768x768 worlds
-## and loads legacy v1..v3 (320x320) saves seamlessly with automatic coordinate rescaling.
+## Living Realms v11.0.0 — Atomic Multi-Slot Compressed Save/Load & Storage Manager.
+## Schema v5 persists A* road_paths, milestones_unlocked, fertility_years, farm_meta & volcano calderas
+## and loads legacy v1..v4 saves seamlessly (auto-rescaling 320x320 -> 768x768).
 ## Stores compact GZIP-compressed binary world snapshots (`user://lr_slot_<name>.lrs`)
 ## with tiny JSON metadata sidecars (`user://lr_slot_<name>.meta`) so slot menus open
 ## instantaneously with exact Year/Empires/Cities/Pop/KB info!
@@ -14,7 +14,7 @@ signal load_completed(ok: bool, data: Dictionary)
 const SAVE_PATH: String = "user://savegame.json"
 const SAVE_TMP_PATH: String = "user://savegame.tmp"
 const SAVE_BAK_PATH: String = "user://savegame.bak"
-const SAVE_SCHEMA_VERSION: int = 4
+const SAVE_SCHEMA_VERSION: int = 5
 
 const REALM_SLOTS: Array[String] = ["auto", "slot1", "slot2", "slot3"]
 const SLOT_PREFIX: String = "user://lr_"

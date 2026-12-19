@@ -1,12 +1,13 @@
 class_name AssetAtlas
 extends RefCounted
 
-## Living Realms v9.0.0 — Unified Real Pixel-Art Asset Atlas & Animation Registry.
+## Living Realms v11.0.0 — Unified Real Pixel-Art Asset Atlas & Animation Registry.
 ## Loads all staged PNG assets ONCE on boot (TEXTURE_FILTER_NEAREST) with verified
 ## grid bounds and ETC2 decompress()+RGBA8 safety. Zero per-frame allocations!
 
 var _baked: bool = false
 var _bld_cache: Dictionary = {}        # filename -> Texture2D
+var _road_atlas_tex: Texture2D = null  # v11 64x160 5-row seamless road ribbon atlas
 var _tree_cache: Dictionary = {}       # int prop_id -> Texture2D
 var _tree_img_cache: Dictionary = {}   # int prop_id -> Image (atlas stamps!)
 var _rock_cache: Array[Texture2D] = []
@@ -217,6 +218,9 @@ const EXTRA_PROP_FILES := {
 	"a2_sign1": "props/a2_sign1.png",
 	"a2_sign2": "props/a2_sign2.png",
 	"a2_lantern": "props/a2_lantern.png",
+	"v11_farm_fence": "props/v11_farm_fence.png",
+	"v11_farm_hay": "props/v11_farm_hay.png",
+	"v11_farm_scarecrow": "props/v11_farm_scarecrow.png",
 }
 
 const GLOW_FILES := {
@@ -265,6 +269,9 @@ const BIOME_TEX_FILES := {
 	"v9_oasis_grass": "tiles/biomes/v9_oasis_grass.png",
 	"v9_volcanic_ash": "tiles/biomes/v9_volcanic_ash.png",
 	"v9_lava": "tiles/biomes/v9_lava.png",
+	"v11_farm_soil": "tiles/biomes/v11_farm_soil.png",
+	"v11_farm_wheat": "tiles/biomes/v11_farm_wheat.png",
+	"v11_farm_greens": "tiles/biomes/v11_farm_greens.png",
 }
 
 const V9_BUILDING_FILES: Array[String] = [
@@ -329,6 +336,7 @@ func bake_all() -> void:
 
 	_bake_badges()
 	_load_tiles()
+	_road_atlas_tex = _load_tex("tiles/roads/v11_road_atlas.png")
 	_load_biome_textures()
 	_load_tufts()
 	_load_bridges()
@@ -812,6 +820,10 @@ func get_tile_image(key: String) -> Image:
 	if _tile_imgs.has(key):
 		return _tile_imgs[key] as Image
 	return null
+
+
+func get_road_atlas_tex() -> Texture2D:
+	return _road_atlas_tex
 
 
 func get_road_image(road_kind: int) -> Image:

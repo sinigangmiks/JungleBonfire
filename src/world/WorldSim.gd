@@ -175,8 +175,18 @@ func _init() -> void:
 
 
 func new_world(seed_val: int = -1) -> void:
+	prepare_world_boot()
+	generate_terrain_step(seed_val)
+	spawn_empires_step()
+	finalize_world_step()
+
+
+func prepare_world_boot() -> void:
 	atlas.bake_all()
 	world.set_atlas(atlas)
+
+
+func generate_terrain_step(seed_val: int = -1) -> void:
 	world.generate(seed_val)
 	rng.seed = world.world_seed + 42
 
@@ -225,6 +235,8 @@ func new_world(seed_val: int = -1) -> void:
 	border_image.fill(Color(0, 0, 0, 0))
 	border_dirty = true
 
+
+func spawn_empires_step() -> void:
 	for preset: Dictionary in KINGDOM_PRESETS:
 		var race: int = int(preset["race"])
 		var spawn_tile: Vector2i = _find_kingdom_spawn(race)
@@ -246,6 +258,8 @@ func new_world(seed_val: int = -1) -> void:
 		if race != Race.BLIGHT:
 			_spawn_farm_cluster(kid, cid, spawn_tile)
 
+
+func finalize_world_step() -> void:
 	for i in range(kingdoms.size()):
 		for j in range(i + 1, kingdoms.size()):
 			var ka: Dictionary = kingdoms[i]

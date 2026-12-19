@@ -21,6 +21,8 @@ const WORLD_CENTER: Vector2 = Vector2(2560.0, 2560.0)
 var sim: RealmWorldSim = RealmWorldSim.new()
 var director: AutoDirector = AutoDirector.new()
 var audio: AudioSystem = null
+var _splash: SplashLoadingOverlay = null
+var _boot_loading: bool = true
 var speed_mult: float = 1.0
 var is_paused: bool = false
 var _accum: float = 0.0
@@ -119,6 +121,8 @@ func _ready() -> void:
 			audio.set_muted(false)
 
 	_apply_v6_styling()
+	_splash = SplashLoadingOverlay.new()
+	add_child(_splash)
 
 	_renderer.camera = _camera
 	_renderer.mod_tint = _mod_tint
@@ -136,9 +140,6 @@ func _ready() -> void:
 			audio.play(sfx, -10.0)
 	)
 
-	sim.new_world(-1)
-	_renderer.attach_sim(sim)
-	_minimap.sim = sim
 	_minimap.camera = _camera
 	_minimap.jump_requested.connect(func(wp: Vector2) -> void:
 		director.disable()
@@ -248,7 +249,45 @@ func _ready() -> void:
 
 	_set_hud_chrome_visible(false)
 	_set_speed(1.0)
+	_run_boot_sequence(true)
+
+
+func _run_boot_sequence(is_first_boot: bool) -> void:
+	_boot_loading = true
+	if _splash != null:
+		_splash.snap_visible("Illuminating Pixel Atlas..." if is_first_boot else "Forging a New Continent...")
+		_splash.set_progress(0.10, "Illuminating Pixel Atlas..." if is_first_boot else "Clearing Old Chronicles...")
+	await get_tree().process_frame
+	ArtFactory.bake_all()
+	sim.prepare_world_boot()
+	if _splash != null:
+		_splash.set_progress(0.32, "Carving Continents, Rivers & Cliffs...")
+	await get_tree().process_frame
+	sim.generate_terrain_step(-1)
+	if _splash != null:
+		_splash.set_progress(0.64, "Awakening 12 Realms & Capitals...")
+	await get_tree().process_frame
+	sim.spawn_empires_step()
+	if _splash != null:
+		_splash.set_progress(0.84, "Weaving Water Shaders & Atmosphere...")
+	await get_tree().process_frame
+	sim.finalize_world_step()
+	_renderer.attach_sim(sim)
+	_renderer.set_selected_city(-1)
+	_minimap.sim = sim
+	_minimap.camera = _camera
 	_refresh_hud()
+	_diplo_dirty = true
+	if _diplo_drawer.visible:
+		_refresh_diplo()
+	if _splash != null:
+		_splash.set_progress(1.0, "Ready to Enter the Realm")
+	await get_tree().create_timer(0.45 if is_first_boot else 0.25).timeout
+	_boot_loading = false
+	if _splash != null:
+		_splash.dismiss()
+	if audio != null:
+		audio.play("dawn", -8.0)
 
 
 func _apply_v6_styling() -> void:
@@ -447,22 +486,15 @@ func _build_event_buttons() -> void:
 
 
 func _generate_new_world() -> void:
+	if _boot_loading:
+		return
 	director.disable()
 	_dir_btn.text = "Cam"
 	_style_toggle_btn(_dir_btn, false)
-	sim.new_world(-1)
-	_renderer.attach_sim(sim)
-	_renderer.set_selected_city(-1)
-	_minimap.sim = sim
 	_hide_panel_animated(_inspector_panel)
 	for ch: Node in _chronicle_vbox.get_children():
 		ch.queue_free()
-	_refresh_hud()
-	_diplo_dirty = true
-	if _diplo_drawer.visible:
-		_refresh_diplo()
-	if audio != null:
-		audio.play("dawn", -8.0)
+	_run_boot_sequence(false)
 
 
 func _set_speed(m: float) -> void:
@@ -484,6 +516,8 @@ func _open_updates() -> void:
 
 
 func _process(delta: float) -> void:
+	if _boot_loading:
+		return
 	if audio != null:
 		audio.update_ambience(
 			GameConstants.DayPhase.NIGHT if (sim.month >= 10 or sim.month <= 2) else GameConstants.DayPhase.DAY,

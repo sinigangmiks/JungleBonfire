@@ -11,13 +11,15 @@ config_version=5
 [application]
 
 config/name="Living Realms"
-config/version="6.0.0"
+config/version="6.1.0"
 config/icon="res://icon.png"
 run/max_fps=0
 run/main_scene="res://src/world/WorldSimMain.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")
-boot_splash/bg_color=Color(0.05, 0.08, 0.06, 1)
-boot_splash/show_image=false
+boot_splash/bg_color=Color(0.05, 0.04, 0.04, 1)
+boot_splash/show_image=true
+boot_splash/image="res://assets/branding/splash_bg.png"
+boot_splash/fullsize=true
 
 [autoload]
 

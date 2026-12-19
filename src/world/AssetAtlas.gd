@@ -1,19 +1,21 @@
 class_name AssetAtlas
 extends RefCounted
 
-## Living Realms v5.0.0 — Unified Real Pixel-Art Asset Atlas & Animation Registry.
+## Living Realms v6.0.0 — Unified Real Pixel-Art Asset Atlas & Animation Registry.
 ## Loads all staged PNG assets ONCE on boot (TEXTURE_FILTER_NEAREST) with verified
 ## grid bounds and ETC2 decompress()+RGBA8 safety. Zero per-frame allocations!
 
 var _baked: bool = false
-var _bld_cache: Dictionary = {}       # filename -> Texture2D
-var _tree_cache: Dictionary = {}      # int prop_id -> Texture2D
-var _tree_img_cache: Dictionary = {}  # int prop_id -> Image (atlas stamps!)
+var _bld_cache: Dictionary = {}        # filename -> Texture2D
+var _tree_cache: Dictionary = {}       # int prop_id -> Texture2D
+var _tree_img_cache: Dictionary = {}   # int prop_id -> Image (atlas stamps!)
 var _rock_cache: Array[Texture2D] = []
-var _ocean_cache: Dictionary = {}     # key -> Texture2D
-var _ruin_cache: Dictionary = {}      # key -> Texture2D
+var _ocean_cache: Dictionary = {}      # key -> Texture2D
+var _ruin_cache: Dictionary = {}       # key -> Texture2D
 var _extra_prop_cache: Dictionary = {} # key -> Texture2D
-var _bridge_cache: Dictionary = {}    # "style_dir" -> Texture2D
+var _glow_cache: Dictionary = {}       # kind -> Texture2D (128x128 smooth radial)
+var _biome_tex_imgs: Dictionary = {}   # key -> 32x32 RGBA8 Image
+var _bridge_cache: Dictionary = {}     # "style_dir" -> Texture2D
 var _tile_imgs: Dictionary = {}       # key -> 8x8 Image
 var _tuft_imgs: Array[Image] = []     # tuft_0..5 micro-detail stamps
 var _npc_texs: Array[AtlasTexture] = [] # 64 unique 32x32 RPG villagers (8x8)
@@ -81,6 +83,15 @@ const PROP_FILES := {
 	48: "trees/flower_tree2.png",
 	49: "trees/luminous_tree2.png",
 	50: "trees/willow2.png",
+	51: "trees/ow_tree_oak.png",
+	52: "trees/ow_tree_birch.png",
+	53: "trees/ow_paid_green.png",
+	54: "trees/ow_paid_apple.png",
+	55: "trees/ow_summer_tall.png",
+	56: "trees/ow_summer_broad.png",
+	57: "trees/ow_summer_lush.png",
+	58: "trees/ow_summer_med1.png",
+	59: "trees/ow_summer_med2.png",
 }
 
 const OCEAN_FILES := {
@@ -161,6 +172,52 @@ const EXTRA_PROP_FILES := {
 	"banner_blue_sm": "props/banner_blue_sm.png",
 	"banner_red_sm_low": "props/banner_red_sm_low.png",
 	"banner_blue_sm_low": "props/banner_blue_sm_low.png",
+	"ow_bush1": "props/ow_bush1.png",
+	"ow_bush2": "props/ow_bush2.png",
+	"ow_cactus": "props/ow_cactus.png",
+	"ow_dry_grass": "props/ow_dry_grass.png",
+	"ow_flowers": "props/ow_flowers.png",
+	"ow_pebbles": "props/ow_pebbles.png",
+	"ow_shrub": "props/ow_shrub.png",
+	"ow_stone_small": "props/ow_stone_small.png",
+	"ow_paid_bush": "props/ow_paid_bush.png",
+	"ow_paid_berry_bush": "props/ow_paid_berry_bush.png",
+	"ow_paid_stump": "props/ow_paid_stump.png",
+	"ow_paid_branch": "props/ow_paid_branch.png",
+	"ow_plant_sprout": "props/ow_plant_sprout.png",
+	"ow_plant_flower_gold": "props/ow_plant_flower_gold.png",
+	"ow_plant_flower_violet": "props/ow_plant_flower_violet.png",
+	"ow_log": "props/ow_log.png",
+	"ow_stump": "props/ow_stump.png",
+	"ow_signpost": "props/ow_signpost.png",
+	"ow_campfire": "props/ow_campfire.png",
+	"ow_tent": "props/ow_tent.png",
+}
+
+const GLOW_FILES := {
+	"amber": "fx/glow_amber.png",
+	"violet": "fx/glow_violet.png",
+	"emerald": "fx/glow_emerald.png",
+	"crimson": "fx/glow_crimson.png",
+}
+
+const BIOME_TEX_FILES := {
+	"grass_a": "tiles/biomes/grass_a.png",
+	"grass_b": "tiles/biomes/grass_b.png",
+	"forest": "tiles/biomes/forest.png",
+	"desert": "tiles/biomes/desert.png",
+	"water": "tiles/biomes/water.png",
+	"sand_fine": "tiles/biomes/sand_fine.png",
+	"sand_dune": "tiles/biomes/sand_dune.png",
+	"sand_terra": "tiles/biomes/sand_terra.png",
+	"dirt_loam": "tiles/biomes/dirt_loam.png",
+	"dirt_peat": "tiles/biomes/dirt_peat.png",
+	"stone_granite": "tiles/biomes/stone_granite.png",
+	"stone_slabs": "tiles/biomes/stone_slabs.png",
+	"brick_warm": "tiles/biomes/brick_warm.png",
+	"wood_planks": "tiles/biomes/wood_planks.png",
+	"water_caustic": "tiles/biomes/water_caustic.png",
+	"ground_grass_tex": "tiles/biomes/ground_grass_tex.png",
 }
 
 const BRIDGE_STYLES: Array[String] = ["wood", "stone", "rope", "blight"]
@@ -199,6 +256,7 @@ func bake_all() -> void:
 
 	_bake_badges()
 	_load_tiles()
+	_load_biome_textures()
 	_load_tufts()
 	_load_bridges()
 	_load_props()
@@ -206,6 +264,7 @@ func bake_all() -> void:
 	_load_ocean()
 	_load_ruins()
 	_load_extra_props()
+	_load_glows()
 	_load_ui_icons()
 	_load_rpg_npcs()
 	_load_animations()
@@ -253,6 +312,24 @@ func _load_tiles() -> void:
 		if im != null:
 			im.resize(8, 8, Image.INTERPOLATE_NEAREST)
 			_tile_imgs[str(pair[0])] = im
+
+
+func _load_biome_textures() -> void:
+	_biome_tex_imgs.clear()
+	for key_var in BIOME_TEX_FILES.keys():
+		var key: String = str(key_var)
+		var im: Image = _load_img(str(BIOME_TEX_FILES[key_var]))
+		if im != null:
+			_biome_tex_imgs[key] = im
+
+
+func _load_glows() -> void:
+	_glow_cache.clear()
+	for key_var in GLOW_FILES.keys():
+		var key: String = str(key_var)
+		var t: Texture2D = _load_tex(str(GLOW_FILES[key_var]))
+		if t != null:
+			_glow_cache[key] = t
 
 
 func _load_tufts() -> void:
@@ -400,6 +477,11 @@ func _load_animations() -> void:
 		_reg_anim("slime%d_walk" % s_i, "enemies/slime%d_walk.png" % s_i, 8, 4, 64, 64, 8.0, [8, 8, 8, 8], 2)
 		_reg_anim("slime%d_atk" % s_i, "enemies/slime%d_attack.png" % s_i, ac, 4, 64, 64, 13.0, [ac, ac, ac, ac], 2)
 
+	# v6.0.0 Hakon Frostwatch hero (56x56, dir_mode=2 -> 0=D, 1=U, 2=L, 3=R; cols 1/4/3)
+	_reg_anim("hakon_idle", "races/hakon_idle.png", 1, 4, 56, 56, 4.0, [1, 1, 1, 1], 2)
+	_reg_anim("hakon_walk", "races/hakon_walk.png", 4, 4, 56, 56, 7.0, [4, 4, 4, 4], 2)
+	_reg_anim("hakon_atk", "races/hakon_atk.png", 3, 4, 56, 56, 11.0, [3, 3, 3, 3], 2)
+
 	# Farm animals (verified: 6x8 grid, dir_mode=1 -> rows 0=Up, 1=Down, 2=Left, 3=Right!)
 	_reg_anim("farm_bull", "farm/bull.png", 6, 4, 64, 64, 5.0, [6, 6, 6, 6], 1)
 	_reg_anim("farm_calf", "farm/calf.png", 6, 4, 64, 64, 5.5, [6, 6, 6, 6], 1)
@@ -432,6 +514,8 @@ func _reg_anim(key: String, rel: String, cols: int, rows: int, cw: int, ch: int,
 func _load_fx_strips() -> void:
 	for spec: Array in [
 		["fire", "fx/brazier_fire_strip.png", 12, 36, 36],
+		["fire_alt", "fx/fire_alt_strip.png", 5, 16, 32],
+		["water_anim", "fx/water_anim_strip.png", 6, 32, 32],
 		["smoke", "fx/smoke_strip.png", 6, 32, 32],
 		["siege_fire", "fx/siege_fire_strip.png", 6, 32, 56],
 		["ghost", "fx/ghost_strip.png", 16, 48, 64],
@@ -571,6 +655,18 @@ func get_ruin_tex(key: String) -> Texture2D:
 func get_extra_prop_tex(key: String) -> Texture2D:
 	if _extra_prop_cache.has(key):
 		return _extra_prop_cache[key] as Texture2D
+	return null
+
+
+func get_glow_tex(kind: String) -> Texture2D:
+	if _glow_cache.has(kind):
+		return _glow_cache[kind] as Texture2D
+	return null
+
+
+func get_biome_tex_image(key: String) -> Image:
+	if _biome_tex_imgs.has(key):
+		return _biome_tex_imgs[key] as Image
 	return null
 
 

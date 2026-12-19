@@ -1,14 +1,12 @@
 class_name RealmWorldGen
 extends RefCounted
 
-## Living Realms v4.0.0 — Epic 5120x5120 Chunked Continent Atlas (10x10 Chunks @ 256x256).
-## Zero full-map terrain_image! Bakes directly into 100 RGBA8 chunk images using fast
-## PackedByteArray writes + native blend_rect() stamps:
-## - Sweeping 8-16 tile wide 3-band golden beaches (wet sand, sunlit gold, dry wind-rippled dune)
-## - Lacy scalloped surf foam, lush coconut palms & rich coastal/ruin landmarks
-## - Smooth organic value noise + tuft_0..5 micro-details (zero checkerboards!)
-## - 5 race-specific 8x8 road tile sets (road0..road4) + tilled farm soil (6)
-## - True full-span bank-to-bank bridges (wood, stone, rope, blight) over winding rivers!
+## Living Realms v6.0.0 — Painted-Fantasy 5120x5120 Chunked Continent Atlas (10x10 Chunks @ 256x256).
+## - Cohesive painted-fantasy 12-biome palette with tiled harmonized 32x32 biome textures
+## - Crisp south-facing rocky cliff drop-offs & wet shoreline rims + layered shallow bathymetry
+## - Zero double-trees: soft ambient forest-floor shadows under prop_grid trees (no baked silhouettes!)
+## - Exports water_mask_img (320x320 RGBA8) for GLES3 water_shimmer.gdshader caustics & surf foam
+## - Edge-to-edge 3-style continents, 8-15 tile 3-band beaches, 5 race roads, full-span bridges!
 
 const MAP_SIZE: int = 320
 const TILE_PX: int = 16
@@ -46,6 +44,7 @@ var prop_grid: PackedByteArray = PackedByteArray()   # 0 none, 1..50 AssetAtlas.
 var bridge_walk: PackedByteArray = PackedByteArray() # 1 if a full-span bridge crosses this water tile
 
 var chunk_images: Array[Image] = []                  # size 100, each 256x256 RGBA8
+var water_mask_img: Image = null                     # 320x320 RGBA8: R=shallow/river, G=deep, B=shore prox, A=water
 var dirty_chunks: Dictionary = {}                    # chunk_idx -> true
 var bridges: Array[Dictionary] = []                  # {tile, span, dir, style, center_wp}
 var landmarks: Array[Dictionary] = []
@@ -54,6 +53,8 @@ var _atlas: AssetAtlas = null
 var _n_detail: FastNoiseLite = null
 var _n_macro: FastNoiseLite = null
 var _tile_colors: PackedColorArray = PackedColorArray()
+var _btex_bytes: Dictionary = {}                     # key -> PackedByteArray (32*32*4)
+var _btex_dims: Dictionary = {}                      # key -> Vector2i
 
 
 func set_atlas(atlas: AssetAtlas) -> void:
@@ -344,10 +345,10 @@ func generate(seed_val: int = -1) -> void:
 							biomes[py * MAP_SIZE + px] = Biome.BLIGHT
 				break
 
-	# Pass 5: Biome-specific real PNG flora placement (lush palms on beaches, rich forests inland!)
-	var rf_ids: Array[int] = [1, 2, 3, 4, 5, 15, 16, 17, 45, 46, 49, 50]
-	var gr_ids: Array[int] = [3, 4, 5, 6, 15, 20, 23, 24, 47, 48]
-	var hl_ids: Array[int] = [9, 10, 22, 100, 101, 102]
+	# Pass 5: Biome-specific flora placement (mixes v4 trees + v6 painted ow_* trees 51..59!)
+	var rf_ids: Array[int] = [1, 2, 3, 4, 5, 15, 16, 17, 45, 46, 49, 50, 51, 55, 56, 57]
+	var gr_ids: Array[int] = [3, 4, 5, 6, 15, 20, 23, 24, 47, 48, 51, 52, 53, 54, 58, 59]
+	var hl_ids: Array[int] = [9, 10, 22, 52, 58, 100, 101, 102]
 	var aw_ids: Array[int] = [13, 14, 18, 19, 21, 103]
 	var bl_ids: Array[int] = [33, 34, 35, 36, 37, 38, 39, 40, 41, 42]
 	var palm_ids: Array[int] = [7, 8, 43, 44]
@@ -453,6 +454,7 @@ func generate(seed_val: int = -1) -> void:
 
 	_place_starter_bridges(rng, blight_centers)
 	_place_landmarks(rng)
+	_build_water_mask()
 	_bake_all_chunks()
 
 
@@ -726,22 +728,29 @@ func _place_landmarks(rng: RandomNumberGenerator) -> void:
 				})
 			break
 
-	# 3. Extra biome-matched ruins (water_*, snow_*, sand_*, blue_gray_*, yellow_*, brown_*) + war props to map edges!
+	# 3. Extra biome-matched ruins + war/camp ow_* props to map edges!
 	var extra_war_props: Array[String] = [
 		"dragon_skull_sm", "dragon_skull_axe_med", "dragon_skull_gold_med",
 		"barrel_a", "barrel_b", "banner_red_sm", "banner_blue_sm",
 		"banner_red_sm_low", "banner_blue_sm_low", "statue_knight_a",
+		"ow_campfire", "ow_tent", "ow_signpost", "ow_log", "ow_stump",
+	]
+	var ow_nature_props: Array[String] = [
+		"ow_bush1", "ow_bush2", "ow_flowers", "ow_pebbles", "ow_shrub",
+		"ow_stone_small", "ow_paid_bush", "ow_paid_berry_bush",
+		"ow_plant_flower_gold", "ow_plant_flower_violet",
 	]
 	var extra_ruins: int = 0
 	var extra_props_placed: int = 0
-	for _e in range(1800):
-		if extra_ruins >= 28 and extra_props_placed >= 18:
+	var ow_placed: int = 0
+	for _e in range(2200):
+		if extra_ruins >= 26 and extra_props_placed >= 18 and ow_placed >= 26:
 			break
 		var ex: int = rng.randi_range(6, MAP_SIZE - 7)
 		var ey: int = rng.randi_range(6, MAP_SIZE - 7)
 		var eb: int = get_biome(ex, ey)
-		if extra_ruins < 28 and (eb == Biome.SHALLOW_WATER or eb == Biome.SNOW_PEAK or eb == Biome.DESERT or eb == Biome.HIGHLAND or eb == Biome.RAINFOREST):
-			if not _too_near_landmark(ex, ey, 11.0):
+		if extra_ruins < 26 and (eb == Biome.SHALLOW_WATER or eb == Biome.SNOW_PEAK or eb == Biome.DESERT or eb == Biome.HIGHLAND or eb == Biome.RAINFOREST):
+			if not _too_near_landmark(ex, ey, 12.0):
 				if is_land(ex, ey):
 					prop_grid[ey * MAP_SIZE + ex] = 0
 				landmarks.append({
@@ -754,11 +763,11 @@ func _place_landmarks(rng: RandomNumberGenerator) -> void:
 				})
 				extra_ruins += 1
 		elif extra_props_placed < 18 and (eb == Biome.BLIGHT or eb == Biome.ASH_SWAMP or eb == Biome.HIGHLAND):
-			if is_land(ex, ey) and not _too_near_landmark(ex, ey, 12.0):
+			if is_land(ex, ey) and not _too_near_landmark(ex, ey, 13.0):
 				prop_grid[ey * MAP_SIZE + ex] = 0
 				landmarks.append({
 					"kind": extra_war_props[rng.randi() % extra_war_props.size()],
-					"name": "War Relic",
+					"name": "Camp Relic",
 					"tile": Vector2i(ex, ey),
 					"owner": -1,
 					"bonus": "",
@@ -766,6 +775,25 @@ func _place_landmarks(rng: RandomNumberGenerator) -> void:
 					"prop_id": -1,
 				})
 				extra_props_placed += 1
+		elif ow_placed < 26 and (eb == Biome.GRASSLAND or eb == Biome.RAINFOREST or eb == Biome.SAND_BEACH or eb == Biome.DESERT):
+			if is_land(ex, ey) and prop_grid[ey * MAP_SIZE + ex] == 0 and not _too_near_landmark(ex, ey, 9.0):
+				var ok: String = ""
+				if eb == Biome.DESERT:
+					ok = "ow_cactus" if rng.randf() < 0.65 else "ow_dry_grass"
+				elif eb == Biome.SAND_BEACH:
+					ok = "ow_pebbles" if rng.randf() < 0.45 else ("ow_dry_grass" if rng.randf() < 0.65 else "ow_tent")
+				else:
+					ok = ow_nature_props[rng.randi() % ow_nature_props.size()]
+				landmarks.append({
+					"kind": ok,
+					"name": "Wild Detail",
+					"tile": Vector2i(ex, ey),
+					"owner": -1,
+					"bonus": "",
+					"is_extra_prop": true,
+					"prop_id": -1,
+				})
+				ow_placed += 1
 
 
 func _too_near_landmark(x: int, y: int, min_d: float) -> bool:
@@ -873,7 +901,57 @@ func world_to_tile(wp: Vector2) -> Vector2i:
 	)
 
 
+func _build_water_mask() -> void:
+	# 320x320 RGBA8: R=shallow/river, G=deep ocean, B=shore proximity, A=1.0 water / 0.0 land
+	var buf := PackedByteArray()
+	buf.resize(MAP_SIZE * MAP_SIZE * 4)
+	for y in range(MAP_SIZE):
+		var row: int = y * MAP_SIZE
+		for x in range(MAP_SIZE):
+			var idx: int = row + x
+			var off: int = idx * 4
+			var b: int = biomes[idx]
+			if b != Biome.DEEP_OCEAN and b != Biome.SHALLOW_WATER and b != Biome.RIVER:
+				buf[off] = 0
+				buf[off + 1] = 0
+				buf[off + 2] = 0
+				buf[off + 3] = 0
+				continue
+			var r_val: int = 255 if (b == Biome.SHALLOW_WATER or b == Biome.RIVER) else 0
+			var g_val: int = 255 if b == Biome.DEEP_OCEAN else clampi(int((0.31 - elevation[idx]) * 1800.0), 0, 120)
+			# Shore proximity in 1..4 tile neighborhood for rolling white surf foam
+			var near_land: bool = false
+			var mid_land: bool = false
+			if is_land(x - 1, y) or is_land(x + 1, y) or is_land(x, y - 1) or is_land(x, y + 1):
+				near_land = true
+			elif is_land(x - 2, y) or is_land(x + 2, y) or is_land(x, y - 2) or is_land(x, y + 2) or is_land(x - 1, y - 1) or is_land(x + 1, y - 1) or is_land(x - 1, y + 1) or is_land(x + 1, y + 1):
+				mid_land = true
+			var b_val: int = 255 if near_land else (155 if mid_land else (65 if b == Biome.SHALLOW_WATER else 0))
+			buf[off] = r_val
+			buf[off + 1] = g_val
+			buf[off + 2] = b_val
+			buf[off + 3] = 255
+	water_mask_img = Image.create_from_data(MAP_SIZE, MAP_SIZE, false, Image.FORMAT_RGBA8, buf)
+
+
+func _cache_biome_swatch_bytes() -> void:
+	_btex_bytes.clear()
+	_btex_dims.clear()
+	if _atlas == null:
+		return
+	for key: String in [
+		"grass_a", "grass_b", "forest", "desert", "water",
+		"sand_fine", "sand_dune", "sand_terra", "dirt_loam", "dirt_peat",
+		"stone_granite", "ground_grass_tex",
+	]:
+		var im: Image = _atlas.get_biome_tex_image(key)
+		if im != null and not im.is_empty():
+			_btex_bytes[key] = im.get_data()
+			_btex_dims[key] = Vector2i(im.get_width(), im.get_height())
+
+
 func _bake_all_chunks() -> void:
+	_cache_biome_swatch_bytes()
 	# Precompute smooth base tile colors with northwest relief shading
 	var total: int = MAP_SIZE * MAP_SIZE
 	_tile_colors.resize(total)
@@ -887,10 +965,11 @@ func _bake_all_chunks() -> void:
 			var col: Color = _biome_color(b, e, x, y, coast_dist[idx])
 			if b != Biome.DEEP_OCEAN and b != Biome.SHALLOW_WATER and b != Biome.RIVER:
 				var e_nw: float = elevation[row_nw + maxi(x - 1, 0)]
-				var shade: float = clampf((e - e_nw) * 3.8, -0.20, 0.24)
+				var shade: float = clampf((e - e_nw) * 3.4, -0.18, 0.20)
 				col = Color(clampf(col.r + shade, 0.0, 1.0), clampf(col.g + shade, 0.0, 1.0), clampf(col.b + shade, 0.0, 1.0), 1.0)
-				if b == Biome.SNOW_PEAK and e_nw < e - 0.008:
-					col = col.lerp(Color(0.98, 0.99, 1.0), 0.44)
+				if b == Biome.SNOW_PEAK and e_nw > e + 0.004:
+					# Cool cobalt snow shadows instead of dirty gray!
+					col = col.lerp(Color(0.561, 0.663, 0.784), 0.52)
 			_tile_colors[idx] = col
 
 	chunk_images.clear()
@@ -915,6 +994,34 @@ func _bake_all_chunks() -> void:
 					var idx: int = row + tx
 					var ox: int = lx * TEX_SCALE
 					_write_tile_to_buf(buf, ox, oy, tx, ty, idx)
+
+			# Soft forest-floor ambient shadow pools under prop_grid trees (ZERO double-trees!)
+			for ly_s in range(CHUNK_TILES):
+				var ty_s: int = ty0 + ly_s
+				var row_s: int = ty_s * MAP_SIZE
+				for lx_s in range(CHUNK_TILES):
+					var tx_s: int = tx0 + lx_s
+					var idx_s: int = row_s + tx_s
+					var pid_s: int = prop_grid[idx_s]
+					if pid_s == 0 or pid_s >= 100 or road_grid[idx_s] > 0:
+						continue
+					var cx_px: int = lx_s * TEX_SCALE + 4
+					var cy_px: int = ly_s * TEX_SCALE + 5
+					for sdy in range(-2, 3):
+						var py_s: int = cy_px + sdy
+						if py_s < 0 or py_s >= CHUNK_TEX_PX:
+							continue
+						for sdx in range(-3, 4):
+							var px_s: int = cx_px + sdx
+							if px_s < 0 or px_s >= CHUNK_TEX_PX:
+								continue
+							var dist_s: float = sqrt(float(sdx * sdx) * 0.65 + float(sdy * sdy) * 1.4)
+							if dist_s <= 2.4:
+								var mul: float = lerpf(0.76, 1.0, dist_s / 2.4)
+								var off_s: int = (py_s * CHUNK_TEX_PX + px_s) * 4
+								buf[off_s] = int(float(buf[off_s]) * mul * 0.96)
+								buf[off_s + 1] = int(float(buf[off_s + 1]) * mul * 0.98)
+								buf[off_s + 2] = int(float(buf[off_s + 2]) * minf(1.0, mul * 1.04))
 
 			var cim: Image = Image.create_from_data(CHUNK_TEX_PX, CHUNK_TEX_PX, false, Image.FORMAT_RGBA8, buf.duplicate())
 
@@ -951,33 +1058,31 @@ func _bake_all_chunks() -> void:
 			chunk_images[ci] = cim
 			dirty_chunks[ci] = true
 
-	# Pass 2: Stamp lush real PNG tree/palm/pine/blight silhouettes across chunk borders (zero seam clipping!)
-	if _atlas != null:
-		for ty3 in range(MAP_SIZE):
-			var row3: int = ty3 * MAP_SIZE
-			for tx3 in range(MAP_SIZE):
-				var idx3: int = row3 + tx3
-				var pid: int = prop_grid[idx3]
-				if pid == 0 or pid >= 100 or road_grid[idx3] > 0:
-					continue
-				var stamp: Image = _atlas.get_prop_stamp(pid)
-				if stamp == null:
-					continue
-				var sw: int = stamp.get_width()
-				var sh: int = stamp.get_height()
-				var gx0: int = tx3 * TEX_SCALE + 4 - sw / 2
-				var gy0: int = ty3 * TEX_SCALE + 7 - sh
-				var gx1: int = gx0 + sw - 1
-				var gy1: int = gy0 + sh - 1
-				var ccx0: int = clampi(gx0 / CHUNK_TEX_PX, 0, CHUNKS_PER_SIDE - 1)
-				var ccx1: int = clampi(gx1 / CHUNK_TEX_PX, 0, CHUNKS_PER_SIDE - 1)
-				var ccy0: int = clampi(gy0 / CHUNK_TEX_PX, 0, CHUNKS_PER_SIDE - 1)
-				var ccy1: int = clampi(gy1 / CHUNK_TEX_PX, 0, CHUNKS_PER_SIDE - 1)
-				var srect := Rect2i(0, 0, sw, sh)
-				for ccy in range(ccy0, ccy1 + 1):
-					for ccx in range(ccx0, ccx1 + 1):
-						var tci: int = ccy * CHUNKS_PER_SIDE + ccx
-						chunk_images[tci].blend_rect(stamp, srect, Vector2i(gx0 - ccx * CHUNK_TEX_PX, gy0 - ccy * CHUNK_TEX_PX))
+
+func _pick_biome_tex_info(b: int, cd: int, h: int) -> Array:
+	# Returns [swatch_key, blend_strength] — stone_granite capped <= 0.34 per visual review!
+	match b:
+		Biome.GRASSLAND:
+			var gk: String = "grass_a" if (h & 3) == 0 else ("grass_b" if (h & 3) == 1 else "ground_grass_tex")
+			return [gk, 0.30]
+		Biome.RAINFOREST:
+			return ["forest", 0.34]
+		Biome.SAND_BEACH:
+			return ["sand_fine" if cd <= 5 else "sand_dune", 0.28]
+		Biome.DESERT:
+			return ["desert" if (h & 1) == 0 else "sand_terra", 0.34]
+		Biome.HIGHLAND:
+			return ["stone_granite", 0.24]
+		Biome.MOUNTAIN:
+			return ["stone_granite", 0.32]
+		Biome.ASH_SWAMP:
+			return ["dirt_peat" if (h & 1) == 0 else "dirt_loam", 0.32]
+		Biome.BLIGHT:
+			return ["dirt_peat", 0.28]
+		Biome.DEEP_OCEAN, Biome.SHALLOW_WATER, Biome.RIVER:
+			return ["water", 0.22]
+		_:
+			return ["", 0.0]
 
 
 func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int, idx: int) -> void:
@@ -1006,24 +1111,39 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 		for py in range(TEX_SCALE):
 			var row_off2: int = ((oy + py) * CHUNK_TEX_PX + ox) * 4
 			var furrow: bool = (py % 2 == 0)
-			var fr: int = 114 if furrow else 148
-			var fg: int = 74 if furrow else 101
-			var fb: int = 40 if furrow else 56
+			var fr: int = 102 if furrow else 132
+			var fg: int = 69 if furrow else 92
+			var fb: int = 42 if furrow else 56
 			for px in range(TEX_SCALE):
 				var edge_fade: bool = ((tx + ty) & 1 == 0) and (px == 0 or px == 7)
 				var off2: int = row_off2 + px * 4
-				buf[off2] = fr + (8 if edge_fade else 0)
-				buf[off2 + 1] = fg + (6 if edge_fade else 0)
+				buf[off2] = fr + (6 if edge_fade else 0)
+				buf[off2 + 1] = fg + (5 if edge_fade else 0)
 				buf[off2 + 2] = fb + (4 if edge_fade else 0)
 				buf[off2 + 3] = 255
 		return
 
-	# Smooth neighbor blend weights on natural terrain (eliminates hard tile grid edges!)
 	var is_w: bool = (b == Biome.DEEP_OCEAN or b == Biome.SHALLOW_WATER or b == Biome.RIVER)
 	var col_e: Color = _tile_colors[ty * MAP_SIZE + mini(tx + 1, MAP_SIZE - 1)]
 	var col_w: Color = _tile_colors[ty * MAP_SIZE + maxi(tx - 1, 0)]
 	var col_s: Color = _tile_colors[mini(ty + 1, MAP_SIZE - 1) * MAP_SIZE + tx]
 	var col_n: Color = _tile_colors[maxi(ty - 1, 0) * MAP_SIZE + tx]
+
+	var b_s: int = get_biome(tx, ty + 1)
+	var b_n: int = get_biome(tx, ty - 1)
+	var s_is_water: bool = (b_s == Biome.DEEP_OCEAN or b_s == Biome.SHALLOW_WATER or b_s == Biome.RIVER)
+	var n_is_high: bool = (b_n == Biome.MOUNTAIN or b_n == Biome.HIGHLAND)
+	# Crisp south-facing rocky cliff drop-offs & wet shoreline rims!
+	var cliff_mode: int = 0 # 0 none, 1 mountain/highland rock drop, 2 land->water rim
+	if not is_w:
+		if b == Biome.MOUNTAIN and b_s != Biome.MOUNTAIN and b_s != Biome.SNOW_PEAK:
+			cliff_mode = 1
+		elif b == Biome.HIGHLAND and (b_s == Biome.GRASSLAND or b_s == Biome.RAINFOREST or b_s == Biome.SAND_BEACH or b_s == Biome.DESERT or b_s == Biome.ASH_SWAMP or s_is_water):
+			cliff_mode = 1
+		elif s_is_water:
+			cliff_mode = 2
+	var water_under_cliff: bool = is_w and is_land(tx, ty - 1)
+	var grass_under_cliff: bool = (not is_w) and (b != Biome.MOUNTAIN and b != Biome.HIGHLAND and b != Biome.SNOW_PEAK) and n_is_high
 
 	var foam_n: bool = (b == Biome.SHALLOW_WATER or b == Biome.RIVER) and is_land(tx, ty - 1)
 	var foam_s: bool = (b == Biome.SHALLOW_WATER or b == Biome.RIVER) and is_land(tx, ty + 1)
@@ -1033,13 +1153,35 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 	var cd: int = coast_dist[idx]
 	var h: int = absi(tx * 374761393 + ty * 668265263 + world_seed)
 
+	# Harmonized seamless 32x32 biome texture sampling
+	var binfo: Array = _pick_biome_tex_info(b, cd, h)
+	var tkey: String = str(binfo[0])
+	var tblend: float = float(binfo[1])
+	var has_btex: bool = (not tkey.is_empty()) and _btex_bytes.has(tkey)
+	var tbytes: PackedByteArray = _btex_bytes[tkey] if has_btex else PackedByteArray()
+	var tdim: Vector2i = _btex_dims[tkey] if has_btex else Vector2i(32, 32)
+	var tw: int = tdim.x
+	var th: int = tdim.y
+
+	# Subtle layered shallow bathymetry contour tint
+	var bath_band: float = 0.0
+	if b == Biome.SHALLOW_WATER:
+		var ev: float = elevation[idx]
+		if ev < 0.235:
+			bath_band = -0.055
+		elif ev > 0.275:
+			bath_band = 0.045
+
 	for py in range(TEX_SCALE):
-		var wy_f: float = float(ty * TEX_SCALE + py)
+		var wy_i: int = ty * TEX_SCALE + py
+		var wy_f: float = float(wy_i)
 		var row_off3: int = ((oy + py) * CHUNK_TEX_PX + ox) * 4
 		var v_top: float = maxf(0.0, (2.5 - float(py)) / 5.0)
 		var v_bot: float = maxf(0.0, (float(py) - 4.5) / 5.0)
+		var t_row: int = (wy_i % th) * tw
 		for px in range(TEX_SCALE):
-			var wx_f: float = float(tx * TEX_SCALE + px)
+			var wx_i: int = tx * TEX_SCALE + px
+			var wx_f: float = float(wx_i)
 			var u_lft: float = maxf(0.0, (2.5 - float(px)) / 5.0)
 			var u_rgt: float = maxf(0.0, (float(px) - 4.5) / 5.0)
 			var pr: float = col.r
@@ -1063,45 +1205,76 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 				pg = lerpf(pg, col_s.g, v_bot * 0.45)
 				pb = lerpf(pb, col_s.b, v_bot * 0.45)
 
-			# Subtle organic grain (zero repeating checker!)
+			if has_btex:
+				var boff: int = (t_row + (wx_i % tw)) * 4
+				var sr: float = float(tbytes[boff]) * 0.0039215686
+				var sg: float = float(tbytes[boff + 1]) * 0.0039215686
+				var sb: float = float(tbytes[boff + 2]) * 0.0039215686
+				pr = lerpf(pr, sr, tblend)
+				pg = lerpf(pg, sg, tblend)
+				pb = lerpf(pb, sb, tblend)
+
+			if bath_band != 0.0:
+				pr += bath_band * 0.65
+				pg += bath_band * 0.95
+				pb += bath_band
+
 			var grain: float = float((h ^ (px * 73 + py * 37)) & 7) / 7.0 - 0.5
-			var g_amp: float = 0.018 if is_w else 0.030
+			var g_amp: float = 0.014 if is_w else 0.022
 			pr += grain * g_amp
 			pg += grain * g_amp
 			pb += grain * g_amp
 
-			# Dry dune & desert wind ripples (continuous world-space phase -> zero tile seams!)
 			if (b == Biome.SAND_BEACH and cd >= 7) or b == Biome.DESERT:
 				var rip: float = sin(wx_f * 0.24 + wy_f * 0.46 + sin(wx_f * 0.045) * 1.6)
 				if rip > 0.65:
-					pr += 0.030
-					pg += 0.025
-					pb += 0.012
+					pr += 0.026
+					pg += 0.022
+					pb += 0.010
 				elif rip < -0.78:
-					pr -= 0.024
-					pg -= 0.020
+					pr -= 0.022
+					pg -= 0.018
 					pb -= 0.010
 
-			# Scalloped lacy white shoreline surf foam along coasts & rivers!
+			# South-facing cliff ledge drop-off & wet shoreline rim!
+			if cliff_mode == 1:
+				if py == TEX_SCALE - 4:
+					pr += 0.06
+					pg += 0.06
+					pb += 0.05
+				elif py >= TEX_SCALE - 3:
+					var rock_rib: float = 0.88 if ((wx_i + py) & 3) == 0 else 1.0
+					var cdepth: float = 0.58 if py == TEX_SCALE - 1 else (0.72 if py == TEX_SCALE - 2 else 0.84)
+					pr = lerpf(pr * cdepth, 0.28, 0.42) * rock_rib
+					pg = lerpf(pg * cdepth, 0.29, 0.42) * rock_rib
+					pb = lerpf(pb * cdepth, 0.34, 0.45) * rock_rib
+			elif cliff_mode == 2:
+				if py >= TEX_SCALE - 2:
+					var rim_d: float = 0.64 if py == TEX_SCALE - 1 else 0.78
+					pr = pr * rim_d * 0.98
+					pg = pg * rim_d * 0.94
+					pb = pb * rim_d * 0.88
+
+			if (water_under_cliff or grass_under_cliff) and py <= 1:
+				var sh_mul: float = 0.74 if py == 0 else 0.86
+				pr *= sh_mul * 0.94
+				pg *= sh_mul * 0.97
+				pb *= minf(1.0, sh_mul * 1.04)
+
+			# Subtle static surf crest (live rolling foam is animated by water_shimmer.gdshader!)
 			if has_foam:
 				var sc_n: float = 0.5 + 0.5 * sin(wx_f * 0.55 + wy_f * 0.35)
 				var sc_w: float = 0.5 + 0.5 * sin(wy_f * 0.55 + wx_f * 0.35)
 				var edge_foam: bool = (
-					(foam_n and py <= (2 if sc_n > 0.35 else 1))
-					or (foam_s and py >= (TEX_SCALE - 3 if sc_n > 0.35 else TEX_SCALE - 2))
-					or (foam_w and px <= (2 if sc_w > 0.35 else 1))
-					or (foam_e and px >= (TEX_SCALE - 3 if sc_w > 0.35 else TEX_SCALE - 2))
+					(foam_n and py <= (1 if sc_n > 0.30 else 0))
+					or (foam_s and py >= (TEX_SCALE - 2 if sc_n > 0.30 else TEX_SCALE - 1))
+					or (foam_w and px <= (1 if sc_w > 0.30 else 0))
+					or (foam_e and px >= (TEX_SCALE - 2 if sc_w > 0.30 else TEX_SCALE - 1))
 				)
 				if edge_foam:
-					pr = lerpf(pr, 0.90, 0.78)
-					pg = lerpf(pg, 0.97, 0.78)
-					pb = lerpf(pb, 1.00, 0.80)
-				elif (foam_n and py <= 4) or (foam_s and py >= 3) or (foam_w and px <= 4) or (foam_e and px >= 3):
-					var l2: bool = (sc_n * sc_w > 0.62)
-					if l2:
-						pr = lerpf(pr, 0.72, 0.35)
-						pg = lerpf(pg, 0.92, 0.35)
-						pb = lerpf(pb, 0.98, 0.38)
+					pr = lerpf(pr, 0.82, 0.55)
+					pg = lerpf(pg, 0.93, 0.55)
+					pb = lerpf(pb, 0.96, 0.58)
 
 			var off3: int = row_off3 + px * 4
 			buf[off3] = clampi(int(pr * 255.0), 0, 255)
@@ -1147,34 +1320,34 @@ func _biome_color(b: int, e: float, x: int, y: int, cd: int) -> Color:
 	var t: float = clampf(n * 0.35 + nm * 0.35 + 0.5, 0.0, 1.0)
 	match b:
 		Biome.DEEP_OCEAN:
-			return Color(0.04, 0.16, 0.35).lerp(Color(0.08, 0.32, 0.54), clampf((e - 0.03) * 4.8, 0.0, 1.0))
+			return Color(0.051, 0.157, 0.259).lerp(Color(0.094, 0.294, 0.408), clampf((e - 0.03) * 5.2, 0.0, 1.0))
 		Biome.SHALLOW_WATER:
-			return Color(0.11, 0.52, 0.72).lerp(Color(0.22, 0.72, 0.84), clampf((e - 0.20) * 8.5 + nm * 0.2, 0.0, 1.0))
+			return Color(0.141, 0.486, 0.557).lerp(Color(0.290, 0.690, 0.675), clampf((e - 0.20) * 8.5 + nm * 0.18, 0.0, 1.0))
 		Biome.RIVER:
-			return Color(0.16, 0.60, 0.80).lerp(Color(0.22, 0.68, 0.86), t)
+			return Color(0.165, 0.514, 0.588).lerp(Color(0.290, 0.663, 0.671), t)
 		Biome.SAND_BEACH:
-			# 3 DISTINCT coastal sand bands: wet dark shore -> warm sunlit gold -> pale dry wind-rippled dune!
+			# Painted 3-band coastal sand: wet #9f8157 -> golden #d2b478 -> sunlit dune #e5d09b
 			if cd <= 2:
-				return Color(0.68, 0.55, 0.36).lerp(Color(0.76, 0.62, 0.41), t)
+				return Color(0.624, 0.506, 0.341).lerp(Color(0.682, 0.565, 0.388), t)
 			elif cd <= 7:
-				return Color(0.89, 0.77, 0.48).lerp(Color(0.95, 0.84, 0.55), t)
+				return Color(0.824, 0.706, 0.471).lerp(Color(0.859, 0.753, 0.522), t)
 			else:
-				return Color(0.93, 0.86, 0.64).lerp(Color(0.96, 0.90, 0.71), t)
+				return Color(0.898, 0.816, 0.608).lerp(Color(0.922, 0.851, 0.667), t)
 		Biome.GRASSLAND:
-			return Color(0.31, 0.61, 0.24).lerp(Color(0.42, 0.69, 0.28), t)
+			return Color(0.298, 0.478, 0.259).lerp(Color(0.427, 0.588, 0.294), t)
 		Biome.RAINFOREST:
-			return Color(0.13, 0.41, 0.18).lerp(Color(0.21, 0.50, 0.23), t)
+			return Color(0.149, 0.310, 0.200).lerp(Color(0.220, 0.412, 0.231), t)
 		Biome.DESERT:
-			return Color(0.88, 0.72, 0.40).lerp(Color(0.80, 0.61, 0.31), t)
+			return Color(0.780, 0.604, 0.345).lerp(Color(0.855, 0.714, 0.455), t)
 		Biome.HIGHLAND:
-			return Color(0.45, 0.52, 0.33).lerp(Color(0.56, 0.58, 0.44), t)
+			return Color(0.380, 0.420, 0.322).lerp(Color(0.490, 0.498, 0.431), t)
 		Biome.MOUNTAIN:
-			return Color(0.43, 0.45, 0.50).lerp(Color(0.58, 0.59, 0.65), t)
+			return Color(0.353, 0.380, 0.427).lerp(Color(0.533, 0.565, 0.612), t)
 		Biome.SNOW_PEAK:
-			return Color(0.88, 0.93, 0.98)
+			return Color(0.859, 0.902, 0.949)
 		Biome.ASH_SWAMP:
-			return Color(0.29, 0.24, 0.35).lerp(Color(0.39, 0.31, 0.45), t)
+			return Color(0.255, 0.227, 0.302).lerp(Color(0.333, 0.294, 0.373), t)
 		Biome.BLIGHT:
-			return Color(0.25, 0.43, 0.17).lerp(Color(0.35, 0.56, 0.20), t)
+			return Color(0.235, 0.329, 0.180).lerp(Color(0.345, 0.459, 0.204), t)
 		_:
-			return Color(0.31, 0.57, 0.22)
+			return Color(0.298, 0.478, 0.259)

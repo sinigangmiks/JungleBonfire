@@ -49,7 +49,7 @@ const BUILDING_POOL_BY_RACE := {
 		"mill_house.png", "stable.png", "church.png", "guard_house.png", "mansion.png",
 		"merchant_house.png", "tavern.png", "butcher_shop.png", "cheese_makers_house.png",
 		"tailors_house.png", "school_house.png", "post_house.png", "musicians_house.png",
-		"toy_makers_house.png", "mayors_residence.png", "town_hall.png", "orphanage.png",
+		"toy_makers_house.png", "mayors_residence.png", "town_hall.png", "orphanage.png", "paid_cottage_a.png",
 	],
 	Race.SYLVAN: [
 		"herbalist_house.png", "lumberjack_house.png", "hunters_cabin.png", "fishermans_hut.png",
@@ -582,6 +582,8 @@ func _pick_agent_species(race: int, role: String, is_hero: bool, is_captain: boo
 		var a_list: Array[String] = ["cult2", "cult3", "cult4", "cult5", "cult6"]
 		return a_list[rng.randi() % a_list.size()]
 	if is_hero:
+		if race == Race.IRONKIN:
+			return "hakon"
 		return "leader_r%d" % clampi(race, 0, 3)
 	if is_captain:
 		return "champ_r%d" % clampi(race, 0, 3)
@@ -1509,16 +1511,40 @@ func _rebuild_border_image() -> void:
 				_border_buf[off + 2] = 0
 				_border_buf[off + 3] = 0
 				continue
-			var col: Color = kingdom_color_map[kid] as Color
-			var is_edge: bool = false
+			var is_outer: bool = false
 			if x == 0 or x == sz - 1 or y == 0 or y == sz - 1:
-				is_edge = true
+				is_outer = true
 			elif owners[idx - 1] != kid or owners[idx + 1] != kid or owners[row_up + x] != kid or owners[row_dn + x] != kid:
-				is_edge = true
-			_border_buf[off] = clampi(int(col.r * 255.0), 0, 255)
-			_border_buf[off + 1] = clampi(int(col.g * 255.0), 0, 255)
-			_border_buf[off + 2] = clampi(int(col.b * 255.0), 0, 255)
-			_border_buf[off + 3] = 240 if is_edge else 28
+				is_outer = true
+
+			if is_outer:
+				# Cartographic dark ink outer stroke!
+				_border_buf[off] = 15
+				_border_buf[off + 1] = 13
+				_border_buf[off + 2] = 20
+				_border_buf[off + 3] = 220
+				continue
+
+			# 2nd inward ring -> bright kingdom rim! (safe bounds: x in 1..sz-2, y in 1..sz-2)
+			var is_inner_rim: bool = false
+			if owners[row_up + x - 1] != kid or owners[row_up + x + 1] != kid or owners[row_dn + x - 1] != kid or owners[row_dn + x + 1] != kid:
+				is_inner_rim = true
+			elif (x >= 2 and owners[idx - 2] != kid) or (x <= sz - 3 and owners[idx + 2] != kid) or (y >= 2 and owners[(y - 2) * sz + x] != kid) or (y <= sz - 3 and owners[(y + 2) * sz + x] != kid):
+				is_inner_rim = true
+
+			var col: Color = kingdom_color_map[kid] as Color
+			if is_inner_rim:
+				var bc: Color = col.lerp(Color.WHITE, 0.16)
+				_border_buf[off] = clampi(int(bc.r * 255.0), 0, 255)
+				_border_buf[off + 1] = clampi(int(bc.g * 255.0), 0, 255)
+				_border_buf[off + 2] = clampi(int(bc.b * 255.0), 0, 255)
+				_border_buf[off + 3] = 215
+			else:
+				# Ultra-subtle interior wash so painted fantasy terrain shines through!
+				_border_buf[off] = clampi(int(col.r * 255.0), 0, 255)
+				_border_buf[off + 1] = clampi(int(col.g * 255.0), 0, 255)
+				_border_buf[off + 2] = clampi(int(col.b * 255.0), 0, 255)
+				_border_buf[off + 3] = 16
 	border_image.set_data(sz, sz, false, Image.FORMAT_RGBA8, _border_buf)
 	border_version += 1
 

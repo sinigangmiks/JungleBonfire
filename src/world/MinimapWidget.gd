@@ -1,21 +1,24 @@
 class_name MinimapWidget
 extends Control
 
-## Clickable live pixel minimap for Living Realms v4.0.0.
-## Downsamples the 10x10 chunk_images (256x256 each) + border overlay into an 80x80
-## minimap when dirty, overlays 4 Hz pulsing red siege dots and a gilded camera viewport
-## rectangle, and avoids unconditional 60 Hz queue_redraw() calls.
-## Tap or drag anywhere on the minimap to jump the camera instantly!
+## Brass compass-rose minimap for Living Realms v6.0.0.
+## Framed inside compass_bezel.png (160x160 with clear 128x128 viewport @ (16,16)),
+## downsampling terrain chunks + ownership overlay when dirty, with 4 Hz siege pulses
+## and smooth click/drag camera glides. Keeps lazy/gated redraws!
 
 signal jump_requested(world_pos: Vector2)
 
 const MINI_SZ: int = 80
 const PULSE_INTERVAL: float = 0.25
+const BEZEL_SIZE: float = 160.0
+const VIEW_OFFSET: float = 16.0
+const VIEW_SIZE: float = 128.0
 
 var sim: RealmWorldSim = null
 var camera: Camera2D = null
 var _mini_img: Image = null
 var _mini_tex: ImageTexture = null
+var _bezel_tex: Texture2D = null
 var _last_border_ver: int = -1
 var _last_seed: int = -1
 var _refresh_t: float = 0.0
@@ -30,9 +33,10 @@ var _dragging: bool = false
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	custom_minimum_size = Vector2(124, 124)
+	custom_minimum_size = Vector2(BEZEL_SIZE, BEZEL_SIZE)
+	_bezel_tex = PixelTheme.get_ui_frame_tex("compass_bezel.png")
 	_mini_img = Image.create(MINI_SZ, MINI_SZ, false, Image.FORMAT_RGBA8)
-	_mini_img.fill(Color(0.06, 0.16, 0.28, 1.0))
+	_mini_img.fill(Color(0.05, 0.16, 0.26, 1.0))
 	_mini_tex = ImageTexture.create_from_image(_mini_img)
 
 
@@ -81,6 +85,14 @@ func refresh(delta: float) -> void:
 		queue_redraw()
 
 
+func _get_map_rect() -> Rect2:
+	if _bezel_tex != null:
+		var sx: float = size.x / BEZEL_SIZE
+		var sy: float = size.y / BEZEL_SIZE
+		return Rect2(VIEW_OFFSET * sx, VIEW_OFFSET * sy, VIEW_SIZE * sx, VIEW_SIZE * sy)
+	return Rect2(Vector2.ZERO, size)
+
+
 func _bake_mini() -> void:
 	var sz: int = RealmWorldGen.MAP_SIZE
 	var step: int = sz / MINI_SZ
@@ -115,35 +127,48 @@ func _bake_mini() -> void:
 
 
 func _draw() -> void:
+	var mr: Rect2 = _get_map_rect()
+
+	# Soft backing recess shadow inside the brass bezel
+	draw_rect(mr.grow(2.0), Color(0.02, 0.03, 0.04, 0.85))
 	if _mini_tex != null:
-		draw_texture_rect(_mini_tex, Rect2(Vector2.ZERO, size), false)
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.92, 0.74, 0.34, 0.96), false, 2.0)
+		draw_texture_rect(_mini_tex, mr, false)
 
-	if sim == null:
-		return
-	var inv_w: float = size.x / float(RealmWorldGen.WORLD_PX)
-	var inv_h: float = size.y / float(RealmWorldGen.WORLD_PX)
+	if sim != null:
+		var inv_w: float = mr.size.x / float(RealmWorldGen.WORLD_PX)
+		var inv_h: float = mr.size.y / float(RealmWorldGen.WORLD_PX)
 
-	# City pips (4 Hz pulsing bright red when under siege!)
-	for c: Dictionary in sim.cities:
-		var ct: Vector2i = c["tile"]
-		var wp: Vector2 = sim.world.tile_to_world(ct.x, ct.y)
-		var p := Vector2(wp.x * inv_w, wp.y * inv_h)
-		if bool(c["under_siege"]):
-			draw_circle(p, 3.2 if _pulse_on else 2.2, Color(1.0, 0.22, 0.20, 1.0))
-		elif bool(c["is_capital"]):
-			draw_circle(p, 2.1, Color(1.0, 0.90, 0.32, 1.0))
-		else:
-			draw_circle(p, 1.2, Color(0.96, 0.96, 0.96, 0.85))
+		# City & siege pips
+		for c: Dictionary in sim.cities:
+			var ct: Vector2i = c["tile"]
+			var wp: Vector2 = sim.world.tile_to_world(ct.x, ct.y)
+			var p := Vector2(mr.position.x + wp.x * inv_w, mr.position.y + wp.y * inv_h)
+			if bool(c["under_siege"]):
+				draw_circle(p, 5.2 if _pulse_on else 3.8, Color(1.0, 0.25, 0.22, 0.35))
+				draw_circle(p, 3.0 if _pulse_on else 2.2, Color(1.0, 0.26, 0.22, 1.0))
+			elif bool(c["is_capital"]):
+				draw_circle(p, 3.6, Color(1.0, 0.85, 0.32, 0.28))
+				draw_circle(p, 2.2, Color(1.0, 0.92, 0.40, 1.0))
+			else:
+				draw_circle(p, 1.3, Color(0.96, 0.95, 0.92, 0.86))
 
-	# Camera viewport box
-	if camera != null:
-		var vs: Vector2 = get_viewport_rect().size / maxf(camera.zoom.x, 0.1)
-		var tl: Vector2 = camera.get_screen_center_position() - vs * 0.5
-		var r := Rect2(tl.x * inv_w, tl.y * inv_h, vs.x * inv_w, vs.y * inv_h)
-		r = r.intersection(Rect2(Vector2.ZERO, size))
-		if r.size.x > 1.0 and r.size.y > 1.0:
-			draw_rect(r, Color(1.0, 0.96, 0.80, 0.92), false, 1.4)
+		# Camera viewport box
+		if camera != null:
+			var vs: Vector2 = get_viewport_rect().size / maxf(camera.zoom.x, 0.1)
+			var tl: Vector2 = camera.get_screen_center_position() - vs * 0.5
+			var r := Rect2(mr.position.x + tl.x * inv_w, mr.position.y + tl.y * inv_h, vs.x * inv_w, vs.y * inv_h)
+			r = r.intersection(mr)
+			if r.size.x > 1.0 and r.size.y > 1.0:
+				draw_rect(r, Color(1.0, 0.94, 0.72, 0.96), false, 1.6)
+
+	# Recessed inner rim shadow for crisp inset depth
+	draw_rect(mr, Color(0.02, 0.02, 0.03, 0.55), false, 2.0)
+
+	# Ornate brass compass bezel overlaid cleanly around the live map
+	if _bezel_tex != null:
+		draw_texture_rect(_bezel_tex, Rect2(Vector2.ZERO, size), false)
+	else:
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.92, 0.74, 0.34, 0.96), false, 2.0)
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -160,6 +185,7 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func _emit_pos(local_p: Vector2) -> void:
-	var nx: float = clampf(local_p.x / maxf(size.x, 1.0), 0.0, 1.0)
-	var ny: float = clampf(local_p.y / maxf(size.y, 1.0), 0.0, 1.0)
+	var mr: Rect2 = _get_map_rect()
+	var nx: float = clampf((local_p.x - mr.position.x) / maxf(mr.size.x, 1.0), 0.0, 1.0)
+	var ny: float = clampf((local_p.y - mr.position.y) / maxf(mr.size.y, 1.0), 0.0, 1.0)
 	jump_requested.emit(Vector2(nx * float(RealmWorldGen.WORLD_PX), ny * float(RealmWorldGen.WORLD_PX)))

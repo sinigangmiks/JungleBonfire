@@ -1,10 +1,9 @@
 class_name WorldObserverRenderer
 extends Node2D
 
-## Living Realms v11.1.0 — Fun Gameplay, Player Agency & Cool 60 FPS Renderer.
-## Adds zero-GC tornado funnels, festival fireworks, parabolic magma eruption bombs,
-## golden bless halos, has_active_fx()/is_camera_active() hooks for smart FPS throttling,
-## and full cache resets on reload.
+## Living Realms v12.0.0 — Instant Boot, Studio HUD & Cool 60 FPS Renderer.
+## Adds full hidden-pool resets on sync_textures_full(), chunk pre-upload slicing
+## for zero pop-in after splash dismiss, plus zero-GC tornado/festival/erupt/bless FX.
 
 signal world_tapped(world_pos: Vector2, tile: Vector2i)
 signal user_interacted()
@@ -741,6 +740,17 @@ func sync_textures_full() -> void:
 	_last_prop_z = -1.0
 	_last_prop_dirty = -1
 	_last_bridge_cnt = -1
+	_last_war_lens = -1
+	_last_diplo_ver = -1
+	_hide_from(_farm_prop_pool, 0)
+	_hide_from(_farm_tint_pool, 0)
+	_hide_from(_sky_fx_pool, 0)
+	_hide_from(_impact_pool, 0)
+	_hide_from(_ring_pool, 0)
+	_hide_from(_decal_pool, 0)
+	_hide_from(_meteor_shadow_pool, 0)
+	_hide_from(_volcano_lava_pool, 0)
+	_hide_from(_volcano_smoke_pool, 0)
 	if _road_mesh_inst != null:
 		_road_mesh_inst.mesh = null
 	if _road_mat != null and _atlas != null and _atlas.has_method("get_road_atlas_tex"):
@@ -748,7 +758,7 @@ func sync_textures_full() -> void:
 		if rtex2 != null:
 			_road_atlas_tex = rtex2
 			_road_mat.set_shader_parameter("road_atlas", rtex2)
-	if sim.border_image != null:
+	if sim.border_image != null and not sim.border_image.is_empty():
 		_border_tex = ImageTexture.create_from_image(sim.border_image)
 		if _border_sprite.texture != _border_tex:
 			_border_sprite.texture = _border_tex
@@ -762,10 +772,36 @@ func sync_textures_full() -> void:
 			_water_sprite.visible = true
 		else:
 			_water_sprite.visible = false
-		if _atlas != null:
+		if _atlas != null and _water_mat.get_shader_parameter("caustic_tex") == null:
 			var cimg: Image = _atlas.get_biome_tex_image("water_caustic")
-			if cimg != null:
+			if cimg != null and not cimg.is_empty():
 				_water_mat.set_shader_parameter("caustic_tex", ImageTexture.create_from_image(cimg))
+
+
+func preupload_center_chunks(max_uploads: int = 12) -> int:
+	if sim == null or camera == null:
+		return 0
+	var imgs: Array[Image] = sim.world.chunk_images
+	if imgs.size() < CHUNK_COUNT:
+		return 0
+	var vp: Rect2 = _get_view_rect()
+	var uploaded: int = 0
+	for i in range(CHUNK_COUNT):
+		if uploaded >= max_uploads:
+			break
+		if _chunk_textures[i] != null or not _chunk_rects[i].intersects(vp):
+			continue
+		var img: Image = imgs[i]
+		if img != null and not img.is_empty():
+			var ntex: ImageTexture = ImageTexture.create_from_image(img)
+			_chunk_textures[i] = ntex
+			_chunk_sprites[i].texture = ntex
+			_chunk_sprites[i].visible = true
+			_chunk_vis[i] = 1
+			if sim.world.dirty_chunks.has(i):
+				sim.world.dirty_chunks.erase(i)
+			uploaded += 1
+	return uploaded
 
 
 func focus_center() -> void:

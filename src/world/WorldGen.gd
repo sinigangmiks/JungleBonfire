@@ -1,7 +1,7 @@
 class_name RealmWorldGen
 extends RefCounted
 
-## Living Realms v11.1.0 — Shaped 768x768 (6144x6144 world px) Chunked Continent Atlas (12x12 @ 256x256).
+## Living Realms v12.0.0 — Shaped 768x768 (6144x6144 world px) Chunked Continent Atlas (12x12 @ 256x256).
 ## - 6 two-stage domain-warped continent archetypes (curved peninsulas, fjords, barrier chains, zero boxy edges)
 ## - Rain-shadow moisture simulation along per-seed prevailing wind + dithered organic biome transitions
 ## - Highland/mountain headwater rivers with meandering downhill curves & branching coastal deltas
@@ -66,6 +66,9 @@ var _tile_g: PackedByteArray = PackedByteArray()
 var _tile_b: PackedByteArray = PackedByteArray()
 var _btex_bytes: Dictionary = {}                     # key -> PackedByteArray (32*32*4)
 var _btex_dims: Dictionary = {}                      # key -> Vector2i
+var _bake_ready: bool = false
+var _bake_tuft_cnt: int = 0
+var _bake_buf: PackedByteArray = PackedByteArray()
 
 
 func set_atlas(atlas: AssetAtlas) -> void:
@@ -85,6 +88,17 @@ func mark_chunk_dirty(tx: int, ty: int) -> void:
 
 
 func generate(seed_val: int = -1) -> void:
+	generate_no_bake(seed_val)
+	bake_chunks_slice(0, TOTAL_CHUNKS)
+
+
+func generate_no_bake(seed_val: int = -1) -> void:
+	prepare_generate(seed_val)
+	generate_terrain_passes()
+	_prepare_chunk_bake()
+
+
+func prepare_generate(seed_val: int = -1) -> void:
 	if _atlas == null:
 		_atlas = AssetAtlas.new()
 		_atlas.bake_all()
@@ -95,7 +109,6 @@ func generate(seed_val: int = -1) -> void:
 	else:
 		rng.randomize()
 		world_seed = rng.randi_range(1, 99999999)
-	rng.seed = world_seed
 
 	var total: int = MAP_SIZE * MAP_SIZE
 	biomes.resize(total)
@@ -115,6 +128,14 @@ func generate(seed_val: int = -1) -> void:
 	bridges.clear()
 	landmarks.clear()
 	dirty_chunks.clear()
+	chunk_images.clear()
+	_bake_ready = false
+	_bake_tuft_cnt = 0
+
+
+func generate_terrain_passes() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = world_seed
 
 	# Rescaled frequencies (x0.5 vs 320x320) for vast organic continents on 768x768!
 	var n_elev := FastNoiseLite.new()
@@ -674,8 +695,6 @@ func generate(seed_val: int = -1) -> void:
 
 	_place_starter_bridges(rng, blight_centers)
 	_place_landmarks(rng)
-	_build_water_mask()
-	_bake_all_chunks()
 
 
 func _place_volcanoes(rng: RandomNumberGenerator) -> void:
@@ -1300,11 +1319,16 @@ func _cache_biome_swatch_bytes() -> void:
 	]:
 		var im: Image = _atlas.get_biome_tex_image(key)
 		if im != null and not im.is_empty():
-			_btex_bytes[key] = im.get_data()
-			_btex_dims[key] = Vector2i(im.get_width(), im.get_height())
+			var iw: int = im.get_width()
+			var ih: int = im.get_height()
+			var data: PackedByteArray = im.get_data()
+			if iw > 0 and ih > 0 and data.size() >= iw * ih * 4:
+				_btex_bytes[key] = data
+				_btex_dims[key] = Vector2i(iw, ih)
 
 
-func _bake_all_chunks() -> void:
+func _prepare_chunk_bake() -> void:
+	_build_water_mask()
 	_cache_biome_swatch_bytes()
 	var total: int = MAP_SIZE * MAP_SIZE
 	_tile_r.resize(total)
@@ -1334,74 +1358,93 @@ func _bake_all_chunks() -> void:
 
 	chunk_images.clear()
 	chunk_images.resize(TOTAL_CHUNKS)
-	var tuft_cnt: int = _atlas.get_tuft_count() if _atlas != null else 0
+	_bake_tuft_cnt = _atlas.get_tuft_count() if _atlas != null else 0
+	_bake_buf.resize(CHUNK_TEX_PX * CHUNK_TEX_PX * 4)
+	_bake_ready = true
 
-	var buf := PackedByteArray()
-	buf.resize(CHUNK_TEX_PX * CHUNK_TEX_PX * 4)
 
-	for cy in range(CHUNKS_PER_SIDE):
-		for cx in range(CHUNKS_PER_SIDE):
-			var ci: int = cy * CHUNKS_PER_SIDE + cx
-			var tx0: int = cx * CHUNK_TILES
-			var ty0: int = cy * CHUNK_TILES
+func bake_chunks_slice(start_ci: int, count: int) -> int:
+	if not _bake_ready or chunk_images.size() < TOTAL_CHUNKS or _tile_r.size() < MAP_SIZE * MAP_SIZE:
+		_prepare_chunk_bake()
+	var s_ci: int = maxi(start_ci, 0)
+	if s_ci >= TOTAL_CHUNKS:
+		return TOTAL_CHUNKS
+	var end_ci: int = mini(s_ci + maxi(count, 1), TOTAL_CHUNKS)
+	if _bake_buf.size() < CHUNK_TEX_PX * CHUNK_TEX_PX * 4:
+		_bake_buf.resize(CHUNK_TEX_PX * CHUNK_TEX_PX * 4)
+	for ci in range(s_ci, end_ci):
+		_bake_single_chunk(ci, _bake_buf, _bake_tuft_cnt)
+	return end_ci
 
-			for ly in range(CHUNK_TILES):
-				var ty: int = ty0 + ly
-				var row: int = ty * MAP_SIZE
-				var oy: int = ly * TEX_SCALE
-				for lx in range(CHUNK_TILES):
-					var tx: int = tx0 + lx
-					var idx: int = row + tx
-					var ox: int = lx * TEX_SCALE
-					_write_tile_to_buf(buf, ox, oy, tx, ty, idx)
 
-			# Soft ambient forest-floor shadows under prop_grid trees (zero double-trees!)
-			for ly_s in range(CHUNK_TILES):
-				var ty_s: int = ty0 + ly_s
-				var row_s: int = ty_s * MAP_SIZE
-				for lx_s in range(CHUNK_TILES):
-					var idx_s: int = row_s + tx0 + lx_s
-					var pid_s: int = prop_grid[idx_s]
-					if pid_s == 0 or pid_s >= 100 or road_grid[idx_s] > 0:
+func _bake_single_chunk(ci: int, buf: PackedByteArray, tuft_cnt: int) -> void:
+	var cy: int = ci / CHUNKS_PER_SIDE
+	var cx: int = ci - cy * CHUNKS_PER_SIDE
+	var tx0: int = cx * CHUNK_TILES
+	var ty0: int = cy * CHUNK_TILES
+
+	for ly in range(CHUNK_TILES):
+		var ty: int = ty0 + ly
+		var row: int = ty * MAP_SIZE
+		var oy: int = ly * TEX_SCALE
+		for lx in range(CHUNK_TILES):
+			var tx: int = tx0 + lx
+			var idx: int = row + tx
+			var ox: int = lx * TEX_SCALE
+			_write_tile_to_buf(buf, ox, oy, tx, ty, idx)
+
+	# Soft ambient forest-floor shadows under prop_grid trees (zero double-trees!)
+	for ly_s in range(CHUNK_TILES):
+		var ty_s: int = ty0 + ly_s
+		var row_s: int = ty_s * MAP_SIZE
+		for lx_s in range(CHUNK_TILES):
+			var idx_s: int = row_s + tx0 + lx_s
+			var pid_s: int = prop_grid[idx_s]
+			if pid_s == 0 or pid_s >= 100 or road_grid[idx_s] > 0:
+				continue
+			var cx_px: int = lx_s * TEX_SCALE + 2
+			var cy_px: int = ly_s * TEX_SCALE + 2
+			for sdy in range(-1, 2):
+				var py_s: int = cy_px + sdy
+				if py_s < 0 or py_s >= CHUNK_TEX_PX:
+					continue
+				for sdx in range(-1, 2):
+					var px_s: int = cx_px + sdx
+					if px_s < 0 or px_s >= CHUNK_TEX_PX:
 						continue
-					var cx_px: int = lx_s * TEX_SCALE + 2
-					var cy_px: int = ly_s * TEX_SCALE + 2
-					for sdy in range(-1, 2):
-						var py_s: int = cy_px + sdy
-						if py_s < 0 or py_s >= CHUNK_TEX_PX:
-							continue
-						for sdx in range(-1, 2):
-							var px_s: int = cx_px + sdx
-							if px_s < 0 or px_s >= CHUNK_TEX_PX:
-								continue
-							var off_s: int = (py_s * CHUNK_TEX_PX + px_s) * 4
-							var mul: float = 0.80 if (sdx == 0 and sdy == 0) else 0.90
-							buf[off_s] = int(float(buf[off_s]) * mul)
-							buf[off_s + 1] = int(float(buf[off_s + 1]) * mul)
-							buf[off_s + 2] = int(float(buf[off_s + 2]) * minf(1.0, mul * 1.04))
+					var off_s: int = (py_s * CHUNK_TEX_PX + px_s) * 4
+					var mul: float = 0.80 if (sdx == 0 and sdy == 0) else 0.90
+					buf[off_s] = int(float(buf[off_s]) * mul)
+					buf[off_s + 1] = int(float(buf[off_s + 1]) * mul)
+					buf[off_s + 2] = int(float(buf[off_s + 2]) * minf(1.0, mul * 1.04))
 
-			var cim: Image = Image.create_from_data(CHUNK_TEX_PX, CHUNK_TEX_PX, false, Image.FORMAT_RGBA8, buf.duplicate())
+	var cim: Image = Image.create_from_data(CHUNK_TEX_PX, CHUNK_TEX_PX, false, Image.FORMAT_RGBA8, buf.duplicate())
 
-			if tuft_cnt > 0 and _atlas != null:
-				for ly2 in range(CHUNK_TILES):
-					var ty2: int = ty0 + ly2
-					var row2: int = ty2 * MAP_SIZE
-					for lx2 in range(CHUNK_TILES):
-						var tx2: int = tx0 + lx2
-						var idx2: int = row2 + tx2
-						if road_grid[idx2] > 0 or prop_grid[idx2] > 0:
-							continue
-						var b2: int = biomes[idx2]
-						if b2 != Biome.GRASSLAND and b2 != Biome.RAINFOREST and b2 != Biome.HIGHLAND and b2 != Biome.ASH_SWAMP and b2 != Biome.SAVANNA and b2 != Biome.BLOSSOM_GROVE:
-							continue
-						var h2: int = absi(tx2 * 2654435761 ^ ty2 * 2246822519 ^ world_seed)
-						if h2 % 14 == 0:
-							var tf: Image = _atlas.get_tuft_image(h2 % tuft_cnt)
-							if tf != null:
-								cim.blend_rect(tf, Rect2i(0, 0, mini(4, tf.get_width()), mini(4, tf.get_height())), Vector2i(lx2 * TEX_SCALE, ly2 * TEX_SCALE))
+	if tuft_cnt > 0 and _atlas != null:
+		for ly2 in range(CHUNK_TILES):
+			var ty2: int = ty0 + ly2
+			var row2: int = ty2 * MAP_SIZE
+			for lx2 in range(CHUNK_TILES):
+				var tx2: int = tx0 + lx2
+				var idx2: int = row2 + tx2
+				if road_grid[idx2] > 0 or prop_grid[idx2] > 0:
+					continue
+				var b2: int = biomes[idx2]
+				if b2 != Biome.GRASSLAND and b2 != Biome.RAINFOREST and b2 != Biome.HIGHLAND and b2 != Biome.ASH_SWAMP and b2 != Biome.SAVANNA and b2 != Biome.BLOSSOM_GROVE:
+					continue
+				var h2: int = absi(tx2 * 2654435761 ^ ty2 * 2246822519 ^ world_seed)
+				if h2 % 14 == 0:
+					var tf: Image = _atlas.get_tuft_image(h2 % tuft_cnt)
+					if tf != null and not tf.is_empty():
+						cim.blend_rect(tf, Rect2i(0, 0, mini(4, tf.get_width()), mini(4, tf.get_height())), Vector2i(lx2 * TEX_SCALE, ly2 * TEX_SCALE))
 
-			chunk_images[ci] = cim
-			dirty_chunks[ci] = true
+	chunk_images[ci] = cim
+	dirty_chunks[ci] = true
+
+
+func _bake_all_chunks() -> void:
+	_prepare_chunk_bake()
+	bake_chunks_slice(0, TOTAL_CHUNKS)
 
 
 func _get_biome_tex_spec(b: int, cd: int, h: int) -> Array:

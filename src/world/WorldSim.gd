@@ -1,7 +1,7 @@
 class_name RealmWorldSim
 extends RefCounted
 
-## Living Realms v11.1.0 — Fun Gameplay, Player Agency & Bug-Hardened Simulator (768x768 @ 8px)!
+## Living Realms v12.0.0 — Instant Animated Splash, Studio HUD & Hardened Simulator (768x768 @ 8px)!
 ## - 12 starting kingdoms, 44 v9_* buildings, 100% animated cit_*/v10_* roster
 ## - Real bounded 8-way A* road pathfinding (min-heap, 1600-node cap, trunk reuse 0.58,
 ##   Douglas-Peucker simplification + centripetal Catmull-Rom alpha=0.5, zero loops/ocean stubs)
@@ -270,6 +270,15 @@ func prepare_world_boot() -> void:
 
 func generate_terrain_step(seed_val: int = -1) -> void:
 	world.generate(seed_val)
+	_reset_sim_state()
+
+
+func generate_terrain_no_bake(seed_val: int = -1) -> void:
+	world.generate_no_bake(seed_val)
+	_reset_sim_state()
+
+
+func _reset_sim_state() -> void:
 	rng.seed = world.world_seed + 42
 
 	year = 1
@@ -292,6 +301,10 @@ func generate_terrain_step(seed_val: int = -1) -> void:
 	_siege_fx_cooldown = 0.0
 	_rr_parity = 0
 	_tick_parity = 0
+	_dead_indices.clear()
+	_dirty_buckets.clear()
+	_astar_hf.clear()
+	_astar_hn.clear()
 
 	kingdoms.clear()
 	cities.clear()
@@ -1356,10 +1369,10 @@ func _tick_cities_and_expansion() -> void:
 		var food_mult: float = season_mult * float(farm_info["crop_factor"])
 		var is_summer: bool = (month >= 4 and month <= 6)
 		var gold_mult: float = 1.25 if (is_summer or spec == "Market") else (1.18 if spec == "Port" else 1.0)
-		k["food"] = float(k["food"]) + (3.6 + float(c["tier"]) * 1.6) * food_mult * (1.22 if spec == "Port" else 1.0)
-		k["wood"] = float(k["wood"]) + 2.8 + float(c["tier"]) * 1.2
-		k["stone"] = float(k["stone"]) + (1.4 + float(c["tier"]) * 0.8) * (1.40 if spec == "Foundry" else 1.0)
-		k["gold"] = float(k["gold"]) + (2.0 + float(c["tier"]) * 1.3) * gold_mult
+		k["food"] = clampf(float(k["food"]) + (3.6 + float(c["tier"]) * 1.6) * food_mult * (1.22 if spec == "Port" else 1.0), 0.0, 99999.0)
+		k["wood"] = clampf(float(k["wood"]) + 2.8 + float(c["tier"]) * 1.2, 0.0, 99999.0)
+		k["stone"] = clampf(float(k["stone"]) + (1.4 + float(c["tier"]) * 0.8) * (1.40 if spec == "Foundry" else 1.0), 0.0, 99999.0)
+		k["gold"] = clampf(float(k["gold"]) + (2.0 + float(c["tier"]) * 1.3) * gold_mult, 0.0, 99999.0)
 		# Sanctuary cities gently heal garrison/wounded allies; Foundries speed up tech!
 		if spec == "Sanctuary" and rng.randf() < 0.25:
 			_heal_units_and_cities(world.tile_to_world(cp.x, cp.y), 76.0, 10.0, 8.0)
@@ -1398,7 +1411,7 @@ func _tick_cities_and_expansion() -> void:
 			c["grow_timer"] = float(c["grow_timer"]) + 1.0
 			if float(c["grow_timer"]) >= 3.2:
 				c["grow_timer"] = 0.0
-				c["pop"] = int(c["pop"]) + rng.randi_range(1, 3)
+				c["pop"] = clampi(int(c["pop"]) + rng.randi_range(1, 3), 1, 9999)
 				var new_tier: int = clampi(int(c["pop"]) / 16, 0, CITY_TIERS.size() - 1)
 				if new_tier > int(c["tier"]):
 					c["tier"] = new_tier
@@ -2178,17 +2191,22 @@ func _tick_birds(dt: float) -> void:
 
 
 func _tick_cats(dt: float) -> void:
+	var max_w: float = float(RealmWorldGen.WORLD_PX) - 8.0
 	for ct: Dictionary in cats:
 		var p: Vector2 = ct["pos"]
 		var tgt: Vector2 = ct["target"]
 		var diff: Vector2 = tgt - p
-		if diff.length() < 6.0:
+		var dist: float = diff.length()
+		if dist < 6.0:
 			var hc: Dictionary = get_city(int(ct["city_id"]))
 			if not hc.is_empty():
 				var t: Vector2i = hc["tile"]
-				ct["target"] = world.tile_to_world(t.x, t.y) + Vector2(rng.randf_range(-42.0, 42.0), rng.randf_range(-42.0, 42.0))
+				var raw_t: Vector2 = world.tile_to_world(t.x, t.y) + Vector2(rng.randf_range(-42.0, 42.0), rng.randf_range(-42.0, 42.0))
+				ct["target"] = Vector2(clampf(raw_t.x, 8.0, max_w), clampf(raw_t.y, 8.0, max_w))
 		else:
-			ct["pos"] = p + diff.normalized() * 14.0 * dt
+			var move_d: float = minf(14.0 * maxf(0.0, dt), dist)
+			var np: Vector2 = p + (diff / dist) * move_d
+			ct["pos"] = Vector2(clampf(np.x, 8.0, max_w), clampf(np.y, 8.0, max_w))
 
 
 func _tick_diplomacy() -> void:
@@ -3278,6 +3296,10 @@ func _rebuild_border_image() -> void:
 	var sz: int = RealmWorldGen.MAP_SIZE
 	var total: int = sz * sz
 	var owners: PackedInt32Array = world.owner_grid
+	if owners.size() < total:
+		return
+	if _border_buf.size() != total * 4:
+		_border_buf.resize(total * 4)
 	var cached_r := PackedByteArray()
 	var cached_g := PackedByteArray()
 	var cached_b := PackedByteArray()
@@ -3442,6 +3464,8 @@ func _recount_wars() -> void:
 
 
 func get_kingdom_land(kid: int) -> int:
+	if kid < 0:
+		return 0
 	var n: int = 0
 	var arr: PackedInt32Array = world.owner_grid
 	for i in range(0, arr.size(), 8):
@@ -4148,6 +4172,10 @@ func load_save_data(d: Dictionary) -> bool:
 	projectiles.clear()
 	tornadoes.clear()
 	ghosts.clear()
+	_dead_indices.clear()
+	_dirty_buckets.clear()
+	_astar_hf.clear()
+	_astar_hn.clear()
 	relations = (d.get("relations", {}) as Dictionary).duplicate(true)
 	active_wars = (d.get("active_wars", {}) as Dictionary).duplicate(true)
 	truce_years = (d.get("truce_years", {}) as Dictionary).duplicate(true)

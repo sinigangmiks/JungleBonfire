@@ -46,6 +46,11 @@ func check_for_updates() -> void:
 	is_checking = true
 	check_started.emit()
 
+	if _http == null:
+		is_checking = false
+		_emit_failure("Update client is not initialized.")
+		return
+
 	var err: Error = _http.request(url, headers, HTTPClient.METHOD_GET)
 	if err != OK:
 		is_checking = false
@@ -66,8 +71,8 @@ func check_for_updates() -> void:
 ##       return true
 func start_update(apk_url: String) -> bool:
 	var cleaned: String = apk_url.strip_edges()
-	if cleaned.is_empty() or not (cleaned.begins_with("https://") or cleaned.begins_with("http://")):
-		_emit_failure("Invalid APK download URL.")
+	if cleaned.is_empty() or not cleaned.begins_with("https://"):
+		_emit_failure("Invalid APK download URL (HTTPS required).")
 		return false
 
 	var err: Error = OS.shell_open(cleaned)
@@ -84,8 +89,8 @@ func _on_request_completed(result: int, response_code: int, _headers: PackedStri
 		_emit_failure(_describe_request_error(result))
 		return
 
-	if response_code == 403:
-		_emit_failure("GitHub API rate limit exceeded (HTTP 403). Please try again later.")
+	if response_code == 403 or response_code == 429:
+		_emit_failure("GitHub API rate limit exceeded (HTTP %d). Please try again later." % response_code)
 		return
 	if response_code == 404:
 		_emit_failure("No published release was found for this repository (HTTP 404).")
@@ -94,6 +99,9 @@ func _on_request_completed(result: int, response_code: int, _headers: PackedStri
 		_emit_failure("Update server returned HTTP %d. Please try again later." % response_code)
 		return
 
+	if body.is_empty():
+		_emit_failure("Received empty response from GitHub.")
+		return
 	var body_text: String = body.get_string_from_utf8()
 	var parser: JSON = JSON.new()
 	var parse_err: Error = parser.parse(body_text)
@@ -124,11 +132,11 @@ func _on_request_completed(result: int, response_code: int, _headers: PackedStri
 		return
 
 	var apk_url: String = str(apk_asset.get("browser_download_url", "")).strip_edges()
-	if apk_url.is_empty():
-		_emit_failure("Release %s APK asset is missing a download URL." % tag_name)
+	if apk_url.is_empty() or not apk_url.begins_with("https://"):
+		_emit_failure("Release %s APK asset has an invalid download URL." % tag_name)
 		return
 
-	var size_bytes: int = int(apk_asset.get("size", 0))
+	var size_bytes: int = maxi(0, int(apk_asset.get("size", 0)))
 	var size_mb: float = float(size_bytes) / 1048576.0
 
 	last_info = {

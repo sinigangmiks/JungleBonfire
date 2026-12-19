@@ -1,10 +1,10 @@
 class_name AudioSystem
 extends RefCounted
 
-## Studio Procedural 16-bit Multi-Harmonic SFX Synthesizer (v6.0.0).
+## Studio Procedural 16-bit Multi-Harmonic SFX Synthesizer (v12.0.0).
 ## Generates filtered multi-harmonic AudioStreamWAV clips ONCE at init and plays
-## through a fixed pool of 6 AudioStreamPlayer nodes with pitch-scale jitter
-## on percussion/UI cues and zero per-play allocations.
+## through a fixed pool of 6 AudioStreamPlayer nodes with pitch-scale jitter,
+## burst-debounce throttling, freed-node guards, and zero per-play allocations.
 
 const SAMPLE_RATE: int = 22050
 const POOL_SIZE: int = 6
@@ -22,6 +22,7 @@ var _amb_rain: AudioStreamPlayer = null
 var _next_player_idx: int = 0
 var _jitter_state: int = 987654321
 var _attached: bool = false
+var _last_play_ms: Dictionary = {}
 
 static var _configured_wavs: Dictionary = {}
 
@@ -31,10 +32,13 @@ func _init() -> void:
 
 
 func attach(parent: Node) -> void:
-	if _attached or parent == null:
+	if parent == null or not is_instance_valid(parent):
+		return
+	if _attached and not _players.is_empty() and is_instance_valid(_players[0]):
 		return
 	_attached = true
 	_players.clear()
+	_last_play_ms.clear()
 	for i in range(POOL_SIZE):
 		var p: AudioStreamPlayer = AudioStreamPlayer.new()
 		p.name = "SfxPlayer%d" % i
@@ -77,12 +81,12 @@ func update_ambience(phase: int, weather: int, dt: float) -> void:
 	var target_day: float = -40.0 if is_night else (-20.0 if is_dusk else -15.0)
 	var target_night: float = -13.0 if is_night else (-20.0 if is_dusk else -40.0)
 	var target_rain: float = -11.0 if weather == GameConstants.Weather.MONSOON else (-17.0 if rain_on else -40.0)
-	var step: float = clampf(dt * 2.0, 0.0, 1.0)
-	if _amb_day != null:
+	var step: float = clampf(maxf(0.0, dt) * 2.0, 0.0, 1.0)
+	if _amb_day != null and is_instance_valid(_amb_day):
 		_amb_day.volume_db = lerpf(_amb_day.volume_db, target_day, step)
-	if _amb_night != null:
+	if _amb_night != null and is_instance_valid(_amb_night):
 		_amb_night.volume_db = lerpf(_amb_night.volume_db, target_night, step)
-	if _amb_rain != null:
+	if _amb_rain != null and is_instance_valid(_amb_rain):
 		_amb_rain.volume_db = lerpf(_amb_rain.volume_db, target_rain, step)
 
 
@@ -90,14 +94,14 @@ func set_muted(m: bool) -> void:
 	muted = m
 	if muted:
 		for p in _players:
-			if p != null and p.playing:
+			if p != null and is_instance_valid(p) and p.playing:
 				p.stop()
 		for ap in [_amb_day, _amb_night, _amb_rain]:
-			if ap != null:
+			if ap != null and is_instance_valid(ap):
 				ap.stream_paused = true
 	else:
 		for ap in [_amb_day, _amb_night, _amb_rain]:
-			if ap != null:
+			if ap != null and is_instance_valid(ap):
 				ap.stream_paused = false
 				if ap.stream != null and not ap.playing:
 					ap.play()
@@ -109,14 +113,20 @@ func toggle_mute() -> bool:
 
 
 func play(sfx_name: String, vol_db: float = -8.0) -> void:
-	if muted or _players.is_empty():
+	if muted or sfx_name.is_empty() or _players.is_empty():
 		return
 	if not _clips.has(sfx_name):
 		return
-	var stream: AudioStreamWAV = _clips[sfx_name]
-	var chosen: AudioStreamPlayer = _players[_next_player_idx]
+	var stream: AudioStreamWAV = _clips[sfx_name] as AudioStreamWAV
+	if stream == null:
+		return
+	var now_ms: int = Time.get_ticks_msec()
+	if _last_play_ms.has(sfx_name) and (now_ms - int(_last_play_ms[sfx_name])) < 35:
+		return
+	_last_play_ms[sfx_name] = now_ms
+	var chosen: AudioStreamPlayer = _players[posmod(_next_player_idx, _players.size())]
 	_next_player_idx = (_next_player_idx + 1) % _players.size()
-	if chosen == null:
+	if chosen == null or not is_instance_valid(chosen):
 		return
 	var pitch: float = 1.0
 	if sfx_name == "tap" or sfx_name == "hit" or sfx_name == "build" or sfx_name == "crit":
@@ -132,7 +142,7 @@ func play(sfx_name: String, vol_db: float = -8.0) -> void:
 		var r03: float = float(_jitter_state) / 2147483647.0
 		pitch = lerpf(0.97, 1.03, r03)
 	chosen.stream = stream
-	chosen.volume_db = vol_db
+	chosen.volume_db = clampf(vol_db, -48.0, 6.0)
 	chosen.pitch_scale = pitch
 	chosen.play()
 

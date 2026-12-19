@@ -1,7 +1,7 @@
 class_name AssetAtlas
 extends RefCounted
 
-## Living Realms v11.1.0 — Unified Real Pixel-Art Asset Atlas & Animation Registry.
+## Living Realms v12.0.0 — Unified Real Pixel-Art Asset Atlas & Animation Registry.
 ## Loads all staged PNG assets ONCE on boot (TEXTURE_FILTER_NEAREST) with verified
 ## grid bounds and ETC2 decompress()+RGBA8 safety. Zero per-frame allocations!
 
@@ -461,13 +461,12 @@ func _load_tufts() -> void:
 	for i in range(6):
 		var im: Image = _load_img("tiles/details/tuft_%d.png" % i)
 		if im != null:
-			var dup: Image = im.duplicate() as Image
-			var maxd: int = maxi(dup.get_width(), dup.get_height())
+			var maxd: int = maxi(im.get_width(), im.get_height())
 			if maxd > 8:
-				var nw: int = maxi(2, int(round(float(dup.get_width()) * 8.0 / float(maxd))))
-				var nh: int = maxi(2, int(round(float(dup.get_height()) * 8.0 / float(maxd))))
-				dup.resize(nw, nh, Image.INTERPOLATE_NEAREST)
-			_tuft_imgs.append(dup)
+				var nw: int = maxi(2, int(round(float(im.get_width()) * 8.0 / float(maxd))))
+				var nh: int = maxi(2, int(round(float(im.get_height()) * 8.0 / float(maxd))))
+				im.resize(nw, nh, Image.INTERPOLATE_NEAREST)
+			_tuft_imgs.append(im)
 
 
 func _load_bridges() -> void:
@@ -487,10 +486,9 @@ func _load_props() -> void:
 		var tex: Texture2D = _load_tex(rel)
 		if tex != null:
 			_tree_cache[pid] = tex
-			var im: Image = _ensure_rgba8(tex.get_image())
-			if im != null:
+			var s_im: Image = _ensure_rgba8(tex.get_image())
+			if s_im != null:
 				var stamp_sz: int = 22 if (pid == 25 or pid == 26) else (16 if pid <= 16 or (pid >= 27 and pid <= 32) or pid >= 43 else 13)
-				var s_im: Image = im.duplicate() as Image
 				var w: int = s_im.get_width()
 				var h: int = s_im.get_height()
 				var maxd: int = maxi(w, h)
@@ -549,8 +547,14 @@ func _load_rpg_npcs() -> void:
 	# Verified 256x256 -> 8x8 @ 32x32 (64 unique non-empty villagers!)
 	const CW: int = 32
 	const CH: int = 32
+	var tw: int = tex.get_width()
+	var th: int = tex.get_height()
 	for r in range(8):
+		if (r + 1) * CH > th:
+			break
 		for c in range(8):
+			if (c + 1) * CW > tw:
+				break
 			var at := AtlasTexture.new()
 			at.atlas = tex
 			at.region = Rect2(float(c * CW), float(r * CH), float(CW), float(CH))
@@ -1037,9 +1041,17 @@ func get_anim_frame(key: String, facing: Vector2, time_s: float, seed_id: int) -
 	return frames[fi] as Texture2D
 
 
+func clear_banner_cache() -> void:
+	_banner_cache.clear()
+
+
 func get_banner_tex(kid: int, col: Color) -> ImageTexture:
 	if _banner_cache.has(kid):
-		return _banner_cache[kid] as ImageTexture
+		var cached: Dictionary = _banner_cache[kid]
+		if (cached["col"] as Color).is_equal_approx(col):
+			return cached["tex"] as ImageTexture
+	if _banner_cache.size() >= 64:
+		_banner_cache.clear()
 	var im := Image.create(10, 16, false, Image.FORMAT_RGBA8)
 	im.fill(Color(0, 0, 0, 0))
 	for y in range(2, 15):
@@ -1060,5 +1072,5 @@ func get_banner_tex(kid: int, col: Color) -> ImageTexture:
 				c = col.darkened(0.25)
 			im.set_pixel(x, y, c)
 	var tex: ImageTexture = ImageTexture.create_from_image(_outline_img(im, Color(0.06, 0.05, 0.08, 1.0)))
-	_banner_cache[kid] = tex
+	_banner_cache[kid] = {"col": col, "tex": tex}
 	return tex

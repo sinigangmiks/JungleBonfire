@@ -1,26 +1,31 @@
 class_name PixelTheme
 extends RefCounted
 
-## Studio Painted-Fantasy 9-Patch UI Theme for Living Realms v6.0.0.
+## Living Realms v12.0.0 — Cohesive Obsidian-Glass & Brushed-Gold Studio UI Theme.
 ## Loads OFL Cinzel (display) & Inter (body) variable TTFs and brushed-gold /
-## carved-obsidian 9-patch StyleBoxTexture frames from res://assets/ui_frames/.
-## Falls back cleanly to beveled StyleBoxFlat if any asset fails to load.
+## carved-obsidian frames with crisp hairline gold bevels & semantic status tints.
+## Keeps full API compatibility with UpdateModal and legacy callers.
 
 const PATH_FONT_DISPLAY: String = "res://assets/fonts/Cinzel-Variable.ttf"
 const PATH_FONT_BODY: String = "res://assets/fonts/Inter-Variable.ttf"
 const DIR_UI_FRAMES: String = "res://assets/ui_frames/"
 
-const COL_BG_DARK := Color(0.06, 0.055, 0.065, 0.94)
-const COL_BG_PANEL := Color(0.085, 0.08, 0.095, 0.92)
-const COL_BG_CARD := Color(0.11, 0.105, 0.125, 0.90)
+const COL_BG_DARK := Color(0.055, 0.052, 0.065, 0.94)
+const COL_BG_PANEL := Color(0.072, 0.070, 0.088, 0.92)
+const COL_BG_CARD := Color(0.095, 0.092, 0.116, 0.90)
+const COL_GLASS := Color(0.055, 0.055, 0.074, 0.88)
+const COL_GLASS_DEEP := Color(0.040, 0.042, 0.058, 0.92)
+const COL_HAIRLINE_GOLD := Color(0.86, 0.69, 0.34, 0.62)
 const COL_BORDER_WOOD := Color(0.48, 0.37, 0.22, 0.94)
 const COL_BORDER_GOLD := Color(0.92, 0.74, 0.34, 0.98)
 const COL_TEXT := Color(0.97, 0.945, 0.88, 1.0)
 const COL_MUTED := Color(0.75, 0.71, 0.62, 1.0)
-const COL_BTN := Color(0.16, 0.14, 0.13, 0.96)
-const COL_BTN_HOVER := Color(0.24, 0.20, 0.16, 1.0)
-const COL_BTN_PRESSED := Color(0.11, 0.095, 0.09, 1.0)
+const COL_BTN := Color(0.145, 0.130, 0.125, 0.96)
+const COL_BTN_HOVER := Color(0.23, 0.195, 0.16, 1.0)
+const COL_BTN_PRESSED := Color(0.10, 0.09, 0.09, 1.0)
 const COL_GOLD := Color(0.98, 0.82, 0.36, 1.0)
+const COL_AMBER := Color(1.0, 0.72, 0.28, 1.0)
+const COL_SKY := Color(0.46, 0.82, 1.0, 1.0)
 const COL_EMERALD := Color(0.42, 0.88, 0.56, 1.0)
 const COL_CRIMSON := Color(0.95, 0.36, 0.32, 1.0)
 
@@ -220,7 +225,15 @@ static func build_atlas_theme() -> Theme:
 	return t
 
 
-static func make_pill_box(bg: Color = COL_BG_PANEL, border: Color = COL_BORDER_WOOD) -> StyleBox:
+static func make_pill_box(bg: Color = COL_GLASS, border: Color = COL_HAIRLINE_GOLD) -> StyleBox:
+	if border != COL_BORDER_WOOD:
+		var sb := _bevel_box(bg, border, 1, 10, 4)
+		sb.border_width_bottom = 2
+		sb.content_margin_left = 10.0
+		sb.content_margin_right = 10.0
+		sb.content_margin_top = 4.0
+		sb.content_margin_bottom = 4.0
+		return sb
 	var tex: Texture2D = get_ui_frame_tex("pill_9p.png")
 	if tex != null:
 		var sbt := StyleBoxTexture.new()
@@ -235,11 +248,83 @@ static func make_pill_box(bg: Color = COL_BG_PANEL, border: Color = COL_BORDER_W
 		sbt.content_margin_bottom = 5.0
 		sbt.modulate_color = Color(1.0, 1.0, 1.0, bg.a)
 		return sbt
-	var sb := _bevel_box(bg, border, 1, 8, 2)
-	sb.content_margin_left = 10.0
-	sb.content_margin_right = 10.0
-	sb.content_margin_top = 5.0
-	sb.content_margin_bottom = 5.0
+	var sb2 := _bevel_box(bg, border, 1, 10, 3)
+	sb2.content_margin_left = 10.0
+	sb2.content_margin_right = 10.0
+	sb2.content_margin_top = 4.0
+	sb2.content_margin_bottom = 4.0
+	return sb2
+
+
+static func make_unified_bar_box(accent: Color = COL_HAIRLINE_GOLD) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = COL_GLASS
+	sb.border_color = accent
+	sb.border_width_left = 1
+	sb.border_width_top = 1
+	sb.border_width_right = 1
+	sb.border_width_bottom = 2
+	sb.set_corner_radius_all(10)
+	sb.shadow_color = Color(0.015, 0.012, 0.018, 0.62)
+	sb.shadow_size = 5
+	sb.shadow_offset = Vector2(0, 2)
+	sb.content_margin_left = 8.0
+	sb.content_margin_right = 8.0
+	sb.content_margin_top = 4.0
+	sb.content_margin_bottom = 4.0
+	return sb
+
+
+static func make_subcard_box() -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = COL_GLASS_DEEP
+	sb.border_color = Color(0.62, 0.50, 0.28, 0.36)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(7)
+	sb.content_margin_left = 8.0
+	sb.content_margin_right = 8.0
+	sb.content_margin_top = 6.0
+	sb.content_margin_bottom = 6.0
+	return sb
+
+
+static func make_segment_btn_box(active: bool, idx: int, total: int) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.54, 0.38, 0.14, 0.96) if active else Color(0.10, 0.095, 0.12, 0.86)
+	sb.border_color = COL_BORDER_GOLD if active else Color(0.62, 0.50, 0.28, 0.42)
+	sb.set_border_width_all(1)
+	var r_left: int = 7 if idx == 0 else 0
+	var r_right: int = 7 if idx == total - 1 else 0
+	sb.corner_radius_top_left = r_left
+	sb.corner_radius_bottom_left = r_left
+	sb.corner_radius_top_right = r_right
+	sb.corner_radius_bottom_right = r_right
+	sb.content_margin_left = 6.0
+	sb.content_margin_right = 6.0
+	sb.content_margin_top = 3.0
+	sb.content_margin_bottom = 3.0
+	return sb
+
+
+static func make_event_card_box(accent_color: Color) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.055, 0.055, 0.072, 0.88)
+	sb.border_color = Color(0.56, 0.44, 0.26, 0.40)
+	sb.border_width_top = 1
+	sb.border_width_right = 1
+	sb.border_width_bottom = 1
+	sb.border_width_left = 3
+	sb.set_corner_radius_all(7)
+	sb.shadow_color = Color(0.015, 0.012, 0.018, 0.52)
+	sb.shadow_size = 3
+	sb.shadow_offset = Vector2(0, 1)
+	sb.content_margin_left = 8.0
+	sb.content_margin_right = 8.0
+	sb.content_margin_top = 4.0
+	sb.content_margin_bottom = 4.0
+	var border_l: Color = accent_color
+	border_l.a = clampf(accent_color.a, 0.72, 1.0)
+	sb.border_color = border_l
 	return sb
 
 

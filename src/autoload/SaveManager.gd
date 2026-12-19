@@ -1,6 +1,6 @@
 extends Node
 
-## Living Realms v11.0.0 — Atomic Multi-Slot Compressed Save/Load & Storage Manager.
+## Living Realms v12.0.0 — Atomic Multi-Slot Compressed Save/Load & Storage Manager.
 ## Schema v5 persists A* road_paths, milestones_unlocked, fertility_years, farm_meta & volcano calderas
 ## and loads legacy v1..v4 saves seamlessly (auto-rescaling 320x320 -> 768x768).
 ## Stores compact GZIP-compressed binary world snapshots (`user://lr_slot_<name>.lrs`)
@@ -20,23 +20,53 @@ const REALM_SLOTS: Array[String] = ["auto", "slot1", "slot2", "slot3"]
 const SLOT_PREFIX: String = "user://lr_"
 const SLOT_MAGIC: String = "LRSV"
 
+const MAX_DECOMPRESSED_BYTES: int = 67108864 # 64 MB safety cap
+
 var active_world_sim: RefCounted = null
 var active_camera: Camera2D = null
+var _saving_in_progress: bool = false
+
+
+func _ready() -> void:
+	cleanup_temp_files()
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if _saving_in_progress:
+			return
 		if active_world_sim != null and active_world_sim.has_method("get_save_data"):
 			save_realm_slot("auto")
 		else:
 			var sim: Node = get_node_or_null("/root/SimManager")
-			if sim != null and sim.get("grid") != null and sim.has_method("get_save_data"):
+			if sim != null and is_instance_valid(sim) and sim.get("grid") != null and sim.has_method("get_save_data"):
 				save_game()
 
 
 func bind_realm(world_sim: RefCounted, camera: Camera2D = null) -> void:
 	active_world_sim = world_sim
-	active_camera = camera
+	active_camera = camera if (camera != null and is_instance_valid(camera)) else null
+
+
+func _is_valid_slot_id(slot_id: String) -> bool:
+	return REALM_SLOTS.has(slot_id)
+
+
+func has_realm_slot(slot_id: String) -> bool:
+	if not _is_valid_slot_id(slot_id):
+		return false
+	var path: String = get_slot_path(slot_id)
+	return _get_file_size(path) >= 16 or _get_file_size(path + ".bak") >= 16
+
+
+func get_slot_meta(slot_id: String) -> Dictionary:
+	if not has_realm_slot(slot_id):
+		return {}
+	var meta: Dictionary = _read_and_validate_json(get_meta_path(slot_id))
+	meta["slot"] = slot_id
+	meta["exists"] = true
+	meta["size_bytes"] = _get_file_size(get_slot_path(slot_id))
+	return meta
 
 
 func get_slot_path(slot_id: String) -> String:
@@ -48,17 +78,24 @@ func get_meta_path(slot_id: String) -> String:
 
 
 func save_realm_slot(slot_id: String, sim_override: RefCounted = null) -> Dictionary:
+	if not _is_valid_slot_id(slot_id):
+		save_completed.emit(false, "")
+		return {"ok": false, "msg": "Invalid save slot.", "size_kb": 0.0}
+	if _saving_in_progress:
+		return {"ok": false, "msg": "Save already in progress.", "size_kb": 0.0}
 	var target_sim: RefCounted = sim_override if sim_override != null else active_world_sim
 	if target_sim == null or not target_sim.has_method("get_save_data"):
 		save_completed.emit(false, get_slot_path(slot_id))
 		return {"ok": false, "msg": "No active world to save.", "size_kb": 0.0}
+	_saving_in_progress = true
 
 	var fetched: Variant = target_sim.call("get_save_data")
 	if not (fetched is Dictionary) or (fetched as Dictionary).is_empty():
+		_saving_in_progress = false
 		save_completed.emit(false, get_slot_path(slot_id))
 		return {"ok": false, "msg": "Failed to capture world state.", "size_kb": 0.0}
 	var sim_data: Dictionary = fetched as Dictionary
-	if active_camera != null:
+	if active_camera != null and is_instance_valid(active_camera):
 		sim_data["cam_pos"] = active_camera.position
 		sim_data["cam_zoom"] = active_camera.zoom.x
 
@@ -72,6 +109,7 @@ func save_realm_slot(slot_id: String, sim_override: RefCounted = null) -> Dictio
 
 	var raw_bytes: PackedByteArray = var_to_bytes(envelope)
 	if raw_bytes.is_empty():
+		_saving_in_progress = false
 		save_completed.emit(false, get_slot_path(slot_id))
 		return {"ok": false, "msg": "Serialization failed.", "size_kb": 0.0}
 
@@ -82,25 +120,29 @@ func save_realm_slot(slot_id: String, sim_override: RefCounted = null) -> Dictio
 	# Step 1: write GZIP-compressed snapshot to .tmp
 	var wf: FileAccess = FileAccess.open_compressed(tmp_path, FileAccess.WRITE, FileAccess.COMPRESSION_GZIP)
 	if wf == null:
+		_saving_in_progress = false
 		save_completed.emit(false, path)
 		return {"ok": false, "msg": "Storage write error.", "size_kb": 0.0}
 	wf.store_buffer(raw_bytes)
 	wf.flush()
 	wf.close()
 
-	# Step 2: verify compressed file can reopen and header matches!
+	# Step 2: verify compressed file can reopen and header/payload match!
 	var check_bytes: int = _verify_compressed_slot(tmp_path)
 	if check_bytes <= 0:
 		_remove_if_exists(tmp_path)
+		_saving_in_progress = false
 		save_completed.emit(false, path)
 		return {"ok": false, "msg": "Save verification failed.", "size_kb": 0.0}
 
-	# Step 3: rotate previous primary into .bak fallback
+	# Step 3: rotate previous valid primary into .bak fallback
 	var abs_tmp: String = ProjectSettings.globalize_path(tmp_path)
 	var abs_dst: String = ProjectSettings.globalize_path(path)
 	var abs_bak: String = ProjectSettings.globalize_path(bak_path)
-	if FileAccess.file_exists(path):
-		DirAccess.copy_absolute(abs_dst, abs_bak)
+	if _get_file_size(path) >= 16:
+		var cerr: Error = DirAccess.copy_absolute(abs_dst, abs_bak)
+		if cerr != OK:
+			push_warning("SaveManager: backup copy failed for %s (err %d)" % [slot_id, cerr])
 
 	# Step 4: atomic rename .tmp -> .lrs (remove dst on Windows if rename fails)
 	var rerr: Error = DirAccess.rename_absolute(abs_tmp, abs_dst)
@@ -110,6 +152,7 @@ func save_realm_slot(slot_id: String, sim_override: RefCounted = null) -> Dictio
 		rerr = DirAccess.rename_absolute(abs_tmp, abs_dst)
 		if rerr != OK:
 			_remove_if_exists(tmp_path)
+			_saving_in_progress = false
 			save_completed.emit(false, path)
 			return {"ok": false, "msg": "Could not commit save file.", "size_kb": 0.0}
 
@@ -132,6 +175,7 @@ func save_realm_slot(slot_id: String, sim_override: RefCounted = null) -> Dictio
 		mf.store_string(JSON.stringify(meta))
 		mf.close()
 
+	_saving_in_progress = false
 	var kb: float = float(meta["size_bytes"]) / 1024.0
 	save_completed.emit(true, path)
 	return {"ok": true, "msg": "Saved (%s · %.0f KB)" % [slot_id.capitalize(), kb], "size_kb": kb, "meta": meta}
@@ -179,10 +223,10 @@ func load_realm_slot(slot_id: String, sim_override: RefCounted = null) -> Dictio
 
 
 func get_slot_info(slot_id: String) -> Dictionary:
+	if not has_realm_slot(slot_id):
+		return {"slot": slot_id, "exists": false, "size_bytes": 0}
 	var path: String = get_slot_path(slot_id)
 	var mpath: String = get_meta_path(slot_id)
-	if not FileAccess.file_exists(path) and not FileAccess.file_exists(path + ".bak"):
-		return {"slot": slot_id, "exists": false, "size_bytes": 0}
 	var meta: Dictionary = _read_and_validate_json(mpath)
 	var total_b: int = _get_file_size(path) + _get_file_size(path + ".bak") + _get_file_size(mpath)
 	meta["slot"] = slot_id
@@ -217,11 +261,13 @@ func cleanup_temp_files() -> void:
 
 func _read_all_compressed(rf: FileAccess) -> PackedByteArray:
 	var out := PackedByteArray()
-	while true:
+	while out.size() <= MAX_DECOMPRESSED_BYTES:
 		var chunk: PackedByteArray = rf.get_buffer(65536)
 		if chunk.is_empty():
 			break
 		out.append_array(chunk)
+	if out.size() > MAX_DECOMPRESSED_BYTES:
+		return PackedByteArray()
 	return out
 
 
@@ -237,13 +283,13 @@ func _verify_compressed_slot(path: String) -> int:
 	if not (dec is Dictionary):
 		return 0
 	var d: Dictionary = dec as Dictionary
-	if str(d.get("magic", "")) != SLOT_MAGIC:
+	if str(d.get("magic", "")) != SLOT_MAGIC or not (d.get("data", null) is Dictionary):
 		return 0
 	return buf.size()
 
 
 func _read_compressed_slot(path: String) -> Dictionary:
-	if not FileAccess.file_exists(path):
+	if not FileAccess.file_exists(path) or _get_file_size(path) < 16:
 		return {}
 	var rf: FileAccess = FileAccess.open_compressed(path, FileAccess.READ, FileAccess.COMPRESSION_GZIP)
 	if rf == null:
@@ -256,7 +302,7 @@ func _read_compressed_slot(path: String) -> Dictionary:
 	if not (dec is Dictionary):
 		return {}
 	var d: Dictionary = dec as Dictionary
-	if str(d.get("magic", "")) != SLOT_MAGIC:
+	if str(d.get("magic", "")) != SLOT_MAGIC or not (d.get("data", null) is Dictionary):
 		return {}
 	return d
 

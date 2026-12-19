@@ -1,11 +1,12 @@
 class_name RealmWorldGen
 extends RefCounted
 
-## Living Realms v12.0.0 — Shaped 768x768 (6144x6144 world px) Chunked Continent Atlas (12x12 @ 256x256).
+## Living Realms v13.0.0 — Crash-Proof Async Sliced & Hand-Painted 768x768 Chunked Continent Atlas (12x12 @ 256x256).
+## - Time-budgeted coroutines: generate_async, prepare_chunk_bake_async, bake_chunks_async, release_memory (~9 ms slices)
 ## - 6 two-stage domain-warped continent archetypes (curved peninsulas, fjords, barrier chains, zero boxy edges)
-## - Rain-shadow moisture simulation along per-seed prevailing wind + dithered organic biome transitions
-## - Highland/mountain headwater rivers with meandering downhill curves & branching coastal deltas
-## - Textured deterministic farm plots (v11_farm_{soil,wheat,greens}) w/ soft rounded corners (no barcode stripes!)
+## - Warped natural temperature (zero straight latitude lines!) + rain-shadow moisture + dithered biome transitions
+## - 8-directional meandering mountain-sourced rivers w/ wet-soil banks & coastal deltas
+## - Rich fantasy atlas palette, NW hillshade/valley AO, clustered vegetation, flower meadows & textured farms
 ## - ZERO baked square roads (UV-mapped diagonal curved ribbons via road_ribbon.gdshader + v11_road_atlas.png)
 
 const MAP_SIZE: int = 768
@@ -69,6 +70,36 @@ var _btex_dims: Dictionary = {}                      # key -> Vector2i
 var _bake_ready: bool = false
 var _bake_tuft_cnt: int = 0
 var _bake_buf: PackedByteArray = PackedByteArray()
+var _slice_t0: int = 0
+var _last_rivers_spawned: int = 0
+
+
+func _slice_begin() -> void:
+	_slice_t0 = Time.get_ticks_usec()
+
+
+func _slice_yield() -> void:
+	if Time.get_ticks_usec() - _slice_t0 > 9000:
+		var ml: MainLoop = Engine.get_main_loop()
+		if ml is SceneTree:
+			await (ml as SceneTree).process_frame
+		_slice_t0 = Time.get_ticks_usec()
+
+
+func _emit_progress(progress: Callable, frac: float, label: String) -> void:
+	if progress.is_valid():
+		progress.call(clampf(frac, 0.0, 1.0), label)
+
+
+func release_memory() -> void:
+	chunk_images.clear()
+	dirty_chunks.clear()
+	water_mask_img = null
+	_bake_buf.clear()
+	_btex_bytes.clear()
+	_btex_dims.clear()
+	_bake_ready = false
+	_bake_tuft_cnt = 0
 
 
 func set_atlas(atlas: AssetAtlas) -> void:
@@ -96,6 +127,53 @@ func generate_no_bake(seed_val: int = -1) -> void:
 	prepare_generate(seed_val)
 	generate_terrain_passes()
 	_prepare_chunk_bake()
+
+
+func generate_async(seed_val: int = -1, progress: Callable = Callable()) -> void:
+	_slice_begin()
+	var base_seed: int = seed_val
+	if base_seed < 0:
+		var sr := RandomNumberGenerator.new()
+		sr.randomize()
+		base_seed = sr.randi_range(1, 99999999)
+	for att in range(4):
+		var cur_seed: int = base_seed if att == 0 else (base_seed + att * 97)
+		prepare_generate(cur_seed)
+		_emit_progress(progress, 0.02, "Shaping continents...")
+		await _generate_terrain_passes_async(progress)
+		if _passes_quality_check() or att == 3:
+			break
+		_emit_progress(progress, 0.06, "Refining geography...")
+		await _slice_yield()
+	await prepare_chunk_bake_async(progress)
+	await bake_chunks_async(progress)
+
+
+func _passes_quality_check() -> bool:
+	var total: int = MAP_SIZE * MAP_SIZE
+	if biomes.size() < total:
+		return false
+	var land_cnt: int = 0
+	var seen_fams: Dictionary = {}
+	var step: int = 4
+	var samples: int = 0
+	for y in range(0, MAP_SIZE, step):
+		var row: int = y * MAP_SIZE
+		for x in range(0, MAP_SIZE, step):
+			var b: int = biomes[row + x]
+			samples += 1
+			if b != Biome.DEEP_OCEAN and b != Biome.SHALLOW_WATER and b != Biome.RIVER:
+				land_cnt += 1
+				if b == Biome.GRASSLAND or b == Biome.RAINFOREST or b == Biome.BLOSSOM_GROVE:
+					seen_fams["green"] = true
+				elif b == Biome.DESERT or b == Biome.SAVANNA or b == Biome.BADLANDS:
+					seen_fams["arid"] = true
+				elif b == Biome.TUNDRA or b == Biome.SNOW_PEAK:
+					seen_fams["cold"] = true
+				elif b == Biome.HIGHLAND or b == Biome.MOUNTAIN:
+					seen_fams["rock"] = true
+	var land_frac: float = float(land_cnt) / float(maxi(samples, 1))
+	return land_frac >= 0.50 and seen_fams.size() >= 3 and _last_rivers_spawned >= 2
 
 
 func prepare_generate(seed_val: int = -1) -> void:
@@ -266,68 +344,68 @@ func generate_terrain_passes() -> void:
 			match archetype_id:
 				0:
 					# Pangaea + Warped Inland Sea w/ curved fjords & coves
-					e = 0.46 + (base - 0.5) * 1.18
+					e = 0.45 + (base - 0.5) * 1.15
 					var inland_d: float = sqrt(dx * dx * 0.92 + dy * dy * 1.38)
 					if inland_d < 0.62:
 						var sc0: float = 1.0 - inland_d / 0.62
 						e -= sc0 * sc0 * 0.58
-					if w2x < -0.28:
-						e -= (-0.28 - w2x) * 0.42
+					if w2x < -0.26:
+						e -= (-0.26 - w2x) * 0.42
 				1:
 					# Twin Continents + Domain-Warped Organic Strait (zero sine tube!)
-					e = 0.50 + (base - 0.5) * 1.20
+					e = 0.49 + (base - 0.5) * 1.15
 					var ds: float = absf(dx + w2x * 0.18)
-					if ds < 0.38:
-						var sc1: float = 1.0 - ds / 0.38
+					if ds < 0.36:
+						var sc1: float = 1.0 - ds / 0.36
 						e -= sc1 * sc1 * 0.56
 					if ds < 0.18 and base > 0.60:
 						e += 0.20
 				2:
 					# Shattered Archipelago (curved island clusters & channels)
 					var an: float = n_arch.get_noise_2d(fx + w1x * 95.0 + 110.0, fy + w1y * 95.0 - 180.0) * 0.5 + 0.5
-					e = 0.355 + ((an * 0.60 + base * 0.40) - 0.5) * 1.56
+					e = 0.41 + ((an * 0.60 + base * 0.40) - 0.5) * 1.50
 				3:
 					# Ring Atoll / Broken Crescent Lagoon w/ outer volcanic islets
-					var ring_d: float = absf(dist - 0.64)
-					e = 0.52 + (base - 0.5) * 1.08 - maxf(0.0, ring_d - 0.14) * 0.92
+					var ring_d: float = absf(dist - 0.62)
+					e = 0.52 + (base - 0.5) * 1.08 - maxf(0.0, ring_d - 0.15) * 0.94
 					if dist < 0.34 and base > 0.58:
-						e += 0.22
+						e += 0.20
 					if ring_d < 0.22 and w2y < -0.35:
 						e -= 0.26 # natural ocean breach channels into central lagoon!
 				4:
 					# Multi-Continent Fractured Plate (3-4 plates split along warped tectonic rifts)
 					var p1: float = n_plate.get_noise_2d(fx + w1x * 70.0 - 260.0, fy + w1y * 70.0 + 170.0) * 0.5 + 0.5
 					var p2: float = absf(n_rift.get_noise_2d(fx + w1x * 90.0 + 180.0, fy + w1y * 90.0 - 340.0))
-					e = 0.54 + (base - 0.5) * 1.14 + (p1 - 0.5) * 0.36
+					e = 0.48 + (base - 0.5) * 1.12 + (p1 - 0.5) * 0.34
 					if p2 < 0.22:
-						e -= (0.22 - p2) * 1.38
+						e -= (0.22 - p2) * 1.48
 				_:
 					# Giant Heartland + Crescent Barrier Island Chains
-					e = 0.58 + (base - 0.5) * 1.12 - pow(dist, 2.05) * 0.34
-					var arc_d: float = absf(dist - 0.88)
+					e = 0.56 + (base - 0.5) * 1.10 - pow(dist, 2.05) * 0.36
+					var arc_d: float = absf(dist - 0.86)
 					if arc_d < 0.10 and base > 0.48:
-						e += (0.10 - arc_d) * 2.4
+						e += (0.10 - arc_d) * 2.2
 
 			e += sea_off
 
 			# Smooth natural edge margin taper (preserving occasional outer volcanic/barrier island arcs!)
 			var edge_d: float = maxf(absf(dx0), absf(dy0))
-			if edge_d > 0.84:
-				var et: float = (edge_d - 0.84) / 0.16
-				var barrier: float = 0.16 if (w2x > 0.32 and base > 0.52) else 0.0
-				e -= et * et * 0.24 - barrier
+			if edge_d > 0.80:
+				var et: float = (edge_d - 0.80) / 0.20
+				var barrier: float = 0.14 if (w2x > 0.32 and base > 0.52) else 0.0
+				e -= et * et * 0.32 - barrier
 
-			# Tamed narrow ridged mountain belts (~8-12% of land) with passable saddles!
+			# Coherent NARROW ridged mountain belts with craggy peaks & passable saddles!
 			if e > 0.34:
 				var belt: float = n_bay.get_noise_2d(fx + 840.0, fy - 540.0) * 0.5 + 0.5
-				if belt > 0.64:
-					var r_mask: float = clampf((belt - 0.64) * 3.8, 0.0, 1.0)
-					var wx_m: float = fx + w1x * 48.0
-					var wy_m: float = fy + w1y * 42.0
+				if belt > 0.60:
+					var r_mask: float = clampf((belt - 0.60) * 3.4, 0.0, 1.0)
+					var wx_m: float = fx + w1x * 58.0
+					var wy_m: float = fy + w1y * 54.0
 					var r1: float = 1.0 - absf(n_ridge.get_noise_2d(wx_m, wy_m))
 					var saddle: float = n_saddle.get_noise_2d(fx - 620.0, fy + 360.0) * 0.5 + 0.5
-					var amp: float = ridge_amp * (0.40 if saddle > 0.62 else 1.0)
-					e += pow(r1, 2.6) * r_mask * amp
+					var amp: float = ridge_amp * (0.38 if saddle > 0.60 else 1.05)
+					e += pow(clampf(r1, 0.0, 1.0), 3.1) * r_mask * amp
 
 			elevation[idx] = e
 			moisture[idx] = clampf((n_moist.get_noise_2d(fx, fy) * 0.5 + 0.5) + moist_bias, 0.0, 1.0)
@@ -354,7 +432,9 @@ func generate_terrain_passes() -> void:
 			var dx0_2: float = (fx2 - half) * inv_half
 			var lat: float = absf(dx0_2 * lat_sin + dy0_2 * lat_cos)
 			var dith: float = _n_detail.get_noise_2d(fx2 * 1.4, fy2 * 1.4) * 0.042
-			var temp: float = (1.0 - lat * 0.72) + n_temp.get_noise_2d(fx2, fy2) * 0.26 + dith * 0.85
+			# Warped natural temperature (ZERO ruler-straight latitude cuts!)
+			var tw_n: float = n_warp.get_noise_2d(fx2 + 420.0, fy2 - 280.0)
+			var temp: float = (1.0 - lat * 0.68) + n_temp.get_noise_2d(fx2, fy2) * 0.34 + tw_n * 0.14 + dith * 0.85
 
 			var m: float = moisture[idx] + dith
 			if e < 0.62:
@@ -364,18 +444,18 @@ func generate_terrain_passes() -> void:
 				var u2y: int = clampi(y + up2y, 0, MAP_SIZE - 1)
 				var up_e: float = maxf(elevation[u1y * MAP_SIZE + u1x], elevation[u2y * MAP_SIZE + u2x])
 				var shadow: float = maxf(0.0, up_e - e - 0.06) * 1.85
-				m = clampf(m - shadow * 0.32 + (0.06 if (up_e < 0.305) else 0.0), 0.0, 1.0)
+				m = clampf(m - shadow * 0.30 + (0.06 if (up_e < 0.305) else 0.0), 0.0, 1.0)
 				moisture[idx] = m
 
 			var b: int = Biome.GRASSLAND
 			if e > 0.80:
-				b = Biome.SNOW_PEAK if temp < 0.72 else Biome.MOUNTAIN
+				b = Biome.SNOW_PEAK if temp < 0.74 else Biome.MOUNTAIN
 			elif e > 0.69:
 				b = Biome.MOUNTAIN
 			elif e > 0.59:
 				b = Biome.HIGHLAND
 			else:
-				if lat > 0.64 or temp < 0.31:
+				if temp < 0.34:
 					b = Biome.TUNDRA
 				elif temp > 0.59 and m < 0.35:
 					b = Biome.DESERT
@@ -474,20 +554,23 @@ func generate_terrain_passes() -> void:
 			var cd_r: int = coast_dist[ci]
 			var ev_r: float = elevation[ci]
 
-			# Pick downhill next step BEFORE widening/delta carving so rivers never self-block!
+			# Pick 8-directional downhill next step BEFORE widening/delta carving (organic meandering streams!)
 			var best_x: int = rx
 			var best_y: int = ry
-			var best_score: float = ev_r + 0.012
-			var meand: float = _n_detail.get_noise_2d(float(rx) * 1.1, float(ry) * 1.1) * 0.018
-			for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var best_score: float = ev_r + 0.018
+			for d: Vector2i in [
+				Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
+				Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1),
+			]:
 				var nx: int = rx + d.x
 				var ny: int = ry + d.y
 				var ni: int = ny * MAP_SIZE + nx
 				if biomes[ni] == Biome.RIVER:
 					continue
-				# Subtle meander + momentum smoothing avoids harsh staircase zig-zags
-				var mom: float = (float(d.x) * prev_dx + float(d.y) * prev_dy) * 0.008
-				var sc_n: float = elevation[ni] - mom + (meand if d.x != 0 else -meand) * 0.5
+				var dlen: float = 1.0 if (d.x == 0 or d.y == 0) else 1.414
+				var meand: float = sin(float(step_i) * 0.32 + float(rivers_spawned) * 1.9) * 0.018 + _n_detail.get_noise_2d(float(nx) * 1.1, float(ny) * 1.1) * 0.022
+				var mom: float = ((float(d.x) * prev_dx + float(d.y) * prev_dy) / dlen) * 0.004
+				var sc_n: float = elevation[ni] - mom + meand * (0.6 if d.x != 0 else -0.6)
 				if sc_n < best_score:
 					best_score = sc_n
 					best_x = nx
@@ -529,6 +612,7 @@ func generate_terrain_passes() -> void:
 			rx = best_x
 			ry = best_y
 
+	_last_rivers_spawned = rivers_spawned
 	# Pass 4: 0-4 random active Volcanoes (vast spacing 150, inland coast_dist 24/16)
 	_place_volcanoes(rng)
 
@@ -695,6 +779,575 @@ func generate_terrain_passes() -> void:
 
 	_place_starter_bridges(rng, blight_centers)
 	_place_landmarks(rng)
+
+
+func _generate_terrain_passes_async(progress: Callable) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = world_seed
+	var n_elev := FastNoiseLite.new()
+	n_elev.seed = world_seed
+	n_elev.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_elev.frequency = 0.0055
+	n_elev.fractal_type = FastNoiseLite.FRACTAL_FBM
+	n_elev.fractal_octaves = 4
+	var n_moist := FastNoiseLite.new()
+	n_moist.seed = world_seed + 1337
+	n_moist.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_moist.frequency = 0.0080
+	n_moist.fractal_octaves = 3
+	var n_temp := FastNoiseLite.new()
+	n_temp.seed = world_seed + 7919
+	n_temp.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_temp.frequency = 0.0050
+	n_temp.fractal_octaves = 2
+	var n_warp := FastNoiseLite.new()
+	n_warp.seed = world_seed + 511
+	n_warp.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_warp.frequency = 0.00425
+	n_warp.fractal_octaves = 3
+	var n_bay := FastNoiseLite.new()
+	n_bay.seed = world_seed + 991
+	n_bay.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_bay.frequency = 0.0040
+	n_bay.fractal_octaves = 3
+	var n_inlet := FastNoiseLite.new()
+	n_inlet.seed = world_seed + 1777
+	n_inlet.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_inlet.frequency = 0.0045
+	n_inlet.fractal_octaves = 2
+	var n_arch := FastNoiseLite.new()
+	n_arch.seed = world_seed + 2203
+	n_arch.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_arch.frequency = 0.0078
+	n_arch.fractal_octaves = 3
+	var n_plate := FastNoiseLite.new()
+	n_plate.seed = world_seed + 3301
+	n_plate.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_plate.frequency = 0.0046
+	n_plate.fractal_octaves = 3
+	var n_rift := FastNoiseLite.new()
+	n_rift.seed = world_seed + 4409
+	n_rift.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_rift.frequency = 0.0038
+	n_rift.fractal_octaves = 2
+	var n_ridge := FastNoiseLite.new()
+	n_ridge.seed = world_seed + 3109
+	n_ridge.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_ridge.frequency = 0.0074
+	n_ridge.fractal_octaves = 2
+	var n_saddle := FastNoiseLite.new()
+	n_saddle.seed = world_seed + 6143
+	n_saddle.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_saddle.frequency = 0.0090
+	n_saddle.fractal_octaves = 2
+	var n_grove := FastNoiseLite.new()
+	n_grove.seed = world_seed + 8291
+	n_grove.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_grove.frequency = 0.0110
+	n_grove.fractal_octaves = 2
+	_n_detail = FastNoiseLite.new()
+	_n_detail.seed = world_seed + 4243
+	_n_detail.noise_type = FastNoiseLite.TYPE_VALUE_CUBIC
+	_n_detail.frequency = 0.045
+	_n_macro = FastNoiseLite.new()
+	_n_macro.seed = world_seed + 9187
+	_n_macro.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_n_macro.frequency = 0.021
+
+	archetype_id = rng.randi_range(0, 5)
+	var rot_ang: float = rng.randf() * TAU
+	var cos_r: float = cos(rot_ang)
+	var sin_r: float = sin(rot_ang)
+	var sea_off: float = rng.randf_range(-0.04, 0.04)
+	var lat_ang: float = rng.randf_range(-0.55, 0.55)
+	if rng.randf() < 0.25:
+		lat_ang = rng.randf() * TAU
+	var lat_cos: float = cos(lat_ang)
+	var lat_sin: float = sin(lat_ang)
+	var moist_bias: float = rng.randf_range(-0.06, 0.06)
+	var ridge_amp: float = rng.randf_range(0.15, 0.22)
+	var wind_ang: float = rng.randf() * TAU
+	var wind_dx: float = cos(wind_ang)
+	var wind_dy: float = sin(wind_ang)
+	var half: float = float(MAP_SIZE) * 0.5
+	var inv_half: float = 1.0 / half
+
+	for y in range(MAP_SIZE):
+		var fy: float = float(y)
+		var dy0: float = (fy - half) * inv_half
+		var row: int = y * MAP_SIZE
+		for x in range(MAP_SIZE):
+			var idx: int = row + x
+			var fx: float = float(x)
+			var dx0: float = (fx - half) * inv_half
+			var dx_r: float = dx0 * cos_r - dy0 * sin_r
+			var dy_r: float = dx0 * sin_r + dy0 * cos_r
+			var w1x: float = n_warp.get_noise_2d(fx + 420.0, fy - 280.0)
+			var w1y: float = n_inlet.get_noise_2d(fx - 310.0, fy + 510.0)
+			var w2x: float = n_bay.get_noise_2d(fx + w1x * 165.0 + 910.0, fy + w1y * 165.0 - 440.0)
+			var w2y: float = n_plate.get_noise_2d(fx + w1x * 145.0 - 670.0, fy + w1y * 145.0 + 380.0)
+			var dx: float = dx_r + w1x * 0.22 + w2x * 0.14
+			var dy: float = dy_r + w1y * 0.22 + w2y * 0.14
+			var dist: float = sqrt(dx * dx + dy * dy)
+			var base: float = n_elev.get_noise_2d(fx + w1x * 80.0, fy + w1y * 80.0) * 0.5 + 0.5
+			var e: float = 0.48
+			match archetype_id:
+				0:
+					e = 0.45 + (base - 0.5) * 1.15
+					var inland_d: float = sqrt(dx * dx * 0.92 + dy * dy * 1.38)
+					if inland_d < 0.62:
+						var sc0: float = 1.0 - inland_d / 0.62
+						e -= sc0 * sc0 * 0.58
+					if w2x < -0.26:
+						e -= (-0.26 - w2x) * 0.42
+				1:
+					e = 0.49 + (base - 0.5) * 1.15
+					var ds: float = absf(dx + w2x * 0.18)
+					if ds < 0.36:
+						var sc1: float = 1.0 - ds / 0.36
+						e -= sc1 * sc1 * 0.56
+					if ds < 0.18 and base > 0.60:
+						e += 0.20
+				2:
+					var an: float = n_arch.get_noise_2d(fx + w1x * 95.0 + 110.0, fy + w1y * 95.0 - 180.0) * 0.5 + 0.5
+					e = 0.41 + ((an * 0.60 + base * 0.40) - 0.5) * 1.50
+				3:
+					var ring_d: float = absf(dist - 0.62)
+					e = 0.52 + (base - 0.5) * 1.08 - maxf(0.0, ring_d - 0.15) * 0.94
+					if dist < 0.34 and base > 0.58:
+						e += 0.20
+					if ring_d < 0.22 and w2y < -0.35:
+						e -= 0.26
+				4:
+					var p1: float = n_plate.get_noise_2d(fx + w1x * 70.0 - 260.0, fy + w1y * 70.0 + 170.0) * 0.5 + 0.5
+					var p2: float = absf(n_rift.get_noise_2d(fx + w1x * 90.0 + 180.0, fy + w1y * 90.0 - 340.0))
+					e = 0.48 + (base - 0.5) * 1.12 + (p1 - 0.5) * 0.34
+					if p2 < 0.22:
+						e -= (0.22 - p2) * 1.48
+				_:
+					e = 0.56 + (base - 0.5) * 1.10 - pow(dist, 2.05) * 0.36
+					var arc_d: float = absf(dist - 0.86)
+					if arc_d < 0.10 and base > 0.48:
+						e += (0.10 - arc_d) * 2.2
+			e += sea_off
+			var edge_d: float = maxf(absf(dx0), absf(dy0))
+			if edge_d > 0.80:
+				var et: float = (edge_d - 0.80) / 0.20
+				var barrier: float = 0.14 if (w2x > 0.32 and base > 0.52) else 0.0
+				e -= et * et * 0.32 - barrier
+			if e > 0.34:
+				var belt: float = n_bay.get_noise_2d(fx + 840.0, fy - 540.0) * 0.5 + 0.5
+				if belt > 0.60:
+					var r_mask: float = clampf((belt - 0.60) * 3.4, 0.0, 1.0)
+					var wx_m: float = fx + w1x * 58.0
+					var wy_m: float = fy + w1y * 54.0
+					var r1: float = 1.0 - absf(n_ridge.get_noise_2d(wx_m, wy_m))
+					var saddle: float = n_saddle.get_noise_2d(fx - 620.0, fy + 360.0) * 0.5 + 0.5
+					var amp: float = ridge_amp * (0.38 if saddle > 0.60 else 1.05)
+					e += pow(clampf(r1, 0.0, 1.0), 3.1) * r_mask * amp
+			elevation[idx] = e
+			moisture[idx] = clampf((n_moist.get_noise_2d(fx, fy) * 0.5 + 0.5) + moist_bias, 0.0, 1.0)
+		if (y & 3) == 3:
+			_emit_progress(progress, 0.04 + 0.14 * (float(y) / float(MAP_SIZE)), "Sculpting peaks & valleys...")
+			await _slice_yield()
+
+	var up1x: int = int(round(-wind_dx * 14.0))
+	var up1y: int = int(round(-wind_dy * 14.0))
+	var up2x: int = int(round(-wind_dx * 32.0))
+	var up2y: int = int(round(-wind_dy * 32.0))
+	for y in range(MAP_SIZE):
+		var fy2: float = float(y)
+		var dy0_2: float = (fy2 - half) * inv_half
+		var row: int = y * MAP_SIZE
+		for x in range(MAP_SIZE):
+			var idx: int = row + x
+			var e: float = elevation[idx]
+			if e < 0.20:
+				biomes[idx] = Biome.DEEP_OCEAN
+				continue
+			if e < 0.305:
+				biomes[idx] = Biome.SHALLOW_WATER
+				continue
+			var fx2: float = float(x)
+			var dx0_2: float = (fx2 - half) * inv_half
+			var lat: float = absf(dx0_2 * lat_sin + dy0_2 * lat_cos)
+			var dith: float = _n_detail.get_noise_2d(fx2 * 1.4, fy2 * 1.4) * 0.042
+			var tw_n: float = n_warp.get_noise_2d(fx2 + 420.0, fy2 - 280.0)
+			var temp: float = (1.0 - lat * 0.68) + n_temp.get_noise_2d(fx2, fy2) * 0.34 + tw_n * 0.14 + dith * 0.85
+			var m: float = moisture[idx] + dith
+			if e < 0.62:
+				var u1x: int = clampi(x + up1x, 0, MAP_SIZE - 1)
+				var u1y: int = clampi(y + up1y, 0, MAP_SIZE - 1)
+				var u2x: int = clampi(x + up2x, 0, MAP_SIZE - 1)
+				var u2y: int = clampi(y + up2y, 0, MAP_SIZE - 1)
+				var up_e: float = maxf(elevation[u1y * MAP_SIZE + u1x], elevation[u2y * MAP_SIZE + u2x])
+				var shadow: float = maxf(0.0, up_e - e - 0.06) * 1.85
+				m = clampf(m - shadow * 0.30 + (0.06 if (up_e < 0.305) else 0.0), 0.0, 1.0)
+				moisture[idx] = m
+			var b: int = Biome.GRASSLAND
+			if e > 0.80:
+				b = Biome.SNOW_PEAK if temp < 0.74 else Biome.MOUNTAIN
+			elif e > 0.69:
+				b = Biome.MOUNTAIN
+			elif e > 0.59:
+				b = Biome.HIGHLAND
+			else:
+				if temp < 0.34:
+					b = Biome.TUNDRA
+				elif temp > 0.59 and m < 0.35:
+					b = Biome.DESERT
+				elif temp > 0.56 and m < 0.44 and e >= 0.44 and n_saddle.get_noise_2d(fx2 + 190.0, fy2 - 280.0) > 0.02:
+					b = Biome.BADLANDS
+				elif temp > 0.55 and m >= 0.35 and m <= 0.51:
+					b = Biome.SAVANNA
+				elif m > 0.54 and temp > 0.35:
+					if temp < 0.66 and e >= 0.36 and (n_grove.get_noise_2d(fx2, fy2) * 0.5 + 0.5) > 0.72:
+						b = Biome.BLOSSOM_GROVE
+					else:
+						b = Biome.RAINFOREST
+				elif m > 0.49 and e < 0.45 and n_temp.get_noise_2d(fx2 + 800.0, fy2) > 0.14:
+					b = Biome.ASH_SWAMP
+				else:
+					if temp >= 0.34 and temp <= 0.66 and m >= 0.44 and e >= 0.36 and (n_grove.get_noise_2d(fx2, fy2) * 0.5 + 0.5) > 0.74:
+						b = Biome.BLOSSOM_GROVE
+					else:
+						b = Biome.GRASSLAND
+			biomes[idx] = b
+		if (y & 7) == 7:
+			_emit_progress(progress, 0.18 + 0.08 * (float(y) / float(MAP_SIZE)), "Painting biomes...")
+			await _slice_yield()
+
+	# Pass 2: coast_dist chamfer (sliced)
+	for y in range(MAP_SIZE):
+		var row: int = y * MAP_SIZE
+		for x in range(MAP_SIZE):
+			var idx: int = row + x
+			var b: int = biomes[idx]
+			if b == Biome.DEEP_OCEAN or b == Biome.SHALLOW_WATER:
+				coast_dist[idx] = 0
+				continue
+			var best: int = 200
+			if x > 0:
+				best = mini(best, coast_dist[idx - 1] + 1)
+			if y > 0:
+				best = mini(best, coast_dist[idx - MAP_SIZE] + 1)
+			coast_dist[idx] = clampi(best, 0, 200)
+		if (y & 15) == 15:
+			await _slice_yield()
+	for y in range(MAP_SIZE - 1, -1, -1):
+		var row: int = y * MAP_SIZE
+		for x in range(MAP_SIZE - 1, -1, -1):
+			var idx: int = row + x
+			var cur: int = coast_dist[idx]
+			if cur == 0:
+				continue
+			if x < MAP_SIZE - 1:
+				cur = mini(cur, coast_dist[idx + 1] + 1)
+			if y < MAP_SIZE - 1:
+				cur = mini(cur, coast_dist[idx + MAP_SIZE] + 1)
+			coast_dist[idx] = clampi(cur, 0, 200)
+		if (y & 15) == 0:
+			await _slice_yield()
+
+	for y in range(MAP_SIZE):
+		var dy0_b: float = (float(y) - half) * inv_half
+		var row: int = y * MAP_SIZE
+		for x in range(MAP_SIZE):
+			var idx: int = row + x
+			var cd: int = coast_dist[idx]
+			if cd == 0 or cd > 32:
+				continue
+			var b: int = biomes[idx]
+			if b == Biome.MOUNTAIN or b == Biome.SNOW_PEAK:
+				continue
+			var dx0_b: float = (float(x) - half) * inv_half
+			var lat_b: float = absf(dx0_b * lat_sin + dy0_b * lat_cos)
+			if b == Biome.TUNDRA and lat_b > 0.78:
+				continue
+			var n_bw: float = _n_macro.get_noise_2d(float(x) + 240.0, float(y) - 160.0) * 0.5 + 0.5
+			var beach_w: int = (10 + int(n_bw * 12.0)) if archetype_id == 2 else (12 + int(n_bw * 18.0))
+			if b == Biome.HIGHLAND:
+				beach_w = maxi(8, beach_w - 8)
+			if cd <= beach_w and elevation[idx] < 0.60:
+				biomes[idx] = Biome.SAND_BEACH
+		if (y & 15) == 15:
+			await _slice_yield()
+
+	_emit_progress(progress, 0.28, "Carving winding rivers...")
+	var river_count: int = rng.randi_range(12, 18)
+	var rivers_spawned: int = 0
+	for _r_att in range(280):
+		if rivers_spawned >= river_count:
+			break
+		var rx: int = rng.randi_range(24, MAP_SIZE - 25)
+		var ry: int = rng.randi_range(24, MAP_SIZE - 25)
+		var start_b: int = biomes[ry * MAP_SIZE + rx]
+		if start_b != Biome.HIGHLAND and start_b != Biome.MOUNTAIN:
+			continue
+		if elevation[ry * MAP_SIZE + rx] < 0.59:
+			continue
+		rivers_spawned += 1
+		var prev_dx: float = 0.0
+		var prev_dy: float = 0.0
+		for step_i in range(480):
+			if rx <= 3 or ry <= 3 or rx >= MAP_SIZE - 4 or ry >= MAP_SIZE - 4:
+				break
+			var ci: int = ry * MAP_SIZE + rx
+			if biomes[ci] == Biome.DEEP_OCEAN or biomes[ci] == Biome.SHALLOW_WATER:
+				break
+			biomes[ci] = Biome.RIVER
+			var cd_r: int = coast_dist[ci]
+			var ev_r: float = elevation[ci]
+			var best_x: int = rx
+			var best_y: int = ry
+			var best_score: float = ev_r + 0.018
+			for d: Vector2i in [
+				Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
+				Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1),
+			]:
+				var nx: int = rx + d.x
+				var ny: int = ry + d.y
+				var ni: int = ny * MAP_SIZE + nx
+				if biomes[ni] == Biome.RIVER:
+					continue
+				var dlen: float = 1.0 if (d.x == 0 or d.y == 0) else 1.414
+				var meand: float = sin(float(step_i) * 0.32 + float(rivers_spawned) * 1.9) * 0.018 + _n_detail.get_noise_2d(float(nx) * 1.1, float(ny) * 1.1) * 0.022
+				var mom: float = ((float(d.x) * prev_dx + float(d.y) * prev_dy) / dlen) * 0.004
+				var sc_n: float = elevation[ni] - mom + meand * (0.6 if d.x != 0 else -0.6)
+				if sc_n < best_score:
+					best_score = sc_n
+					best_x = nx
+					best_y = ny
+			var half_w: int = 0
+			if ev_r < 0.365 or cd_r <= 10:
+				half_w = 2 if (cd_r <= 5) else 1
+			elif step_i > 36 and ev_r < 0.49:
+				half_w = 1
+			if half_w > 0:
+				var rad_sq: int = 4 if half_w == 2 else 1
+				for oy_r in range(-half_w, half_w + 1):
+					for ox_r in range(-half_w, half_w + 1):
+						if ox_r * ox_r + oy_r * oy_r <= rad_sq:
+							var wx_d: int = rx + ox_r
+							var wy_d: int = ry + oy_r
+							if in_bounds(wx_d, wy_d):
+								var ri_w: int = wy_d * MAP_SIZE + wx_d
+								var b_w: int = biomes[ri_w]
+								if b_w != Biome.DEEP_OCEAN and b_w != Biome.SHALLOW_WATER and b_w != Biome.MOUNTAIN and b_w != Biome.SNOW_PEAK and b_w != Biome.VOLCANO_LAVA and elevation[ri_w] < 0.56:
+									biomes[ri_w] = Biome.RIVER
+			if cd_r <= 8 and cd_r >= 3 and step_i > 25 and (step_i % 4 == 0):
+				var side_x: int = rx + (2 if ((rx + ry) & 1) == 0 else -2)
+				var side_y: int = ry + (2 if ((rx - ry) & 1) == 0 else -2)
+				if in_bounds(side_x, side_y):
+					var sbi: int = side_y * MAP_SIZE + side_x
+					var b_sf: int = biomes[sbi]
+					if b_sf != Biome.DEEP_OCEAN and b_sf != Biome.SHALLOW_WATER and b_sf != Biome.MOUNTAIN and b_sf != Biome.SNOW_PEAK and b_sf != Biome.VOLCANO_LAVA and elevation[sbi] < 0.52:
+						biomes[sbi] = Biome.RIVER
+			if best_x == rx and best_y == ry:
+				break
+			prev_dx = float(best_x - rx)
+			prev_dy = float(best_y - ry)
+			rx = best_x
+			ry = best_y
+		await _slice_yield()
+	_last_rivers_spawned = rivers_spawned
+
+	_emit_progress(progress, 0.34, "Raising volcanoes & oases...")
+	_place_volcanoes(rng)
+	await _slice_yield()
+	_place_oases(rng)
+	await _slice_yield()
+
+	var blight_centers: Array[Vector2i] = []
+	for _bc in range(2):
+		for _att in range(260):
+			var bx0: int = rng.randi_range(44, MAP_SIZE - 45)
+			var by0: int = rng.randi_range(44, MAP_SIZE - 45)
+			if not is_land(bx0, by0) or coast_dist[by0 * MAP_SIZE + bx0] < 8:
+				continue
+			var b_here: int = biomes[by0 * MAP_SIZE + bx0]
+			if b_here == Biome.VOLCANO_LAVA or b_here == Biome.VOLCANIC_ASH:
+				continue
+			var ok: bool = true
+			for prev: Vector2i in blight_centers:
+				if Vector2(prev).distance_to(Vector2(bx0, by0)) < 150.0:
+					ok = false
+					break
+			if ok:
+				for vc: Vector2i in volcanoes:
+					if Vector2(vc).distance_to(Vector2(bx0, by0)) < 56.0:
+						ok = false
+						break
+			if ok:
+				blight_centers.append(Vector2i(bx0, by0))
+				for dy in range(-28, 29):
+					for dx in range(-28, 29):
+						var px: int = bx0 + dx
+						var py: int = by0 + dy
+						if in_bounds(px, py) and is_land(px, py) and sqrt(float(dx * dx + dy * dy)) <= 21.0 + rng.randf() * 7.0:
+							var p_b: int = biomes[py * MAP_SIZE + px]
+							if p_b != Biome.VOLCANO_LAVA and p_b != Biome.VOLCANIC_ASH and p_b != Biome.OASIS:
+								biomes[py * MAP_SIZE + px] = Biome.BLIGHT
+				break
+	await _slice_yield()
+
+	_emit_progress(progress, 0.38, "Planting forests & ruins...")
+	await _place_flora_clustered_async(progress)
+	_place_ruins_and_relics(rng)
+	await _slice_yield()
+	_place_starter_bridges(rng, blight_centers)
+	_place_landmarks(rng)
+	await _slice_yield()
+
+
+func _place_flora_clustered_async(progress: Callable) -> void:
+	var rf_ids: Array[int] = [1, 2, 3, 4, 5, 15, 16, 17, 45, 46, 49, 50, 51, 55, 56, 57, 60, 61, 62]
+	var gr_ids: Array[int] = [3, 4, 5, 6, 15, 20, 23, 24, 47, 48, 51, 52, 53, 54, 58, 59, 60, 62, 63]
+	var hl_ids: Array[int] = [9, 10, 22, 52, 58, 61, 63, 100, 101, 102]
+	var aw_ids: Array[int] = [13, 14, 18, 19, 21, 64, 103]
+	var bl_ids: Array[int] = [33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 64]
+	var palm_ids: Array[int] = [7, 8, 43, 44]
+	var flower_ids: Array[int] = [77, 78, 79, 80, 81]
+	var gr_decor: Array[int] = [77, 78, 79, 80, 81, 82, 83, 86, 88, 99]
+	var rf_decor: Array[int] = [82, 83, 87, 88, 98, 99]
+	var beach_decor: Array[int] = [89, 90, 91, 86]
+	var arid_decor: Array[int] = [92, 93, 94, 86]
+	var cold_decor: Array[int] = [95, 96, 86]
+	for y in range(MAP_SIZE):
+		var row: int = y * MAP_SIZE
+		for x in range(MAP_SIZE):
+			var idx: int = row + x
+			var b: int = biomes[idx]
+			if b == Biome.DEEP_OCEAN or b == Biome.SHALLOW_WATER or b == Biome.RIVER or b == Biome.VOLCANO_LAVA:
+				continue
+			if prop_grid[idx] > 0:
+				continue
+			var h: int = absi(x * 73856093 ^ y * 19349663 ^ world_seed)
+			var cd: int = coast_dist[idx]
+			var clust: float = _n_macro.get_noise_2d(float(x) * 1.15 + 140.0, float(y) * 1.15 - 90.0) * 0.5 + 0.5
+			var near_riv: bool = (x > 0 and biomes[idx - 1] == Biome.RIVER) or (x < MAP_SIZE - 1 and biomes[idx + 1] == Biome.RIVER) or (y > 0 and biomes[idx - MAP_SIZE] == Biome.RIVER) or (y < MAP_SIZE - 1 and biomes[idx + MAP_SIZE] == Biome.RIVER)
+			if near_riv and h % 18 == 0:
+				prop_grid[idx] = 84 if (h % 3 != 0) else 85
+				continue
+			match b:
+				Biome.RAINFOREST:
+					var mod_rf: int = 16 if clust > 0.56 else 44
+					if h % mod_rf == 0:
+						prop_grid[idx] = rf_ids[h % rf_ids.size()]
+					elif h % 38 == 0:
+						prop_grid[idx] = rf_decor[h % rf_decor.size()]
+				Biome.GRASSLAND:
+					if clust > 0.52 and h % 48 == 0:
+						prop_grid[idx] = gr_ids[h % gr_ids.size()]
+					elif h % 128 == 0:
+						prop_grid[idx] = gr_ids[h % gr_ids.size()]
+					elif h % 34 == 0:
+						prop_grid[idx] = gr_decor[h % gr_decor.size()]
+				Biome.SAND_BEACH:
+					if cd >= 7 and cd <= 28 and h % 42 == 0 and clust > 0.35:
+						prop_grid[idx] = palm_ids[h % palm_ids.size()]
+					elif cd >= 3 and cd <= 16 and h % 54 == 0:
+						prop_grid[idx] = beach_decor[h % beach_decor.size()]
+					elif cd >= 16 and h % 136 == 0:
+						prop_grid[idx] = 24
+				Biome.HIGHLAND:
+					if h % 44 == 0:
+						prop_grid[idx] = hl_ids[h % hl_ids.size()]
+					elif h % 64 == 0:
+						prop_grid[idx] = 87 if (h % 2 == 0) else 86
+				Biome.MOUNTAIN:
+					if h % 36 == 0:
+						prop_grid[idx] = 100 + (h % 16)
+				Biome.SNOW_PEAK:
+					if h % 56 == 0:
+						prop_grid[idx] = 65 if (h % 3 == 0) else (11 if (h % 2 == 0) else 12)
+					elif h % 72 == 0:
+						prop_grid[idx] = 95
+				Biome.TUNDRA:
+					if clust > 0.48 and h % 44 == 0:
+						prop_grid[idx] = 65 if (h % 2 == 0) else 66
+					elif h % 172 == 0:
+						prop_grid[idx] = 100 + (h % 6)
+					elif h % 58 == 0:
+						prop_grid[idx] = cold_decor[h % cold_decor.size()]
+				Biome.SAVANNA:
+					if clust > 0.46 and h % 70 == 0:
+						prop_grid[idx] = 67
+					elif h % 188 == 0:
+						prop_grid[idx] = 104 + (h % 4)
+					elif h % 52 == 0:
+						prop_grid[idx] = 82 if (h % 2 == 0) else 92
+				Biome.BADLANDS:
+					if h % 72 == 0:
+						prop_grid[idx] = 73 if (h % 3 != 0) else 68
+					elif h % 100 == 0:
+						prop_grid[idx] = 104 + (h % 8)
+					elif h % 62 == 0:
+						prop_grid[idx] = arid_decor[h % arid_decor.size()]
+				Biome.BLOSSOM_GROVE:
+					if h % (20 if clust > 0.48 else 42) == 0:
+						prop_grid[idx] = 70 if (h % 2 == 0) else 71
+					elif h % 30 == 0:
+						prop_grid[idx] = flower_ids[h % flower_ids.size()]
+				Biome.OASIS:
+					if h % 20 == 0:
+						prop_grid[idx] = 69
+					elif h % 32 == 0:
+						prop_grid[idx] = 83 if (h % 2 == 0) else 84
+				Biome.VOLCANIC_ASH:
+					if h % 44 == 0:
+						prop_grid[idx] = 72 if (h % 3 != 0) else 74
+					elif h % 92 == 0:
+						prop_grid[idx] = 100 + (h % 6)
+					elif h % 48 == 0:
+						prop_grid[idx] = 97
+				Biome.ASH_SWAMP:
+					if h % 36 == 0:
+						prop_grid[idx] = aw_ids[h % aw_ids.size()]
+					elif h % 44 == 0:
+						prop_grid[idx] = 98 if (h % 2 == 0) else 87
+				Biome.DESERT:
+					if h % 120 == 0:
+						prop_grid[idx] = 68 if (h % 2 == 0) else (104 + (h % 8))
+					elif h % 68 == 0:
+						prop_grid[idx] = arid_decor[h % arid_decor.size()]
+				Biome.BLIGHT:
+					if h % 20 == 0:
+						prop_grid[idx] = bl_ids[h % bl_ids.size()]
+					elif h % 52 == 0:
+						prop_grid[idx] = 98
+		if (y & 15) == 15:
+			_emit_progress(progress, 0.38 + 0.04 * (float(y) / float(MAP_SIZE)), "Planting forests & glades...")
+			await _slice_yield()
+
+
+func _place_ruins_and_relics(rng: RandomNumberGenerator) -> void:
+	var ruins_placed: int = 0
+	for _attempt in range(1100):
+		if ruins_placed >= 38:
+			break
+		var tx: int = rng.randi_range(16, MAP_SIZE - 17)
+		var ty: int = rng.randi_range(16, MAP_SIZE - 17)
+		var ri: int = ty * MAP_SIZE + tx
+		var rb: int = biomes[ri]
+		if is_land(tx, ty) and rb != Biome.MOUNTAIN and rb != Biome.SNOW_PEAK and rb != Biome.VOLCANIC_ASH and coast_dist[ri] >= 6:
+			prop_grid[ri] = 0
+			var rk: String = ""
+			if ruins_placed < 4:
+				var classic_rk: Array[String] = ["arch1", "arch2", "pillar1", "statue_marble"]
+				rk = classic_rk[ruins_placed]
+			else:
+				rk = _pick_biome_ruin_key(rb, rng, false)
+			landmarks.append({
+				"kind": rk,
+				"name": "Ancient Ruin",
+				"tile": Vector2i(tx, ty),
+				"owner": -1,
+				"bonus": "Tech" if rk == "statue_marble" else "",
+				"is_wonder": (rk == "statue_marble"),
+				"prop_id": -1,
+			})
+			ruins_placed += 1
 
 
 func _place_volcanoes(rng: RandomNumberGenerator) -> void:
@@ -1327,6 +1980,98 @@ func _cache_biome_swatch_bytes() -> void:
 				_btex_dims[key] = Vector2i(iw, ih)
 
 
+func _build_water_mask_async() -> void:
+	var buf := PackedByteArray()
+	buf.resize(MAP_SIZE * MAP_SIZE * 4)
+	for y in range(MAP_SIZE):
+		var row: int = y * MAP_SIZE
+		for x in range(MAP_SIZE):
+			var idx: int = row + x
+			var b: int = biomes[idx]
+			if b != Biome.DEEP_OCEAN and b != Biome.SHALLOW_WATER and b != Biome.RIVER:
+				continue
+			var off: int = idx * 4
+			var r_val: int = 255 if (b == Biome.SHALLOW_WATER or b == Biome.RIVER) else 0
+			var g_val: int = 255 if b == Biome.DEEP_OCEAN else clampi(int((0.31 - elevation[idx]) * 1800.0), 0, 120)
+			var near_land: bool = false
+			if (x > 0 and biomes[idx - 1] > Biome.RIVER and biomes[idx - 1] != Biome.VOLCANO_LAVA) or \
+			   (x < MAP_SIZE - 1 and biomes[idx + 1] > Biome.RIVER and biomes[idx + 1] != Biome.VOLCANO_LAVA) or \
+			   (y > 0 and biomes[idx - MAP_SIZE] > Biome.RIVER and biomes[idx - MAP_SIZE] != Biome.VOLCANO_LAVA) or \
+			   (y < MAP_SIZE - 1 and biomes[idx + MAP_SIZE] > Biome.RIVER and biomes[idx + MAP_SIZE] != Biome.VOLCANO_LAVA):
+				near_land = true
+			var b_val: int = 255 if near_land else (110 if b == Biome.SHALLOW_WATER else 0)
+			buf[off] = r_val
+			buf[off + 1] = g_val
+			buf[off + 2] = b_val
+			buf[off + 3] = 255
+		if (y & 15) == 15:
+			await _slice_yield()
+	water_mask_img = Image.create_from_data(MAP_SIZE, MAP_SIZE, false, Image.FORMAT_RGBA8, buf)
+
+
+func prepare_chunk_bake_async(progress: Callable = Callable()) -> void:
+	_slice_begin()
+	_emit_progress(progress, 0.42, "Building water currents...")
+	await _build_water_mask_async()
+	_cache_biome_swatch_bytes()
+	var total: int = MAP_SIZE * MAP_SIZE
+	_tile_r.resize(total)
+	_tile_g.resize(total)
+	_tile_b.resize(total)
+
+	# Sliced RGB + NW directional hillshade & river wet-bank precomputation
+	for y in range(MAP_SIZE):
+		var row: int = y * MAP_SIZE
+		var row_nw: int = maxi(y - 1, 0) * MAP_SIZE
+		var row_se: int = mini(y + 1, MAP_SIZE - 1) * MAP_SIZE
+		for x in range(MAP_SIZE):
+			var idx: int = row + x
+			var b: int = biomes[idx]
+			var e: float = elevation[idx]
+			var col: Color = _biome_color(b, e, x, y, coast_dist[idx])
+			if b != Biome.DEEP_OCEAN and b != Biome.SHALLOW_WATER and b != Biome.RIVER and b != Biome.VOLCANO_LAVA:
+				var e_nw: float = elevation[row_nw + maxi(x - 1, 0)]
+				var e_se: float = elevation[row_se + mini(x + 1, MAP_SIZE - 1)]
+				var shade: float = clampf((e - e_nw) * 4.2 - (e_se - e) * 1.4, -0.22, 0.24)
+				col.r = clampf(col.r + shade, 0.0, 1.0)
+				col.g = clampf(col.g + shade, 0.0, 1.0)
+				col.b = clampf(col.b + shade, 0.0, 1.0)
+				if b == Biome.SNOW_PEAK and e_nw > e + 0.004:
+					col = col.lerp(Color(0.561, 0.663, 0.784), 0.50)
+				# Wet-soil darkened river bank tint
+				var near_riv: bool = (x > 0 and biomes[idx - 1] == Biome.RIVER) or (x < MAP_SIZE - 1 and biomes[idx + 1] == Biome.RIVER) or (y > 0 and biomes[idx - MAP_SIZE] == Biome.RIVER) or (y < MAP_SIZE - 1 and biomes[idx + MAP_SIZE] == Biome.RIVER)
+				if near_riv:
+					col = col.lerp(Color(0.18, 0.22, 0.14), 0.26)
+			_tile_r[idx] = clampi(int(col.r * 255.0), 0, 255)
+			_tile_g[idx] = clampi(int(col.g * 255.0), 0, 255)
+			_tile_b[idx] = clampi(int(col.b * 255.0), 0, 255)
+		if (y & 7) == 7:
+			_emit_progress(progress, 0.46 + 0.12 * (float(y) / float(MAP_SIZE)), "Shading relief & coasts...")
+			await _slice_yield()
+
+	chunk_images.clear()
+	chunk_images.resize(TOTAL_CHUNKS)
+	_bake_tuft_cnt = _atlas.get_tuft_count() if _atlas != null else 0
+	_bake_buf.resize(CHUNK_TEX_PX * CHUNK_TEX_PX * 4)
+	_bake_ready = true
+
+
+func bake_chunks_async(progress: Callable = Callable()) -> void:
+	_slice_begin()
+	if not _bake_ready or chunk_images.size() < TOTAL_CHUNKS or _tile_r.size() < MAP_SIZE * MAP_SIZE:
+		await prepare_chunk_bake_async(progress)
+	if _bake_buf.size() < CHUNK_TEX_PX * CHUNK_TEX_PX * 4:
+		_bake_buf.resize(CHUNK_TEX_PX * CHUNK_TEX_PX * 4)
+	var ci: int = 0
+	while ci < TOTAL_CHUNKS:
+		var end_ci: int = mini(ci + 4, TOTAL_CHUNKS)
+		for k in range(ci, end_ci):
+			_bake_single_chunk(k, _bake_buf, _bake_tuft_cnt)
+		ci = end_ci
+		_emit_progress(progress, 0.58 + 0.42 * (float(ci) / float(TOTAL_CHUNKS)), "Baking atlas chunks (%d/%d)..." % [ci, TOTAL_CHUNKS])
+		await _slice_yield()
+
+
 func _prepare_chunk_bake() -> void:
 	_build_water_mask()
 	_cache_biome_swatch_bytes()
@@ -1770,46 +2515,49 @@ func _biome_color(b: int, e: float, x: int, y: int, cd: int) -> Color:
 	var t: float = clampf(n * 0.35 + nm * 0.35 + 0.5, 0.0, 1.0)
 	match b:
 		Biome.DEEP_OCEAN:
-			return Color(0.051, 0.157, 0.259).lerp(Color(0.094, 0.294, 0.408), clampf((e - 0.03) * 5.2, 0.0, 1.0))
+			return Color(0.038, 0.135, 0.245).lerp(Color(0.088, 0.295, 0.435), clampf((e - 0.02) * 5.2, 0.0, 1.0))
 		Biome.SHALLOW_WATER:
-			return Color(0.141, 0.486, 0.557).lerp(Color(0.290, 0.690, 0.675), clampf((e - 0.20) * 8.5 + nm * 0.18, 0.0, 1.0))
+			return Color(0.125, 0.455, 0.555).lerp(Color(0.315, 0.745, 0.710), clampf((e - 0.20) * 8.8 + nm * 0.15, 0.0, 1.0))
 		Biome.RIVER:
-			return Color(0.165, 0.514, 0.588).lerp(Color(0.290, 0.663, 0.671), t)
+			return Color(0.155, 0.495, 0.605).lerp(Color(0.305, 0.705, 0.715), t)
 		Biome.SAND_BEACH:
 			if cd <= 4:
-				return Color(0.624, 0.506, 0.341).lerp(Color(0.682, 0.565, 0.388), t)
-			elif cd <= 14:
-				return Color(0.824, 0.706, 0.471).lerp(Color(0.859, 0.753, 0.522), t)
+				return Color(0.585, 0.470, 0.315).lerp(Color(0.665, 0.545, 0.375), t)
+			elif cd <= 13:
+				return Color(0.835, 0.715, 0.475).lerp(Color(0.875, 0.768, 0.530), t)
 			else:
-				return Color(0.898, 0.816, 0.608).lerp(Color(0.922, 0.851, 0.667), t)
+				return Color(0.905, 0.825, 0.620).lerp(Color(0.935, 0.865, 0.680), t)
 		Biome.GRASSLAND:
-			return Color(0.298, 0.478, 0.259).lerp(Color(0.427, 0.588, 0.294), t)
+			var g_base: Color = Color(0.265, 0.468, 0.228).lerp(Color(0.455, 0.618, 0.278), t)
+			if nm > 0.48 and n > 0.05:
+				g_base = g_base.lerp(Color(0.720, 0.690, 0.330), clampf((nm - 0.48) * 1.1, 0.0, 0.42))
+			return g_base
 		Biome.RAINFOREST:
-			return Color(0.149, 0.310, 0.200).lerp(Color(0.220, 0.412, 0.231), t)
+			return Color(0.118, 0.295, 0.185).lerp(Color(0.215, 0.425, 0.225), t)
 		Biome.DESERT:
-			return Color(0.780, 0.604, 0.345).lerp(Color(0.855, 0.714, 0.455), t)
+			return Color(0.790, 0.598, 0.335).lerp(Color(0.880, 0.732, 0.462), t)
 		Biome.HIGHLAND:
-			return Color(0.380, 0.420, 0.322).lerp(Color(0.490, 0.498, 0.431), t)
+			return Color(0.365, 0.425, 0.305).lerp(Color(0.505, 0.502, 0.415), clampf((e - 0.59) * 9.0, 0.0, 1.0))
 		Biome.MOUNTAIN:
-			return Color(0.353, 0.380, 0.427).lerp(Color(0.533, 0.565, 0.612), t)
+			return Color(0.335, 0.365, 0.422).lerp(Color(0.558, 0.585, 0.635), clampf((e - 0.69) * 8.5, 0.0, 1.0))
 		Biome.SNOW_PEAK:
-			return Color(0.859, 0.902, 0.949)
+			return Color(0.835, 0.885, 0.945).lerp(Color(0.955, 0.975, 0.995), t)
 		Biome.ASH_SWAMP:
-			return Color(0.255, 0.227, 0.302).lerp(Color(0.333, 0.294, 0.373), t)
+			return Color(0.235, 0.220, 0.295).lerp(Color(0.335, 0.305, 0.365), t)
 		Biome.BLIGHT:
 			return Color(0.235, 0.329, 0.180).lerp(Color(0.345, 0.459, 0.204), t)
 		Biome.VOLCANO_LAVA:
-			return Color(0.880, 0.310, 0.110).lerp(Color(0.990, 0.640, 0.180), t)
+			return Color(0.920, 0.280, 0.080).lerp(Color(1.000, 0.720, 0.200), t)
 		Biome.VOLCANIC_ASH:
-			return Color(0.230, 0.215, 0.225).lerp(Color(0.330, 0.305, 0.315), t)
+			return Color(0.205, 0.190, 0.205).lerp(Color(0.345, 0.310, 0.305), t)
 		Biome.TUNDRA:
-			return Color(0.520, 0.595, 0.585).lerp(Color(0.675, 0.735, 0.725), t)
+			return Color(0.535, 0.618, 0.612).lerp(Color(0.715, 0.775, 0.768), t)
 		Biome.SAVANNA:
-			return Color(0.620, 0.590, 0.310).lerp(Color(0.745, 0.665, 0.370), t)
+			return Color(0.618, 0.578, 0.285).lerp(Color(0.768, 0.678, 0.362), t)
 		Biome.BADLANDS:
-			return Color(0.615, 0.345, 0.245).lerp(Color(0.745, 0.455, 0.310), t)
+			return Color(0.625, 0.335, 0.228).lerp(Color(0.765, 0.462, 0.305), t)
 		Biome.BLOSSOM_GROVE:
-			return Color(0.390, 0.565, 0.335).lerp(Color(0.560, 0.615, 0.440), t)
+			return Color(0.465, 0.615, 0.380).lerp(Color(0.865, 0.640, 0.735), t)
 		Biome.OASIS:
 			return Color(0.225, 0.545, 0.315).lerp(Color(0.355, 0.660, 0.365), t)
 		_:

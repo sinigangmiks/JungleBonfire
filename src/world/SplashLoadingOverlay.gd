@@ -1,16 +1,16 @@
 class_name SplashLoadingOverlay
 extends CanvasLayer
 
-## Living Realms v12.0.0 — Instant Animated Opening Splash & Loading Screen.
-## Runs silky Ken Burns zoom + subtle drift from frame 1, gilded shimmer progress bar,
-## softly pulsing compass crest, drifting dust motes, and rotating gameplay tips.
-## Kills any prior fade tween before starting a new one (zero snap/dismiss race!).
+## Living Realms v13.0.0 — Aetherial Glass Animated Splash & Loading Screen.
+## Runs silky Ken Burns zoom + subtle drift from frame 1, glass shimmer progress bar,
+## pulsing compass crest, drifting dust motes, rotating tips, and a subtle
+## first-launch patience hint after 6 seconds.
 
 signal dismissed()
 
 const SPLASH_PATH: String = "res://assets/branding/splash_bg.png"
 const CREST_PATH: String = "res://assets/ui_frames/emblem_crest.png"
-const DIVIDER_PATH: String = "res://assets/ui_frames/divider_gold.png"
+const SLOW_HINT_DELAY: float = 6.0
 
 const GAMEPLAY_TIPS: Array[String] = [
 	"Tip: Tap Action to jump straight into live sieges & battles",
@@ -29,6 +29,7 @@ var _shimmer: ColorRect = null
 var _bar_inner: Control = null
 var _status_lbl: Label = null
 var _tip_lbl: Label = null
+var _slow_hint_lbl: Label = null
 var _pct_lbl: Label = null
 var _fade_tw: Tween = null
 var _target_pct: float = 0.0
@@ -50,14 +51,14 @@ func _ready() -> void:
 	_root.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(_root)
 
-	# Dark obsidian base (matches project.godot boot_splash/bg_color #0D0B0A)
+	# Dark obsidian base matching project.godot boot_splash
 	var base := ColorRect.new()
 	base.set_anchors_preset(Control.PRESET_FULL_RECT)
-	base.color = Color(0.05, 0.04, 0.04, 1.0)
+	base.color = Color(0.035, 0.040, 0.052, 1.0)
 	base.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(base)
 
-	# Full-bleed painted splash art (LINEAR filter for silky smooth Ken Burns motion!)
+	# Full-bleed painted splash art (LINEAR filter for silky Ken Burns motion)
 	_bg_rect = TextureRect.new()
 	_bg_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_bg_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -68,21 +69,21 @@ func _ready() -> void:
 		_bg_rect.texture = load(SPLASH_PATH) as Texture2D
 	_root.add_child(_bg_rect)
 
-	# Atmospheric bottom gradient scrim for razor-sharp gilded legibility
+	# Atmospheric bottom gradient scrim
 	var scrim := TextureRect.new()
 	scrim.anchor_left = 0.0
 	scrim.anchor_right = 1.0
 	scrim.anchor_top = 1.0
 	scrim.anchor_bottom = 1.0
-	scrim.offset_top = -360.0
+	scrim.offset_top = -380.0
 	scrim.offset_bottom = 0.0
 	scrim.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	scrim.stretch_mode = TextureRect.STRETCH_SCALE
 	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var grad := Gradient.new()
-	grad.set_color(0, Color(0.03, 0.025, 0.035, 0.0))
-	grad.add_point(0.50, Color(0.03, 0.025, 0.035, 0.56))
-	grad.set_color(grad.get_point_count() - 1, Color(0.03, 0.025, 0.035, 0.90))
+	grad.set_color(0, Color(0.030, 0.036, 0.050, 0.0))
+	grad.add_point(0.48, Color(0.030, 0.036, 0.050, 0.56))
+	grad.set_color(grad.get_point_count() - 1, Color(0.030, 0.036, 0.050, 0.90))
 	var gtex := GradientTexture2D.new()
 	gtex.gradient = grad
 	gtex.fill_from = Vector2(0.5, 0.0)
@@ -90,13 +91,13 @@ func _ready() -> void:
 	scrim.texture = gtex
 	_root.add_child(scrim)
 
-	# Lightweight drifting golden dust motes (24 circles, 1 CanvasItem)
+	# Lightweight drifting golden dust motes
 	_motes = _DustMotes.new()
 	_motes.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_motes.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_motes)
 
-	# Centered bottom hero stack: pulsing crest + Cinzel title + gold divider + shimmer bar + tip
+	# Centered bottom hero stack
 	var stack := VBoxContainer.new()
 	stack.anchor_left = 0.5
 	stack.anchor_right = 0.5
@@ -104,10 +105,10 @@ func _ready() -> void:
 	stack.anchor_bottom = 1.0
 	stack.offset_left = -290.0
 	stack.offset_right = 290.0
-	stack.offset_top = -256.0
+	stack.offset_top = -274.0
 	stack.offset_bottom = -24.0
 	stack.alignment = BoxContainer.ALIGNMENT_END
-	stack.add_theme_constant_override("separation", 6)
+	stack.add_theme_constant_override("separation", 7)
 	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(stack)
 
@@ -127,35 +128,25 @@ func _ready() -> void:
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_override("font", PixelTheme.get_display_font_bold())
 	title.add_theme_font_size_override("font_size", 42)
-	title.add_theme_color_override("font_color", Color(0.99, 0.87, 0.46, 1.0))
-	title.add_theme_color_override("font_shadow_color", Color(0.03, 0.02, 0.01, 0.92))
+	title.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
+	title.add_theme_color_override("font_shadow_color", Color(0.02, 0.02, 0.03, 0.88))
 	title.add_theme_constant_override("shadow_offset_x", 0)
 	title.add_theme_constant_override("shadow_offset_y", 3)
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stack.add_child(title)
 
-	if ResourceLoader.exists(DIVIDER_PATH):
-		var div := TextureRect.new()
-		div.texture = load(DIVIDER_PATH) as Texture2D
-		div.custom_minimum_size = Vector2(248, 12)
-		div.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		div.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		div.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		stack.add_child(div)
+	var rule := ColorRect.new()
+	rule.custom_minimum_size = Vector2(192, 1)
+	rule.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	rule.color = Color(0.910, 0.722, 0.290, 0.52)
+	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(rule)
 
-	# Ornate brass-rimmed loading bar with clipped moving gilded shimmer highlight
+	# Aetherial Glass progress bar with moving shimmer highlight
 	var bar_frame := PanelContainer.new()
-	bar_frame.custom_minimum_size = Vector2(468, 16)
+	bar_frame.custom_minimum_size = Vector2(468, 12)
 	bar_frame.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	var frame_sb := StyleBoxFlat.new()
-	frame_sb.bg_color = Color(0.07, 0.055, 0.048, 0.94)
-	frame_sb.border_color = Color(0.92, 0.74, 0.32, 0.98)
-	frame_sb.set_border_width_all(2)
-	frame_sb.set_corner_radius_all(5)
-	frame_sb.content_margin_left = 3
-	frame_sb.content_margin_right = 3
-	frame_sb.content_margin_top = 3
-	frame_sb.content_margin_bottom = 3
+	var frame_sb := PixelTheme.make_glass_panel(6, Color(0.04, 0.048, 0.064, 0.82), Color(1.0, 1.0, 1.0, 0.14), 6, 2.0, 2.0)
 	bar_frame.add_theme_stylebox_override("panel", frame_sb)
 	bar_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stack.add_child(bar_frame)
@@ -171,9 +162,9 @@ func _ready() -> void:
 	_fill_bar.anchor_left = 0.0
 	_fill_bar.anchor_top = 0.0
 	_fill_bar.anchor_bottom = 1.0
-	_fill_bar.anchor_right = 0.05
+	_fill_bar.anchor_right = 0.04
 	_fill_bar.clip_contents = true
-	_fill_bar.color = Color(0.94, 0.74, 0.28, 1.0)
+	_fill_bar.color = PixelTheme.COL_GOLD
 	_fill_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_bar_inner.add_child(_fill_bar)
 
@@ -181,8 +172,8 @@ func _ready() -> void:
 	_shimmer.anchor_top = 0.0
 	_shimmer.anchor_bottom = 1.0
 	_shimmer.anchor_left = 0.0
-	_shimmer.anchor_right = 0.22
-	_shimmer.color = Color(1.0, 0.96, 0.78, 0.56)
+	_shimmer.anchor_right = 0.24
+	_shimmer.color = Color(1.0, 0.97, 0.86, 0.56)
 	_shimmer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_fill_bar.add_child(_shimmer)
 
@@ -198,7 +189,7 @@ func _ready() -> void:
 	_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_status_lbl.add_theme_font_override("font", PixelTheme.get_body_font())
 	_status_lbl.add_theme_font_size_override("font_size", 12)
-	_status_lbl.add_theme_color_override("font_color", Color(0.94, 0.90, 0.78, 0.94))
+	_status_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
 	_status_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	info_row.add_child(_status_lbl)
 
@@ -207,7 +198,7 @@ func _ready() -> void:
 	_pct_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_pct_lbl.add_theme_font_override("font", PixelTheme.get_body_font_semi())
 	_pct_lbl.add_theme_font_size_override("font_size", 12)
-	_pct_lbl.add_theme_color_override("font_color", Color(0.98, 0.84, 0.42, 0.98))
+	_pct_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
 	_pct_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	info_row.add_child(_pct_lbl)
 
@@ -217,9 +208,20 @@ func _ready() -> void:
 	_tip_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_tip_lbl.add_theme_font_override("font", PixelTheme.get_body_font())
 	_tip_lbl.add_theme_font_size_override("font_size", 11)
-	_tip_lbl.add_theme_color_override("font_color", Color(0.84, 0.78, 0.64, 0.76))
+	_tip_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 	_tip_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stack.add_child(_tip_lbl)
+
+	# Subtle slow-load patience hint (fades in after 6s)
+	_slow_hint_lbl = Label.new()
+	_slow_hint_lbl.text = "This can take a few seconds on first launch"
+	_slow_hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_slow_hint_lbl.add_theme_font_override("font", PixelTheme.get_body_font())
+	_slow_hint_lbl.add_theme_font_size_override("font_size", 10)
+	_slow_hint_lbl.add_theme_color_override("font_color", Color(0.75, 0.78, 0.84, 0.72))
+	_slow_hint_lbl.modulate.a = 0.0
+	_slow_hint_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(_slow_hint_lbl)
 
 	# Subtle version corner watermark
 	var ver := Label.new()
@@ -235,7 +237,7 @@ func _ready() -> void:
 	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	ver.add_theme_font_override("font", PixelTheme.get_body_font())
 	ver.add_theme_font_size_override("font_size", 11)
-	ver.add_theme_color_override("font_color", Color(0.86, 0.80, 0.66, 0.60))
+	ver.add_theme_color_override("font_color", Color(0.84, 0.86, 0.90, 0.56))
 	ver.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(ver)
 
@@ -258,8 +260,8 @@ func set_progress(pct: float, status: String) -> void:
 func snap_visible(status: String = "Forging a New World...") -> void:
 	_kill_fade_tween()
 	_active = true
-	_target_pct = 0.05
-	_shown_pct = 0.05
+	_target_pct = 0.04
+	_shown_pct = 0.04
 	_elapsed = 0.0
 	_tip_t = 0.0
 	_tip_idx = posmod(_tip_idx + 1, GAMEPLAY_TIPS.size())
@@ -272,6 +274,8 @@ func snap_visible(status: String = "Forging a New World...") -> void:
 		_status_lbl.text = status
 	if _tip_lbl != null:
 		_tip_lbl.text = GAMEPLAY_TIPS[_tip_idx]
+	if _slow_hint_lbl != null:
+		_slow_hint_lbl.modulate.a = 0.0
 	_apply_bar()
 
 
@@ -286,7 +290,7 @@ func dismiss() -> void:
 	if _root != null:
 		_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_fade_tw = create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-		_fade_tw.tween_property(_root, "modulate:a", 0.0, 0.52)
+		_fade_tw.tween_property(_root, "modulate:a", 0.0, 0.45)
 		_fade_tw.tween_callback(func() -> void:
 			_fade_tw = null
 			if _root != null:
@@ -301,24 +305,27 @@ func _process(delta: float) -> void:
 		return
 	var dt: float = minf(delta, 0.05)
 	_elapsed += dt
-	# Immediate silky ease-out Ken Burns zoom (1.0 -> 1.09) + gentle diagonal drift from frame 1
+	# Ken Burns zoom (1.0 -> 1.09) + gentle diagonal drift from frame 1
 	if _bg_rect != null and _bg_rect.size.x > 1.0:
 		_bg_rect.pivot_offset = _bg_rect.size * 0.5
-		var kb_t: float = clampf(_elapsed / 3.2, 0.0, 1.0)
+		var kb_t: float = clampf(_elapsed / 3.4, 0.0, 1.0)
 		var kb_ease: float = 1.0 - pow(1.0 - kb_t, 2.2)
 		var kb: float = 1.0 + kb_ease * 0.09
 		_bg_rect.scale = Vector2(kb, kb)
 		_bg_rect.position = Vector2(sin(_elapsed * 0.35) * 10.0 * kb_ease, -6.0 * kb_ease)
-	# Softly pulsing compass crest
+	# Pulsing compass crest
 	if _crest != null:
 		var pulse_sc: float = 1.0 + 0.045 * sin(_elapsed * 3.0)
 		_crest.scale = Vector2(pulse_sc, pulse_sc)
 		_crest.modulate.a = 0.90 + 0.10 * sin(_elapsed * 3.0)
-	# Moving gilded shimmer sweep across the progress fill bar
+	# Shimmer sweep across fill bar
 	if _shimmer != null:
 		var sh_u: float = fposmod(_elapsed * 0.85, 1.4) - 0.25
 		_shimmer.anchor_left = clampf(sh_u, -0.25, 1.15)
-		_shimmer.anchor_right = _shimmer.anchor_left + 0.22
+		_shimmer.anchor_right = _shimmer.anchor_left + 0.24
+	# Patience hint fade-in after 6s
+	if _slow_hint_lbl != null and _elapsed >= SLOW_HINT_DELAY:
+		_slow_hint_lbl.modulate.a = clampf((_elapsed - SLOW_HINT_DELAY) / 0.8, 0.0, 1.0)
 	# Rotate tips every 2.8s
 	_tip_t += dt
 	if _tip_t >= 2.8:
@@ -356,4 +363,4 @@ class _DustMotes extends Control:
 			var sy: float = fmod(1.0 - fmod(fi * 0.271828 + _t * (0.020 + fmod(fi * 0.005, 0.020)), 1.0), 1.0) * h
 			var twinkle: float = 0.42 + 0.58 * sin(_t * (2.1 + fmod(fi, 2.8)) + fi * 1.9)
 			var r: float = 1.4 + fmod(fi, 2.5)
-			draw_circle(Vector2(sx, sy), r, Color(1.0, 0.88, 0.54, 0.28 * twinkle))
+			draw_circle(Vector2(sx, sy), r, Color(0.96, 0.84, 0.52, 0.26 * twinkle))

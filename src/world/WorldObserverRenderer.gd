@@ -1,9 +1,9 @@
 class_name WorldObserverRenderer
 extends Node2D
 
-## Living Realms v12.0.0 — Instant Boot, Studio HUD & Cool 60 FPS Renderer.
-## Adds full hidden-pool resets on sync_textures_full(), chunk pre-upload slicing
-## for zero pop-in after splash dismiss, plus zero-GC tornado/festival/erupt/bless FX.
+## Living Realms v13.0.0 — Crash-Proof Async Renderer & Budgeted Chunk Streaming.
+## Adds release_world_textures(), ImageTexture reuse via update(), strict per-frame
+## lazy/dirty chunk upload budgets, sim.is_generating guard, and NaN/INF camera safety.
 
 signal world_tapped(world_pos: Vector2, tile: Vector2i)
 signal user_interacted()
@@ -13,6 +13,8 @@ enum Lens { POLITICAL, BIOMES, WARS_TRADE, DENSITY }
 const CHUNK_COUNT: int = RealmWorldGen.CHUNKS_PER_SIDE * RealmWorldGen.CHUNKS_PER_SIDE
 const DIRTY_UPLOAD_INTERVAL: float = 0.25
 const MAX_DIRTY_UPLOADS_PER_BATCH: int = 2
+const MAX_LAZY_UPLOADS_PER_FRAME: int = 3
+const CHUNK_UPLOAD_BUDGET_USEC: int = 3500
 
 const VOLCANO_CRATER_OFF_1: Vector2 = Vector2(-1.0, -52.5)
 const VOLCANO_CRATER_OFF_2: Vector2 = Vector2(0.0, -30.3)
@@ -719,9 +721,7 @@ func attach_sim(world_sim: RealmWorldSim) -> void:
 		focus_center()
 
 
-func sync_textures_full() -> void:
-	if sim == null:
-		return
+func release_world_textures() -> void:
 	for i in range(CHUNK_COUNT):
 		_chunk_textures[i] = null
 		var sp: Sprite2D = _chunk_sprites[i]
@@ -730,6 +730,75 @@ func sync_textures_full() -> void:
 		if sp.visible:
 			sp.visible = false
 		_chunk_vis[i] = 0
+	_visible_chunks.clear()
+	_border_tex = null
+	if _border_sprite != null and _border_sprite.texture != null:
+		_border_sprite.texture = null
+	_water_mask_tex = null
+	if _water_mat != null:
+		_water_mat.set_shader_parameter("water_mask_tex", null)
+	if _water_sprite != null:
+		_water_sprite.visible = false
+	if _road_mesh_inst != null:
+		_road_mesh_inst.mesh = null
+	_active_sky_fx.clear()
+	_active_impacts.clear()
+	_active_rings.clear()
+	_active_decals.clear()
+	_active_fx_glows.clear()
+	_active_fx_particles.clear()
+	_farm_cache.clear()
+	_farm_cache_seed = -1
+	_farm_prop_texs.clear()
+	_last_road_ver = -1
+	_last_border_ver = -1
+	_last_scan_z = -1.0
+	_last_prop_z = -1.0
+	_last_prop_dirty = -1
+	_last_bridge_cnt = -1
+	_last_war_lens = -1
+	_last_diplo_ver = -1
+	_hide_from(_bld_pool, 0)
+	_hide_from(_bridge_pool, 0)
+	_hide_from(_landmark_pool, 0)
+	_hide_from(_prop_pool, 0)
+	_hide_from(_agent_pool, 0)
+	_hide_from(_caravan_pool, 0)
+	_hide_from(_farm_prop_pool, 0)
+	_hide_from(_farm_tint_pool, 0)
+	_hide_from(_sky_fx_pool, 0)
+	_hide_from(_impact_pool, 0)
+	_hide_from(_ring_pool, 0)
+	_hide_from(_decal_pool, 0)
+	_hide_from(_meteor_shadow_pool, 0)
+	_hide_from(_volcano_lava_pool, 0)
+	_hide_from(_volcano_smoke_pool, 0)
+	_hide_from(_smoke_pool, 0)
+	_hide_from(_fire_pool, 0)
+	_hide_from(_glow_pool, 0)
+	_hide_from(_ghost_pool, 0)
+	_hide_from(_bird_pool, 0)
+	_hide_from(_cat_pool, 0)
+	_hide_from(_badge_pool, 0)
+	selected_city_id = -1
+	selected_agent_id = -1
+	follow_kingdom_id = -1
+	follow_agent_id = -1
+	_dirty_upload_timer = 0.0
+
+
+func sync_textures_full() -> void:
+	if sim == null:
+		return
+	for i in range(CHUNK_COUNT):
+		var sp: Sprite2D = _chunk_sprites[i]
+		if sp.visible:
+			sp.visible = false
+		_chunk_vis[i] = 0
+		# Clear stale textures so lazy/preupload streams fresh world chunks
+		_chunk_textures[i] = null
+		if sp.texture != null:
+			sp.texture = null
 	_dirty_upload_timer = 0.0
 
 	_last_road_ver = -1
@@ -759,7 +828,10 @@ func sync_textures_full() -> void:
 			_road_atlas_tex = rtex2
 			_road_mat.set_shader_parameter("road_atlas", rtex2)
 	if sim.border_image != null and not sim.border_image.is_empty():
-		_border_tex = ImageTexture.create_from_image(sim.border_image)
+		if _border_tex != null and _border_tex.get_width() == sim.border_image.get_width() and _border_tex.get_height() == sim.border_image.get_height():
+			_border_tex.update(sim.border_image)
+		else:
+			_border_tex = ImageTexture.create_from_image(sim.border_image)
 		if _border_sprite.texture != _border_tex:
 			_border_sprite.texture = _border_tex
 		_last_border_ver = sim.border_version
@@ -767,7 +839,10 @@ func sync_textures_full() -> void:
 	if _water_sprite != null and _water_mat != null:
 		var wm: Image = sim.world.water_mask_img
 		if wm != null and not wm.is_empty():
-			_water_mask_tex = ImageTexture.create_from_image(wm)
+			if _water_mask_tex != null and _water_mask_tex.get_width() == wm.get_width() and _water_mask_tex.get_height() == wm.get_height():
+				_water_mask_tex.update(wm)
+			else:
+				_water_mask_tex = ImageTexture.create_from_image(wm)
 			_water_mat.set_shader_parameter("water_mask_tex", _water_mask_tex)
 			_water_sprite.visible = true
 		else:
@@ -1390,6 +1465,9 @@ func _update_farm_props(vp: Rect2, z: float) -> void:
 func render_frame(delta: float, alpha: float) -> void:
 	if sim == null or _atlas == null:
 		return
+	var gen_var: Variant = sim.get("is_generating")
+	if gen_var is bool and bool(gen_var):
+		return
 	_anim_time += delta
 	_interact_grace_t = maxf(0.0, _interact_grace_t - delta)
 	_cue_budget = 6
@@ -1937,22 +2015,26 @@ func _update_terrain_chunks(vp: Rect2, delta: float) -> void:
 	var imgs: Array[Image] = sim.world.chunk_images
 	if imgs.size() < CHUNK_COUNT:
 		return
+	var t0_usec: int = Time.get_ticks_usec()
+	var lazy_uploaded: int = 0
 	for i in range(CHUNK_COUNT):
 		var is_vis: bool = _chunk_rects[i].intersects(vp)
 		var sp: Sprite2D = _chunk_sprites[i]
 		if is_vis:
 			_visible_chunks.append(i)
-			if _chunk_textures[i] == null:
+			if _chunk_textures[i] == null and lazy_uploaded < MAX_LAZY_UPLOADS_PER_FRAME and (Time.get_ticks_usec() - t0_usec) < CHUNK_UPLOAD_BUDGET_USEC:
 				var img: Image = imgs[i]
-				if img != null:
+				if img != null and not img.is_empty():
 					var ntex: ImageTexture = ImageTexture.create_from_image(img)
 					_chunk_textures[i] = ntex
 					sp.texture = ntex
+					lazy_uploaded += 1
 					if sim.world.dirty_chunks.has(i):
 						sim.world.dirty_chunks.erase(i)
-			if _chunk_vis[i] == 0:
-				sp.visible = true
-				_chunk_vis[i] = 1
+			if _chunk_textures[i] != null:
+				if _chunk_vis[i] == 0:
+					sp.visible = true
+					_chunk_vis[i] = 1
 		else:
 			if _chunk_vis[i] == 1:
 				sp.visible = false
@@ -1963,14 +2045,19 @@ func _update_terrain_chunks(vp: Rect2, delta: float) -> void:
 		_dirty_upload_timer = 0.0
 		var uploaded: int = 0
 		for cidx: int in _visible_chunks:
-			if uploaded >= MAX_DIRTY_UPLOADS_PER_BATCH:
+			if uploaded >= MAX_DIRTY_UPLOADS_PER_BATCH or (Time.get_ticks_usec() - t0_usec) >= CHUNK_UPLOAD_BUDGET_USEC:
 				break
 			if not sim.world.dirty_chunks.has(cidx):
 				continue
 			var tex: ImageTexture = _chunk_textures[cidx]
 			var img: Image = imgs[cidx]
-			if tex != null and img != null:
-				tex.update(img)
+			if tex != null and img != null and not img.is_empty():
+				if tex.get_width() == img.get_width() and tex.get_height() == img.get_height():
+					tex.update(img)
+				else:
+					var rtex: ImageTexture = ImageTexture.create_from_image(img)
+					_chunk_textures[cidx] = rtex
+					_chunk_sprites[cidx].texture = rtex
 				sim.world.dirty_chunks.erase(cidx)
 				uploaded += 1
 
@@ -3397,19 +3484,22 @@ func _zoom_at(factor: float, pivot: Vector2) -> void:
 func clamp_camera() -> void:
 	if camera == null:
 		return
+	var world_px: float = float(RealmWorldGen.WORLD_PX)
+	var cx: float = world_px * 0.5
 	var min_z: float = get_min_zoom()
-	var cur_z: float = clampf(camera.zoom.x, min_z, ZOOM_MAX)
+	var raw_zx: float = camera.zoom.x if is_finite(camera.zoom.x) and camera.zoom.x > 0.0 else DEFAULT_START_ZOOM
+	var cur_z: float = clampf(raw_zx, min_z, ZOOM_MAX)
 	if not is_equal_approx(camera.zoom.x, cur_z) or not is_equal_approx(camera.zoom.y, cur_z):
 		camera.zoom = Vector2(cur_z, cur_z)
+	if not is_finite(camera.position.x) or not is_finite(camera.position.y):
+		camera.position = Vector2(cx, cx)
 	var vs: Vector2 = get_viewport_rect().size
 	if vs.x <= 1.0 or vs.y <= 1.0:
 		return
-	var world_px: float = float(RealmWorldGen.WORLD_PX)
 	var half_vp: Vector2 = vs / (2.0 * cur_z)
 	var pad: float = _shake_mag
 	var min_x: float = half_vp.x + pad
 	var min_y: float = half_vp.y + pad
-	var cx: float = world_px * 0.5
 	var nx: float = cx if min_x >= cx else clampf(camera.position.x, min_x, world_px - min_x)
 	var ny: float = cx if min_y >= cx else clampf(camera.position.y, min_y, world_px - min_y)
 	if nx != camera.position.x or ny != camera.position.y:

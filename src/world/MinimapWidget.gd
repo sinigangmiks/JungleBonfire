@@ -1,8 +1,8 @@
 class_name MinimapWidget
 extends Control
 
-## Brass compass-rose minimap for Living Realms v12.0.0.
-## Framed inside compass_bezel.png (160x160 with clear 128x128 viewport @ (16,16)),
+## Aetherial Glass minimap for Living Realms v13.0.0.
+## Framed in a clean flat rounded-glass container (no legacy brass bezel texture),
 ## proportionally sampling the full 768x768 chunked world (TEX_SCALE=4)
 ## with Political / Biome / War lenses, 4 Hz siege & volcano pulse markers, and smooth camera glides.
 
@@ -10,15 +10,14 @@ signal jump_requested(world_pos: Vector2)
 
 const MINI_SZ: int = 80
 const PULSE_INTERVAL: float = 0.25
-const BEZEL_SIZE: float = 160.0
-const VIEW_OFFSET: float = 16.0
-const VIEW_SIZE: float = 128.0
+const FRAME_SIZE: float = 164.0
+const FRAME_PAD: float = 6.0
 
 var sim: RealmWorldSim = null
 var camera: Camera2D = null
 var _mini_img: Image = null
 var _mini_tex: ImageTexture = null
-var _bezel_tex: Texture2D = null
+var _frame_sb: StyleBoxFlat = null
 var _last_border_ver: int = -1
 var _last_seed: int = -1
 var _refresh_t: float = 0.0
@@ -35,8 +34,8 @@ var _last_war_sig: int = -1
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	custom_minimum_size = Vector2(BEZEL_SIZE, BEZEL_SIZE)
-	_bezel_tex = PixelTheme.get_ui_frame_tex("compass_bezel.png")
+	custom_minimum_size = Vector2(FRAME_SIZE, FRAME_SIZE)
+	_frame_sb = PixelTheme.make_glass_panel(14, PixelTheme.COL_GLASS_DEEP, PixelTheme.COL_BORDER_GLASS, 10, 0.0, 0.0)
 	_mini_img = Image.create(MINI_SZ, MINI_SZ, false, Image.FORMAT_RGBA8)
 	_mini_img.fill(Color(0.05, 0.16, 0.26, 1.0))
 	_mini_tex = ImageTexture.create_from_image(_mini_img)
@@ -124,13 +123,9 @@ func refresh(delta: float) -> void:
 
 
 func _get_map_rect() -> Rect2:
-	var sx_tot: float = maxf(size.x, 0.0)
-	var sy_tot: float = maxf(size.y, 0.0)
-	if _bezel_tex != null:
-		var sx: float = sx_tot / BEZEL_SIZE
-		var sy: float = sy_tot / BEZEL_SIZE
-		return Rect2(VIEW_OFFSET * sx, VIEW_OFFSET * sy, VIEW_SIZE * sx, VIEW_SIZE * sy)
-	return Rect2(Vector2.ZERO, Vector2(sx_tot, sy_tot))
+	var w: float = maxf(size.x - FRAME_PAD * 2.0, 0.0)
+	var h: float = maxf(size.y - FRAME_PAD * 2.0, 0.0)
+	return Rect2(FRAME_PAD, FRAME_PAD, w, h)
 
 
 func _bake_mini() -> void:
@@ -198,23 +193,28 @@ func _bake_mini() -> void:
 
 
 func _draw() -> void:
-	if size.x < 4.0 or size.y < 4.0:
+	if size.x < 8.0 or size.y < 8.0:
 		return
+	var outer := Rect2(Vector2.ZERO, size)
+	if _frame_sb != null:
+		draw_style_box(_frame_sb, outer)
+	else:
+		draw_rect(outer, PixelTheme.COL_GLASS_DEEP)
+
 	var mr: Rect2 = _get_map_rect()
 	if mr.size.x < 2.0 or mr.size.y < 2.0:
 		return
 
-	# Soft backing recess shadow inside the brass bezel
-	draw_rect(mr.grow(2.0), Color(0.02, 0.03, 0.04, 0.85))
+	draw_rect(mr, Color(0.03, 0.08, 0.13, 1.0))
 	if _mini_tex != null:
 		draw_texture_rect(_mini_tex, mr, false)
 
 	if is_instance_valid(sim) and sim.world != null:
 		var inv_w: float = mr.size.x / float(RealmWorldGen.WORLD_PX)
 		var inv_h: float = mr.size.y / float(RealmWorldGen.WORLD_PX)
-		var inner_c: Rect2 = mr.grow(-2.0)
+		var inner_c: Rect2 = mr.grow(-3.0)
 
-		# City & siege pips (clamped cleanly inside bezel aperture!)
+		# City & siege pips
 		for c: Dictionary in sim.cities:
 			if not c.has("tile"):
 				continue
@@ -225,24 +225,23 @@ func _draw() -> void:
 				clampf(mr.position.y + wp.y * inv_h, inner_c.position.y, inner_c.end.y)
 			)
 			if bool(c.get("under_siege", false)):
-				draw_circle(p, 5.2 if _pulse_on else 3.8, Color(1.0, 0.25, 0.22, 0.35))
-				draw_circle(p, 3.0 if _pulse_on else 2.2, Color(1.0, 0.26, 0.22, 1.0))
+				draw_circle(p, 5.4 if _pulse_on else 3.8, Color(0.95, 0.36, 0.36, 0.36))
+				draw_circle(p, 3.0 if _pulse_on else 2.2, PixelTheme.COL_CRIMSON)
 			elif bool(c.get("is_capital", false)):
-				draw_circle(p, 3.6, Color(1.0, 0.85, 0.32, 0.28))
-				draw_circle(p, 2.2, Color(1.0, 0.92, 0.40, 1.0))
+				draw_circle(p, 3.6, Color(0.91, 0.72, 0.29, 0.32))
+				draw_circle(p, 2.2, PixelTheme.COL_GOLD)
 			else:
-				draw_circle(p, 1.3, Color(0.96, 0.95, 0.92, 0.86))
+				draw_circle(p, 1.3, Color(0.95, 0.96, 0.97, 0.85))
 
-		# Glowing amber/red volcano caldera markers
+		# Volcano markers
 		for vt: Vector2i in sim.world.volcanoes:
 			var vwp: Vector2 = sim.world.tile_to_world(vt.x, vt.y)
 			var vp_m := Vector2(
 				clampf(mr.position.x + vwp.x * inv_w, inner_c.position.x, inner_c.end.x),
 				clampf(mr.position.y + vwp.y * inv_h, inner_c.position.y, inner_c.end.y)
 			)
-			draw_circle(vp_m, 4.6 if _pulse_on else 3.6, Color(1.0, 0.34, 0.12, 0.38))
-			draw_circle(vp_m, 2.3 if _pulse_on else 1.8, Color(1.0, 0.50, 0.14, 1.0))
-			draw_circle(vp_m, 0.9, Color(1.0, 0.90, 0.44, 1.0))
+			draw_circle(vp_m, 4.6 if _pulse_on else 3.6, Color(1.0, 0.34, 0.12, 0.36))
+			draw_circle(vp_m, 2.2 if _pulse_on else 1.8, Color(1.0, 0.50, 0.14, 1.0))
 
 		# Camera viewport box
 		if is_instance_valid(camera) and is_finite(camera.zoom.x) and is_finite(camera.zoom.y):
@@ -254,16 +253,17 @@ func _draw() -> void:
 				var r := Rect2(mr.position.x + tl.x * inv_w, mr.position.y + tl.y * inv_h, vs.x * inv_w, vs.y * inv_h)
 				r = r.intersection(mr)
 				if r.size.x > 1.0 and r.size.y > 1.0:
-					draw_rect(r, Color(1.0, 0.94, 0.72, 0.96), false, 1.6)
+					draw_rect(r, Color(1.0, 0.96, 0.84, 0.94), false, 1.6)
 
-	# Recessed inner rim shadow for crisp inset depth
-	draw_rect(mr, Color(0.02, 0.02, 0.03, 0.55), false, 2.0)
-
-	# Ornate brass compass bezel overlaid cleanly around the live map
-	if _bezel_tex != null:
-		draw_texture_rect(_bezel_tex, Rect2(Vector2.ZERO, size), false)
-	else:
-		draw_rect(Rect2(Vector2.ZERO, size), Color(0.92, 0.74, 0.34, 0.96), false, 2.0)
+	# Clean 1px inner hairline border + subtle cardinal ticks
+	draw_rect(mr, Color(1.0, 1.0, 1.0, 0.14), false, 1.0)
+	var mid_x: float = mr.position.x + mr.size.x * 0.5
+	var mid_y: float = mr.position.y + mr.size.y * 0.5
+	var tick_col := Color(1.0, 1.0, 1.0, 0.28)
+	draw_line(Vector2(mid_x, mr.position.y), Vector2(mid_x, mr.position.y + 4.0), tick_col, 1.0)
+	draw_line(Vector2(mid_x, mr.end.y - 4.0), Vector2(mid_x, mr.end.y), tick_col, 1.0)
+	draw_line(Vector2(mr.position.x, mid_y), Vector2(mr.position.x + 4.0, mid_y), tick_col, 1.0)
+	draw_line(Vector2(mr.end.x - 4.0, mid_y), Vector2(mr.end.x, mid_y), tick_col, 1.0)
 
 
 func _gui_input(event: InputEvent) -> void:

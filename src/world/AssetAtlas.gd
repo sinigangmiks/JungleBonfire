@@ -1,7 +1,7 @@
 class_name AssetAtlas
 extends RefCounted
 
-## Living Realms v12.0.0 — Unified Real Pixel-Art Asset Atlas & Animation Registry.
+## Living Realms v13.0.0 — Unified Real Pixel-Art Asset Atlas & Animation Registry.
 ## Loads all staged PNG assets ONCE on boot (TEXTURE_FILTER_NEAREST) with verified
 ## grid bounds and ETC2 decompress()+RGBA8 safety. Zero per-frame allocations!
 
@@ -112,6 +112,30 @@ const PROP_FILES := {
 	74: "trees/v9_volcano_vent.png",
 	75: "trees/v10_volcano_1.png",
 	76: "trees/v10_volcano_2.png",
+	# v13.0.0 Biome-matched natural decor props (77..99; 100+ reserved for rocks!)
+	77: "props/v13_flower_red.png",
+	78: "props/v13_flower_yellow.png",
+	79: "props/v13_flower_blue.png",
+	80: "props/v13_flower_white.png",
+	81: "props/v13_flower_pink.png",
+	82: "props/v13_tall_grass.png",
+	83: "props/v13_fern.png",
+	84: "props/v13_reeds.png",
+	85: "props/v13_lily_pad.png",
+	86: "props/v13_pebbles.png",
+	87: "props/v13_mossy_boulder.png",
+	88: "props/v13_fallen_log.png",
+	89: "props/v13_driftwood.png",
+	90: "props/v13_shells.png",
+	91: "props/v13_starfish.png",
+	92: "props/v13_dry_shrub.png",
+	93: "props/v13_tumbleweed.png",
+	94: "props/v13_cactus_sm.png",
+	95: "props/v13_snow_clump.png",
+	96: "props/v13_frozen_shrub.png",
+	97: "props/v13_ash_cinder.png",
+	98: "props/v13_glow_shrooms.png",
+	99: "props/v13_berry_bush.png",
 }
 
 const OCEAN_FILES := {
@@ -221,6 +245,7 @@ const EXTRA_PROP_FILES := {
 	"v11_farm_fence": "props/v11_farm_fence.png",
 	"v11_farm_hay": "props/v11_farm_hay.png",
 	"v11_farm_scarecrow": "props/v11_farm_scarecrow.png",
+	"v13_wild_wheat": "props/v13_wild_wheat.png",
 }
 
 const GLOW_FILES := {

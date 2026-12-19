@@ -1,12 +1,11 @@
 extends Node2D
 
-## Living Realms v12.0.0 — Instant Animated Splash, Studio HUD & Deep Bug Hunt!
-## Features:
-## - Chunk-sliced non-blocking boot so SplashLoadingOverlay animates at 60 FPS from frame 1
-## - Unified 44px obsidian-glass Top Bar (RealmRibbon, Chronometer, Action Bar)
-## - Compact 2-column MenuPanel (World vs Display & Perf), segmented Minimap Lens strip
-## - Title Screen Continue button (auto-save detect), 3-card fading Chronicle feed
-## - Faction-accented InspectorPanel w/ sub-card, pulsing ArmedPill, tween-safe transitions
+## Living Realms v13.0.0 — Aetherial Glass Studio HUD & Crash-Proof Async Loader Integration.
+## - Zero heavy synchronous world work on the main thread (all boot/new/load go through WorldLoader)
+## - Flat translucent StyleBoxFlat glass HUD with Inter + Cinzel typography and 55 HUD line icons
+## - Safe-area aware layout (DisplayServer.get_display_safe_area(), clamped 0..48px)
+## - Zero overlaps across 1280x720, 1600x720 (20:9), and 1280x800 (16:10)
+## - Android back button / ui_cancel priority panel dismissal
 
 const TICK_DT: float = 0.1
 const MAX_FRAME_DELTA: float = 0.05
@@ -20,25 +19,25 @@ const WORLD_CENTER: Vector2 = Vector2(3072.0, 3072.0)
 const POWER_TABS: Array[String] = ["Sky", "Bless", "Chaos"]
 const POWER_DEFS: Dictionary = {
 	"Sky": [
-		{"id": "meteor_shower", "label": "Meteor", "radius": 115.0, "color": Color(1.0, 0.48, 0.18, 1.0)},
-		{"id": "lightning", "label": "Bolt", "radius": 46.0, "color": Color(0.42, 0.88, 1.0, 1.0)},
-		{"id": "quake", "label": "Quake", "radius": 130.0, "color": Color(0.86, 0.66, 0.34, 1.0)},
-		{"id": "storm", "label": "Storm", "radius": 140.0, "color": Color(0.56, 0.72, 0.94, 1.0)},
-		{"id": "tornado", "label": "Tornado", "radius": 88.0, "color": Color(0.84, 0.82, 0.74, 1.0)},
+		{"id": "meteor_shower", "label": "Meteor", "hint": "AoE fire", "icon": "sky", "radius": 115.0, "color": Color(1.0, 0.48, 0.18, 1.0)},
+		{"id": "lightning", "label": "Bolt", "hint": "Strike", "icon": "weather_rain", "radius": 46.0, "color": Color(0.41, 0.78, 0.98, 1.0)},
+		{"id": "quake", "label": "Quake", "hint": "Shake", "icon": "war", "radius": 130.0, "color": Color(0.91, 0.72, 0.29, 1.0)},
+		{"id": "storm", "label": "Storm", "hint": "Tempest", "icon": "weather_snow", "radius": 140.0, "color": Color(0.56, 0.76, 0.96, 1.0)},
+		{"id": "tornado", "label": "Tornado", "hint": "Vortex", "icon": "chaos", "radius": 88.0, "color": Color(0.84, 0.86, 0.90, 1.0)},
 	],
 	"Bless": [
-		{"id": "golden_age", "label": "Golden Age", "radius": 120.0, "color": Color(1.0, 0.84, 0.30, 1.0)},
-		{"id": "bloom", "label": "Bloom", "radius": 176.0, "color": Color(0.36, 0.90, 0.48, 1.0)},
-		{"id": "spawn_champion", "label": "Hero", "radius": 52.0, "color": Color(0.98, 0.86, 0.44, 1.0)},
-		{"id": "raise_city", "label": "Outpost", "radius": 72.0, "color": Color(0.94, 0.76, 0.34, 1.0)},
-		{"id": "festival", "label": "Festival", "radius": 96.0, "color": Color(1.0, 0.78, 0.32, 1.0)},
+		{"id": "golden_age", "label": "Golden", "hint": "Prosper", "icon": "gold", "radius": 120.0, "color": Color(0.91, 0.72, 0.29, 1.0)},
+		{"id": "bloom", "label": "Bloom", "hint": "Flora", "icon": "season_spring", "radius": 176.0, "color": Color(0.29, 0.83, 0.57, 1.0)},
+		{"id": "spawn_champion", "label": "Hero", "hint": "Champion", "icon": "recruit", "radius": 52.0, "color": Color(0.96, 0.82, 0.44, 1.0)},
+		{"id": "raise_city", "label": "Outpost", "hint": "Found", "icon": "city", "radius": 72.0, "color": Color(0.94, 0.76, 0.34, 1.0)},
+		{"id": "festival", "label": "Festival", "hint": "Morale", "icon": "feast", "radius": 96.0, "color": Color(1.0, 0.78, 0.32, 1.0)},
 	],
 	"Chaos": [
-		{"id": "blight_seed", "label": "Blight", "radius": 112.0, "color": Color(0.66, 0.96, 0.28, 1.0)},
-		{"id": "apex_raid", "label": "Apex Raid", "radius": 64.0, "color": Color(0.96, 0.28, 0.36, 1.0)},
-		{"id": "spark_war", "label": "War/Peace", "radius": 96.0, "color": Color(0.96, 0.42, 0.30, 1.0)},
-		{"id": "spawn_herd", "label": "Wild Herd", "radius": 84.0, "color": Color(0.82, 0.68, 0.42, 1.0)},
-		{"id": "erupt", "label": "Erupt", "radius": 118.0, "color": Color(1.0, 0.40, 0.14, 1.0)},
+		{"id": "blight_seed", "label": "Blight", "hint": "Wither", "icon": "chaos", "radius": 112.0, "color": Color(0.66, 0.92, 0.30, 1.0)},
+		{"id": "apex_raid", "label": "Apex", "hint": "Boss", "icon": "war", "radius": 64.0, "color": Color(0.95, 0.36, 0.36, 1.0)},
+		{"id": "spark_war", "label": "War/Peace", "hint": "Diplo", "icon": "peace", "radius": 96.0, "color": Color(0.96, 0.44, 0.32, 1.0)},
+		{"id": "spawn_herd", "label": "Herd", "hint": "Wildlife", "icon": "pop", "radius": 84.0, "color": Color(0.82, 0.70, 0.46, 1.0)},
+		{"id": "erupt", "label": "Erupt", "hint": "Volcano", "icon": "season_summer", "radius": 118.0, "color": Color(1.0, 0.42, 0.16, 1.0)},
 	],
 }
 
@@ -46,12 +45,18 @@ var sim: RealmWorldSim = RealmWorldSim.new()
 var director: AutoDirector = AutoDirector.new()
 var audio: AudioSystem = null
 var _splash: SplashLoadingOverlay = null
+var _loader: WorldLoader = null
 var _boot_loading: bool = true
+var _is_initial_boot: bool = true
+var _boot_loaded_save: bool = false
+var _shown_crash_recovery: bool = false
+
 var _armed_power: String = ""
 var _armed_power_label: String = ""
-var _armed_power_color: Color = Color(1.0, 0.84, 0.34, 1.0)
+var _armed_power_color: Color = PixelTheme.COL_GOLD
 var _active_power_tab: String = "Sky"
 var _power_tab_btns: Dictionary = {}
+
 var speed_mult: float = 1.0
 var is_paused: bool = false
 var _accum: float = 0.0
@@ -64,12 +69,14 @@ var _diplo_last_refresh_t: float = -10.0
 var _diplo_last_tab: int = -1
 var _diplo_dirty: bool = true
 var _title_orbit_t: float = 0.0
+
 var _inspected_kingdom_id: int = -1
 var _inspected_city_id: int = -1
 var _inspected_agent_id: int = -1
 var _insp_quick_btns: Array[Button] = []
 var _panel_rest_pos: Dictionary = {}
 var _panel_tweens: Dictionary = {}
+var _bounce_tweens: Dictionary = {}
 var _title_fade_tw: Tween = null
 var _insp_bar: ProgressBar = null
 var _insp_bar_fill: StyleBoxFlat = null
@@ -79,21 +86,27 @@ var _toast_t: float = 0.0
 var _saves_panel: PanelContainer = null
 var _saves_list: VBoxContainer = null
 var _saves_storage_lbl: Label = null
+
 var _perf_mode: int = 0 # 0=60 FPS, 1=30 Cool, 2=Max
 var _last_max_fps: int = -1
 var _minimap_calm_t: float = 0.0
 var _minimap_last_cam: Vector2 = Vector2(-99999.0, -99999.0)
 var _minimap_last_zoom: float = -1.0
+
 var _last_era_txt: String = ""
 var _last_season_txt: String = ""
+var _last_season_key: String = ""
+var _last_weather_key: String = ""
 var _last_emp_val: int = -1
 var _last_city_val: int = -1
 var _last_pop_val: int = -1
 var _last_war_val: int = -1
 var _show_perf_overlay: bool = false
-var _gold_btn_sb: StyleBox = null
-var _normal_btn_sb: StyleBox = null
-var _ghost_btn_sb: StyleBox = null
+
+var _gold_btn_sb: StyleBoxFlat = null
+var _solid_gold_btn_sb: StyleBoxFlat = null
+var _normal_btn_sb: StyleBoxFlat = null
+var _ghost_btn_sb: StyleBoxFlat = null
 
 @onready var _camera: Camera2D = $WorldCanvas/Camera
 @onready var _mod_tint: CanvasModulate = $WorldCanvas/SeasonTint
@@ -101,17 +114,20 @@ var _ghost_btn_sb: StyleBox = null
 @onready var _hud_root: Control = $HUDLayer/Root
 
 @onready var _realm_ribbon: PanelContainer = $HUDLayer/Root/RealmRibbon
-@onready var _era_icon: TextureRect = $HUDLayer/Root/RealmRibbon/Row/EraIcon
-@onready var _era_lbl: Label = $HUDLayer/Root/RealmRibbon/Row/EraTextVBox/EraLabel
-@onready var _season_lbl: Label = $HUDLayer/Root/RealmRibbon/Row/EraTextVBox/SeasonLabel
-@onready var _emp_icon: TextureRect = $HUDLayer/Root/RealmRibbon/Row/EmpIcon
-@onready var _emp_lbl: Label = $HUDLayer/Root/RealmRibbon/Row/EmpVal
-@onready var _city_icon: TextureRect = $HUDLayer/Root/RealmRibbon/Row/CityIcon
-@onready var _city_lbl: Label = $HUDLayer/Root/RealmRibbon/Row/CityVal
-@onready var _pop_icon: TextureRect = $HUDLayer/Root/RealmRibbon/Row/PopIcon
-@onready var _pop_lbl: Label = $HUDLayer/Root/RealmRibbon/Row/PopVal
-@onready var _war_icon: TextureRect = $HUDLayer/Root/RealmRibbon/Row/WarIcon
-@onready var _war_lbl: Label = $HUDLayer/Root/RealmRibbon/Row/WarVal
+@onready var _era_icon: TextureRect = $HUDLayer/Root/RealmRibbon/VBox/TopRow/EraIcon
+@onready var _era_lbl: Label = $HUDLayer/Root/RealmRibbon/VBox/TopRow/EraLabel
+@onready var _date_pill: PanelContainer = $HUDLayer/Root/RealmRibbon/VBox/TopRow/DatePill
+@onready var _season_icon: TextureRect = $HUDLayer/Root/RealmRibbon/VBox/TopRow/DatePill/Row/SeasonIcon
+@onready var _weather_icon: TextureRect = $HUDLayer/Root/RealmRibbon/VBox/TopRow/DatePill/Row/WeatherIcon
+@onready var _season_lbl: Label = $HUDLayer/Root/RealmRibbon/VBox/TopRow/DatePill/Row/SeasonLabel
+@onready var _emp_icon: TextureRect = $HUDLayer/Root/RealmRibbon/VBox/StatsRow/EmpChip/EmpIcon
+@onready var _emp_lbl: Label = $HUDLayer/Root/RealmRibbon/VBox/StatsRow/EmpChip/EmpVal
+@onready var _city_icon: TextureRect = $HUDLayer/Root/RealmRibbon/VBox/StatsRow/CityChip/CityIcon
+@onready var _city_lbl: Label = $HUDLayer/Root/RealmRibbon/VBox/StatsRow/CityChip/CityVal
+@onready var _pop_icon: TextureRect = $HUDLayer/Root/RealmRibbon/VBox/StatsRow/PopChip/PopIcon
+@onready var _pop_lbl: Label = $HUDLayer/Root/RealmRibbon/VBox/StatsRow/PopChip/PopVal
+@onready var _war_icon: TextureRect = $HUDLayer/Root/RealmRibbon/VBox/StatsRow/WarChip/WarIcon
+@onready var _war_lbl: Label = $HUDLayer/Root/RealmRibbon/VBox/StatsRow/WarChip/WarVal
 
 @onready var _top_center_pill: PanelContainer = $HUDLayer/Root/TopCenterPill
 @onready var _spd_row: HBoxContainer = $HUDLayer/Root/TopCenterPill/SpeedRow
@@ -174,6 +190,7 @@ var _ghost_btn_sb: StyleBox = null
 @onready var _perf_mode_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/Cols/PerfCol/VBox/PerfModeBtn
 @onready var _perf_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/Cols/PerfCol/VBox/PerfBtn
 @onready var _mute_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/Cols/PerfCol/VBox/MuteBtn
+@onready var _menu_version_lbl: Label = $HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow/VersionLbl
 @onready var _update_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow/UpdateBtn
 @onready var _close_menu_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow/CloseMenuBtn
 
@@ -182,7 +199,7 @@ var _ghost_btn_sb: StyleBox = null
 @onready var _bottom_scrim: TextureRect = $HUDLayer/Root/TitleOverlay/BottomScrim
 @onready var _title_crest: TextureRect = $HUDLayer/Root/TitleOverlay/CenterHero/Crest
 @onready var _title_lbl: Label = $HUDLayer/Root/TitleOverlay/CenterHero/TitleLbl
-@onready var _title_divider: TextureRect = $HUDLayer/Root/TitleOverlay/CenterHero/Divider
+@onready var _title_divider: ColorRect = $HUDLayer/Root/TitleOverlay/CenterHero/Divider
 @onready var _sub_lbl: Label = $HUDLayer/Root/TitleOverlay/CenterHero/SubLbl
 @onready var _title_continue_btn: Button = $HUDLayer/Root/TitleOverlay/CenterHero/BtnRow/TitleContinueBtn
 @onready var _watch_btn: Button = $HUDLayer/Root/TitleOverlay/CenterHero/BtnRow/WatchBtn
@@ -198,9 +215,19 @@ func _ready() -> void:
 		if audio != null:
 			audio.set_muted(false)
 
-	_apply_v6_styling()
+	_apply_v13_styling()
+	_apply_safe_area()
+	get_viewport().size_changed.connect(_apply_safe_area)
+
 	_splash = SplashLoadingOverlay.new()
 	add_child(_splash)
+
+	_loader = WorldLoader.new()
+	_loader.name = "WorldLoader"
+	add_child(_loader)
+	_loader.setup(sim, _renderer, _minimap, _camera)
+	_loader.progress.connect(_on_loader_progress)
+	_loader.finished.connect(_on_loader_finished)
 
 	_renderer.camera = _camera
 	_renderer.mod_tint = _mod_tint
@@ -208,7 +235,6 @@ func _ready() -> void:
 	_renderer.user_interacted.connect(func() -> void:
 		if director.enabled:
 			director.disable()
-			_dir_btn.text = "Cam"
 			_style_toggle_btn(_dir_btn, false)
 	)
 
@@ -216,6 +242,8 @@ func _ready() -> void:
 	if sim.has_signal("milestone_unlocked"):
 		sim.milestone_unlocked.connect(_on_milestone_unlocked)
 	sim.auto_save_requested.connect(func() -> void:
+		if _boot_loading or (_loader != null and _loader.busy) or sim.is_generating:
+			return
 		if SaveManager != null:
 			var sres: Dictionary = SaveManager.save_realm_slot("auto", sim)
 			if bool(sres.get("ok", false)):
@@ -237,8 +265,9 @@ func _ready() -> void:
 
 	_minimap.camera = _camera
 	_minimap.jump_requested.connect(func(wp: Vector2) -> void:
+		if _is_busy():
+			return
 		director.disable()
-		_dir_btn.text = "Cam"
 		_style_toggle_btn(_dir_btn, false)
 		_renderer.follow_kingdom_id = -1
 		_renderer.follow_agent_id = -1
@@ -249,14 +278,17 @@ func _ready() -> void:
 	_build_lens_buttons()
 	_build_powers_dock()
 	_build_inspector_quick_powers()
-	_build_v8_studio_ui()
+	_build_studio_overlays()
 	_load_prefs()
 	_apply_perf_mode(_perf_mode, false)
+
 	_saves_btn.pressed.connect(func() -> void:
+		if _is_busy():
+			return
 		_bounce_btn(_saves_btn)
 		_hide_panel_animated(_menu_panel)
 		_refresh_saves_panel()
-		_show_panel_animated(_saves_panel, Vector2(0.0, 18.0))
+		_show_panel_animated(_saves_panel, Vector2(0.0, 16.0))
 	)
 	_borders_btn.text = "Borders: ON" if _renderer.user_borders_enabled else "Borders: OFF"
 	_borders_btn.pressed.connect(func() -> void:
@@ -275,10 +307,18 @@ func _ready() -> void:
 			audio.play("tap", -12.0)
 		_show_toast(_get_perf_mode_label(_perf_mode))
 	)
+
 	_refresh_continue_btn()
 	_title_continue_btn.pressed.connect(func() -> void:
+		if _is_busy():
+			return
 		_bounce_btn(_title_continue_btn)
-		_load_realm_from_slot("auto")
+		if _boot_loaded_save:
+			_dismiss_title_overlay()
+			if audio != null:
+				audio.play("dawn", -8.0)
+		else:
+			_request_load_slot("auto")
 	)
 	_armed_cancel_btn.pressed.connect(func() -> void: _disarm_power())
 	_powers_close_btn.pressed.connect(func() -> void: _hide_panel_animated(_powers_dock))
@@ -288,45 +328,56 @@ func _ready() -> void:
 			_refresh_diplo()
 	)
 	_action_btn.pressed.connect(func() -> void:
+		if _is_busy():
+			return
 		_bounce_btn(_action_btn)
 		_jump_to_hotspot()
 	)
 	_dir_btn.pressed.connect(func() -> void:
+		if _is_busy():
+			return
 		_bounce_btn(_dir_btn)
 		var on: bool = director.toggle()
-		_dir_btn.text = "Cam: ON" if on else "Cam"
 		_style_toggle_btn(_dir_btn, on)
 	)
 	_diplo_btn.pressed.connect(func() -> void:
+		if _is_busy():
+			return
 		_bounce_btn(_diplo_btn)
 		if _diplo_drawer.visible:
 			_hide_panel_animated(_diplo_drawer)
 		else:
 			_hide_panel_animated(_powers_dock)
 			_refresh_diplo()
-			_show_panel_animated(_diplo_drawer, Vector2(24.0, 0.0))
+			_show_panel_animated(_diplo_drawer, Vector2(20.0, 0.0))
 	)
 	_diplo_close_btn.pressed.connect(func() -> void: _hide_panel_animated(_diplo_drawer))
 	_events_btn.pressed.connect(func() -> void:
+		if _is_busy():
+			return
 		_bounce_btn(_events_btn)
 		if _powers_dock.visible:
 			_hide_panel_animated(_powers_dock)
 		else:
 			_hide_panel_animated(_diplo_drawer)
 			_refresh_powers_grid()
-			_show_panel_animated(_powers_dock, Vector2(0.0, 18.0))
+			_show_panel_animated(_powers_dock, Vector2(0.0, 16.0))
 	)
 	_menu_btn.pressed.connect(func() -> void:
+		if _is_busy():
+			return
 		_bounce_btn(_menu_btn)
 		if _menu_panel.visible:
 			_hide_panel_animated(_menu_panel)
 		else:
-			_show_panel_animated(_menu_panel, Vector2(0.0, -16.0))
+			_show_panel_animated(_menu_panel, Vector2(0.0, -14.0))
 	)
 	_close_menu_btn.pressed.connect(func() -> void: _hide_panel_animated(_menu_panel))
 	_new_btn.pressed.connect(func() -> void:
+		if _is_busy():
+			return
 		_hide_panel_animated(_menu_panel)
-		_generate_new_world()
+		_request_new_world()
 	)
 	_day_night_btn.pressed.connect(func() -> void:
 		_renderer.show_day_night = not _renderer.show_day_night
@@ -341,6 +392,7 @@ func _ready() -> void:
 		if audio != null:
 			var m: bool = audio.toggle_mute()
 			_mute_btn.text = "Audio: MUTED" if m else "Audio: ON"
+			_mute_btn.icon = PixelTheme.get_hud_icon("audio_off" if m else "audio_on")
 	)
 	_labels_btn.pressed.connect(func() -> void:
 		_renderer.show_labels = not _renderer.show_labels
@@ -351,18 +403,13 @@ func _ready() -> void:
 		_open_updates()
 	)
 	_insp_close_btn.pressed.connect(func() -> void:
-		_inspected_agent_id = -1
-		_inspected_city_id = -1
-		_renderer.set_selected_city(-1)
-		_renderer.set_selected_agent(-1)
-		_renderer.follow_agent_id = -1
+		_clear_inspector_selection()
 		_hide_panel_animated(_inspector_panel)
 	)
 	_insp_follow_btn.pressed.connect(func() -> void:
 		_bounce_btn(_insp_follow_btn)
 		if _inspected_agent_id >= 0:
 			director.disable()
-			_dir_btn.text = "Cam"
 			_style_toggle_btn(_dir_btn, false)
 			_renderer.follow_kingdom_id = -1
 			_renderer.follow_agent_id = _inspected_agent_id
@@ -371,7 +418,6 @@ func _ready() -> void:
 				audio.play("tap", -12.0)
 		elif _inspected_kingdom_id >= 0:
 			director.disable()
-			_dir_btn.text = "Cam"
 			_style_toggle_btn(_dir_btn, false)
 			_renderer.follow_agent_id = -1
 			_renderer.follow_kingdom_id = _inspected_kingdom_id
@@ -380,6 +426,8 @@ func _ready() -> void:
 	)
 
 	_watch_btn.pressed.connect(func() -> void:
+		if _is_busy():
+			return
 		_bounce_btn(_watch_btn)
 		_dismiss_title_overlay()
 		_renderer.glide_to(WORLD_CENTER, 0.72)
@@ -387,9 +435,10 @@ func _ready() -> void:
 			audio.play("dawn", -8.0)
 	)
 	_title_new_btn.pressed.connect(func() -> void:
+		if _is_busy():
+			return
 		_bounce_btn(_title_new_btn)
-		_generate_new_world()
-		_dismiss_title_overlay()
+		_request_new_world()
 	)
 	_title_upd_btn.pressed.connect(func() -> void:
 		_bounce_btn(_title_upd_btn)
@@ -398,49 +447,142 @@ func _ready() -> void:
 
 	_set_hud_chrome_visible(false)
 	_set_speed(1.0)
-	_run_boot_sequence(true)
+	_start_boot_load()
 
 
-func _run_boot_sequence(is_first_boot: bool) -> void:
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		_handle_back_action()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel"):
+		if _handle_back_action():
+			get_viewport().set_input_as_handled()
+
+
+func _handle_back_action() -> bool:
+	if _is_busy():
+		return true
+	if _update_modal != null and _update_modal.visible:
+		_update_modal.close_modal()
+		return true
+	if _saves_panel != null and _saves_panel.visible:
+		_hide_panel_animated(_saves_panel)
+		return true
+	if _menu_panel != null and _menu_panel.visible:
+		_hide_panel_animated(_menu_panel)
+		return true
+	if not _armed_power.is_empty():
+		_disarm_power()
+		return true
+	if _powers_dock != null and _powers_dock.visible:
+		_hide_panel_animated(_powers_dock)
+		return true
+	if _diplo_drawer != null and _diplo_drawer.visible:
+		_hide_panel_animated(_diplo_drawer)
+		return true
+	if _inspector_panel != null and _inspector_panel.visible:
+		_clear_inspector_selection()
+		_hide_panel_animated(_inspector_panel)
+		return true
+	return false
+
+
+func _is_busy() -> bool:
+	return _boot_loading or (_loader != null and _loader.busy)
+
+
+func _apply_safe_area() -> void:
+	if _hud_root == null:
+		return
+	var vp_size: Vector2 = get_viewport().get_visible_rect().size
+	var win_size: Vector2i = DisplayServer.window_get_size()
+	if win_size.x <= 0 or win_size.y <= 0 or vp_size.x <= 1.0 or vp_size.y <= 1.0:
+		return
+	var safe: Rect2i = DisplayServer.get_display_safe_area()
+	if safe.size.x <= 0 or safe.size.y <= 0:
+		return
+	var sx: float = vp_size.x / float(win_size.x)
+	var sy: float = vp_size.y / float(win_size.y)
+	var left_in: float = clampf(float(safe.position.x) * sx, 0.0, 48.0)
+	var top_in: float = clampf(float(safe.position.y) * sy, 0.0, 48.0)
+	var right_in: float = clampf(float(win_size.x - safe.end.x) * sx, 0.0, 48.0)
+	var bot_in: float = clampf(float(win_size.y - safe.end.y) * sy, 0.0, 48.0)
+	_hud_root.offset_left = left_in
+	_hud_root.offset_top = top_in
+	_hud_root.offset_right = -right_in
+	_hud_root.offset_bottom = -bot_in
+
+
+func _start_boot_load() -> void:
+	if _loader == null:
+		return
+	_is_initial_boot = true
 	_boot_loading = true
 	if _splash != null:
-		_splash.snap_visible("Illuminating Pixel Atlas..." if is_first_boot else "Forging a New Continent...")
-		_splash.set_progress(0.08, "Illuminating Pixel Atlas..." if is_first_boot else "Clearing Old Chronicles...")
-	await get_tree().process_frame
-	ArtFactory.bake_all()
-	sim.prepare_world_boot()
+		_splash.snap_visible("Awakening the Realm...")
+	_loader.start_boot(true)
+
+
+func _request_new_world() -> void:
+	if _loader == null or _loader.busy:
+		return
+	_is_initial_boot = false
+	_boot_loaded_save = false
+	_boot_loading = true
+	_prepare_for_world_swap()
 	if _splash != null:
-		_splash.set_progress(0.20, "Shaping Continents, Rivers & Peaks...")
-	await get_tree().process_frame
-	if sim.has_method("generate_terrain_no_bake") and sim.world.has_method("bake_chunks_slice"):
-		sim.generate_terrain_no_bake(-1)
-		await get_tree().process_frame
-		var ci: int = 0
-		var total_c: int = RealmWorldGen.TOTAL_CHUNKS
-		while ci < total_c:
-			ci = sim.world.bake_chunks_slice(ci, 16)
-			var frac: float = float(ci) / maxf(float(total_c), 1.0)
-			if _splash != null:
-				_splash.set_progress(lerpf(0.24, 0.72, frac), "Painting Terrain Chunks (%d/%d)..." % [mini(ci, total_c), total_c])
-			await get_tree().process_frame
-	else:
-		sim.generate_terrain_step(-1)
-		if _splash != null:
-			_splash.set_progress(0.64, "Awakening 12 Realms & Capitals...")
-		await get_tree().process_frame
+		_splash.snap_visible("Forging a New Continent...")
+	_loader.start_new_world()
+
+
+func _request_load_slot(slot_id: String) -> void:
+	if _loader == null or _loader.busy:
+		return
+	_is_initial_boot = false
+	_boot_loading = true
+	_prepare_for_world_swap()
 	if _splash != null:
-		_splash.set_progress(0.76, "Awakening 12 Realms & Capitals...")
-	await get_tree().process_frame
-	sim.spawn_empires_step()
+		_splash.snap_visible("Restoring Saved Realm...")
+	_loader.start_continue(slot_id)
+
+
+func _prepare_for_world_swap() -> void:
+	_disarm_power()
+	director.reset()
+	_style_toggle_btn(_dir_btn, false)
+	_clear_inspector_selection()
+	_hide_panel_animated(_inspector_panel)
+	_hide_panel_animated(_saves_panel)
+	_hide_panel_animated(_menu_panel)
+	_hide_panel_animated(_powers_dock)
+	_hide_panel_animated(_diplo_drawer)
+	_last_era_txt = ""
+	_last_season_txt = ""
+	_last_season_key = ""
+	_last_weather_key = ""
+	_last_emp_val = -1
+	_last_city_val = -1
+	_last_pop_val = -1
+	_last_war_val = -1
+	if sim.atlas != null and sim.atlas.has_method("clear_banner_cache"):
+		sim.atlas.clear_banner_cache()
+	for ch: Node in _chronicle_vbox.get_children():
+		ch.queue_free()
+
+
+func _on_loader_progress(frac: float, label: String) -> void:
 	if _splash != null:
-		_splash.set_progress(0.86, "Weaving Roads, Water & Atmosphere...")
-	await get_tree().process_frame
-	sim.finalize_world_step()
-	_renderer.attach_sim(sim)
-	_renderer.set_selected_city(-1)
-	if _renderer.has_method("preupload_center_chunks"):
-		_renderer.preupload_center_chunks(12)
-	await get_tree().process_frame
+		_splash.set_progress(frac, label)
+
+
+func _on_loader_finished(ok: bool, msg: String, was_load: bool) -> void:
+	_boot_loading = false
+	if _is_initial_boot:
+		_boot_loaded_save = ok and was_load
+	_is_initial_boot = false
+
 	_minimap.sim = sim
 	_minimap.camera = _camera
 	if _minimap.has_method("invalidate"):
@@ -450,14 +592,36 @@ func _run_boot_sequence(is_first_boot: bool) -> void:
 	_diplo_dirty = true
 	if _diplo_drawer.visible:
 		_refresh_diplo()
-	if _splash != null:
-		_splash.set_progress(1.0, "Ready to Enter the Realm")
-	await get_tree().create_timer(0.35 if is_first_boot else 0.22).timeout
-	_boot_loading = false
+
 	if _splash != null:
 		_splash.dismiss()
-	if audio != null:
-		audio.play("dawn", -8.0)
+
+	if not _shown_crash_recovery and _loader != null and _loader.recovered_from_crash:
+		_shown_crash_recovery = true
+		_show_toast("Recovered from an earlier crash - details saved", 4.5)
+	elif not msg.is_empty():
+		_show_toast(msg, 3.0)
+
+	if ok and not was_load:
+		_boot_loaded_save = false
+
+	if ok and _title_overlay.visible and not _boot_loaded_save:
+		# Keep title up on very first fresh boot; dismiss on explicit New World / Load
+		pass
+	if ok and (was_load or not _title_overlay.visible):
+		if audio != null:
+			audio.play("dawn", -8.0)
+
+
+func _clear_inspector_selection() -> void:
+	_inspected_agent_id = -1
+	_inspected_city_id = -1
+	_inspected_kingdom_id = -1
+	if _renderer != null:
+		_renderer.set_selected_city(-1)
+		_renderer.set_selected_agent(-1)
+		_renderer.follow_agent_id = -1
+		_renderer.follow_kingdom_id = -1
 
 
 func _refresh_continue_btn() -> void:
@@ -473,83 +637,144 @@ func _refresh_continue_btn() -> void:
 	_title_continue_btn.visible = has_auto
 
 
-func _apply_v6_styling() -> void:
+func _apply_v13_styling() -> void:
 	_hud_root.theme = PixelTheme.build_atlas_theme()
 	_gold_btn_sb = PixelTheme.make_active_gold_btn_box()
+	_solid_gold_btn_sb = PixelTheme.make_solid_gold_btn_box()
 	_normal_btn_sb = PixelTheme.make_normal_btn_box()
 	_ghost_btn_sb = PixelTheme.make_ghost_btn_box()
 
 	var disp_f: Font = PixelTheme.get_display_font()
 	var disp_bold: Font = PixelTheme.get_display_font_bold()
+	var body_semi: Font = PixelTheme.get_body_font_semi()
 
-	# Unified v12 obsidian-glass bars & fine gold hairlines
+	# Aetherial Glass container surfaces
 	var bar_sb: StyleBoxFlat = PixelTheme.make_unified_bar_box()
 	var sub_sb: StyleBoxFlat = PixelTheme.make_subcard_box()
+	var date_sb: StyleBoxFlat = PixelTheme.make_flat_btn(Color(1.0, 1.0, 1.0, 0.06), Color(1.0, 1.0, 1.0, 0.10), 8, 8.0, 2.0)
+
 	_realm_ribbon.add_theme_stylebox_override("panel", bar_sb)
 	_top_center_pill.add_theme_stylebox_override("panel", bar_sb)
 	_top_right_pill.add_theme_stylebox_override("panel", bar_sb)
-	_lens_pill.add_theme_stylebox_override("panel", PixelTheme.make_unified_bar_box(Color(0.72, 0.58, 0.30, 0.48)))
+	_date_pill.add_theme_stylebox_override("panel", date_sb)
+	_lens_pill.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(11, PixelTheme.COL_GLASS, PixelTheme.COL_BORDER_GLASS, 8, 4.0, 3.0))
+	_powers_dock.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(14, PixelTheme.COL_GLASS, PixelTheme.COL_BORDER_GLASS, 12, 0.0, 0.0))
+	_inspector_panel.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(14, PixelTheme.COL_GLASS, PixelTheme.COL_BORDER_GLASS, 12, 0.0, 0.0))
+	_diplo_drawer.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(14, PixelTheme.COL_GLASS, PixelTheme.COL_BORDER_GLASS, 12, 12.0, 10.0))
+	_menu_panel.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(16, PixelTheme.COL_BG_DARK, PixelTheme.COL_BORDER_GLASS, 16, 0.0, 0.0))
 	_insp_body_card.add_theme_stylebox_override("panel", sub_sb)
 	_world_col.add_theme_stylebox_override("panel", sub_sb)
 	_perf_col.add_theme_stylebox_override("panel", sub_sb)
-	_milestones_pill.add_theme_stylebox_override("panel", PixelTheme.make_pill_box(PixelTheme.COL_GLASS_DEEP, PixelTheme.COL_HAIRLINE_GOLD))
-	_armed_pill.add_theme_stylebox_override("panel", _gold_btn_sb)
-	_armed_lbl.add_theme_color_override("font_color", Color(1.0, 0.96, 0.84))
-	_fps_chip.add_theme_stylebox_override("panel", PixelTheme.make_event_card_box(Color(0.75, 0.65, 0.35, 0.55)))
+	_milestones_pill.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(10, PixelTheme.COL_GLASS_DEEP, PixelTheme.COL_HAIRLINE_GOLD, 0, 10.0, 6.0))
+	_armed_pill.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(18, Color(0.11, 0.086, 0.047, 0.92), PixelTheme.COL_BORDER_GOLD, 10, 12.0, 5.0))
+	_armed_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT)
+	_armed_lbl.add_theme_font_override("font", body_semi)
+	_fps_chip.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(8, PixelTheme.COL_GLASS, PixelTheme.COL_BORDER_SUBTLE, 4, 8.0, 4.0))
 
 	# Typography hierarchy & semantic status tints
 	_era_lbl.add_theme_font_override("font", disp_f)
 	_era_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
-	_season_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
+	_season_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
+	_emp_lbl.add_theme_font_override("font", body_semi)
 	_emp_lbl.add_theme_color_override("font_color", PixelTheme.COL_AMBER)
+	_city_lbl.add_theme_font_override("font", body_semi)
 	_city_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
+	_pop_lbl.add_theme_font_override("font", body_semi)
 	_pop_lbl.add_theme_color_override("font_color", PixelTheme.COL_EMERALD)
+	_war_lbl.add_theme_font_override("font", body_semi)
 	_war_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
-	_fps_lbl.add_theme_color_override("font_color", Color(0.78, 0.84, 0.76, 0.88))
+	_fps_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 	_insp_title.add_theme_font_override("font", disp_f)
 	_milestones_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
-	_action_btn.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
+	_milestones_lbl.add_theme_font_override("font", body_semi)
 	_menu_title.add_theme_font_override("font", disp_f)
 	_menu_title.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
-	_world_hdr.add_theme_font_override("font", disp_f)
+	_menu_version_lbl.text = "v" + GameConstants.APP_VERSION
+	_menu_version_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
+	_world_hdr.add_theme_font_override("font", body_semi)
 	_world_hdr.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
-	_perf_hdr.add_theme_font_override("font", disp_f)
+	_perf_hdr.add_theme_font_override("font", body_semi)
 	_perf_hdr.add_theme_color_override("font_color", PixelTheme.COL_SKY)
 
-	# Crisp gilded icons on RealmRibbon & Action Bar
-	_era_icon.texture = PixelTheme.get_ui_frame_icon("star")
-	_emp_icon.texture = PixelTheme.get_ui_frame_icon("shield")
-	_city_icon.texture = PixelTheme.get_ui_frame_icon("grid")
-	_pop_icon.texture = PixelTheme.get_ui_frame_icon("pop")
-	_war_icon.texture = PixelTheme.get_ui_frame_icon("sword")
-	_dir_btn.icon = PixelTheme.get_ui_frame_icon("grid")
-	_diplo_btn.icon = PixelTheme.get_ui_frame_icon("shield")
-	_events_btn.icon = PixelTheme.get_ui_frame_icon("magic")
-	_menu_btn.icon = PixelTheme.get_ui_frame_icon("gear")
-	_close_menu_btn.add_theme_stylebox_override("normal", _gold_btn_sb)
-	_close_menu_btn.add_theme_stylebox_override("hover", _gold_btn_sb)
-	_close_menu_btn.add_theme_color_override("font_color", Color(1.0, 0.96, 0.84))
+	# Supersampled white line-icons tinted via modulate / icon color
+	_era_icon.texture = PixelTheme.get_hud_icon("milestone")
+	_era_icon.modulate = PixelTheme.COL_GOLD
+	_emp_icon.texture = PixelTheme.get_hud_icon("empire")
+	_emp_icon.modulate = PixelTheme.COL_AMBER
+	_city_icon.texture = PixelTheme.get_hud_icon("city")
+	_city_icon.modulate = PixelTheme.COL_TEXT
+	_pop_icon.texture = PixelTheme.get_hud_icon("pop")
+	_pop_icon.modulate = PixelTheme.COL_EMERALD
+	_war_icon.texture = PixelTheme.get_hud_icon("war")
+	_war_icon.modulate = PixelTheme.COL_MUTED
+	_season_icon.texture = PixelTheme.get_hud_icon("season_spring")
+	_season_icon.modulate = PixelTheme.COL_EMERALD
+	_weather_icon.texture = PixelTheme.get_hud_icon("weather_clear")
+	_weather_icon.modulate = PixelTheme.COL_SKY
 
-	# Frameless atmospheric Title Screen assets
-	_top_scrim.texture = _make_vertical_scrim(Color(0.03, 0.035, 0.055, 0.58), Color(0.03, 0.035, 0.055, 0.0))
-	_bottom_scrim.texture = _make_vertical_scrim(Color(0.03, 0.035, 0.055, 0.0), Color(0.03, 0.035, 0.055, 0.86))
+	# Top-right icon+caption buttons
+	_action_btn.icon = PixelTheme.get_hud_icon("action")
+	_dir_btn.icon = PixelTheme.get_hud_icon("camera")
+	_diplo_btn.icon = PixelTheme.get_hud_icon("realms")
+	_events_btn.icon = PixelTheme.get_hud_icon("powers")
+	_menu_btn.icon = PixelTheme.get_hud_icon("menu")
+	_style_toggle_btn(_action_btn, true)
+	for b: Button in [_dir_btn, _diplo_btn, _events_btn, _menu_btn]:
+		_style_toggle_btn(b, false)
+
+	# Menu row icons
+	_new_btn.icon = PixelTheme.get_hud_icon("world_new")
+	_saves_btn.icon = PixelTheme.get_hud_icon("save")
+	_labels_btn.icon = PixelTheme.get_hud_icon("labels")
+	_borders_btn.icon = PixelTheme.get_hud_icon("borders")
+	_day_night_btn.icon = PixelTheme.get_hud_icon("daynight")
+	_perf_mode_btn.icon = PixelTheme.get_hud_icon("perf")
+	_perf_btn.icon = PixelTheme.get_hud_icon("perf")
+	_mute_btn.icon = PixelTheme.get_hud_icon("audio_on")
+	_update_btn.icon = PixelTheme.get_hud_icon("update")
+
+	_close_menu_btn.add_theme_stylebox_override("normal", _solid_gold_btn_sb)
+	_close_menu_btn.add_theme_stylebox_override("hover", _solid_gold_btn_sb)
+	_close_menu_btn.add_theme_color_override("font_color", PixelTheme.COL_TEXT_DARK)
+	_close_menu_btn.add_theme_color_override("font_hover_color", PixelTheme.COL_TEXT_DARK)
+
+	_powers_close_btn.icon = PixelTheme.get_hud_icon("close")
+	_powers_close_btn.text = ""
+	_armed_cancel_btn.icon = PixelTheme.get_hud_icon("close")
+	_armed_cancel_btn.text = ""
+
+	# Title screen scrims & hero
+	_top_scrim.texture = _make_vertical_scrim(Color(0.03, 0.036, 0.052, 0.56), Color(0.03, 0.036, 0.052, 0.0))
+	_bottom_scrim.texture = _make_vertical_scrim(Color(0.03, 0.036, 0.052, 0.0), Color(0.03, 0.036, 0.052, 0.88))
 	_title_crest.texture = PixelTheme.get_ui_frame_tex("emblem_crest.png")
-	_title_divider.texture = PixelTheme.get_ui_frame_tex("divider_gold.png")
 	_title_lbl.add_theme_font_override("font", disp_bold)
-	_title_lbl.add_theme_color_override("font_shadow_color", Color(0.02, 0.015, 0.02, 0.88))
+	_title_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
+	_title_lbl.add_theme_color_override("font_shadow_color", Color(0.02, 0.02, 0.03, 0.88))
 	_title_lbl.add_theme_constant_override("shadow_offset_y", 3)
+	_title_divider.color = Color(0.910, 0.722, 0.290, 0.55)
 	_sub_lbl.add_theme_font_override("font", disp_f)
 
-	# Hero CTA + Continue + understated ghost buttons
-	_watch_btn.add_theme_stylebox_override("normal", _gold_btn_sb)
-	_watch_btn.add_theme_stylebox_override("hover", _gold_btn_sb)
-	_watch_btn.add_theme_font_override("font", disp_f)
-	_watch_btn.add_theme_color_override("font_color", Color(1.0, 0.96, 0.84))
-	_title_continue_btn.add_theme_stylebox_override("normal", _ghost_btn_sb)
-	_title_continue_btn.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
-	_title_continue_btn.icon = PixelTheme.get_ui_frame_icon("play")
+	# Title CTAs
+	_watch_btn.add_theme_stylebox_override("normal", _solid_gold_btn_sb)
+	_watch_btn.add_theme_stylebox_override("hover", _solid_gold_btn_sb)
+	_watch_btn.add_theme_color_override("font_color", PixelTheme.COL_TEXT_DARK)
+	_watch_btn.add_theme_color_override("font_hover_color", PixelTheme.COL_TEXT_DARK)
+	_watch_btn.add_theme_font_override("font", body_semi)
+	_watch_btn.icon = PixelTheme.get_hud_icon("enter")
+	_watch_btn.add_theme_color_override("icon_normal_color", PixelTheme.COL_TEXT_DARK)
+
+	_title_continue_btn.add_theme_stylebox_override("normal", _solid_gold_btn_sb)
+	_title_continue_btn.add_theme_stylebox_override("hover", _solid_gold_btn_sb)
+	_title_continue_btn.add_theme_color_override("font_color", PixelTheme.COL_TEXT_DARK)
+	_title_continue_btn.add_theme_color_override("font_hover_color", PixelTheme.COL_TEXT_DARK)
+	_title_continue_btn.add_theme_font_override("font", body_semi)
+	_title_continue_btn.icon = PixelTheme.get_hud_icon("continue")
+	_title_continue_btn.add_theme_color_override("icon_normal_color", PixelTheme.COL_TEXT_DARK)
+
 	_title_new_btn.add_theme_stylebox_override("normal", _ghost_btn_sb)
+	_title_new_btn.icon = PixelTheme.get_hud_icon("world_new")
 	_title_upd_btn.add_theme_stylebox_override("normal", _ghost_btn_sb)
+	_title_upd_btn.icon = PixelTheme.get_hud_icon("update")
 
 
 func _make_vertical_scrim(top_col: Color, bot_col: Color) -> GradientTexture2D:
@@ -579,7 +804,7 @@ func _dismiss_title_overlay() -> void:
 	if _title_fade_tw != null and is_instance_valid(_title_fade_tw):
 		_title_fade_tw.kill()
 	_title_fade_tw = create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-	_title_fade_tw.tween_property(_title_overlay, "modulate:a", 0.0, 0.34)
+	_title_fade_tw.tween_property(_title_overlay, "modulate:a", 0.0, 0.32)
 	_title_fade_tw.tween_callback(func() -> void:
 		_title_fade_tw = null
 		_title_overlay.visible = false
@@ -588,6 +813,8 @@ func _dismiss_title_overlay() -> void:
 
 
 func _show_panel_animated(panel: Control, slide_offset: Vector2) -> void:
+	if panel == null:
+		return
 	var pid_k: int = panel.get_instance_id()
 	if not _panel_rest_pos.has(pid_k):
 		_panel_rest_pos[pid_k] = panel.position
@@ -605,12 +832,14 @@ func _show_panel_animated(panel: Control, slide_offset: Vector2) -> void:
 	panel.modulate.a = 0.0
 	panel.position = rest_pos + slide_offset
 	var tw := create_tween().set_parallel(true).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-	tw.tween_property(panel, "modulate:a", 1.0, 0.20)
-	tw.tween_property(panel, "position", rest_pos, 0.22)
+	tw.tween_property(panel, "modulate:a", 1.0, 0.18)
+	tw.tween_property(panel, "position", rest_pos, 0.20)
 	_panel_tweens[pid_k] = tw
 
 
 func _hide_panel_animated(panel: Control) -> void:
+	if panel == null:
+		return
 	var pid_k: int = panel.get_instance_id()
 	if _panel_tweens.has(pid_k):
 		var old_tw: Tween = _panel_tweens[pid_k] as Tween
@@ -625,8 +854,8 @@ func _hide_panel_animated(panel: Control) -> void:
 	panel.modulate.a = 1.0
 
 
-func _build_v8_studio_ui() -> void:
-	# 1. Sleek HP / Stability ProgressBar inside InspectorPanel (right under TitleRow)
+func _build_studio_overlays() -> void:
+	# 1. HP / Stability ProgressBar inside InspectorPanel
 	var insp_vbox: Node = _inspector_panel.get_node_or_null("Margin/VBox")
 	if insp_vbox != null:
 		_insp_bar = ProgressBar.new()
@@ -644,22 +873,23 @@ func _build_v8_studio_ui() -> void:
 	_toast_pill = PanelContainer.new()
 	_toast_pill.visible = false
 	_toast_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_toast_pill.add_theme_stylebox_override("panel", PixelTheme.make_pill_box(Color(0.055, 0.055, 0.072, 0.94), PixelTheme.COL_BORDER_GOLD))
+	_toast_pill.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(16, PixelTheme.COL_BG_DARK, PixelTheme.COL_HAIRLINE_GOLD, 10, 16.0, 6.0))
 	_toast_pill.anchor_left = 0.5
 	_toast_pill.anchor_right = 0.5
 	_toast_pill.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_toast_pill.offset_left = -150.0
-	_toast_pill.offset_right = 150.0
-	_toast_pill.offset_top = 100.0
-	_toast_pill.offset_bottom = 132.0
+	_toast_pill.offset_left = -168.0
+	_toast_pill.offset_right = 168.0
+	_toast_pill.offset_top = 116.0
+	_toast_pill.offset_bottom = 148.0
 	_toast_lbl = Label.new()
 	_toast_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast_lbl.add_theme_font_override("font", PixelTheme.get_body_font_semi())
 	_toast_lbl.add_theme_font_size_override("font_size", 11)
-	_toast_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
+	_toast_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT)
 	_toast_pill.add_child(_toast_lbl)
 	_hud_root.add_child(_toast_pill)
 
-	# 3. Ornate 4-Slot Saves & Storage Manager Modal
+	# 3. Aetherial Glass 4-Slot Saves & Storage Manager Modal
 	_saves_panel = PanelContainer.new()
 	_saves_panel.name = "SavesPanel"
 	_saves_panel.visible = false
@@ -667,22 +897,24 @@ func _build_v8_studio_ui() -> void:
 	_saves_panel.anchor_top = 0.5
 	_saves_panel.anchor_right = 0.5
 	_saves_panel.anchor_bottom = 0.5
-	_saves_panel.offset_left = -248.0
-	_saves_panel.offset_top = -196.0
-	_saves_panel.offset_right = 248.0
-	_saves_panel.offset_bottom = 196.0
+	_saves_panel.offset_left = -256.0
+	_saves_panel.offset_top = -188.0
+	_saves_panel.offset_right = 256.0
+	_saves_panel.offset_bottom = 188.0
+	_saves_panel.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(16, PixelTheme.COL_BG_DARK, PixelTheme.COL_BORDER_GLASS, 16, 0.0, 0.0))
+
 	var sm := MarginContainer.new()
-	sm.add_theme_constant_override("margin_left", 16)
+	sm.add_theme_constant_override("margin_left", 18)
 	sm.add_theme_constant_override("margin_top", 14)
-	sm.add_theme_constant_override("margin_right", 16)
+	sm.add_theme_constant_override("margin_right", 18)
 	sm.add_theme_constant_override("margin_bottom", 14)
 	var sv := VBoxContainer.new()
 	sv.add_theme_constant_override("separation", 8)
 	var stitle := Label.new()
-	stitle.text = "Saves & Storage"
+	stitle.text = "SAVES & STORAGE"
 	stitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	stitle.add_theme_font_override("font", PixelTheme.get_display_font())
-	stitle.add_theme_font_size_override("font_size", 18)
+	stitle.add_theme_font_size_override("font_size", 17)
 	stitle.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
 	sv.add_child(stitle)
 
@@ -701,7 +933,7 @@ func _build_v8_studio_ui() -> void:
 
 	var clean_btn := Button.new()
 	clean_btn.text = "Clean Temp"
-	clean_btn.custom_minimum_size = Vector2(92, 34)
+	clean_btn.custom_minimum_size = Vector2(96, 38)
 	clean_btn.pressed.connect(func() -> void:
 		if SaveManager != null:
 			SaveManager.cleanup_temp_files()
@@ -712,7 +944,7 @@ func _build_v8_studio_ui() -> void:
 
 	var sclose := Button.new()
 	sclose.text = "Close"
-	sclose.custom_minimum_size = Vector2(72, 34)
+	sclose.custom_minimum_size = Vector2(78, 38)
 	sclose.pressed.connect(func() -> void: _hide_panel_animated(_saves_panel))
 	foot.add_child(sclose)
 	sv.add_child(foot)
@@ -771,6 +1003,14 @@ func _haptic(ms: int = 22) -> void:
 		Input.vibrate_handheld(ms)
 
 
+func _fmt_compact(v: int) -> String:
+	if v >= 1000000:
+		return "%.1fM" % (float(v) / 1000000.0)
+	if v >= 10000:
+		return "%.1fK" % (float(v) / 1000.0)
+	return str(v)
+
+
 func _jump_to_hotspot() -> void:
 	if sim == null or not sim.has_method("get_best_hotspot"):
 		return
@@ -782,7 +1022,6 @@ func _jump_to_hotspot() -> void:
 	var cid: int = int(hs.get("city_id", -1))
 	var aid: int = int(hs.get("agent_id", -1))
 	director.disable()
-	_dir_btn.text = "Cam"
 	_style_toggle_btn(_dir_btn, false)
 	_renderer.follow_kingdom_id = -1
 	_renderer.follow_agent_id = -1
@@ -814,12 +1053,13 @@ func _refresh_saves_panel() -> void:
 		var info: Dictionary = SaveManager.get_slot_info(sid)
 		var exists: bool = bool(info.get("exists", false))
 		var card := PanelContainer.new()
-		card.add_theme_stylebox_override("panel", PixelTheme.make_card_box(PixelTheme.COL_BORDER_GOLD if exists else Color(0.28, 0.24, 0.20, 0.5)))
+		card.add_theme_stylebox_override("panel", PixelTheme.make_card_box(PixelTheme.COL_GOLD if exists else Color(1.0, 1.0, 1.0, 0.14)))
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
 		var info_box := VBoxContainer.new()
 		info_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var name_l := Label.new()
+		name_l.add_theme_font_override("font", PixelTheme.get_body_font_semi())
 		name_l.add_theme_font_size_override("font_size", 13)
 		name_l.text = str(slot_labels.get(sid, sid.capitalize()))
 		name_l.add_theme_color_override("font_color", PixelTheme.COL_GOLD if exists else PixelTheme.COL_MUTED)
@@ -829,9 +1069,9 @@ func _refresh_saves_panel() -> void:
 		sub_l.add_theme_color_override("font_color", PixelTheme.COL_TEXT if exists else PixelTheme.COL_MUTED)
 		if exists:
 			var kb: float = float(info.get("size_bytes", 0)) / 1024.0
-			sub_l.text = "Y%d · %s · %d Emp · %d Pop · %.0f KB" % [
+			sub_l.text = "Y%d · %s · %d Emp · %s Pop · %.0f KB" % [
 				int(info.get("year", 1)), str(info.get("era", "Realm")),
-				int(info.get("empires", 0)), int(info.get("pop", 0)), kb,
+				int(info.get("empires", 0)), _fmt_compact(int(info.get("pop", 0))), kb,
 			]
 		else:
 			sub_l.text = "Empty slot"
@@ -840,9 +1080,12 @@ func _refresh_saves_panel() -> void:
 
 		var save_b := Button.new()
 		save_b.text = "Save"
-		save_b.custom_minimum_size = Vector2(58, 34)
+		save_b.icon = PixelTheme.get_hud_icon("save")
+		save_b.custom_minimum_size = Vector2(72, 38)
 		var cap_sid: String = sid
 		save_b.pressed.connect(func() -> void:
+			if _is_busy():
+				return
 			var sr: Dictionary = SaveManager.save_realm_slot(cap_sid, sim)
 			_show_toast(str(sr.get("msg", "Saved")))
 			_refresh_saves_panel()
@@ -851,18 +1094,24 @@ func _refresh_saves_panel() -> void:
 
 		var load_b := Button.new()
 		load_b.text = "Load"
+		load_b.icon = PixelTheme.get_hud_icon("load")
 		load_b.disabled = not exists
-		load_b.custom_minimum_size = Vector2(58, 34)
+		load_b.custom_minimum_size = Vector2(72, 38)
 		load_b.pressed.connect(func() -> void:
-			_load_realm_from_slot(cap_sid)
+			if _is_busy():
+				return
+			_request_load_slot(cap_sid)
 		)
 		row.add_child(load_b)
 
 		var del_b := Button.new()
-		del_b.text = "Del"
+		del_b.text = ""
+		del_b.icon = PixelTheme.get_hud_icon("close")
 		del_b.disabled = not exists
-		del_b.custom_minimum_size = Vector2(46, 34)
+		del_b.custom_minimum_size = Vector2(38, 38)
 		del_b.pressed.connect(func() -> void:
+			if _is_busy():
+				return
 			SaveManager.delete_realm_slot(cap_sid)
 			_show_toast("Deleted %s" % str(slot_labels.get(cap_sid, cap_sid)))
 			_refresh_continue_btn()
@@ -876,69 +1125,46 @@ func _refresh_saves_panel() -> void:
 	_saves_storage_lbl.text = "Storage Used: %.1f KB (compressed GZIP)" % tot_kb
 
 
-func _load_realm_from_slot(slot_id: String) -> void:
-	if SaveManager == null:
-		return
-	var lr: Dictionary = SaveManager.load_realm_slot(slot_id, sim)
-	if not bool(lr.get("ok", false)):
-		_show_toast(str(lr.get("msg", "Load failed")))
-		return
-	_hide_panel_animated(_saves_panel)
-	_hide_panel_animated(_inspector_panel)
-	_inspected_agent_id = -1
-	_inspected_city_id = -1
-	_inspected_kingdom_id = -1
-	_renderer.set_selected_city(-1)
-	_renderer.set_selected_agent(-1)
-	_renderer.follow_agent_id = -1
-	_renderer.follow_kingdom_id = -1
-	director.reset()
-	_dir_btn.text = "Cam"
-	_style_toggle_btn(_dir_btn, false)
-	if sim.atlas != null and sim.atlas.has_method("clear_banner_cache"):
-		sim.atlas.clear_banner_cache()
-	_renderer.attach_sim(sim)
-	_minimap.sim = sim
-	if _minimap.has_method("invalidate"):
-		_minimap.invalidate()
-	_refresh_continue_btn()
-	_minimap.camera = _camera
-	var ldata: Dictionary = lr.get("data", {}) as Dictionary
-	if ldata.has("cam_pos") and _camera != null:
-		_renderer.focus_world_pos(ldata["cam_pos"] as Vector2, float(ldata.get("cam_zoom", 0.72)))
-	for ch: Node in _chronicle_vbox.get_children():
-		ch.queue_free()
-	_refresh_hud()
-	_diplo_dirty = true
-	if _title_overlay.visible:
-		_dismiss_title_overlay()
-	_show_toast(str(lr.get("msg", "Loaded!")))
-
-
 func _bounce_btn(btn: Control) -> void:
 	if btn == null:
 		return
+	var key: int = btn.get_instance_id()
+	if _bounce_tweens.has(key):
+		var old_tw: Tween = _bounce_tweens[key] as Tween
+		if old_tw != null and is_instance_valid(old_tw):
+			old_tw.kill()
+		_bounce_tweens.erase(key)
 	btn.pivot_offset = btn.size * 0.5
 	var tw := create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
-	tw.tween_property(btn, "scale", Vector2(0.93, 0.93), 0.06)
+	tw.tween_property(btn, "scale", Vector2(0.94, 0.94), 0.06)
 	tw.tween_property(btn, "scale", Vector2.ONE, 0.11)
+	tw.tween_callback(func() -> void: _bounce_tweens.erase(key))
+	_bounce_tweens[key] = tw
 
 
 func _style_toggle_btn(btn: Button, active: bool) -> void:
+	if btn == null:
+		return
 	btn.add_theme_stylebox_override("normal", _gold_btn_sb if active else _normal_btn_sb)
-	btn.add_theme_color_override("font_color", Color(1.0, 0.96, 0.80) if active else PixelTheme.COL_TEXT)
+	btn.add_theme_stylebox_override("hover", _gold_btn_sb if active else PixelTheme.make_flat_btn(PixelTheme.COL_BTN_HOVER, Color(1.0, 1.0, 1.0, 0.20), 9, 10.0, 6.0))
+	var fg: Color = PixelTheme.COL_GOLD_TEXT if active else PixelTheme.COL_TEXT
+	var ic_c: Color = PixelTheme.COL_GOLD if active else PixelTheme.COL_TEXT
+	btn.add_theme_color_override("font_color", fg)
+	btn.add_theme_color_override("icon_normal_color", ic_c)
 
 
 func _build_speed_buttons() -> void:
 	var speeds: Array[float] = [0.0, 1.0, 2.0, 4.0, 8.0]
-	var labels: Array[String] = ["", "1x", "2x", "4x", "8x"]
+	var labels: Array[String] = ["", "1×", "2×", "4×", "8×"]
 	for i in range(speeds.size()):
 		var btn := Button.new()
 		btn.text = labels[i]
 		if i == 0:
-			btn.icon = PixelTheme.get_ui_frame_icon("pause")
+			btn.icon = PixelTheme.get_hud_icon("pause")
 			btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		btn.custom_minimum_size = Vector2(44, 34)
+		btn.custom_minimum_size = Vector2(46, 40)
+		btn.add_theme_font_override("font", PixelTheme.get_body_font_semi())
+		btn.add_theme_font_size_override("font_size", 12)
 		var spd: float = speeds[i]
 		btn.pressed.connect(func() -> void:
 			_bounce_btn(btn)
@@ -949,16 +1175,19 @@ func _build_speed_buttons() -> void:
 
 func _build_lens_buttons() -> void:
 	var defs: Array[Array] = [
-		["Pol", WorldObserverRenderer.Lens.POLITICAL],
-		["Bio", WorldObserverRenderer.Lens.BIOMES],
-		["War", WorldObserverRenderer.Lens.WARS_TRADE],
+		["Pol", "lens_pol", WorldObserverRenderer.Lens.POLITICAL],
+		["Bio", "lens_bio", WorldObserverRenderer.Lens.BIOMES],
+		["War", "lens_war", WorldObserverRenderer.Lens.WARS_TRADE],
 	]
 	for d: Array in defs:
 		var btn := Button.new()
 		btn.text = str(d[0])
-		btn.custom_minimum_size = Vector2(52, 26)
-		btn.add_theme_font_size_override("font_size", 11)
-		var lv: int = int(d[1])
+		btn.icon = PixelTheme.get_hud_icon(str(d[1]))
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.custom_minimum_size = Vector2(50, 36)
+		btn.add_theme_font_override("font", PixelTheme.get_body_font_semi())
+		btn.add_theme_font_size_override("font_size", 10)
+		var lv: int = int(d[2])
 		btn.pressed.connect(func() -> void:
 			_bounce_btn(btn)
 			_renderer.lens = lv
@@ -982,10 +1211,15 @@ func _highlight_lens_btn(active_lens: int) -> void:
 			var seg_sb: StyleBoxFlat = PixelTheme.make_segment_btn_box(is_act, i, total)
 			b.add_theme_stylebox_override("normal", seg_sb)
 			b.add_theme_stylebox_override("hover", seg_sb)
-			b.add_theme_color_override("font_color", Color(1.0, 0.96, 0.82) if is_act else PixelTheme.COL_MUTED)
+			b.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT if is_act else PixelTheme.COL_MUTED)
+			b.add_theme_color_override("icon_normal_color", PixelTheme.COL_GOLD if is_act else PixelTheme.COL_MUTED)
 
 
-func _get_power_icon_safe(power_id: String) -> Texture2D:
+func _get_power_icon_safe(power_id: String, fallback_hud: String = "") -> Texture2D:
+	if not fallback_hud.is_empty():
+		var ht: Texture2D = PixelTheme.get_hud_icon(fallback_hud)
+		if ht != null:
+			return ht
 	if sim != null and sim.atlas != null and sim.atlas.has_method("get_power_icon"):
 		var t: Texture2D = sim.atlas.get_power_icon(power_id)
 		if t != null:
@@ -1013,7 +1247,8 @@ func _arm_or_toggle_power(power_id: String) -> void:
 	_armed_power_label = str(pd.get("label", power_id))
 	_armed_power_color = pd.get("color", PixelTheme.COL_GOLD) as Color
 	var rad: float = float(pd.get("radius", 64.0))
-	_armed_icon.texture = _get_power_icon_safe(power_id)
+	_armed_icon.texture = _get_power_icon_safe(power_id, str(pd.get("icon", "")))
+	_armed_icon.modulate = _armed_power_color
 	_armed_lbl.text = "%s · Tap map to cast" % _armed_power_label
 	_armed_pill.visible = true
 	if _renderer.has_method("set_armed_power"):
@@ -1024,21 +1259,25 @@ func _arm_or_toggle_power(power_id: String) -> void:
 func _disarm_power() -> void:
 	_armed_power = ""
 	_armed_power_label = ""
-	_armed_pill.visible = false
-	if _renderer.has_method("set_armed_power"):
+	if _armed_pill != null:
+		_armed_pill.visible = false
+	if _renderer != null and _renderer.has_method("set_armed_power"):
 		_renderer.set_armed_power("", 0.0, Color.WHITE)
-	if _powers_dock.visible:
+	if _powers_dock != null and _powers_dock.visible:
 		_refresh_powers_grid()
 
 
 func _build_powers_dock() -> void:
 	_power_tab_btns.clear()
+	var tab_icons := {"Sky": "sky", "Bless": "heart", "Chaos": "chaos"}
 	for tab_name: String in POWER_TABS:
 		var tb := Button.new()
 		tb.text = tab_name
+		tb.icon = PixelTheme.get_hud_icon(str(tab_icons.get(tab_name, "powers")))
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tb.custom_minimum_size = Vector2(0, 30)
-		tb.add_theme_font_override("font", PixelTheme.get_display_font())
+		tb.custom_minimum_size = Vector2(0, 34)
+		tb.add_theme_font_override("font", PixelTheme.get_body_font_semi())
+		tb.add_theme_font_size_override("font_size", 12)
 		var cap_tab: String = tab_name
 		tb.pressed.connect(func() -> void:
 			_bounce_btn(tb)
@@ -1065,16 +1304,19 @@ func _refresh_powers_grid() -> void:
 		var pd: Dictionary = pd_var
 		var pid: String = str(pd["id"])
 		var label_txt: String = str(pd["label"])
+		var hint_txt: String = str(pd.get("hint", ""))
+		var tint: Color = pd.get("color", PixelTheme.COL_GOLD) as Color
 		var is_armed: bool = (_armed_power == pid)
 		var btn := Button.new()
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.custom_minimum_size = Vector2(88, 68)
-		btn.text = label_txt
-		btn.icon = _get_power_icon_safe(pid)
+		btn.custom_minimum_size = Vector2(96, 84)
+		btn.text = "%s\n%s" % [label_txt, hint_txt] if not hint_txt.is_empty() else label_txt
+		btn.icon = _get_power_icon_safe(pid, str(pd.get("icon", "")))
 		btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
 		btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		btn.expand_icon = false
-		btn.add_theme_font_size_override("font_size", 11)
+		btn.add_theme_font_size_override("font_size", 10)
+		btn.add_theme_color_override("icon_normal_color", tint)
 		_style_toggle_btn(btn, is_armed)
 		btn.pressed.connect(func() -> void:
 			_bounce_btn(btn)
@@ -1088,8 +1330,10 @@ func _build_inspector_quick_powers() -> void:
 	for i in range(4):
 		var btn := Button.new()
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.custom_minimum_size = Vector2(0, 32)
-		btn.add_theme_font_size_override("font_size", 10)
+		btn.custom_minimum_size = Vector2(0, 44)
+		btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		btn.add_theme_font_size_override("font_size", 9)
 		var slot: int = i
 		btn.pressed.connect(func() -> void:
 			_bounce_btn(btn)
@@ -1106,25 +1350,27 @@ func _update_inspector_quick_buttons() -> void:
 	var defs: Array[Array]
 	if _inspected_agent_id < 0 and _inspected_city_id >= 0:
 		defs = [
-			["festival", "Feast"],
-			["spawn_champion", "Recruit"],
-			["spark_war", "War/Peace"],
-			["meteor_shower", "Meteor"],
+			["festival", "feast", "Feast"],
+			["spawn_champion", "recruit", "Recruit"],
+			["spark_war", "peace", "Diplo"],
+			["meteor_shower", "sky", "Meteor"],
 		]
 	else:
 		defs = [
-			["golden_age", "Bless"],
-			["spawn_champion", "Hero"],
-			["spark_war", "War"],
-			["meteor_shower", "Meteor"],
+			["golden_age", "bless", "Bless"],
+			["spawn_champion", "recruit", "Hero"],
+			["spark_war", "war", "War"],
+			["meteor_shower", "sky", "Meteor"],
 		]
 	for i in range(4):
 		var b: Button = _insp_quick_btns[i]
-		b.text = str(defs[i][1])
-		b.icon = _get_power_icon_safe(str(defs[i][0]))
+		b.text = str(defs[i][2])
+		b.icon = _get_power_icon_safe(str(defs[i][0]), str(defs[i][1]))
 
 
 func _on_inspector_quick_slot(slot: int) -> void:
+	if _is_busy():
+		return
 	if _inspected_agent_id >= 0:
 		var ag: Dictionary = sim.get_agent_by_id(_inspected_agent_id)
 		if ag.is_empty() or float(ag["hp"]) <= 0.0:
@@ -1198,33 +1444,6 @@ func _on_inspector_quick_slot(slot: int) -> void:
 		_renderer.push_world_banner(str(res.get("msg", "Blocked")), Color(0.85, 0.72, 0.62, 1.0), target_p)
 
 
-func _generate_new_world() -> void:
-	if _boot_loading:
-		return
-	director.reset()
-	_dir_btn.text = "Cam"
-	_style_toggle_btn(_dir_btn, false)
-	if sim.atlas != null and sim.atlas.has_method("clear_banner_cache"):
-		sim.atlas.clear_banner_cache()
-	_inspected_agent_id = -1
-	_inspected_city_id = -1
-	_inspected_kingdom_id = -1
-	_last_era_txt = ""
-	_last_season_txt = ""
-	_last_emp_val = -1
-	_last_city_val = -1
-	_last_pop_val = -1
-	_last_war_val = -1
-	_renderer.set_selected_city(-1)
-	_renderer.set_selected_agent(-1)
-	_renderer.follow_agent_id = -1
-	_renderer.follow_kingdom_id = -1
-	_hide_panel_animated(_inspector_panel)
-	for ch: Node in _chronicle_vbox.get_children():
-		ch.queue_free()
-	_run_boot_sequence(false)
-
-
 func _set_speed(m: float) -> void:
 	speed_mult = m
 	is_paused = (m <= 0.0)
@@ -1244,11 +1463,10 @@ func _open_updates() -> void:
 
 
 func _process(delta: float) -> void:
-	if _boot_loading:
+	if _is_busy():
 		return
 	if _armed_pill.visible:
-		_armed_pill.modulate.a = 0.86 + 0.14 * sin(_diplo_elapsed * 5.0)
-	# Smart FPS Throttle: keep 60 FPS (or user cap) during active FX, glides, drags or zooms even while paused!
+		_armed_pill.modulate.a = 0.88 + 0.12 * sin(_diplo_elapsed * 5.0)
 	var force_smooth: bool = _renderer.has_active_fx() or _renderer.is_camera_active()
 	var idle_throttle: bool = (not force_smooth) and (
 		is_paused
@@ -1291,9 +1509,8 @@ func _process(delta: float) -> void:
 				var pending_ticks: float = _accum / TICK_DT
 				var batch_mult: float = clampf(pending_ticks * 0.5 if steps_run == 0 else pending_ticks, 1.0, 2.5 if steps_run == 0 else 2.0)
 				var consume: float = minf(TICK_DT * batch_mult, _accum)
-				var step_dt: float = consume
 				_accum -= consume
-				sim.step_fast(step_dt, true)
+				sim.step_fast(consume, true)
 				steps_run += 1
 				if (Time.get_ticks_usec() - sim_start_usec) >= SIM_BUDGET_USEC:
 					break
@@ -1313,7 +1530,7 @@ func _process(delta: float) -> void:
 
 	var alpha: float = clampf(_accum / TICK_DT, 0.0, 1.0)
 	_renderer.render_frame(delta, alpha)
-	# Minimap 2 Hz calm throttle (instant refresh while camera pans or zooms)
+
 	_minimap_calm_t += delta
 	var cam_moved: bool = true
 	if _camera != null:
@@ -1369,28 +1586,57 @@ func _refresh_hud() -> void:
 	if era_t != _last_era_txt:
 		_era_lbl.text = era_t
 		_last_era_txt = era_t
-	var season_t: String = "Y%d · %s · %s" % [sim.year, sim.get_season_name(), sim.get_weather_name()]
+	var s_name: String = sim.get_season_name()
+	var season_t: String = "Y%d · %s" % [sim.year, s_name]
 	if season_t != _last_season_txt:
 		_season_lbl.text = season_t
 		_last_season_txt = season_t
+	var skey: String = "season_" + s_name.to_lower()
+	if skey != _last_season_key:
+		_last_season_key = skey
+		var stex: Texture2D = PixelTheme.get_hud_icon(skey)
+		if stex != null:
+			_season_icon.texture = stex
+		var scol: Color = PixelTheme.COL_EMERALD
+		if s_name == "Summer":
+			scol = PixelTheme.COL_AMBER
+		elif s_name == "Autumn":
+			scol = Color(0.95, 0.56, 0.28)
+		elif s_name == "Winter":
+			scol = PixelTheme.COL_SKY
+		_season_icon.modulate = scol
+	var w_name: String = sim.get_weather_name().to_lower()
+	var wkey: String = "weather_clear"
+	if w_name.contains("snow"):
+		wkey = "weather_snow"
+	elif w_name.contains("rain") or w_name.contains("storm"):
+		wkey = "weather_rain"
+	if wkey != _last_weather_key:
+		_last_weather_key = wkey
+		var wtex: Texture2D = PixelTheme.get_hud_icon(wkey)
+		if wtex != null:
+			_weather_icon.texture = wtex
+		_weather_icon.modulate = PixelTheme.COL_SKY if wkey != "weather_clear" else PixelTheme.COL_GOLD
 	var emp_v: int = sim.get_alive_kingdoms_count()
 	if emp_v != _last_emp_val:
 		_emp_lbl.text = str(emp_v)
 		_last_emp_val = emp_v
 	var city_v: int = sim.cities.size()
 	if city_v != _last_city_val:
-		_city_lbl.text = str(city_v)
+		_city_lbl.text = _fmt_compact(city_v)
 		_last_city_val = city_v
 	var total_pop: int = 0
 	for c: Dictionary in sim.cities:
 		total_pop += int(c.get("pop", 0))
 	if total_pop != _last_pop_val:
-		_pop_lbl.text = str(total_pop)
+		_pop_lbl.text = _fmt_compact(total_pop)
 		_last_pop_val = total_pop
 	var war_v: int = sim.total_wars
 	if war_v != _last_war_val:
 		_war_lbl.text = str(war_v)
-		_war_lbl.add_theme_color_override("font_color", PixelTheme.COL_CRIMSON if war_v > 0 else PixelTheme.COL_MUTED)
+		var wcol: Color = PixelTheme.COL_CRIMSON if war_v > 0 else PixelTheme.COL_MUTED
+		_war_lbl.add_theme_color_override("font_color", wcol)
+		_war_icon.modulate = wcol
 		_last_war_val = war_v
 
 
@@ -1398,10 +1644,9 @@ func _on_chronicle_added(entry: Dictionary) -> void:
 	_diplo_dirty = true
 	var accent: Color = entry.get("color", PixelTheme.COL_GOLD) as Color
 	var wp: Vector2 = entry.get("pos", WORLD_CENTER) as Vector2
-	var icon_key: String = str(entry.get("icon", "chat"))
-	var msg: String = str(entry["text"])
+	var icon_key: String = str(entry.get("icon", "chronicle"))
+	var msg: String = str(entry.get("text", ""))
 
-	# Surface major world banners softly in-world during active play
 	if not _title_overlay.visible and (icon_key == "sword" or icon_key == "flame" or icon_key == "skull"):
 		_renderer.push_world_banner(msg, accent, wp)
 		var msg_lc: String = msg.to_lower()
@@ -1411,16 +1656,18 @@ func _on_chronicle_added(entry: Dictionary) -> void:
 		director.notify_event(wp, msg.substr(0, 32), 1.56, 118.0)
 
 	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(0, 42)
 	card.add_theme_stylebox_override("panel", PixelTheme.make_event_card_box(accent))
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
-	var itex: Texture2D = PixelTheme.get_ui_frame_icon(icon_key)
-	if itex == null:
+	row.add_theme_constant_override("separation", 8)
+	var itex: Texture2D = PixelTheme.get_hud_icon(icon_key)
+	if itex == null and sim.atlas != null:
 		itex = sim.atlas.get_ui_icon(icon_key)
 	if itex != null:
 		var badge := TextureRect.new()
 		badge.texture = itex
-		badge.custom_minimum_size = Vector2(15, 15)
+		badge.modulate = accent
+		badge.custom_minimum_size = Vector2(18, 18)
 		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		badge.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		badge.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -1430,16 +1677,15 @@ func _on_chronicle_added(entry: Dictionary) -> void:
 	btn.flat = true
 	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	btn.custom_minimum_size = Vector2(0, 24)
+	btn.custom_minimum_size = Vector2(0, 28)
 	btn.text = msg
 	btn.clip_text = true
 	btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	btn.add_theme_font_size_override("font_size", 11)
 	btn.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
-	btn.add_theme_color_override("font_hover_color", accent.lightened(0.28))
+	btn.add_theme_color_override("font_hover_color", accent.lightened(0.25))
 	btn.pressed.connect(func() -> void:
 		director.disable()
-		_dir_btn.text = "Cam"
 		_style_toggle_btn(_dir_btn, false)
 		_renderer.follow_kingdom_id = -1
 		_renderer.follow_agent_id = -1
@@ -1454,7 +1700,7 @@ func _on_chronicle_added(entry: Dictionary) -> void:
 		var old: Node = _chronicle_vbox.get_child(_chronicle_vbox.get_child_count() - 1)
 		_chronicle_vbox.remove_child(old)
 		old.queue_free()
-	var fade_levels: Array[float] = [1.0, 0.86, 0.68]
+	var fade_levels: Array[float] = [1.0, 0.84, 0.66]
 	for ci in range(_chronicle_vbox.get_child_count()):
 		var ch_card: Control = _chronicle_vbox.get_child(ci) as Control
 		if ch_card == null:
@@ -1465,7 +1711,7 @@ func _on_chronicle_added(entry: Dictionary) -> void:
 
 
 func _on_world_tapped(wp: Vector2, tile: Vector2i) -> void:
-	if _title_overlay.visible or not sim.world.in_bounds(tile.x, tile.y):
+	if _is_busy() or _title_overlay.visible or sim.world == null or not sim.world.in_bounds(tile.x, tile.y):
 		return
 	if not _armed_power.is_empty():
 		var res: Dictionary = sim.cast_power(_armed_power, wp)
@@ -1477,8 +1723,7 @@ func _on_world_tapped(wp: Vector2, tile: Vector2i) -> void:
 		else:
 			_renderer.push_world_banner(msg, Color(0.86, 0.72, 0.62, 1.0), wp)
 		return
-	# Priority 1: tap individual character for unique Character Card!
-	# (When zoomed far out, prioritize Heroes/Legends so kingdom taps stay effortless.)
+
 	var tap_r: float = clampf(24.0 / maxf(_camera.zoom.x, 0.85), 14.0, 28.0)
 	var hit_agent: Dictionary = sim.find_agent_near(wp, tap_r)
 	if not hit_agent.is_empty() and (_camera.zoom.x >= 0.78 or bool(hit_agent.get("is_hero", false)) or int(hit_agent.get("kills", 0)) >= 3):
@@ -1489,7 +1734,7 @@ func _on_world_tapped(wp: Vector2, tile: Vector2i) -> void:
 		_renderer.set_selected_agent(_inspected_agent_id)
 		_update_inspector_quick_buttons()
 		_render_agent_inspector(hit_agent)
-		_show_panel_animated(_inspector_panel, Vector2(0.0, 14.0))
+		_show_panel_animated(_inspector_panel, Vector2(-18.0, 0.0))
 		if audio != null:
 			audio.play("tap", -12.0)
 		return
@@ -1524,7 +1769,7 @@ func _on_world_tapped(wp: Vector2, tile: Vector2i) -> void:
 		return
 	_update_inspector_quick_buttons()
 	_render_kingdom_city_inspector(kid, near_city)
-	_show_panel_animated(_inspector_panel, Vector2(0.0, 14.0))
+	_show_panel_animated(_inspector_panel, Vector2(-18.0, 0.0))
 	if audio != null:
 		audio.play("tap", -12.0)
 
@@ -1574,10 +1819,10 @@ func _render_kingdom_city_inspector(kid: int, near_city: Dictionary) -> void:
 				int(cm.get("roads", 0)), int(cm.get("farms", 0)), int(cm.get("trade_routes", 0)),
 				int(cm.get("bridges", 0)), float(cm.get("crop_bonus", 1.0)), fert_tag,
 			]
-	_insp_body.text = "%s%s · %s (Age %d · %s)\nTech %s · Stability %d%% · Exh %d%% · %s\nCities %d · Pop %d · Kills %d · Wins %d\nFood %d · Wood %d · Stone %d · Gold %d\nAllies: %s\nWars: %s" % [
+	_insp_body.text = "%s%s · %s (Age %d · %s)\nTech %s · Stability %d%% · Exh %d%% · %s\nCities %d · Pop %s · Kills %d · Wins %d\nFood %d · Wood %d · Stone %d · Gold %d\nAllies: %s\nWars: %s" % [
 		city_line, str(k["leader"]), str(k.get("dynasty", "House")), int(k.get("ruler_age", 30)), str(k.get("temperament", "Balanced")),
 		tech_s, int(round(stab_v)), exh_v, str(k["archetype"]),
-		city_cnt, sim.get_kingdom_pop(kid), int(k["kills"]), int(k["wars_won"]),
+		city_cnt, _fmt_compact(sim.get_kingdom_pop(kid)), int(k["kills"]), int(k["wars_won"]),
 		int(k["food"]), int(k["wood"]), int(k["stone"]), int(k["gold"]),
 		", ".join(allies) if not allies.is_empty() else "None",
 		", ".join(wars) if not wars.is_empty() else "None",
@@ -1609,9 +1854,9 @@ func _render_agent_inspector(a: Dictionary) -> void:
 		var kk: Dictionary = sim.get_kingdom(kid)
 		_insp_banner.texture = sim.atlas.get_banner_tex(kid, kk.get("color", Color.GOLD) as Color)
 	else:
-		_insp_banner.texture = load("res://assets/ui/ic_scroll.png") as Texture2D if ResourceLoader.exists("res://assets/ui/ic_scroll.png") else null
+		_insp_banner.texture = PixelTheme.get_hud_icon("pop")
 
-	var kcol: Color = sim.kingdom_color_map.get(kid, Color(0.92, 0.84, 0.60)) as Color
+	var kcol: Color = sim.kingdom_color_map.get(kid, PixelTheme.COL_GOLD) as Color
 	if _insp_accent_bar != null:
 		_insp_accent_bar.color = kcol
 	var full_title: String = ("%s %s" % [nm, ep]) if not ep.is_empty() else nm
@@ -1682,21 +1927,20 @@ func _refresh_diplo() -> void:
 		var alive: bool = bool(k["alive"])
 		var btn := Button.new()
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn.custom_minimum_size = Vector2(0, 40)
+		btn.custom_minimum_size = Vector2(0, 42)
 		btn.icon = sim.atlas.get_banner_tex(kid, k["color"] as Color)
-		btn.text = "%s%s [%s · T%s]  Pop %d · Kills %d" % [
+		btn.text = "%s%s [%s · T%s]  Pop %s · Kills %d" % [
 			"" if alive else "[FALLEN] ", str(k["name"]),
 			str(RealmWorldSim.RACE_NAMES.get(int(k["race"]), "?")),
 			RealmWorldSim.TECH_ROMAN[clampi(int(k["tech"]), 0, 3)],
-			sim.get_kingdom_pop(kid), int(k["kills"]),
+			_fmt_compact(sim.get_kingdom_pop(kid)), int(k["kills"]),
 		]
-		btn.add_theme_color_override("font_color", (k["color"] as Color).lightened(0.25) if alive else Color(0.55, 0.55, 0.55))
+		btn.add_theme_color_override("font_color", (k["color"] as Color).lightened(0.25) if alive else PixelTheme.COL_MUTED)
 		btn.pressed.connect(func() -> void:
 			var cap: Dictionary = sim._find_kingdom_capital(kid)
 			if not cap.is_empty():
 				var ct: Vector2i = cap["tile"]
 				director.disable()
-				_dir_btn.text = "Cam"
 				_style_toggle_btn(_dir_btn, false)
 				_renderer.set_selected_city(int(cap.get("id", -1)))
 				_inspected_agent_id = -1
@@ -1713,6 +1957,7 @@ func _refresh_diplo() -> void:
 	if sim.active_wars.is_empty():
 		var nl := Label.new()
 		nl.text = "Peace reigns across the realm."
+		nl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 		_war_vbox.add_child(nl)
 	else:
 		for wk in sim.active_wars.keys():
@@ -1721,8 +1966,9 @@ func _refresh_diplo() -> void:
 			var kb: Dictionary = sim.get_kingdom(int(wd["b"]))
 			var wb := Button.new()
 			wb.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			wb.custom_minimum_size = Vector2(0, 42)
-			wb.icon = PixelTheme.get_ui_frame_icon("sword")
+			wb.custom_minimum_size = Vector2(0, 44)
+			wb.icon = PixelTheme.get_hud_icon("war")
+			wb.add_theme_color_override("icon_normal_color", PixelTheme.COL_CRIMSON)
 			wb.text = "%s (Y%d)\n%s vs %s · %d dead" % [
 				str(wd["name"]), int(wd["start_year"]),
 				str(ka.get("name", "?")), str(kb.get("name", "?")), int(wd["casualties"]),
@@ -1730,7 +1976,6 @@ func _refresh_diplo() -> void:
 			var target_p: Vector2 = sim.capital_pos_map.get(int(wd["a"]), WORLD_CENTER) as Vector2
 			wb.pressed.connect(func() -> void:
 				director.disable()
-				_dir_btn.text = "Cam"
 				_style_toggle_btn(_dir_btn, false)
 				_renderer.follow_kingdom_id = -1
 				_renderer.follow_agent_id = -1
@@ -1747,13 +1992,13 @@ func _refresh_diplo() -> void:
 		var ok: Dictionary = sim.get_kingdom(own_id)
 		var lbtn := Button.new()
 		lbtn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		lbtn.custom_minimum_size = Vector2(0, 40)
-		lbtn.icon = PixelTheme.get_ui_frame_icon("gem")
+		lbtn.custom_minimum_size = Vector2(0, 42)
+		lbtn.icon = PixelTheme.get_hud_icon("milestone")
+		lbtn.add_theme_color_override("icon_normal_color", PixelTheme.COL_GOLD)
 		lbtn.text = "%s (+%s) — %s" % [str(lm["name"]), str(lm["bonus"]), str(ok["name"]) if not ok.is_empty() else "Unclaimed"]
 		var lt: Vector2i = lm["tile"]
 		lbtn.pressed.connect(func() -> void:
 			director.disable()
-			_dir_btn.text = "Cam"
 			_style_toggle_btn(_dir_btn, false)
 			_renderer.follow_kingdom_id = -1
 			_renderer.follow_agent_id = -1

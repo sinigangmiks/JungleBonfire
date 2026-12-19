@@ -20,7 +20,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-color = Color(0.03, 0.05, 0.04, 0.72)
+color = Color(0.024, 0.030, 0.042, 0.72)
 
 [node name="Center" type="CenterContainer" parent="."]
 layout_mode = 1
@@ -32,19 +32,19 @@ grow_vertical = 2
 mouse_filter = 2
 
 [node name="Panel" type="PanelContainer" parent="Center"]
-custom_minimum_size = Vector2(620, 440)
+custom_minimum_size = Vector2(600, 420)
 layout_mode = 2
 
 [node name="Margin" type="MarginContainer" parent="Center/Panel"]
 layout_mode = 2
-theme_override_constants/margin_left = 24
-theme_override_constants/margin_top = 20
-theme_override_constants/margin_right = 24
-theme_override_constants/margin_bottom = 20
+theme_override_constants/margin_left = 22
+theme_override_constants/margin_top = 18
+theme_override_constants/margin_right = 22
+theme_override_constants/margin_bottom = 18
 
 [node name="VBox" type="VBoxContainer" parent="Center/Panel/Margin"]
 layout_mode = 2
-theme_override_constants/separation = 14
+theme_override_constants/separation = 12
 
 [node name="HeaderRow" type="HBoxContainer" parent="Center/Panel/Margin/VBox"]
 layout_mode = 2
@@ -53,18 +53,18 @@ theme_override_constants/separation = 12
 [node name="TitleLabel" type="Label" parent="Center/Panel/Margin/VBox/HeaderRow"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 24
+theme_override_font_sizes/font_size = 22
 text = "Game Updates"
 
 [node name="StatusBadge" type="Label" parent="Center/Panel/Margin/VBox/HeaderRow"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 14
+theme_override_font_sizes/font_size = 12
 text = "IDLE"
 horizontal_alignment = 2
 
 [node name="VersionRow" type="HBoxContainer" parent="Center/Panel/Margin/VBox"]
 layout_mode = 2
-theme_override_constants/separation = 12
+theme_override_constants/separation = 10
 
 [node name="CurrentBox" type="PanelContainer" parent="Center/Panel/Margin/VBox/VersionRow"]
 layout_mode = 2
@@ -76,20 +76,20 @@ theme_override_constants/separation = 2
 
 [node name="CurrentCaption" type="Label" parent="Center/Panel/Margin/VBox/VersionRow/CurrentBox/CurrentVBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 12
+theme_override_font_sizes/font_size = 10
 text = "INSTALLED"
 horizontal_alignment = 1
 
 [node name="CurrentVersionLabel" type="Label" parent="Center/Panel/Margin/VBox/VersionRow/CurrentBox/CurrentVBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 20
-text = "v0.1.0"
+theme_override_font_sizes/font_size = 18
+text = "v13.0.0"
 horizontal_alignment = 1
 
 [node name="ArrowLabel" type="Label" parent="Center/Panel/Margin/VBox/VersionRow"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 22
-text = "->"
+theme_override_font_sizes/font_size = 18
+text = "→"
 vertical_alignment = 1
 
 [node name="LatestBox" type="PanelContainer" parent="Center/Panel/Margin/VBox/VersionRow"]
@@ -102,19 +102,19 @@ theme_override_constants/separation = 2
 
 [node name="LatestCaption" type="Label" parent="Center/Panel/Margin/VBox/VersionRow/LatestBox/LatestVBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 12
+theme_override_font_sizes/font_size = 10
 text = "LATEST RELEASE"
 horizontal_alignment = 1
 
 [node name="LatestVersionLabel" type="Label" parent="Center/Panel/Margin/VBox/VersionRow/LatestBox/LatestVBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 20
+theme_override_font_sizes/font_size = 18
 text = "—"
 horizontal_alignment = 1
 
 [node name="SizeBox" type="PanelContainer" parent="Center/Panel/Margin/VBox/VersionRow"]
+custom_minimum_size = Vector2(124, 0)
 layout_mode = 2
-custom_minimum_size = Vector2(130, 0)
 
 [node name="SizeVBox" type="VBoxContainer" parent="Center/Panel/Margin/VBox/VersionRow/SizeBox"]
 layout_mode = 2
@@ -122,30 +122,30 @@ theme_override_constants/separation = 2
 
 [node name="SizeCaption" type="Label" parent="Center/Panel/Margin/VBox/VersionRow/SizeBox/SizeVBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 12
+theme_override_font_sizes/font_size = 10
 text = "APK SIZE"
 horizontal_alignment = 1
 
 [node name="SizeLabel" type="Label" parent="Center/Panel/Margin/VBox/VersionRow/SizeBox/SizeVBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 20
+theme_override_font_sizes/font_size = 18
 text = "—"
 horizontal_alignment = 1
 
 [node name="StatusLabel" type="Label" parent="Center/Panel/Margin/VBox"]
-custom_minimum_size = Vector2(0, 28)
+custom_minimum_size = Vector2(0, 24)
 layout_mode = 2
-theme_override_font_sizes/font_size = 14
+theme_override_font_sizes/font_size = 13
 text = "Tap Check Now to query GitHub Releases."
 autowrap_mode = 2
 
 [node name="NotesTitle" type="Label" parent="Center/Panel/Margin/VBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 13
+theme_override_font_sizes/font_size = 11
 text = "RELEASE NOTES"
 
 [node name="NotesPanel" type="PanelContainer" parent="Center/Panel/Margin/VBox"]
-custom_minimum_size = Vector2(0, 165)
+custom_minimum_size = Vector2(0, 150)
 layout_mode = 2
 size_flags_vertical = 3
 
@@ -156,27 +156,27 @@ horizontal_scroll_mode = 0
 [node name="ReleaseNotesLabel" type="Label" parent="Center/Panel/Margin/VBox/NotesPanel/NotesScroll"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 14
+theme_override_font_sizes/font_size = 13
 text = "No release notes loaded yet."
 autowrap_mode = 2
 
 [node name="ButtonRow" type="HBoxContainer" parent="Center/Panel/Margin/VBox"]
 layout_mode = 2
-theme_override_constants/separation = 12
+theme_override_constants/separation = 10
 alignment = 2
 
 [node name="RetryButton" type="Button" parent="Center/Panel/Margin/VBox/ButtonRow"]
-custom_minimum_size = Vector2(140, 48)
+custom_minimum_size = Vector2(132, 44)
 layout_mode = 2
 text = "Retry Check"
 
 [node name="LaterButton" type="Button" parent="Center/Panel/Margin/VBox/ButtonRow"]
-custom_minimum_size = Vector2(130, 48)
+custom_minimum_size = Vector2(118, 44)
 layout_mode = 2
 text = "Close"
 
 [node name="UpdateNowButton" type="Button" parent="Center/Panel/Margin/VBox/ButtonRow"]
-custom_minimum_size = Vector2(170, 48)
+custom_minimum_size = Vector2(160, 44)
 layout_mode = 2
 disabled = true
 text = "Update Now"

@@ -1,12 +1,12 @@
 class_name RealmWorldSim
 extends RefCounted
 
-## Living Realms v12.0.0 — Instant Animated Splash, Studio HUD & Hardened Simulator (768x768 @ 8px)!
+## Living Realms v13.0.0 — Crash-Proof Time-Sliced Simulator & Async Save/Load (768x768 @ 8px)!
 ## - 12 starting kingdoms, 44 v9_* buildings, 100% animated cit_*/v10_* roster
 ## - Real bounded 8-way A* road pathfinding (min-heap, 1600-node cap, trunk reuse 0.58,
 ##   Douglas-Peucker simplification + centripetal Catmull-Rom alpha=0.5, zero loops/ocean stubs)
-## - Road speed boost (+35%), seasonal farm bonuses, volcanic fertility boom, 7 milestones,
-##   staggered idle wildlife ticks on 4x/8x, and schema v5 saves (1..5 compatible)
+## - Time-sliced coroutines (new_world_async, load_save_async, release_world_memory) keep
+##   every frame under ~12 ms on Android; A* road bursts capped per tick.
 
 signal chronicle_added(entry: Dictionary)
 signal world_event_fx(kind: String, pos: Vector2, color: Color)
@@ -163,6 +163,8 @@ const MAX_PROJECTILES: int = 90
 const MAX_TORNADOES: int = 3
 const MAX_ROAD_PATHS: int = 480
 const MAX_CHRONICLE: int = 60
+const MAX_ROAD_ASTAR_PER_TICK: int = 4
+const MAX_LOAD_ROAD_REBUILD: int = 64
 
 const AGGRO_RANGE: float = 140.0
 const AGGRO_RANGE_SQ: float = AGGRO_RANGE * AGGRO_RANGE
@@ -244,6 +246,9 @@ var _border_buf: PackedByteArray = PackedByteArray()
 var _astar_hf: PackedFloat32Array = PackedFloat32Array()
 var _astar_hn: PackedInt32Array = PackedInt32Array()
 var _road_keys: Dictionary = {}
+var is_generating: bool = false
+var _slice_t0: int = 0
+var _road_astar_budget_tick: int = MAX_ROAD_ASTAR_PER_TICK
 
 
 func _init() -> void:
@@ -256,11 +261,92 @@ func _init() -> void:
 	_border_buf.resize(RealmWorldGen.MAP_SIZE * RealmWorldGen.MAP_SIZE * 4)
 
 
+func _slice_begin() -> void:
+	_slice_t0 = Time.get_ticks_usec()
+
+
+func _slice_yield() -> void:
+	if Time.get_ticks_usec() - _slice_t0 > 9000:
+		var tree: SceneTree = Engine.get_main_loop() as SceneTree
+		if tree != null:
+			await tree.process_frame
+		_slice_t0 = Time.get_ticks_usec()
+
+
+func _report_progress(progress: Callable, frac: float, label: String) -> void:
+	if progress.is_valid():
+		progress.call(clampf(frac, 0.0, 1.0), label)
+
+
+func is_ready_to_save() -> bool:
+	return not is_generating and not kingdoms.is_empty() and world.owner_grid.size() == RealmWorldGen.MAP_SIZE * RealmWorldGen.MAP_SIZE
+
+
+func release_world_memory() -> void:
+	if world.has_method("release_memory"):
+		world.release_memory()
+	kingdoms.clear()
+	cities.clear()
+	buildings.clear()
+	for ci in range(chunk_buildings.size()):
+		(chunk_buildings[ci] as Array).clear()
+	road_paths.clear()
+	_road_keys.clear()
+	milestones_unlocked.clear()
+	fertility_years.clear()
+	farm_meta.clear()
+	agents.clear()
+	caravans.clear()
+	ghosts.clear()
+	birds.clear()
+	cats.clear()
+	projectiles.clear()
+	tornadoes.clear()
+	relations.clear()
+	active_wars.clear()
+	chronicle.clear()
+	kingdom_map.clear()
+	kingdom_color_map.clear()
+	kingdom_race_map.clear()
+	city_map.clear()
+	capital_pos_map.clear()
+	truce_years.clear()
+	_agent_idx_by_id.clear()
+	_dead_indices.clear()
+	for bi in range(_hash_buckets.size()):
+		(_hash_buckets[bi] as Array).clear()
+	_dirty_buckets.clear()
+	_astar_hf.clear()
+	_astar_hn.clear()
+	border_image = null
+	border_dirty = true
+
+
 func new_world(seed_val: int = -1) -> void:
 	prepare_world_boot()
 	generate_terrain_step(seed_val)
 	spawn_empires_step()
 	finalize_world_step()
+
+
+func new_world_async(seed_val: int = -1, progress: Callable = Callable()) -> void:
+	is_generating = true
+	_slice_begin()
+	prepare_world_boot()
+	_report_progress(progress, 0.02, "Shaping continents...")
+	await _slice_yield()
+	var gen_cb: Callable = func(f: float, lbl: String) -> void:
+		_report_progress(progress, lerpf(0.02, 0.55, clampf(f, 0.0, 1.0)), lbl)
+	if world.has_method("generate_async"):
+		await world.generate_async(seed_val, gen_cb)
+	else:
+		world.generate(seed_val)
+	_reset_sim_state()
+	await _slice_yield()
+	await spawn_empires_async(progress, 0.55, 0.85)
+	await finalize_world_async(progress, 0.85, 1.0)
+	_report_progress(progress, 1.0, "Realm ready")
+	is_generating = false
 
 
 func prepare_world_boot() -> void:
@@ -302,6 +388,8 @@ func _reset_sim_state() -> void:
 	_rr_parity = 0
 	_tick_parity = 0
 	_dead_indices.clear()
+	for bi in range(_hash_buckets.size()):
+		(_hash_buckets[bi] as Array).clear()
 	_dirty_buckets.clear()
 	_astar_hf.clear()
 	_astar_hn.clear()
@@ -388,6 +476,69 @@ func finalize_world_step() -> void:
 
 	_recount_wars()
 	_rebuild_border_image()
+	_log("Year 1: %d kingdoms awaken across a vast new continent." % kingdoms.size(), Color(0.98, 0.86, 0.42), WORLD_CENTER, "crown")
+
+
+func spawn_empires_async(progress: Callable = Callable(), p_lo: float = 0.55, p_hi: float = 0.85) -> void:
+	var total_p: int = maxi(1, KINGDOM_PRESETS.size())
+	var idx: int = 0
+	for preset: Dictionary in KINGDOM_PRESETS:
+		idx += 1
+		var race: int = int(preset["race"])
+		var spawn_tile: Vector2i = _find_kingdom_spawn(race)
+		if spawn_tile.x >= 0:
+			var k: Dictionary = _create_kingdom(str(preset["name"]), race, preset["color"] as Color, str(preset["arch"]))
+			var kid: int = int(k["id"])
+			var c: Dictionary = _create_city(kid, spawn_tile, true)
+			var cid: int = int(c["id"])
+			k["capital_id"] = cid
+			var cap_wp: Vector2 = world.tile_to_world(spawn_tile.x, spawn_tile.y)
+			capital_pos_map[kid] = cap_wp
+			for i in range(10):
+				var role: String = "soldier" if i < 3 else ("builder" if i == 3 else "citizen")
+				var off := Vector2(rng.randf_range(-28.0, 28.0), rng.randf_range(-28.0, 28.0))
+				_spawn_agent(kid, cid, race, role, cap_wp + off, false, i == 0)
+			_spawn_agent(kid, cid, race, "hero", cap_wp, true, false)
+			if race != Race.BLIGHT:
+				_spawn_farm_cluster(kid, cid, spawn_tile)
+		_report_progress(progress, lerpf(p_lo, p_hi, float(idx) / float(total_p)), "Founding %s..." % str(preset["name"]))
+		await _slice_yield()
+
+
+func finalize_world_async(progress: Callable = Callable(), p_lo: float = 0.85, p_hi: float = 1.0) -> void:
+	_report_progress(progress, p_lo, "Forging diplomacy...")
+	for i in range(kingdoms.size()):
+		for j in range(i + 1, kingdoms.size()):
+			var ka: Dictionary = kingdoms[i]
+			var kb: Dictionary = kingdoms[j]
+			var ida: int = int(ka["id"])
+			var idb: int = int(kb["id"])
+			if int(ka["race"]) == Race.BLIGHT or int(kb["race"]) == Race.BLIGHT:
+				set_relation(ida, idb, Relation.WAR)
+			elif int(ka["race"]) == int(kb["race"]):
+				set_relation(ida, idb, Relation.TRADE)
+			else:
+				set_relation(ida, idb, Relation.NEUTRAL)
+	await _slice_yield()
+
+	_report_progress(progress, lerpf(p_lo, p_hi, 0.20), "Populating wildlife...")
+	for w in range(76):
+		_spawn_wildlife()
+		if (w % 8) == 7:
+			await _slice_yield()
+	_init_birds()
+
+	var total_c: int = maxi(1, cities.size())
+	var ci: int = 0
+	for c_init: Dictionary in cities:
+		ci += 1
+		_connect_city_highways(c_init, 2)
+		_report_progress(progress, lerpf(p_lo, p_hi, 0.35 + 0.45 * (float(ci) / float(total_c))), "Connecting trade roads...")
+		await _slice_yield()
+
+	_recount_wars()
+	_report_progress(progress, lerpf(p_lo, p_hi, 0.85), "Painting borders...")
+	await _rebuild_border_image_async()
 	_log("Year 1: %d kingdoms awaken across a vast new continent." % kingdoms.size(), Color(0.98, 0.86, 0.42), WORLD_CENTER, "crown")
 
 
@@ -1319,7 +1470,7 @@ func _on_new_year() -> void:
 	_check_world_milestones()
 	_recount_wars()
 	# Clean automatic background save every 5 in-game years!
-	if year > 1 and (year % 5) == 0:
+	if year > 1 and (year % 5) == 0 and not is_generating:
 		auto_save_requested.emit()
 
 
@@ -1351,6 +1502,7 @@ func _check_landmarks() -> void:
 
 
 func _tick_cities_and_expansion() -> void:
+	_road_astar_budget_tick = MAX_ROAD_ASTAR_PER_TICK
 	var city_count: int = cities.size()
 	var pending_new_cities: Array[Dictionary] = []
 
@@ -1448,10 +1600,12 @@ func _tick_cities_and_expansion() -> void:
 						k["wood"] = float(k["wood"]) - 14.0
 						var bt_new := Vector2i(tx, ty)
 						_place_city_building(c, bt_new, false)
-						var r_anchor: Vector2i = _find_nearest_road_tile(bt_new, 18)
-						if r_anchor.x < 0 or r_anchor == bt_new:
-							r_anchor = cp
-						_pave_road_line(r_anchor, bt_new, _race_road_kind(race), _race_bridge_style(race))
+						if _road_astar_budget_tick > 0:
+							_road_astar_budget_tick -= 1
+							var r_anchor: Vector2i = _find_nearest_road_tile(bt_new, 18)
+							if r_anchor.x < 0 or r_anchor == bt_new:
+								r_anchor = cp
+							_pave_road_line(r_anchor, bt_new, _race_road_kind(race), _race_bridge_style(race))
 				elif world.get_biome(tx, ty) == RealmWorldGen.Biome.RIVER and rng.randf() < 0.42:
 					world.try_build_bridge(tx, ty, _race_bridge_style(race))
 
@@ -1471,8 +1625,12 @@ func _tick_cities_and_expansion() -> void:
 		var st_tile: Vector2i = req["tile"] as Vector2i
 		var r_race: int = int(rk["race"])
 		var nc: Dictionary = _create_city(rkid, st_tile, false)
-		_pave_road_line(req["origin"] as Vector2i, st_tile, _race_road_kind(r_race), _race_bridge_style(r_race))
-		_connect_city_highways(nc, 2)
+		if _road_astar_budget_tick > 0:
+			_road_astar_budget_tick -= 1
+			_pave_road_line(req["origin"] as Vector2i, st_tile, _race_road_kind(r_race), _race_bridge_style(r_race))
+		if _road_astar_budget_tick > 0:
+			_road_astar_budget_tick -= 1
+			_connect_city_highways(nc, 1)
 		if r_race != Race.BLIGHT:
 			_spawn_farm_cluster(rkid, int(nc["id"]), st_tile)
 		_log("Y%d: %s founded %s!" % [year, str(rk["name"]), str(nc["name"])], rk["color"] as Color, world.tile_to_world(st_tile.x, st_tile.y), "gold")
@@ -2167,6 +2325,8 @@ func _tick_caravans(dt: float) -> void:
 
 
 func _tick_ghosts(dt: float) -> void:
+	while ghosts.size() > MAX_GHOSTS:
+		ghosts.pop_front()
 	for i in range(ghosts.size() - 1, -1, -1):
 		var g: Dictionary = ghosts[i]
 		g["age"] = float(g["age"]) + dt
@@ -3273,6 +3433,8 @@ func _tick_tornadoes(dt: float) -> void:
 
 
 func _tick_projectiles(dt: float) -> void:
+	while projectiles.size() > MAX_PROJECTILES:
+		projectiles.pop_front()
 	for i in range(projectiles.size() - 1, -1, -1):
 		var pr: Dictionary = projectiles[i]
 		var age: float = float(pr.get("age", 0.0)) + dt
@@ -3327,6 +3489,50 @@ func _rebuild_border_image() -> void:
 			_border_buf[off + 1] = cached_g[slot]
 			_border_buf[off + 2] = cached_b[slot]
 			_border_buf[off + 3] = slot
+	border_image.set_data(sz, sz, false, Image.FORMAT_RGBA8, _border_buf)
+	border_version += 1
+
+
+func _rebuild_border_image_async() -> void:
+	border_dirty = false
+	if border_image == null:
+		return
+	var sz: int = RealmWorldGen.MAP_SIZE
+	var total: int = sz * sz
+	var owners: PackedInt32Array = world.owner_grid
+	if owners.size() < total:
+		return
+	if _border_buf.size() != total * 4:
+		_border_buf.resize(total * 4)
+	var cached_r := PackedByteArray()
+	var cached_g := PackedByteArray()
+	var cached_b := PackedByteArray()
+	cached_r.resize(256)
+	cached_g.resize(256)
+	cached_b.resize(256)
+	for kid_var in kingdom_color_map.keys():
+		var kid_i: int = int(kid_var)
+		if kid_i >= 0 and kid_i < 254:
+			var cc: Color = kingdom_color_map[kid_var] as Color
+			cached_r[kid_i + 1] = clampi(int(cc.r * 255.0), 0, 255)
+			cached_g[kid_i + 1] = clampi(int(cc.g * 255.0), 0, 255)
+			cached_b[kid_i + 1] = clampi(int(cc.b * 255.0), 0, 255)
+	for idx in range(total):
+		var off: int = idx * 4
+		var kid: int = owners[idx]
+		if kid < 0 or kid >= 254:
+			_border_buf[off] = 0
+			_border_buf[off + 1] = 0
+			_border_buf[off + 2] = 0
+			_border_buf[off + 3] = 0
+		else:
+			var slot: int = kid + 1
+			_border_buf[off] = cached_r[slot]
+			_border_buf[off + 1] = cached_g[slot]
+			_border_buf[off + 2] = cached_b[slot]
+			_border_buf[off + 3] = slot
+		if (idx & 16383) == 16383:
+			await _slice_yield()
 	border_image.set_data(sz, sz, false, Image.FORMAT_RGBA8, _border_buf)
 	border_version += 1
 
@@ -3813,6 +4019,108 @@ func _resample_float32_grid(src: PackedFloat32Array, src_sz: int, dst_sz: int) -
 	return out
 
 
+func _resample_byte_grid_async(src: PackedByteArray, src_sz: int, dst_sz: int) -> PackedByteArray:
+	var out := PackedByteArray()
+	out.resize(dst_sz * dst_sz)
+	if src.size() < src_sz * src_sz or src_sz <= 0:
+		return out
+	var ratio: float = float(src_sz) / float(dst_sz)
+	for y in range(dst_sz):
+		var sy: int = clampi(int(float(y) * ratio), 0, src_sz - 1)
+		var srow: int = sy * src_sz
+		var drow: int = y * dst_sz
+		for x in range(dst_sz):
+			var sx: int = clampi(int(float(x) * ratio), 0, src_sz - 1)
+			out[drow + x] = src[srow + sx]
+		if (y & 31) == 31:
+			await _slice_yield()
+	return out
+
+
+func _resample_int32_grid_async(src: PackedInt32Array, src_sz: int, dst_sz: int) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	out.resize(dst_sz * dst_sz)
+	out.fill(-1)
+	if src.size() < src_sz * src_sz or src_sz <= 0:
+		return out
+	var ratio: float = float(src_sz) / float(dst_sz)
+	for y in range(dst_sz):
+		var sy: int = clampi(int(float(y) * ratio), 0, src_sz - 1)
+		var srow: int = sy * src_sz
+		var drow: int = y * dst_sz
+		for x in range(dst_sz):
+			var sx: int = clampi(int(float(x) * ratio), 0, src_sz - 1)
+			out[drow + x] = src[srow + sx]
+		if (y & 31) == 31:
+			await _slice_yield()
+	return out
+
+
+func _resample_float32_grid_async(src: PackedFloat32Array, src_sz: int, dst_sz: int) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(dst_sz * dst_sz)
+	if src.size() < src_sz * src_sz or src_sz <= 0:
+		return out
+	var ratio: float = float(src_sz) / float(dst_sz)
+	for y in range(dst_sz):
+		var sy: int = clampi(int(float(y) * ratio), 0, src_sz - 1)
+		var srow: int = sy * src_sz
+		var drow: int = y * dst_sz
+		for x in range(dst_sz):
+			var sx: int = clampi(int(float(x) * ratio), 0, src_sz - 1)
+			out[drow + x] = src[srow + sx]
+		if (y & 31) == 31:
+			await _slice_yield()
+	return out
+
+
+func _rebuild_road_paths_from_cities_async(progress: Callable = Callable(), p_lo: float = 0.55, p_hi: float = 0.68) -> void:
+	road_paths.clear()
+	_road_keys.clear()
+	for idx in range(world.road_grid.size()):
+		var rk_old: int = world.road_grid[idx]
+		if rk_old >= 1 and rk_old <= 5:
+			world.road_grid[idx] = 0
+		if (idx & 32767) == 32767:
+			await _slice_yield()
+	var budget: int = MAX_LOAD_ROAD_REBUILD
+	var total_c: int = maxi(1, cities.size())
+	var ci: int = 0
+	for c: Dictionary in cities:
+		ci += 1
+		if budget <= 0:
+			break
+		_connect_city_highways(c, mini(2, budget))
+		budget -= 1
+		_report_progress(progress, lerpf(p_lo, p_hi, 0.5 * (float(ci) / float(total_c))), "Rebuilding highways...")
+		await _slice_yield()
+	var total_b: int = maxi(1, buildings.size())
+	var bi_idx: int = 0
+	for b: Dictionary in buildings:
+		bi_idx += 1
+		if budget <= 0:
+			break
+		if bool(b.get("is_center", false)):
+			continue
+		var hc: Dictionary = get_city(int(b.get("city_id", -1)))
+		if hc.is_empty():
+			continue
+		var k: Dictionary = get_kingdom(int(hc["kingdom_id"]))
+		var race: int = int(k.get("race", Race.HUMANS))
+		var ct: Vector2i = hc["tile"] as Vector2i
+		var bt: Vector2i = b["tile"] as Vector2i
+		if maxi(absi(bt.x - ct.x), absi(bt.y - ct.y)) >= 2:
+			var r_anchor: Vector2i = _find_nearest_road_tile(bt, 18)
+			if r_anchor.x < 0 or r_anchor == bt:
+				r_anchor = ct
+			if _pave_road_line(r_anchor, bt, _race_road_kind(race), _race_bridge_style(race)):
+				budget -= 1
+			if (bi_idx & 3) == 0:
+				_report_progress(progress, lerpf(p_lo, p_hi, 0.5 + 0.5 * (float(bi_idx) / float(total_b))), "Rebuilding roads...")
+				await _slice_yield()
+	road_version += 1
+
+
 func _rebuild_road_paths_from_cities() -> void:
 	road_paths.clear()
 	_road_keys.clear()
@@ -3894,6 +4202,430 @@ func get_save_data() -> Dictionary:
 		"meta_cities": cities.size(),
 		"meta_pop": total_pop_m,
 	}
+
+
+func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
+	if d.is_empty() or not d.has("owner_grid") or not (d["owner_grid"] is PackedInt32Array) or not d.has("kingdoms") or not (d["kingdoms"] is Array):
+		return false
+	is_generating = true
+	_slice_begin()
+	prepare_world_boot()
+	_report_progress(progress, 0.22, "Restoring world state...")
+
+	world.world_seed = int(d.get("world_seed", 42))
+	rng.seed = world.world_seed + 42
+	year = maxi(1, int(d.get("year", 1)))
+	month = clampi(int(d.get("month", 1)), 1, 12)
+	var st_raw: float = float(d.get("season_time", 0.0))
+	season_time = 0.0 if is_nan(st_raw) else maxf(0.0, st_raw)
+	weather = clampi(int(d.get("weather", 0)), 0, 2)
+	var tst_raw: float = float(d.get("total_sim_time", 0.0))
+	total_sim_time = 0.0 if is_nan(tst_raw) else maxf(0.0, tst_raw)
+	total_wars = maxi(0, int(d.get("total_wars", 0)))
+	total_deaths = maxi(0, int(d.get("total_deaths", 0)))
+	era_name = str(d.get("era_name", "Age of Dawn"))
+	_next_kingdom_id = maxi(0, int(d.get("next_kingdom_id", 0)))
+	_next_city_id = maxi(0, int(d.get("next_city_id", 0)))
+	_next_agent_id = maxi(0, int(d.get("next_agent_id", 0)))
+	_next_bld_id = maxi(0, int(d.get("next_bld_id", 0)))
+
+	var target_sz: int = RealmWorldGen.MAP_SIZE
+	var target_total: int = target_sz * target_sz
+	var src_owners: PackedInt32Array = d["owner_grid"] as PackedInt32Array
+	var src_sz: int = int(d.get("map_size", 0))
+	if src_sz <= 0:
+		src_sz = int(round(sqrt(float(src_owners.size()))))
+	if src_sz <= 0:
+		src_sz = target_sz
+	var need_rescale: bool = (src_sz != target_sz)
+	var tile_scale: float = float(target_sz) / float(src_sz)
+	var src_world_px: float = float(src_sz * (16 if src_sz == 320 else RealmWorldGen.TILE_PX))
+	var world_scale: float = float(RealmWorldGen.WORLD_PX) / maxf(src_world_px, 1.0)
+	var max_w: float = float(RealmWorldGen.WORLD_PX) - 8.0
+
+	if need_rescale:
+		world.owner_grid = await _resample_int32_grid_async(src_owners, src_sz, target_sz)
+		world.biomes = await _resample_byte_grid_async(d["biomes"] as PackedByteArray, src_sz, target_sz) if (d.has("biomes") and d["biomes"] is PackedByteArray) else PackedByteArray()
+		world.elevation = await _resample_float32_grid_async(d["elevation"] as PackedFloat32Array, src_sz, target_sz) if (d.has("elevation") and d["elevation"] is PackedFloat32Array) else PackedFloat32Array()
+		world.coast_dist = await _resample_byte_grid_async(d["coast_dist"] as PackedByteArray, src_sz, target_sz) if (d.has("coast_dist") and d["coast_dist"] is PackedByteArray) else PackedByteArray()
+		world.road_grid = await _resample_byte_grid_async(d["road_grid"] as PackedByteArray, src_sz, target_sz) if (d.has("road_grid") and d["road_grid"] is PackedByteArray) else PackedByteArray()
+		world.prop_grid = await _resample_byte_grid_async(d["prop_grid"] as PackedByteArray, src_sz, target_sz) if (d.has("prop_grid") and d["prop_grid"] is PackedByteArray) else PackedByteArray()
+	else:
+		world.owner_grid = src_owners.duplicate()
+		await _slice_yield()
+		world.biomes = (d["biomes"] as PackedByteArray).duplicate() if (d.has("biomes") and d["biomes"] is PackedByteArray) else world.biomes
+		await _slice_yield()
+		world.elevation = (d["elevation"] as PackedFloat32Array).duplicate() if (d.has("elevation") and d["elevation"] is PackedFloat32Array) else world.elevation
+		await _slice_yield()
+		world.coast_dist = (d["coast_dist"] as PackedByteArray).duplicate() if (d.has("coast_dist") and d["coast_dist"] is PackedByteArray) else world.coast_dist
+		await _slice_yield()
+		world.road_grid = (d["road_grid"] as PackedByteArray).duplicate() if (d.has("road_grid") and d["road_grid"] is PackedByteArray) else world.road_grid
+		await _slice_yield()
+		world.prop_grid = (d["prop_grid"] as PackedByteArray).duplicate() if (d.has("prop_grid") and d["prop_grid"] is PackedByteArray) else world.prop_grid
+
+	if world.biomes.size() != target_total:
+		world.biomes.resize(target_total)
+	if world.elevation.size() != target_total:
+		world.elevation.resize(target_total)
+	if world.coast_dist.size() != target_total:
+		world.coast_dist.resize(target_total)
+	if world.road_grid.size() != target_total:
+		world.road_grid.resize(target_total)
+	if world.prop_grid.size() != target_total:
+		world.prop_grid.resize(target_total)
+	world.moisture.resize(target_total)
+	world.moisture.fill(0.5)
+	world.bridge_walk.resize(target_total)
+	world.bridge_walk.fill(0)
+	_report_progress(progress, 0.34, "Restoring landmarks & kingdoms...")
+	await _slice_yield()
+
+	world.bridges.clear()
+	if d.has("bridges") and d["bridges"] is Array:
+		for bv in (d["bridges"] as Array):
+			if not (bv is Dictionary):
+				continue
+			var br: Dictionary = (bv as Dictionary).duplicate(true)
+			var bt_raw: Variant = br.get("tile", Vector2i.ZERO)
+			if not (bt_raw is Vector2i):
+				continue
+			var bt_old: Vector2i = bt_raw as Vector2i
+			if need_rescale:
+				br["tile"] = Vector2i(clampi(int(round(float(bt_old.x) * tile_scale)), 0, target_sz - 1), clampi(int(round(float(bt_old.y) * tile_scale)), 0, target_sz - 1))
+				br["span"] = maxi(1, int(round(float(int(br.get("span", 1))) * tile_scale)))
+				if br.has("center_wp") and br["center_wp"] is Vector2:
+					br["center_wp"] = (br["center_wp"] as Vector2) * world_scale
+			else:
+				br["tile"] = Vector2i(clampi(bt_old.x, 0, target_sz - 1), clampi(bt_old.y, 0, target_sz - 1))
+			var bsx: int = 1 if str(br.get("dir", "h")) == "h" else 0
+			var bsy: int = 0 if bsx == 1 else 1
+			var btile: Vector2i = br["tile"] as Vector2i
+			for bk in range(maxi(1, int(br.get("span", 1)))):
+				var bwx: int = btile.x + bsx * bk
+				var bwy: int = btile.y + bsy * bk
+				if world.in_bounds(bwx, bwy):
+					world.bridge_walk[bwy * target_sz + bwx] = 1
+			world.bridges.append(br)
+
+	world.landmarks.clear()
+	if d.has("landmarks") and d["landmarks"] is Array:
+		for lv in (d["landmarks"] as Array):
+			if not (lv is Dictionary):
+				continue
+			var ld: Dictionary = (lv as Dictionary).duplicate(true)
+			if ld.has("tile") and ld["tile"] is Vector2i:
+				var lt_old: Vector2i = ld["tile"] as Vector2i
+				if need_rescale:
+					ld["tile"] = Vector2i(clampi(int(round(float(lt_old.x) * tile_scale)), 0, target_sz - 1), clampi(int(round(float(lt_old.y) * tile_scale)), 0, target_sz - 1))
+				else:
+					ld["tile"] = Vector2i(clampi(lt_old.x, 0, target_sz - 1), clampi(lt_old.y, 0, target_sz - 1))
+			else:
+				continue
+			world.landmarks.append(ld)
+
+	var restored_volcanoes: Array[Vector2i] = []
+	if d.has("volcanoes") and d["volcanoes"] is Array:
+		for vv in (d["volcanoes"] as Array):
+			if vv is Vector2i:
+				var vt_raw: Vector2i = vv as Vector2i
+				if need_rescale:
+					vt_raw = Vector2i(clampi(int(round(float(vt_raw.x) * tile_scale)), 0, target_sz - 1), clampi(int(round(float(vt_raw.y) * tile_scale)), 0, target_sz - 1))
+				else:
+					vt_raw = Vector2i(clampi(vt_raw.x, 0, target_sz - 1), clampi(vt_raw.y, 0, target_sz - 1))
+				restored_volcanoes.append(vt_raw)
+	else:
+		restored_volcanoes = _derive_volcanoes_from_biomes()
+	var wv_var: Variant = world.get("volcanoes")
+	if wv_var is Array:
+		var wv_arr: Array = wv_var as Array
+		wv_arr.clear()
+		for vt: Vector2i in restored_volcanoes:
+			wv_arr.append(vt)
+
+	kingdoms.clear()
+	kingdom_map.clear()
+	kingdom_color_map.clear()
+	kingdom_race_map.clear()
+	for kv in (d["kingdoms"] as Array):
+		if not (kv is Dictionary):
+			continue
+		var kd: Dictionary = (kv as Dictionary).duplicate(true)
+		if not kd.has("id") or not (kd.get("color", null) is Color):
+			continue
+		kingdoms.append(kd)
+		var kid: int = int(kd["id"])
+		kingdom_map[kid] = kd
+		kingdom_color_map[kid] = kd["color"] as Color
+		kingdom_race_map[kid] = int(kd.get("race", Race.HUMANS))
+
+	cities.clear()
+	city_map.clear()
+	capital_pos_map.clear()
+	if d.has("cities") and d["cities"] is Array:
+		for cv in (d["cities"] as Array):
+			if not (cv is Dictionary):
+				continue
+			var cd: Dictionary = (cv as Dictionary).duplicate(true)
+			if not cd.has("id") or not (cd.get("tile", null) is Vector2i):
+				continue
+			var ct_old: Vector2i = cd["tile"] as Vector2i
+			if need_rescale:
+				cd["tile"] = Vector2i(clampi(int(round(float(ct_old.x) * tile_scale)), 0, target_sz - 1), clampi(int(round(float(ct_old.y) * tile_scale)), 0, target_sz - 1))
+				cd["radius"] = maxi(6, int(round(float(int(cd.get("radius", 7))) * tile_scale)))
+			else:
+				cd["tile"] = Vector2i(clampi(ct_old.x, 0, target_sz - 1), clampi(ct_old.y, 0, target_sz - 1))
+				cd["radius"] = maxi(6, int(cd.get("radius", 14)))
+			cd["pop"] = maxi(1, int(cd.get("pop", 6)))
+			cd["max_hp"] = maxf(20.0, float(cd.get("max_hp", 140.0)))
+			cd["hp"] = clampf(float(cd.get("hp", cd["max_hp"])), 1.0, float(cd["max_hp"]))
+			cities.append(cd)
+			city_map[int(cd["id"])] = cd
+			if bool(cd.get("is_capital", false)):
+				var ct: Vector2i = cd["tile"] as Vector2i
+				capital_pos_map[int(cd.get("kingdom_id", -1))] = world.tile_to_world(ct.x, ct.y)
+	await _slice_yield()
+
+	buildings.clear()
+	for ci in range(RealmWorldGen.TOTAL_CHUNKS):
+		(chunk_buildings[ci] as Array).clear()
+	if d.has("buildings") and d["buildings"] is Array:
+		var bi_cnt: int = 0
+		for bv2 in (d["buildings"] as Array):
+			bi_cnt += 1
+			if not (bv2 is Dictionary):
+				continue
+			var bd: Dictionary = (bv2 as Dictionary).duplicate(true)
+			if bd.has("tile") and bd["tile"] is Vector2i:
+				var bt_o: Vector2i = bd["tile"] as Vector2i
+				var bt_n: Vector2i = Vector2i(
+					clampi(int(round(float(bt_o.x) * tile_scale)) if need_rescale else bt_o.x, 0, target_sz - 1),
+					clampi(int(round(float(bt_o.y) * tile_scale)) if need_rescale else bt_o.y, 0, target_sz - 1)
+				)
+				bd["tile"] = bt_n
+				if need_rescale or not (bd.get("pos", null) is Vector2):
+					bd["pos"] = world.tile_to_world(bt_n.x, bt_n.y)
+			elif bd.has("pos") and bd["pos"] is Vector2:
+				var bp_raw: Vector2 = (bd["pos"] as Vector2) * (world_scale if need_rescale else 1.0)
+				bd["pos"] = Vector2(clampf(bp_raw.x, 8.0, max_w), clampf(bp_raw.y, 8.0, max_w))
+				bd["tile"] = world.world_to_tile(bd["pos"] as Vector2)
+			else:
+				continue
+			var sp_n: String = str(bd.get("sprite", ""))
+			var b_tex: Texture2D = atlas.get_building_tex(sp_n)
+			if b_tex == null:
+				var b_kid: int = int(bd.get("kingdom_id", -1))
+				var b_race: int = int(kingdom_race_map.get(b_kid, Race.HUMANS))
+				var fb_sp: String = str(CENTER_BUILDING_BY_RACE.get(b_race, "v9_hum_keep.png"))
+				b_tex = atlas.get_building_tex(fb_sp)
+				if b_tex == null:
+					fb_sp = str(LEGACY_BUILDING_FALLBACK_BY_RACE.get(b_race, "mayors_residence.png"))
+					b_tex = atlas.get_building_tex(fb_sp)
+				if b_tex != null:
+					bd["sprite"] = fb_sp
+			bd["tex_ref"] = b_tex
+			buildings.append(bd)
+			var bp: Vector2 = bd["pos"] as Vector2
+			var bt: Vector2i = world.world_to_tile(bp)
+			var bci: int = world.get_chunk_idx(bt.x, bt.y)
+			if bci >= 0 and bci < chunk_buildings.size():
+				(chunk_buildings[bci] as Array).append(bd)
+			if (bi_cnt & 63) == 0:
+				await _slice_yield()
+
+	_report_progress(progress, 0.44, "Restoring citizens & armies...")
+	agents.clear()
+	if d.has("agents") and d["agents"] is Array:
+		var ag_cnt: int = 0
+		for av in (d["agents"] as Array):
+			ag_cnt += 1
+			if not (av is Dictionary):
+				continue
+			var ad: Dictionary = (av as Dictionary).duplicate(true)
+			if not (ad.get("pos", null) is Vector2):
+				continue
+			var hp_max_l: float = maxf(1.0, float(ad.get("max_hp", 24.0)))
+			var hp_l: float = float(ad.get("hp", hp_max_l))
+			if is_nan(hp_l) or is_nan(hp_max_l) or hp_l <= 0.0:
+				continue
+			ad["max_hp"] = hp_max_l
+			ad["hp"] = clampf(hp_l, 0.5, hp_max_l)
+			for pkey: String in ["pos", "prev_pos", "target"]:
+				if ad.has(pkey) and ad[pkey] is Vector2:
+					var np: Vector2 = (ad[pkey] as Vector2) * (world_scale if need_rescale else 1.0)
+					ad[pkey] = Vector2(clampf(np.x, 8.0, max_w), clampf(np.y, 8.0, max_w))
+			if str(ad.get("species", "")) == "rpg_npc":
+				var arace: int = int(ad.get("race", Race.HUMANS))
+				var bank: Array = CITIZEN_KEYS_BY_RACE.get(arace, CITIZEN_KEYS_BY_RACE[Race.HUMANS]) as Array
+				ad["species"] = str(bank[posmod(int(ad.get("id", 0)), bank.size())])
+				ad["npc_idx"] = -1
+			agents.append(ad)
+			if (ag_cnt & 63) == 0:
+				await _slice_yield()
+
+	caravans.clear()
+	if d.has("caravans") and d["caravans"] is Array:
+		for cv2 in (d["caravans"] as Array):
+			if not (cv2 is Dictionary):
+				continue
+			var cvd: Dictionary = (cv2 as Dictionary).duplicate(true)
+			if not (cvd.get("pos", null) is Vector2) or not (cvd.get("dest", null) is Vector2):
+				continue
+			for ckey: String in ["pos", "prev_pos", "dest"]:
+				if cvd.has(ckey) and cvd[ckey] is Vector2:
+					var cp_n: Vector2 = (cvd[ckey] as Vector2) * (world_scale if need_rescale else 1.0)
+					cvd[ckey] = Vector2(clampf(cp_n.x, 8.0, max_w), clampf(cp_n.y, 8.0, max_w))
+			caravans.append(cvd)
+	birds.clear()
+	if d.has("birds") and d["birds"] is Array:
+		for bv3 in (d["birds"] as Array):
+			if not (bv3 is Dictionary):
+				continue
+			var bvd: Dictionary = (bv3 as Dictionary).duplicate(true)
+			if not (bvd.get("pos", null) is Vector2):
+				continue
+			var bp_n: Vector2 = (bvd["pos"] as Vector2) * (world_scale if need_rescale else 1.0)
+			bvd["pos"] = Vector2(clampf(bp_n.x, 28.0, max_w - 20.0), clampf(bp_n.y, 28.0, max_w - 20.0))
+			birds.append(bvd)
+	cats.clear()
+	if d.has("cats") and d["cats"] is Array:
+		for ct2 in (d["cats"] as Array):
+			if not (ct2 is Dictionary):
+				continue
+			var ctd: Dictionary = (ct2 as Dictionary).duplicate(true)
+			if not (ctd.get("pos", null) is Vector2) or not city_map.has(int(ctd.get("city_id", -1))):
+				continue
+			for k_ct: String in ["pos", "target"]:
+				if ctd.has(k_ct) and ctd[k_ct] is Vector2:
+					var ctp: Vector2 = (ctd[k_ct] as Vector2) * (world_scale if need_rescale else 1.0)
+					ctd[k_ct] = Vector2(clampf(ctp.x, 8.0, max_w), clampf(ctp.y, 8.0, max_w))
+			cats.append(ctd)
+
+	projectiles.clear()
+	tornadoes.clear()
+	ghosts.clear()
+	_dead_indices.clear()
+	for bi in range(_hash_buckets.size()):
+		(_hash_buckets[bi] as Array).clear()
+	_dirty_buckets.clear()
+	_astar_hf.clear()
+	_astar_hn.clear()
+	relations = (d.get("relations", {}) as Dictionary).duplicate(true) if (d.get("relations", null) is Dictionary) else {}
+	active_wars = (d.get("active_wars", {}) as Dictionary).duplicate(true) if (d.get("active_wars", null) is Dictionary) else {}
+	truce_years = (d.get("truce_years", {}) as Dictionary).duplicate(true) if (d.get("truce_years", null) is Dictionary) else {}
+	chronicle.clear()
+	if d.has("chronicle") and d["chronicle"] is Array:
+		for chv in (d["chronicle"] as Array):
+			if not (chv is Dictionary):
+				continue
+			var chd: Dictionary = (chv as Dictionary).duplicate(true)
+			if need_rescale and chd.has("pos") and chd["pos"] is Vector2:
+				chd["pos"] = (chd["pos"] as Vector2) * world_scale
+			chronicle.append(chd)
+			if chronicle.size() >= MAX_CHRONICLE:
+				break
+
+	_rebuild_spatial_hash(agents.size())
+	world._n_detail = FastNoiseLite.new()
+	world._n_detail.seed = world.world_seed + 4243
+	world._n_detail.noise_type = FastNoiseLite.TYPE_VALUE_CUBIC
+	world._n_detail.frequency = 0.045
+	world._n_macro = FastNoiseLite.new()
+	world._n_macro.seed = world.world_seed + 9187
+	world._n_macro.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	world._n_macro.frequency = 0.021
+
+	milestones_unlocked = (d.get("milestones_unlocked", {}) as Dictionary).duplicate(true) if (d.get("milestones_unlocked", null) is Dictionary) else {}
+	fertility_years.clear()
+	if d.has("fertility_years") and d["fertility_years"] is Dictionary:
+		for fk_ld in (d["fertility_years"] as Dictionary).keys():
+			var yrs_left: int = int((d["fertility_years"] as Dictionary)[fk_ld])
+			if yrs_left > 0:
+				if need_rescale:
+					var fpts: PackedStringArray = str(fk_ld).split("_")
+					if fpts.size() == 2:
+						var fx_n: int = clampi(int(round(float(fpts[0].to_int()) * tile_scale)), 0, target_sz - 1)
+						var fy_n: int = clampi(int(round(float(fpts[1].to_int()) * tile_scale)), 0, target_sz - 1)
+						fertility_years["%d_%d" % [fx_n, fy_n]] = yrs_left
+				else:
+					fertility_years[str(fk_ld)] = yrs_left
+	farm_meta.clear()
+	if d.has("farm_meta") and d["farm_meta"] is Dictionary:
+		for fmid in (d["farm_meta"] as Dictionary).keys():
+			var fcid_k: int = int(fmid)
+			if not city_map.has(fcid_k):
+				continue
+			var fm_raw: Variant = (d["farm_meta"] as Dictionary)[fmid]
+			if not (fm_raw is Dictionary):
+				continue
+			var fmd: Dictionary = (fm_raw as Dictionary).duplicate(true)
+			if not (fmd.get("center", null) is Vector2i):
+				continue
+			var fmc: Vector2i = fmd["center"] as Vector2i
+			if need_rescale:
+				fmd["center"] = Vector2i(clampi(int(round(float(fmc.x) * tile_scale)), 0, target_sz - 1), clampi(int(round(float(fmc.y) * tile_scale)), 0, target_sz - 1))
+				fmd["tiles"] = maxi(0, int(round(float(int(fmd.get("tiles", 0))) * tile_scale * tile_scale)))
+			else:
+				fmd["center"] = Vector2i(clampi(fmc.x, 0, target_sz - 1), clampi(fmc.y, 0, target_sz - 1))
+				fmd["tiles"] = maxi(0, int(fmd.get("tiles", 0)))
+			if int(fmd["tiles"]) > 0:
+				farm_meta[fcid_k] = fmd
+	else:
+		for fc_ld: Dictionary in cities:
+			var fcid: int = int(fc_ld["id"])
+			var fcp: Vector2i = fc_ld["tile"] as Vector2i
+			var fcnt: int = 0
+			var fsum := Vector2.ZERO
+			for dy_f in range(-18, 19):
+				for dx_f in range(-18, 19):
+					var ftx: int = fcp.x + dx_f
+					var fty: int = fcp.y + dy_f
+					if world.in_bounds(ftx, fty) and world.road_grid[fty * target_sz + ftx] == 6:
+						fcnt += 1
+						fsum += Vector2(float(ftx), float(fty))
+			if fcnt > 0:
+				var favg: Vector2 = fsum / float(fcnt)
+				farm_meta[fcid] = {"center": Vector2i(int(round(favg.x)), int(round(favg.y))), "tiles": fcnt, "crop_kind": posmod(fcid, 3)}
+			await _slice_yield()
+
+	road_paths.clear()
+	_road_keys.clear()
+	var saved_schema: int = int(d.get("save_schema", 0))
+	if (not need_rescale) and saved_schema >= 5 and d.has("road_paths") and d["road_paths"] is Array:
+		for rpv in (d["road_paths"] as Array):
+			if rpv is Dictionary:
+				var rpd: Dictionary = rpv as Dictionary
+				var pts_var: Variant = rpd.get("points", PackedVector2Array())
+				if pts_var is PackedVector2Array and (pts_var as PackedVector2Array).size() >= 2:
+					var dup_pts: PackedVector2Array = (pts_var as PackedVector2Array).duplicate()
+					road_paths.append({"points": dup_pts, "race_kind": int(rpd.get("race_kind", 5))})
+					_road_keys[_road_pair_key(world.world_to_tile(dup_pts[0]), world.world_to_tile(dup_pts[dup_pts.size() - 1]))] = true
+		if _are_road_paths_valid():
+			road_version += 1
+		else:
+			await _rebuild_road_paths_from_cities_async(progress, 0.50, 0.62)
+	else:
+		await _rebuild_road_paths_from_cities_async(progress, 0.50, 0.62)
+
+	var bake_cb_prep: Callable = func(f: float, lbl: String) -> void:
+		_report_progress(progress, lerpf(0.62, 0.74, clampf(f, 0.0, 1.0)), lbl)
+	var bake_cb_chunks: Callable = func(f: float, lbl: String) -> void:
+		_report_progress(progress, lerpf(0.74, 0.94, clampf(f, 0.0, 1.0)), lbl)
+	if world.has_method("prepare_chunk_bake_async"):
+		await world.prepare_chunk_bake_async(bake_cb_prep)
+	else:
+		world._build_water_mask()
+	if world.has_method("bake_chunks_async"):
+		await world.bake_chunks_async(bake_cb_chunks)
+	else:
+		world._bake_all_chunks()
+
+	_report_progress(progress, 0.95, "Painting borders...")
+	border_image = Image.create(RealmWorldGen.MAP_SIZE, RealmWorldGen.MAP_SIZE, false, Image.FORMAT_RGBA8)
+	_recount_wars()
+	await _rebuild_border_image_async()
+	_report_progress(progress, 1.0, "Realm restored")
+	is_generating = false
+	return true
 
 
 func load_save_data(d: Dictionary) -> bool:
@@ -4173,6 +4905,8 @@ func load_save_data(d: Dictionary) -> bool:
 	tornadoes.clear()
 	ghosts.clear()
 	_dead_indices.clear()
+	for bi in range(_hash_buckets.size()):
+		(_hash_buckets[bi] as Array).clear()
 	_dirty_buckets.clear()
 	_astar_hf.clear()
 	_astar_hn.clear()

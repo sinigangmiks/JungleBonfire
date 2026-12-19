@@ -22,3 +22,8 @@ android/.build_version
 Thumbs.db
 *.tmp
 *.bak
+
+# Python bytecode cache
+tools/__pycache__/
+__pycache__/
+*.pyc

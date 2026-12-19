@@ -109,6 +109,8 @@ const PROP_FILES := {
 	72: "trees/v9_obsidian_spire.png",
 	73: "trees/v9_canyon_spire.png",
 	74: "trees/v9_volcano_vent.png",
+	75: "trees/v10_volcano_1.png",
+	76: "trees/v10_volcano_2.png",
 }
 
 const OCEAN_FILES := {
@@ -622,6 +624,57 @@ func _load_animations() -> void:
 		_reg_anim("%s_walk" % a2_id, "races/%s_walk.png" % a2_id, 8, 4, 64, 64, 10.0, [8, 8, 8, 8], 2)
 		_reg_anim("%s_atk" % a2_id, "races/%s_atk.png" % a2_id, 4, 4, 64, 64, 12.0, [4, 4, 4, 4], 2)
 
+	# v10.0.0 18 Dressed Animated Citizens (cit_{hum,syl,irn}_{0..5}, 64x64, dir_mode=0, idle row 3 = 4!)
+	for fam: String in ["hum", "syl", "irn"]:
+		for ci in range(6):
+			var cid: String = "cit_%s_%d" % [fam, ci]
+			_reg_anim("%s_idle" % cid, "races/%s_idle.png" % cid, 12, 4, 64, 64, 6.0, [12, 12, 12, 4], 0)
+			_reg_anim("%s_walk" % cid, "races/%s_walk.png" % cid, 6, 4, 64, 64, 8.0, [6, 6, 6, 6], 0)
+
+	# v10.0.0 5 Animated Mutants / Bosses (dir_mode=2: 0=D, 1=U, 2=L, 3=R, uniform rows)
+	for mspec: Array in [
+		["spore_boar", 32, 4, 6, 5],
+		["stalker_jaguar", 32, 4, 6, 6],
+		["acid_spitter", 64, 6, 8, 9],
+		["armored_ape", 64, 4, 6, 8],
+		["apex_alpha", 64, 4, 6, 12],
+	]:
+		var mid: String = str(mspec[0])
+		var msz: int = int(mspec[1])
+		var c_id: int = int(mspec[2])
+		var c_wk: int = int(mspec[3])
+		var c_at: int = int(mspec[4])
+		_reg_anim("%s_idle" % mid, "enemies/v10_%s_idle.png" % mid, c_id, 4, msz, msz, 6.0, [c_id, c_id, c_id, c_id], 2)
+		_reg_anim("%s_walk" % mid, "enemies/v10_%s_walk.png" % mid, c_wk, 4, msz, msz, 8.0, [c_wk, c_wk, c_wk, c_wk], 2)
+		_reg_anim("%s_atk" % mid, "enemies/v10_%s_atk.png" % mid, c_at, 4, msz, msz, 12.0, [c_at, c_at, c_at, c_at], 2)
+
+	# v10.0.0 13 Animated Biome Wildlife (32x32, dir_mode=2: 0=D, 1=U, 2=L, 3=R, uniform rows)
+	for wspec: Array in [
+		["boar", 4, 6, 5, "run"],
+		["ember_boar", 4, 6, 5, "run"],
+		["deer", 4, 6, 6, "run"],
+		["white_elk", 4, 6, 6, "run"],
+		["golden_deer", 4, 6, 6, "run"],
+		["fox", 4, 6, 6, "run"],
+		["arctic_fox", 4, 6, 6, "run"],
+		["desert_fox", 4, 6, 6, "run"],
+		["hare", 4, 5, 6, "run"],
+		["snow_hare", 4, 5, 6, "run"],
+		["grouse", 4, 6, 6, "flight"],
+		["sand_grouse", 4, 6, 6, "flight"],
+		["raven_grouse", 4, 6, 6, "flight"],
+	]:
+		var wid: String = str(wspec[0])
+		var wc_id: int = int(wspec[1])
+		var wc_wk: int = int(wspec[2])
+		var wc_mv: int = int(wspec[3])
+		var mv_tag: String = str(wspec[4])
+		_reg_anim("%s_idle" % wid, "animals/v10_%s_idle.png" % wid, wc_id, 4, 32, 32, 6.0, [wc_id, wc_id, wc_id, wc_id], 2)
+		_reg_anim("%s_walk" % wid, "animals/v10_%s_walk.png" % wid, wc_wk, 4, 32, 32, 8.0, [wc_wk, wc_wk, wc_wk, wc_wk], 2)
+		_reg_anim("%s_%s" % [wid, mv_tag], "animals/v10_%s_%s.png" % [wid, mv_tag], wc_mv, 4, 32, 32, 10.0, [wc_mv, wc_mv, wc_mv, wc_mv], 2)
+		if mv_tag == "flight" and _anims.has("%s_flight" % wid):
+			_anims["%s_run" % wid] = _anims["%s_flight" % wid]
+
 	# Farm animals (verified: 6x8 grid, dir_mode=1 -> rows 0=Up, 1=Down, 2=Left, 3=Right!)
 	_reg_anim("farm_bull", "farm/bull.png", 6, 4, 64, 64, 5.0, [6, 6, 6, 6], 1)
 	_reg_anim("farm_calf", "farm/calf.png", 6, 4, 64, 64, 5.5, [6, 6, 6, 6], 1)
@@ -675,6 +728,7 @@ func _load_fx_strips() -> void:
 		["fx_spore", "fx/powers/fx_spore_strip.png", 6, 64, 64],
 		["fx_portal", "fx/powers/fx_portal_strip.png", 6, 64, 64],
 		["volcano_lava", "fx/v9_lava_strip.png", 4, 32, 32],
+		["v10_caldera_lava", "fx/v10_caldera_lava_strip.png", 4, 32, 32],
 	]:
 		_reg_fx_strip(str(spec[0]), str(spec[1]), int(spec[2]), int(spec[3]), int(spec[4]))
 
@@ -846,6 +900,10 @@ func get_prop_tex(pid: int) -> Texture2D:
 	if _tree_cache.has(pid):
 		return _tree_cache[pid] as Texture2D
 	return null
+
+
+func get_volcano_tex(variant: int) -> Texture2D:
+	return get_prop_tex(75 if (variant & 1) == 0 else 76)
 
 
 func get_prop_stamp(pid: int) -> Image:

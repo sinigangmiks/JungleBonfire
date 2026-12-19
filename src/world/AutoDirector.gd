@@ -1,15 +1,15 @@
 class_name AutoDirector
 extends RefCounted
 
-## Smart Cinematic Auto-Director for Living Realms v7.3.0.
+## Smart Cinematic Auto-Director for Living Realms v10.0.0.
 ## - Live event interrupts (meteors, lightning, quakes, Apex raids, wars, Legend ascensions)
 ## - Active skirmish cluster tracking (zooms right into live fighting!)
-## - Anti-repetition ring buffer so the camera tours the entire 5120x5120 continent
+## - Anti-repetition ring buffer so the camera tours the entire 6144x6144 continent
 ## - Smooth ease-out pan, subtle drone orbit drift, and gentle breathing zoom
 ## - Yields immediately to any user drag/pinch/wheel/tap!
 
 var enabled: bool = false
-var target_pos: Vector2 = Vector2(2560.0, 2560.0)
+var target_pos: Vector2 = Vector2(3072.0, 3072.0)
 var target_zoom: float = 1.25
 var current_label: String = ""
 

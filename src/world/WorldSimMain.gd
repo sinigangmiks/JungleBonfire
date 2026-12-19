@@ -16,7 +16,7 @@ const MAX_FRAME_DELTA: float = 0.05
 const SIM_BUDGET_USEC: int = 4500
 const BORDER_REBUILD_INTERVAL: float = 1.5
 const DIPLO_REFRESH_CAP: float = 2.5
-const WORLD_CENTER: Vector2 = Vector2(2560.0, 2560.0)
+const WORLD_CENTER: Vector2 = Vector2(3072.0, 3072.0)
 
 const POWER_TABS: Array[String] = ["Sky", "Bless", "Chaos"]
 const POWER_DEFS: Dictionary = {

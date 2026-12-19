@@ -1,7 +1,8 @@
 extends Node
 
-## Living Realms v9.0.0 — Atomic Multi-Slot Compressed Save/Load & Storage Manager.
-## Schema v3 persists volcano caldera centers and loads both v2 and v3 saves seamlessly.
+## Living Realms v10.0.0 — Atomic Multi-Slot Compressed Save/Load & Storage Manager.
+## Schema v4 persists curved diagonal road_paths & volcano calderas for 768x768 worlds
+## and loads legacy v1..v3 (320x320) saves seamlessly with automatic coordinate rescaling.
 ## Stores compact GZIP-compressed binary world snapshots (`user://lr_slot_<name>.lrs`)
 ## with tiny JSON metadata sidecars (`user://lr_slot_<name>.meta`) so slot menus open
 ## instantaneously with exact Year/Empires/Cities/Pop/KB info!
@@ -13,7 +14,7 @@ signal load_completed(ok: bool, data: Dictionary)
 const SAVE_PATH: String = "user://savegame.json"
 const SAVE_TMP_PATH: String = "user://savegame.tmp"
 const SAVE_BAK_PATH: String = "user://savegame.bak"
-const SAVE_SCHEMA_VERSION: int = 3
+const SAVE_SCHEMA_VERSION: int = 4
 
 const REALM_SLOTS: Array[String] = ["auto", "slot1", "slot2", "slot3"]
 const SLOT_PREFIX: String = "user://lr_"
@@ -158,6 +159,8 @@ func load_realm_slot(slot_id: String, sim_override: RefCounted = null) -> Dictio
 		load_completed.emit(false, {})
 		return {"ok": false, "msg": "Corrupt save payload.", "data": {}}
 	var sim_data: Dictionary = data_var as Dictionary
+	if schema_ver <= 3 and sim_data.has("cam_pos") and sim_data["cam_pos"] is Vector2:
+		sim_data["cam_pos"] = (sim_data["cam_pos"] as Vector2) * 1.2
 
 	var target_sim: RefCounted = sim_override if sim_override != null else active_world_sim
 	if target_sim != null and target_sim.has_method("load_save_data"):

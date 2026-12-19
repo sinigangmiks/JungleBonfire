@@ -1,9 +1,9 @@
 class_name MinimapWidget
 extends Control
 
-## Brass compass-rose minimap for Living Realms v9.0.0.
+## Brass compass-rose minimap for Living Realms v10.0.0.
 ## Framed inside compass_bezel.png (160x160 with clear 128x128 viewport @ (16,16)),
-## downsampling terrain chunks (incl. tundra/savanna/badlands/blossom/oasis/ash/lava)
+## proportionally sampling the full 768x768 chunked world (TEX_SCALE=4)
 ## with 4 Hz siege & volcano caldera pulse markers and smooth camera glides.
 
 signal jump_requested(world_pos: Vector2)
@@ -96,8 +96,8 @@ func _get_map_rect() -> Rect2:
 
 func _bake_mini() -> void:
 	var sz: int = RealmWorldGen.MAP_SIZE
-	var step: int = sz / MINI_SZ
 	var tscale: int = RealmWorldGen.TEX_SCALE
+	var half_t: int = tscale >> 1
 	var chunk_tiles: int = RealmWorldGen.CHUNK_TILES
 	var chunks_per_side: int = RealmWorldGen.CHUNKS_PER_SIDE
 	var chunk_px: int = RealmWorldGen.CHUNK_TEX_PX
@@ -105,15 +105,15 @@ func _bake_mini() -> void:
 	if sim.world.chunk_images.size() < total_chunks:
 		return
 	for y in range(MINI_SZ):
-		var ty: int = y * step
+		var ty: int = mini((y * sz) / MINI_SZ, sz - 1)
 		var cy: int = ty / chunk_tiles
-		var py: int = clampi((ty - cy * chunk_tiles) * tscale + 4, 0, chunk_px - 1)
+		var py: int = clampi((ty - cy * chunk_tiles) * tscale + half_t, 0, chunk_px - 1)
 		var row_c: int = cy * chunks_per_side
 		var row_t: int = ty * sz
 		for x in range(MINI_SZ):
-			var tx: int = x * step
+			var tx: int = mini((x * sz) / MINI_SZ, sz - 1)
 			var cx: int = tx / chunk_tiles
-			var px: int = clampi((tx - cx * chunk_tiles) * tscale + 4, 0, chunk_px - 1)
+			var px: int = clampi((tx - cx * chunk_tiles) * tscale + half_t, 0, chunk_px - 1)
 			var cidx: int = row_c + cx
 			var src: Image = sim.world.chunk_images[cidx]
 			if src == null:

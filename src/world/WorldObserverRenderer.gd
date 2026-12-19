@@ -16,6 +16,11 @@ const CHUNK_COUNT: int = RealmWorldGen.CHUNKS_PER_SIDE * RealmWorldGen.CHUNKS_PE
 const DIRTY_UPLOAD_INTERVAL: float = 0.25
 const MAX_DIRTY_UPLOADS_PER_BATCH: int = 2
 
+const VOLCANO_CRATER_OFF_1: Vector2 = Vector2(-1.0, -52.5)
+const VOLCANO_CRATER_OFF_2: Vector2 = Vector2(0.0, -30.3)
+const VOLCANO_LAVA_SCALE_1: Vector2 = Vector2(1.10, 0.34)
+const VOLCANO_LAVA_SCALE_2: Vector2 = Vector2(1.04, 0.40)
+
 const MAX_BLD_SPRITES: int = 260
 const MAX_BRIDGE_SPRITES: int = 48
 const MAX_LANDMARK_SPRITES: int = 180
@@ -99,6 +104,8 @@ var _border_sprite: Sprite2D = null
 var _border_tex: ImageTexture = null
 var _border_mat: ShaderMaterial = null
 var _last_border_ver: int = -1
+var _road_mesh_inst: MeshInstance2D = null
+var _last_road_ver: int = -1
 
 var _shadow_mm: MultiMeshInstance2D = null
 var _dots_mm: MultiMeshInstance2D = null
@@ -115,6 +122,8 @@ var _caravan_pool: Array[Sprite2D] = []
 var _cat_pool: Array[Sprite2D] = []
 var _fire_pool: Array[Sprite2D] = []
 var _smoke_pool: Array[Sprite2D] = []
+var _volcano_cone_pool: Array[Sprite2D] = []
+var _volcano_cone_texs: Array[Texture2D] = []
 var _volcano_lava_pool: Array[Sprite2D] = []
 var _volcano_smoke_pool: Array[Sprite2D] = []
 var _glow_pool: Array[Sprite2D] = []
@@ -141,7 +150,7 @@ var _active_fx_particles: Array[Dictionary] = []
 var _armed_power_id: String = ""
 var _armed_radius_px: float = 0.0
 var _armed_color: Color = Color.WHITE
-var _reticle_world_pos: Vector2 = Vector2(2560.0, 2560.0)
+var _reticle_world_pos: Vector2 = Vector2(3072.0, 3072.0)
 var _reticle_has_pos: bool = false
 var _reticle_flash_t: float = 0.0
 var _sky_flash_col: Color = Color.WHITE
@@ -179,7 +188,7 @@ var _sun_shear_x: float = -0.32
 var _sun_len_y: float = 1.0
 var _shadow_alpha: float = 0.28
 var _shadow_col: Color = Color(0.05, 0.07, 0.14, 0.28)
-var _cam_center_cache: Vector2 = Vector2(2560.0, 2560.0)
+var _cam_center_cache: Vector2 = Vector2(3072.0, 3072.0)
 var _cue_budget: int = 0
 var _rng := RandomNumberGenerator.new()
 var _last_war_lens: int = -1
@@ -304,7 +313,7 @@ func _build_layers() -> void:
 		if ws != null:
 			_water_mat = ShaderMaterial.new()
 			_water_mat.shader = ws
-			_water_mat.set_shader_parameter("caustic_scale", 110.0)
+			_water_mat.set_shader_parameter("caustic_scale", 132.0)
 			_water_mat.set_shader_parameter("shimmer_strength", 1.0)
 			if ResourceLoader.exists("res://assets/tiles/biomes/water_caustic.png"):
 				var ctex: Texture2D = load("res://assets/tiles/biomes/water_caustic.png") as Texture2D
@@ -313,7 +322,14 @@ func _build_layers() -> void:
 			_water_sprite.material = _water_mat
 	add_child(_water_sprite)
 
-	# Layer 2: GPU-smoothed rounded cartographic territory borders + persistent ground decals
+	# Layer 1b: Batched GPU ArrayMesh curved diagonal road ribbons (1 draw call!)
+	_road_mesh_inst = MeshInstance2D.new()
+	_road_mesh_inst.name = "RoadRibbons"
+	_road_mesh_inst.z_index = 1
+	_road_mesh_inst.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	add_child(_road_mesh_inst)
+
+	# Layer 2: Luminous inward-glow empire frontier borders + sculpted volcanoes + decals
 	_border_sprite = Sprite2D.new()
 	_border_sprite.name = "TerritoryBorders"
 	_border_sprite.centered = false
@@ -326,10 +342,23 @@ func _build_layers() -> void:
 			_border_mat = ShaderMaterial.new()
 			_border_mat.shader = bs
 			_border_mat.set_shader_parameter("map_size", float(RealmWorldGen.MAP_SIZE))
-			_border_mat.set_shader_parameter("inner_wash_alpha", 0.0)
+			_border_mat.set_shader_parameter("inner_glow_strength", 0.42)
 			_border_mat.set_shader_parameter("show_borders", 1.0)
 			_border_sprite.material = _border_mat
 	add_child(_border_sprite)
+
+	var v_cone_root := Node2D.new()
+	v_cone_root.name = "VolcanoCones"
+	v_cone_root.z_index = 2
+	v_cone_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	add_child(v_cone_root)
+	_fill_pool(v_cone_root, _volcano_cone_pool, MAX_VOLCANO_LAVA)
+	for vi in range(1, 3):
+		var vpath: String = "res://assets/trees/v10_volcano_%d.png" % vi
+		if ResourceLoader.exists(vpath):
+			_volcano_cone_texs.append(load(vpath) as Texture2D)
+		else:
+			_volcano_cone_texs.append(null)
 
 	var v_lava_root := Node2D.new()
 	v_lava_root.name = "VolcanoLavaFX"
@@ -662,6 +691,9 @@ func sync_textures_full() -> void:
 		_chunk_vis[i] = 0
 	_dirty_upload_timer = 0.0
 
+	_last_road_ver = -1
+	if _road_mesh_inst != null:
+		_road_mesh_inst.mesh = null
 	if sim.border_image != null:
 		_border_tex = ImageTexture.create_from_image(sim.border_image)
 		if _border_sprite.texture != _border_tex:
@@ -772,18 +804,17 @@ func set_selected_agent(aid: int) -> void:
 
 
 func _is_custom_anim_species(sp_id: String) -> bool:
-	return sp_id == "hakon" or sp_id == "hakon_ember" or sp_id.begins_with("leader_") or sp_id.begins_with("champ_") or sp_id.begins_with("cult") or sp_id.begins_with("orc") or sp_id.begins_with("vamp") or sp_id.begins_with("slime") or sp_id.begins_with("a2_") or sp_id.begins_with("sw") or _is_blight_species(sp_id)
+	return sp_id.begins_with("cit_") or sp_id == "hakon" or sp_id == "hakon_ember" or sp_id.begins_with("leader_") or sp_id.begins_with("champ_") or sp_id.begins_with("cult") or sp_id.begins_with("orc") or sp_id.begins_with("vamp") or sp_id.begins_with("slime") or sp_id.begins_with("a2_") or sp_id.begins_with("sw") or _is_blight_species(sp_id) or _is_wildlife_species(sp_id)
+
+
+func _is_wildlife_species(sp_id: String) -> bool:
+	return sp_id == "boar" or sp_id == "deer" or sp_id == "fox" or sp_id == "hare" or sp_id == "grouse" or sp_id == "arctic_fox" or sp_id == "snow_hare" or sp_id == "white_elk" or sp_id == "desert_fox" or sp_id == "golden_deer" or sp_id == "sand_grouse" or sp_id == "ember_boar" or sp_id == "raven_grouse"
 
 
 func get_agent_portrait_tex(a: Dictionary) -> Texture2D:
 	if _atlas == null or a.is_empty():
 		return null
-	var sp_id: String = str(a.get("species", "rpg_npc"))
-	var is_hero: bool = bool(a.get("is_hero", false))
-	var npc_idx: int = int(a.get("npc_idx", -1))
-	var use_rpg_npc: bool = (npc_idx >= 0) and (not is_hero) and (not _is_custom_anim_species(sp_id))
-	if use_rpg_npc:
-		return _atlas.get_rpg_npc_tex(npc_idx)
+	var sp_id: String = str(a.get("species", "cit_hum_0"))
 	return _resolve_agent_tex(sp_id, "idle", Vector2.DOWN, int(a.get("id", 0)))
 
 
@@ -870,7 +901,7 @@ func _on_power_fx(payload: Dictionary) -> void:
 	if _atlas == null or sim == null:
 		return
 	var kind: String = str(payload.get("kind", ""))
-	var pos: Vector2 = payload.get("pos", Vector2(2560.0, 2560.0)) as Vector2
+	var pos: Vector2 = payload.get("pos", Vector2(3072.0, 3072.0)) as Vector2
 	var target_pos: Vector2 = payload.get("target_pos", pos) as Vector2
 	var radius: float = float(payload.get("radius", 64.0))
 	var col: Color = payload.get("color", Color(1.0, 0.78, 0.32)) as Color
@@ -1162,7 +1193,12 @@ func render_frame(delta: float, alpha: float) -> void:
 
 	var sh_idx: int = 0
 	var gl_idx: int = 0
-	gl_idx = _update_volcanoes(vp, gl_idx)
+	if _road_mesh_inst != null and _last_road_ver != sim.road_version:
+		_last_road_ver = sim.road_version
+		_rebuild_road_mesh()
+	var vc_res: Vector2i = _update_volcanoes(vp, sh_idx, gl_idx)
+	sh_idx = vc_res.x
+	gl_idx = vc_res.y
 	_update_bridges(vp)
 	var lm_res: Vector2i = _update_landmarks(vp, z, sh_idx, gl_idx)
 	sh_idx = lm_res.x
@@ -1562,26 +1598,155 @@ func _emit_glow(gl_idx: int, kind: String, pos: Vector2, diameter_px: float, alp
 	return gl_idx + 1
 
 
-func _update_volcanoes(vp: Rect2, gl_idx: int) -> int:
+func _rebuild_road_mesh() -> void:
+	if _road_mesh_inst == null or sim == null:
+		return
+	var paths: Array[Dictionary] = sim.road_paths
+	if paths.is_empty():
+		_road_mesh_inst.mesh = null
+		return
+	var verts := PackedVector2Array()
+	var cols := PackedColorArray()
+	var indices := PackedInt32Array()
+	# Two-pass ArrayMesh in 1 draw call: Pass 0 = wide feathered casing, Pass 1 = race inner track!
+	for pass_i in range(2):
+		var is_inner: bool = (pass_i == 1)
+		var half_w: float = 2.1 if is_inner else 3.9
+		for p_idx in range(paths.size()):
+			var entry: Dictionary = paths[p_idx]
+			var pts: PackedVector2Array = entry.get("points", PackedVector2Array()) as PackedVector2Array
+			if pts.size() < 2:
+				continue
+			var rk: int = int(entry.get("race_kind", 4))
+			var col_idx: int = posmod(rk - 1, 5) if rk >= 1 and rk <= 5 else posmod(rk, 5)
+			var base_col: Color = _get_road_color(col_idx, is_inner)
+			var base_v: int = verts.size()
+			var n: int = pts.size()
+			for i in range(n):
+				var p: Vector2 = pts[i]
+				var tan_v: Vector2
+				if i == 0:
+					tan_v = (pts[1] - p).normalized()
+				elif i == n - 1:
+					tan_v = (p - pts[n - 2]).normalized()
+				else:
+					var d0: Vector2 = (p - pts[i - 1]).normalized()
+					var d1: Vector2 = (pts[i + 1] - p).normalized()
+					tan_v = d0 + d1
+					if tan_v.length_squared() < 0.0001:
+						tan_v = d1
+					else:
+						tan_v = tan_v.normalized()
+				var nrm := Vector2(-tan_v.y, tan_v.x)
+				var grain: float = 0.92 + float((i * 13 + p_idx * 7) & 7) * 0.022
+				var vc := Color(clampf(base_col.r * grain, 0.0, 1.0), clampf(base_col.g * grain, 0.0, 1.0), clampf(base_col.b * grain, 0.0, 1.0), base_col.a)
+				verts.append(p + nrm * half_w)
+				verts.append(p - nrm * half_w)
+				cols.append(vc)
+				cols.append(vc)
+				if i > 0:
+					var a: int = base_v + (i - 1) * 2
+					indices.append(a)
+					indices.append(a + 1)
+					indices.append(a + 2)
+					indices.append(a + 1)
+					indices.append(a + 3)
+					indices.append(a + 2)
+			# Rounded end caps at start and end of polyline
+			var d_start: Vector2 = (pts[0] - pts[1]).normalized()
+			_add_road_cap(verts, cols, indices, pts[0], d_start, half_w, base_col)
+			var d_end: Vector2 = (pts[n - 1] - pts[n - 2]).normalized()
+			_add_road_cap(verts, cols, indices, pts[n - 1], d_end, half_w, base_col)
+	if verts.is_empty():
+		_road_mesh_inst.mesh = null
+		return
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_COLOR] = cols
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	_road_mesh_inst.mesh = am
+
+
+func _add_road_cap(
+	verts: PackedVector2Array,
+	cols: PackedColorArray,
+	indices: PackedInt32Array,
+	center: Vector2,
+	out_dir: Vector2,
+	half_w: float,
+	col: Color
+) -> void:
+	var c_idx: int = verts.size()
+	verts.append(center)
+	cols.append(col)
+	var base_ang: float = out_dir.angle() - PI * 0.5
+	for s in range(4):
+		var ang: float = base_ang + (float(s) / 3.0) * PI
+		verts.append(center + Vector2(cos(ang), sin(ang)) * half_w)
+		cols.append(col)
+	for s in range(3):
+		indices.append(c_idx)
+		indices.append(c_idx + 1 + s)
+		indices.append(c_idx + 2 + s)
+
+
+func _get_road_color(idx: int, is_inner: bool) -> Color:
+	if is_inner:
+		match idx:
+			0: return Color(0.46, 0.42, 0.54, 0.88) # Ashveil obsidian flagstone
+			1: return Color(0.54, 0.48, 0.34, 0.88) # Sylvan mossy earth/stone
+			2: return Color(0.58, 0.56, 0.52, 0.90) # Ironkin granite/bronze
+			3: return Color(0.52, 0.38, 0.26, 0.88) # Blight/Orc dirt war-track
+			_: return Color(0.76, 0.67, 0.50, 0.90) # Humans warm cobble
+	match idx:
+		0: return Color(0.18, 0.16, 0.22, 0.56)
+		1: return Color(0.18, 0.28, 0.16, 0.56)
+		2: return Color(0.20, 0.20, 0.22, 0.58)
+		3: return Color(0.20, 0.16, 0.14, 0.58)
+		_: return Color(0.32, 0.25, 0.17, 0.56)
+
+
+func _update_volcanoes(vp: Rect2, sh_idx: int, gl_idx: int) -> Vector2i:
+	var cone_idx: int = 0
 	var lava_idx: int = 0
 	var smoke_idx: int = 0
 	var volcs: Array[Vector2i] = sim.world.volcanoes
 	if not volcs.is_empty():
-		var padded: Rect2 = vp.grow(140.0)
+		var padded: Rect2 = vp.grow(160.0)
+		var sh_mm: MultiMesh = _shadow_mm.multimesh if _shadow_mm != null else null
 		for i in range(volcs.size()):
 			var vt: Vector2i = volcs[i]
 			var vwp: Vector2 = sim.world.tile_to_world(vt.x, vt.y)
 			if not padded.has_point(vwp):
 				continue
+			var variant: int = i & 1
+			var cone_sc: float = 1.0 + float(variant) * 0.04
+			var c_off: Vector2 = VOLCANO_CRATER_OFF_1 if variant == 0 else VOLCANO_CRATER_OFF_2
+			var l_base_sc: Vector2 = VOLCANO_LAVA_SCALE_1 if variant == 0 else VOLCANO_LAVA_SCALE_2
+			var vtex: Texture2D = _atlas.get_volcano_tex(variant)
+			if vtex == null and variant < _volcano_cone_texs.size():
+				vtex = _volcano_cone_texs[variant]
+			if cone_idx < _volcano_cone_pool.size() and vtex != null:
+				_apply_sp(_volcano_cone_pool[cone_idx], vtex, vwp, Vector2(cone_sc, cone_sc), Vector2(0.0, -14.0))
+				cone_idx += 1
+				if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES:
+					sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(vwp, 56.0 * cone_sc, 22.0 * cone_sc))
+					sh_mm.set_instance_color(sh_idx, Color(0.04, 0.04, 0.08, 0.34))
+					sh_idx += 1
+			var crater_wp: Vector2 = vwp + c_off * cone_sc
 			if lava_idx < _volcano_lava_pool.size():
-				var ltex: Texture2D = _atlas.get_fx_frame("volcano_lava", _anim_time, 5.5, i)
+				var ltex: Texture2D = _atlas.get_fx_frame("v10_caldera_lava", _anim_time, 5.5, i)
+				if ltex == null:
+					ltex = _atlas.get_fx_frame("volcano_lava", _anim_time, 5.5, i)
 				if ltex != null:
-					var l_pulse: float = 1.0 + 0.045 * sin(_anim_time * 3.1 + float(i) * 1.4)
-					var l_sc: float = 2.4 * l_pulse
-					_apply_sp(_volcano_lava_pool[lava_idx], ltex, vwp, Vector2(l_sc, l_sc), Vector2.ZERO, Color(1.0, 0.94, 0.84, 0.94))
+					var l_pulse: float = 1.0 + 0.05 * sin(_anim_time * 3.1 + float(i) * 1.4)
+					_apply_sp(_volcano_lava_pool[lava_idx], ltex, crater_wp, l_base_sc * l_pulse, Vector2.ZERO, Color(1.0, 0.94, 0.84, 0.96))
 					lava_idx += 1
-			var g_alpha: float = (0.42 + 0.14 * sin(_anim_time * 2.8 + float(i) * 1.7)) * maxf(_dusk_glow_mult, 0.72)
-			gl_idx = _emit_glow(gl_idx, "amber", vwp + Vector2(0.0, -6.0), 156.0, g_alpha)
+			var g_alpha: float = (0.44 + 0.14 * sin(_anim_time * 2.8 + float(i) * 1.7)) * maxf(_dusk_glow_mult, 0.72)
+			gl_idx = _emit_glow(gl_idx, "amber", crater_wp + Vector2(0.0, -4.0), 152.0, g_alpha)
 			var stex: Texture2D = _atlas.get_fx_frame("smoke", _anim_time, 5.0, i * 3)
 			if stex != null:
 				for p_i in range(2):
@@ -1589,14 +1754,15 @@ func _update_volcanoes(vp: Rect2, gl_idx: int) -> int:
 						break
 					var ph: float = fposmod(_anim_time * 0.24 + float(i) * 0.37 + float(p_i) * 0.5, 1.0)
 					var sway: float = sin(_anim_time * 0.9 + float(i) + float(p_i) * 2.1) * 9.0
-					var spos: Vector2 = vwp + Vector2(sway + ph * 26.0, -14.0 - ph * 64.0)
-					var s_sc: float = lerpf(1.05, 2.35, ph)
+					var spos: Vector2 = crater_wp + Vector2(sway + ph * 26.0, -8.0 - ph * 64.0)
+					var s_sc: float = lerpf(0.95, 2.25, ph)
 					var s_col := Color(0.28, 0.22, 0.24, (1.0 - ph) * 0.52)
 					_apply_sp(_volcano_smoke_pool[smoke_idx], stex, spos, Vector2(s_sc, s_sc), Vector2(0.0, -16.0), s_col)
 					smoke_idx += 1
+	_hide_from(_volcano_cone_pool, cone_idx)
 	_hide_from(_volcano_lava_pool, lava_idx)
 	_hide_from(_volcano_smoke_pool, smoke_idx)
-	return gl_idx
+	return Vector2i(sh_idx, gl_idx)
 
 
 func _update_bridges(vp: Rect2) -> void:
@@ -2003,85 +2169,77 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int, gl_idx: int)
 		if (use_sprites or is_hero or is_sel) and sp_idx < _agent_pool.size():
 			var facing: Vector2 = a["facing"] as Vector2
 			var state: String = str(a.get("anim_state", "walk"))
-			var npc_idx: int = int(a.get("npc_idx", -1))
-			var use_rpg_npc: bool = (npc_idx >= 0) and (not is_hero) and (not _is_custom_anim_species(sp_id))
-			var tex: Texture2D = null
+			var tex: Texture2D = _resolve_agent_tex(sp_id, state, facing, aid)
 			var sc_f: float = 0.66
 			var off: Vector2 = Vector2(0.0, -10.0)
 			var flp: bool = false
-			var rot: float = 0.0
 			var draw_pos: Vector2 = pos
-
-			if use_rpg_npc:
-				tex = _atlas.get_rpg_npc_tex(npc_idx)
-				if tex != null:
-					var nh: float = maxf(float(tex.get_height()), 1.0)
-					sc_f = clampf((24.0 * sc_mult) / nh, 0.48, 1.05)
-					off = Vector2(0.0, -nh * 0.44)
-					flp = facing.x < -0.1
-					# v8.0.0 Zero rigid tumbling! Clean quantized upright stride matching animated sheets.
-					if state == "walk":
-						var phase: float = _anim_time * 9.0 + float(aid) * 1.7
-						draw_pos = pos + Vector2(0.0, -roundf(absf(sin(phase)) * 1.4))
-			else:
-				tex = _resolve_agent_tex(sp_id, state, facing, aid)
-				if tex != null:
-					var th: float = maxf(float(tex.get_height()), 1.0)
-					var target_h: float = 28.0 if is_hero else 24.0
-					var off_y: float = -th * 0.36
-					if sp_id == "hakon" or sp_id == "hakon_ember":
-						target_h = 58.0
-						off_y = -th * 0.38
-					elif sp_id.begins_with("a2_"):
-						target_h = 58.0 if is_hero else 50.0
-						off_y = -th * 0.22
-					elif sp_id.begins_with("champ_") or sp_id.begins_with("sw"):
-						target_h = 62.0 if is_hero else 54.0
-						off_y = -th * 0.20
-					elif sp_id.begins_with("orc"):
-						target_h = 60.0 if (sp_id == "orc3" or is_hero) else (54.0 if sp_id == "orc2" else 52.0)
-						off_y = -th * 0.16
-					elif sp_id.begins_with("vamp"):
-						target_h = 62.0 if (sp_id == "vamp3" or is_hero) else 54.0
-						off_y = -th * 0.19
-					elif sp_id.begins_with("slime"):
-						target_h = 56.0 if sp_id == "slime3" else (50.0 if sp_id == "slime2" else 46.0)
-						off_y = -th * 0.125
-					elif sp_id.begins_with("leader_"):
-						target_h = 29.0
-						off_y = -th * 0.44
-					elif sp_id.begins_with("cult"):
-						target_h = 26.0
-						off_y = -th * 0.34
-					elif sp_id == "apex_alpha":
-						target_h = 46.0
-					elif role == "farm":
-						target_h = 18.0
-					target_h *= sc_mult
-					if z < AGENT_SPRITE_ZOOM and (is_hero or is_sel):
-						target_h *= 1.35
-					sc_f = clampf(target_h / th, 0.25, 1.72)
-					off = Vector2(0.0, off_y)
-					flp = (not _is_4dir_sheet(sp_id)) and facing.x < -0.1
-					if state == "attack" and is_hero:
-						draw_pos = pos + facing.normalized() * 3.0
+			if tex != null:
+				var th: float = maxf(float(tex.get_height()), 1.0)
+				var target_h: float = 28.0 if is_hero else 24.0
+				var off_y: float = -th * 0.36
+				if sp_id.begins_with("cit_"):
+					target_h = 56.0
+					off_y = -th * 0.20
+				elif sp_id == "hakon" or sp_id == "hakon_ember":
+					target_h = 58.0
+					off_y = -th * 0.38
+				elif sp_id.begins_with("a2_"):
+					target_h = 58.0 if is_hero else 50.0
+					off_y = -th * 0.22
+				elif sp_id.begins_with("champ_") or sp_id.begins_with("sw"):
+					target_h = 62.0 if is_hero else 54.0
+					off_y = -th * 0.20
+				elif sp_id.begins_with("orc"):
+					target_h = 60.0 if (sp_id == "orc3" or is_hero) else (54.0 if sp_id == "orc2" else 52.0)
+					off_y = -th * 0.16
+				elif sp_id.begins_with("vamp"):
+					target_h = 62.0 if (sp_id == "vamp3" or is_hero) else 54.0
+					off_y = -th * 0.19
+				elif sp_id.begins_with("slime"):
+					target_h = 56.0 if sp_id == "slime3" else (50.0 if sp_id == "slime2" else 46.0)
+					off_y = -th * 0.125
+				elif sp_id.begins_with("leader_"):
+					target_h = 29.0
+					off_y = -th * 0.44
+				elif sp_id.begins_with("cult"):
+					target_h = 26.0
+					off_y = -th * 0.34
+				elif sp_id == "apex_alpha":
+					target_h = 68.0
+					off_y = -th * 0.19
+				elif sp_id == "armored_ape":
+					target_h = 62.0
+					off_y = -th * 0.16
+				elif sp_id == "acid_spitter":
+					target_h = 54.0
+					off_y = -th * 0.14
+				elif sp_id == "spore_boar" or sp_id == "stalker_jaguar":
+					target_h = 30.0
+					off_y = -th * 0.34
+				elif _is_wildlife_species(sp_id):
+					target_h = 28.0 if (sp_id == "deer" or sp_id == "white_elk" or sp_id == "golden_deer") else (22.0 if (sp_id == "hare" or sp_id == "snow_hare" or sp_id.ends_with("grouse")) else 26.0)
+					off_y = -th * 0.34
+				elif role == "farm":
+					target_h = 18.0
+				target_h *= sc_mult
+				if z < AGENT_SPRITE_ZOOM and (is_hero or is_sel):
+					target_h *= 1.35
+				sc_f = clampf(target_h / th, 0.25, 1.72)
+				off = Vector2(0.0, off_y)
+				flp = (not _is_4dir_sheet(sp_id)) and facing.x < -0.1
+				if state == "attack" and is_hero:
+					draw_pos = pos + facing.normalized() * 3.0
 
 			if tex != null:
 				var sq_x: float = 1.0
 				var sq_y: float = 1.0
-				var phase_a: float = _anim_time * 9.0 + float(aid) * 1.7
-				var is_static_mutant: bool = (sp_id == "spore_boar" or sp_id == "stalker_jaguar" or sp_id == "acid_spitter" or sp_id == "armored_ape" or sp_id == "apex_alpha")
-				# v8.0.0 Consistent upright animation: ZERO drunken rotation wobble on walk!
+				# v10.0.0 100% animated actors: zero static hops, zero drunken rotation wobble!
 				if sp_id.begins_with("slime"):
 					var jell: float = sin(_anim_time * 5.2 + float(aid) * 1.3)
 					sq_x = 1.0 + jell * 0.065
 					sq_y = 1.0 - jell * 0.065
 				elif state == "walk":
-					if is_static_mutant or use_rpg_npc:
-						var hop: float = absf(sin(phase_a))
-						draw_pos = pos + Vector2(0.0, -roundf(hop * 1.5))
-						sq_y = 1.0 + hop * 0.045 - 0.015
-						sq_x = 1.0 / sq_y
 					if (is_hero or kills_a >= 3) and z >= 0.72 and fposmod(_anim_time + float(aid) * 0.37, 0.38) < 0.020 and _active_fx_particles.size() < 110:
 						_burst_particles(pos, 1, 14.0, Color(0.92, 0.86, 0.70, 0.42), 2.3, 0.36, -6.0)
 				elif state == "attack":
@@ -2152,10 +2310,29 @@ func _is_blight_species(sp_id: String) -> bool:
 
 
 func _is_4dir_sheet(sp_id: String) -> bool:
-	return sp_id == "hakon" or sp_id == "hakon_ember" or sp_id.begins_with("a2_") or sp_id.begins_with("orc") or sp_id.begins_with("vamp") or sp_id.begins_with("slime") or sp_id.begins_with("leader_") or sp_id.begins_with("champ_") or sp_id.begins_with("sw") or sp_id.begins_with("cult") or sp_id.begins_with("farm_") or sp_id == "boar" or sp_id == "deer" or sp_id == "jaguar" or sp_id == "swarm"
+	return sp_id.begins_with("cit_") or sp_id == "hakon" or sp_id == "hakon_ember" or sp_id.begins_with("a2_") or sp_id.begins_with("orc") or sp_id.begins_with("vamp") or sp_id.begins_with("slime") or sp_id.begins_with("leader_") or sp_id.begins_with("champ_") or sp_id.begins_with("sw") or sp_id.begins_with("cult") or sp_id.begins_with("farm_") or _is_wildlife_species(sp_id) or sp_id == "spore_boar" or sp_id == "stalker_jaguar" or sp_id == "acid_spitter" or sp_id == "armored_ape" or sp_id == "apex_alpha" or sp_id == "jaguar" or sp_id == "swarm"
 
 
 func _resolve_agent_tex(sp_id: String, state: String, facing: Vector2, aid: int) -> Texture2D:
+	# v10.0.0 Animated race citizens (cit_hum/syl/irn_0..5, idle/walk)
+	if sp_id.begins_with("cit_"):
+		var csuf_c: String = "idle" if state == "idle" else "walk"
+		var ctex: Texture2D = _atlas.get_anim_frame("%s_%s" % [sp_id, csuf_c], facing, _anim_time, aid)
+		if ctex != null:
+			return ctex
+	# v10.0.0 Animated mutants & bosses (idle/walk/atk)
+	if sp_id == "spore_boar" or sp_id == "stalker_jaguar" or sp_id == "acid_spitter" or sp_id == "armored_ape" or sp_id == "apex_alpha":
+		var msuf: String = "atk" if state == "attack" else ("idle" if state == "idle" else "walk")
+		var mtex: Texture2D = _atlas.get_anim_frame("%s_%s" % [sp_id, msuf], facing, _anim_time, aid)
+		if mtex != null:
+			return mtex
+	# v10.0.0 Animated biome-matched wildlife (13 species; grouse uses flight!)
+	if _is_wildlife_species(sp_id):
+		var is_grouse: bool = sp_id.ends_with("grouse")
+		var wsuf: String = "idle" if state == "idle" else (("flight" if is_grouse else "run") if (state == "run" or state == "attack" or state == "flight") else "walk")
+		var wtex: Texture2D = _atlas.get_anim_frame("%s_%s" % [sp_id, wsuf], facing, _anim_time, aid)
+		if wtex != null:
+			return wtex
 	# v6.0.0 / v7.3.0 Hakon Frostwatch & Ember-Forged Ironkin heroes (56x56, dir_mode=2)
 	if sp_id == "hakon" or sp_id == "hakon_ember":
 		var hsuf: String = "atk" if state == "attack" else ("idle" if state == "idle" else "walk")

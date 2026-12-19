@@ -30,6 +30,7 @@ const MAX_BIRD_SPRITES: int = 16
 const MAX_CAT_SPRITES: int = 16
 const MAX_BADGE_SPRITES: int = 40
 const MAX_CITY_LABELS: int = 60
+const MAX_AGENT_LABELS: int = 14
 const MAX_WORLD_BANNERS: int = 6
 const MAX_DOT_INSTANCES: int = 520
 const MAX_SHADOW_INSTANCES: int = 420
@@ -69,7 +70,9 @@ var show_labels: bool = true
 var show_war_lines: bool = true
 var show_day_night: bool = true
 var follow_kingdom_id: int = -1
+var follow_agent_id: int = -1
 var selected_city_id: int = -1
+var selected_agent_id: int = -1
 
 var _atlas: AssetAtlas = null
 var _chunk_root: Node2D = null
@@ -152,6 +155,12 @@ var _body_font: Font = null
 
 var _world_banners: Array[Dictionary] = []
 var _banner_lbl_pool: Array[Label] = []
+var _agent_lbl_pool: Array[Label] = []
+var _last_agent_lbl_txt: Array[String] = []
+var _last_agent_lbl_col: Array[Color] = []
+var _cand_pos: Array[Vector2] = []
+var _cand_txt: Array[String] = []
+var _cand_col: Array[Color] = []
 var _glow_mat: CanvasItemMaterial = null
 var _dusk_glow_mult: float = 0.55
 
@@ -461,6 +470,21 @@ func _build_layers() -> void:
 		lbl_root.add_child(bl)
 		_banner_lbl_pool.append(bl)
 
+	for _ai in range(MAX_AGENT_LABELS):
+		var al := Label.new()
+		al.visible = false
+		al.add_theme_font_size_override("font_size", 10)
+		al.add_theme_color_override("font_outline_color", Color(0.02, 0.02, 0.03, 0.96))
+		al.add_theme_constant_override("outline_size", 2)
+		if _body_font != null:
+			al.add_theme_font_override("font", _body_font)
+		al.add_theme_stylebox_override("normal", _town_ribbon_sb)
+		al.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lbl_root.add_child(al)
+		_agent_lbl_pool.append(al)
+		_last_agent_lbl_txt.append("")
+		_last_agent_lbl_col.append(Color(-1.0, -1.0, -1.0, -1.0))
+
 	# Screen-space cinematic vignette (CanvasLayer layer=5, strictly below HUDLayer=10!)
 	if ResourceLoader.exists("res://assets/shaders/vignette_grade.gdshader"):
 		var vs: Shader = load("res://assets/shaders/vignette_grade.gdshader") as Shader
@@ -570,6 +594,10 @@ func attach_sim(world_sim: RealmWorldSim) -> void:
 		_active_decals.clear()
 		_active_fx_glows.clear()
 		_active_fx_particles.clear()
+		selected_city_id = -1
+		selected_agent_id = -1
+		follow_kingdom_id = -1
+		follow_agent_id = -1
 		sync_textures_full()
 		focus_center()
 
@@ -612,6 +640,7 @@ func focus_center() -> void:
 		return
 	_glide_active = false
 	follow_kingdom_id = -1
+	follow_agent_id = -1
 	var mid := Vector2(float(RealmWorldGen.WORLD_PX) * 0.5, float(RealmWorldGen.WORLD_PX) * 0.5)
 	var target: Vector2 = mid
 	if sim != null and not sim.cities.is_empty():
@@ -679,8 +708,30 @@ func glide_to(wp: Vector2, zoom_val: float = -1.0) -> void:
 
 func set_selected_city(city_id: int) -> void:
 	selected_city_id = city_id
+	if city_id >= 0:
+		selected_agent_id = -1
 	if _sel_overlay != null:
 		_sel_overlay.queue_redraw()
+
+
+func set_selected_agent(aid: int) -> void:
+	selected_agent_id = aid
+	if aid >= 0:
+		selected_city_id = -1
+	if _sel_overlay != null:
+		_sel_overlay.queue_redraw()
+
+
+func get_agent_portrait_tex(a: Dictionary) -> Texture2D:
+	if _atlas == null or a.is_empty():
+		return null
+	var sp_id: String = str(a.get("species", "rpg_npc"))
+	var is_hero: bool = bool(a.get("is_hero", false))
+	var npc_idx: int = int(a.get("npc_idx", -1))
+	var use_rpg_npc: bool = (npc_idx >= 0) and (not is_hero) and (sp_id != "hakon") and (not sp_id.begins_with("leader_")) and (not sp_id.begins_with("champ_")) and (not sp_id.begins_with("cult")) and (not sp_id.begins_with("orc")) and (not sp_id.begins_with("vamp")) and (not sp_id.begins_with("slime")) and (not _is_blight_species(sp_id))
+	if use_rpg_npc:
+		return _atlas.get_rpg_npc_tex(npc_idx)
+	return _resolve_agent_tex(sp_id, "idle", Vector2.DOWN, int(a.get("id", 0)))
 
 
 func set_armed_power(power_id: String, radius_px: float, col: Color) -> void:
@@ -918,6 +969,12 @@ func render_frame(delta: float, alpha: float) -> void:
 		camera.zoom = Vector2(gz, gz)
 		if u >= 1.0:
 			_glide_active = false
+	elif follow_agent_id >= 0 and camera != null:
+		var fa: Dictionary = sim.get_agent_by_id(follow_agent_id)
+		if fa.is_empty() or float(fa["hp"]) <= 0.0:
+			follow_agent_id = -1
+		else:
+			camera.position = camera.position.lerp(fa["pos"] as Vector2, clampf(delta * 5.5, 0.0, 1.0))
 	elif follow_kingdom_id >= 0 and camera != null and sim.capital_pos_map.has(follow_kingdom_id):
 		var cap_p: Vector2 = sim.capital_pos_map[follow_kingdom_id] as Vector2
 		camera.position = camera.position.lerp(cap_p, clampf(delta * 4.0, 0.0, 1.0))
@@ -957,7 +1014,9 @@ func render_frame(delta: float, alpha: float) -> void:
 	_update_props(vp, z)
 	sh_idx = _update_caravans(vp, alpha, z, sh_idx)
 	_update_cats(vp, z)
-	sh_idx = _update_agents(vp, alpha, z, sh_idx)
+	var ag_res: Vector2i = _update_agents(vp, alpha, z, sh_idx, gl_idx)
+	sh_idx = ag_res.x
+	gl_idx = ag_res.y
 	gl_idx = _update_badges_fires_and_glows(vp, z, gl_idx)
 	gl_idx = _update_power_fx(delta, gl_idx)
 	_hide_from(_glow_pool, gl_idx)
@@ -970,7 +1029,7 @@ func render_frame(delta: float, alpha: float) -> void:
 	_update_city_labels(vp, z)
 	_update_world_banners(delta)
 
-	if _sel_overlay != null and selected_city_id >= 0:
+	if _sel_overlay != null and (selected_city_id >= 0 or selected_agent_id >= 0):
 		_sel_redraw_t += delta
 		if _sel_redraw_t >= 0.05:
 			_sel_redraw_t = 0.0
@@ -1593,28 +1652,70 @@ func _update_cats(vp: Rect2, z: float) -> void:
 	_hide_from(_cat_pool, idx)
 
 
-func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int) -> int:
+func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int, gl_idx: int) -> Vector2i:
 	var mm: MultiMesh = _dots_mm.multimesh
 	var sh_mm: MultiMesh = _shadow_mm.multimesh if _shadow_mm != null else null
 	var dot_idx: int = 0
 	var sp_idx: int = 0
+	var lbl_idx: int = 0
 	var use_sprites: bool = z >= AGENT_SPRITE_ZOOM
+	var aura_cap: int = MAX_GLOW_SPRITES - 14
+	var sel_id: int = selected_agent_id
+	var sel_drawn: bool = false
+	var sel_lbl_pos: Vector2 = Vector2.ZERO
+	var sel_lbl_txt: String = ""
+	var sel_lbl_col: Color = Color.WHITE
+	_cand_pos.clear()
+	_cand_txt.clear()
+	_cand_col.clear()
 
 	for a: Dictionary in sim.agents:
+		var aid: int = int(a["id"])
 		var pos: Vector2 = (a["prev_pos"] as Vector2).lerp(a["pos"] as Vector2, alpha)
-		if not vp.has_point(pos):
+		var is_sel: bool = (aid == sel_id)
+		if not is_sel and not vp.has_point(pos):
 			continue
 		var kid: int = int(a["kingdom_id"])
 		var role: String = str(a["role"])
 		var sp_id: String = str(a["species"])
 		var is_hero: bool = bool(a["is_hero"])
+		var kills_a: int = int(a.get("kills", 0))
+		var sc_mult: float = clampf(float(a.get("scale_mult", 1.0)), 0.80, 1.38)
+		var aura_kind: String = str(a.get("aura", ""))
 		var hit_flash: bool = float(a["flash"]) > 0.2
 		var col: Color = sim.kingdom_color_map.get(kid, Color(0.84, 0.74, 0.56)) as Color
 		if hit_flash:
 			col = Color.WHITE
 
-		if (use_sprites or is_hero) and sp_idx < _agent_pool.size():
-			var aid: int = int(a["id"])
+		# Subtle aura glow for selected unit, Heroes, Legends, and standout traits
+		if is_sel and gl_idx < MAX_GLOW_SPRITES:
+			var sel_pulse: float = 0.44 + 0.14 * sin(_anim_time * 5.2)
+			gl_idx = _emit_glow(gl_idx, "amber", pos + Vector2(0.0, -7.0), 46.0, sel_pulse)
+		elif gl_idx < aura_cap and (is_hero or kills_a >= 3 or (not aura_kind.is_empty() and z >= 0.78)):
+			var gk: String = aura_kind if not aura_kind.is_empty() else "amber"
+			var ga: float = (0.30 if is_hero else 0.20) + 0.06 * sin(_anim_time * 4.2 + float(aid))
+			var gsz: float = 36.0 if is_hero else 26.0
+			gl_idx = _emit_glow(gl_idx, gk, pos + Vector2(0.0, -6.0), gsz, ga)
+
+		# Collect compact nameplate candidates (selected always shown; heroes/legends when zoomed in)
+		if is_sel:
+			var snm: String = str(a.get("name", "?"))
+			var stt: String = str(a.get("title", ""))
+			sel_lbl_txt = ("%s · %s" % [snm, stt]) if (not stt.is_empty() and role != "farm") else snm
+			sel_lbl_col = Color(1.0, 0.90, 0.48) if kid < 0 else col.lightened(0.42)
+			sel_lbl_pos = pos + Vector2(-38.0, -40.0 * sc_mult)
+			sel_drawn = true
+		elif z >= 1.30 and (is_hero or kills_a >= 3) and _cand_txt.size() < MAX_AGENT_LABELS:
+			var nm: String = str(a.get("name", "?"))
+			var tt: String = str(a.get("title", ""))
+			_cand_txt.append(("%s · %s" % [nm, tt]) if not tt.is_empty() else nm)
+			_cand_col.append(col.lightened(0.36))
+			_cand_pos.append(pos + Vector2(-36.0, -38.0 * sc_mult))
+
+		if not vp.has_point(pos):
+			continue
+
+		if (use_sprites or is_hero or is_sel) and sp_idx < _agent_pool.size():
 			var facing: Vector2 = a["facing"] as Vector2
 			var state: String = str(a.get("anim_state", "walk"))
 			var npc_idx: int = int(a.get("npc_idx", -1))
@@ -1630,7 +1731,7 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int) -> int:
 				tex = _atlas.get_rpg_npc_tex(npc_idx)
 				if tex != null:
 					var nh: float = maxf(float(tex.get_height()), 1.0)
-					sc_f = clampf(24.0 / nh, 0.55, 0.85)
+					sc_f = clampf((24.0 * sc_mult) / nh, 0.48, 1.05)
 					off = Vector2(0.0, -nh * 0.44)
 					flp = facing.x < -0.1
 					if state == "walk":
@@ -1668,34 +1769,63 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int) -> int:
 						target_h = 46.0
 					elif role == "farm":
 						target_h = 18.0
-					if z < AGENT_SPRITE_ZOOM and is_hero:
+					target_h *= sc_mult
+					if z < AGENT_SPRITE_ZOOM and (is_hero or is_sel):
 						target_h *= 1.35
-					sc_f = clampf(target_h / th, 0.25, 1.45)
+					sc_f = clampf(target_h / th, 0.25, 1.72)
 					off = Vector2(0.0, off_y)
 					flp = (not _is_4dir_sheet(sp_id)) and facing.x < -0.1
 					if state == "attack" and is_hero:
 						draw_pos = pos + facing.normalized() * 3.0
 
 			if tex != null:
-				var mod_c: Color = Color(1.0, 0.55, 0.55) if hit_flash else Color.WHITE
+				var base_tint: Color = a.get("tint", Color.WHITE) as Color
+				var mod_c: Color = Color(1.0, 0.55, 0.55) if hit_flash else base_tint
 				_apply_sp(_agent_pool[sp_idx], tex, draw_pos, Vector2(sc_f, sc_f), off, mod_c, flp, rot)
 				sp_idx += 1
 				if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES:
-					var ss: float = 9.5 if is_hero else (13.5 if sp_id == "apex_alpha" else 6.2)
+					var ss: float = (9.5 if is_hero else (13.5 if sp_id == "apex_alpha" else 6.2)) * sc_mult
 					sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(pos, ss, ss * 0.40))
 					sh_mm.set_instance_color(sh_idx, Color(0.05, 0.07, 0.14, 0.28))
 					sh_idx += 1
 				continue
 
 		if dot_idx < MAX_DOT_INSTANCES:
-			var dsz: float = 6.5 if is_hero else (4.4 if role == "soldier" else (3.4 if role == "farm" else 2.8))
+			var dsz: float = (6.5 if is_hero else (4.4 if role == "soldier" else (3.4 if role == "farm" else 2.8))) * sc_mult
 			mm.set_instance_transform_2d(dot_idx, Transform2D(0.0, Vector2(dsz, dsz), 0.0, pos))
 			mm.set_instance_color(dot_idx, Color(0.96, 0.90, 0.72) if role == "farm" else col)
 			dot_idx += 1
 
+	# Populate floating character nameplates pool
+	if sel_drawn and lbl_idx < _agent_lbl_pool.size():
+		_apply_agent_lbl(lbl_idx, sel_lbl_txt, sel_lbl_col, sel_lbl_pos)
+		lbl_idx += 1
+	for ci in range(_cand_txt.size()):
+		if lbl_idx >= _agent_lbl_pool.size():
+			break
+		_apply_agent_lbl(lbl_idx, _cand_txt[ci], _cand_col[ci], _cand_pos[ci])
+		lbl_idx += 1
+	for li in range(lbl_idx, _agent_lbl_pool.size()):
+		if _agent_lbl_pool[li].visible:
+			_agent_lbl_pool[li].visible = false
+
 	mm.visible_instance_count = dot_idx
 	_hide_from(_agent_pool, sp_idx)
-	return sh_idx
+	return Vector2i(sh_idx, gl_idx)
+
+
+func _apply_agent_lbl(idx: int, txt: String, col: Color, pos: Vector2) -> void:
+	var l: Label = _agent_lbl_pool[idx]
+	if not l.visible:
+		l.visible = true
+	if _last_agent_lbl_txt[idx] != txt:
+		l.text = txt
+		_last_agent_lbl_txt[idx] = txt
+	if _last_agent_lbl_col[idx] != col:
+		l.add_theme_color_override("font_color", col)
+		_last_agent_lbl_col[idx] = col
+	if l.position != pos:
+		l.position = pos
 
 
 func _is_blight_species(sp_id: String) -> bool:
@@ -2103,6 +2233,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_drag_moved = true
 				_glide_active = false
 				follow_kingdom_id = -1
+				follow_agent_id = -1
 				user_interacted.emit()
 			if _drag_moved:
 				_pan_by(mm.position - _last_pan)
@@ -2123,6 +2254,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_touches[ks[1]]["moved"] = true
 				_glide_active = false
 				follow_kingdom_id = -1
+				follow_agent_id = -1
 				user_interacted.emit()
 		else:
 			if _touches.has(st.index):
@@ -2142,6 +2274,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_touches[sd.index]["moved"] = true
 				_glide_active = false
 				follow_kingdom_id = -1
+				follow_agent_id = -1
 				user_interacted.emit()
 			if _touches.size() == 1 and bool(_touches[sd.index]["moved"]):
 				_pan_by(sd.position - prev)
@@ -2221,16 +2354,26 @@ class _SelectionOverlay extends Node2D:
 	var renderer: WorldObserverRenderer = null
 
 	func _draw() -> void:
-		if renderer == null or renderer.sim == null or renderer.selected_city_id < 0:
+		if renderer == null or renderer.sim == null:
 			return
 		var s: RealmWorldSim = renderer.sim
-		if not s.city_map.has(renderer.selected_city_id):
+		var pulse: float = 1.0 + 0.08 * sin(renderer._anim_time * 4.5)
+		if renderer.selected_agent_id >= 0:
+			var a: Dictionary = s.get_agent_by_id(renderer.selected_agent_id)
+			if a.is_empty() or float(a["hp"]) <= 0.0:
+				return
+			var awp: Vector2 = a["pos"] as Vector2
+			var ar: float = 16.0 * pulse * float(a.get("scale_mult", 1.0))
+			draw_arc(awp, ar + 2.0, 0.0, TAU, 28, Color(0.05, 0.04, 0.03, 0.65), 3.0)
+			draw_arc(awp, ar, 0.0, TAU, 28, Color(1.0, 0.88, 0.40, 0.96), 2.0)
+			draw_circle(awp + Vector2(0.0, -ar - 5.0), 2.5, Color(1.0, 0.92, 0.50, 0.95))
+			return
+		if renderer.selected_city_id < 0 or not s.city_map.has(renderer.selected_city_id):
 			return
 		var c: Dictionary = s.city_map[renderer.selected_city_id] as Dictionary
 		var ct: Vector2i = c["tile"]
 		var wp: Vector2 = s.world.tile_to_world(ct.x, ct.y)
 		var is_cap: bool = bool(c.get("is_capital", false))
-		var pulse: float = 1.0 + 0.08 * sin(renderer._anim_time * 4.5)
 		var r: float = (44.0 if is_cap else 32.0) * pulse
 		draw_arc(wp, r + 2.5, 0.0, TAU, 36, Color(0.06, 0.05, 0.04, 0.55), 3.6)
 		draw_arc(wp, r, 0.0, TAU, 36, Color(1.0, 0.84, 0.34, 0.92), 2.2)

@@ -63,6 +63,7 @@ var _diplo_last_tab: int = -1
 var _diplo_dirty: bool = true
 var _title_orbit_t: float = 0.0
 var _inspected_kingdom_id: int = -1
+var _inspected_agent_id: int = -1
 var _last_era_txt: String = ""
 var _last_season_txt: String = ""
 var _last_stats_txt: String = ""
@@ -181,6 +182,7 @@ func _ready() -> void:
 		_dir_btn.text = "Cam"
 		_style_toggle_btn(_dir_btn, false)
 		_renderer.follow_kingdom_id = -1
+		_renderer.follow_agent_id = -1
 		_renderer.glide_to(wp, maxf(_camera.zoom.x, 0.92))
 	)
 
@@ -255,15 +257,28 @@ func _ready() -> void:
 		_open_updates()
 	)
 	_insp_close_btn.pressed.connect(func() -> void:
+		_inspected_agent_id = -1
 		_renderer.set_selected_city(-1)
+		_renderer.set_selected_agent(-1)
+		_renderer.follow_agent_id = -1
 		_hide_panel_animated(_inspector_panel)
 	)
 	_insp_follow_btn.pressed.connect(func() -> void:
 		_bounce_btn(_insp_follow_btn)
-		if _inspected_kingdom_id >= 0:
+		if _inspected_agent_id >= 0:
 			director.disable()
 			_dir_btn.text = "Cam"
 			_style_toggle_btn(_dir_btn, false)
+			_renderer.follow_kingdom_id = -1
+			_renderer.follow_agent_id = _inspected_agent_id
+			_insp_follow_btn.text = "Following"
+			if audio != null:
+				audio.play("tap", -12.0)
+		elif _inspected_kingdom_id >= 0:
+			director.disable()
+			_dir_btn.text = "Cam"
+			_style_toggle_btn(_dir_btn, false)
+			_renderer.follow_agent_id = -1
 			_renderer.follow_kingdom_id = _inspected_kingdom_id
 			if audio != null:
 				audio.play("tap", -12.0)
@@ -616,6 +631,33 @@ func _build_inspector_quick_powers() -> void:
 		btn.add_theme_font_size_override("font_size", 10)
 		btn.pressed.connect(func() -> void:
 			_bounce_btn(btn)
+			if _inspected_agent_id >= 0:
+				var ag: Dictionary = sim.get_agent_by_id(_inspected_agent_id)
+				if ag.is_empty() or float(ag["hp"]) <= 0.0:
+					return
+				var ap: Vector2 = ag["pos"] as Vector2
+				if pid == "golden_age":
+					var bres: Dictionary = sim.bless_agent(_inspected_agent_id)
+					_renderer.push_world_banner(str(bres.get("msg", "Blessed!")), bres.get("color", PixelTheme.COL_GOLD) as Color, ap)
+					_render_agent_inspector(sim.get_agent_by_id(_inspected_agent_id))
+				elif pid == "spawn_champion":
+					var pres: Dictionary = sim.promote_agent(_inspected_agent_id)
+					_renderer.push_world_banner(str(pres.get("msg", "Crowned!")), pres.get("color", PixelTheme.COL_GOLD) as Color, ap)
+					_render_agent_inspector(sim.get_agent_by_id(_inspected_agent_id))
+				elif pid == "spark_war":
+					var akid: int = int(ag["kingdom_id"])
+					if akid < 0:
+						_renderer.push_world_banner("Wild creature has no realm.", Color(0.85, 0.72, 0.62, 1.0), ap)
+					else:
+						var kp: Vector2 = sim.capital_pos_map.get(akid, ap) as Vector2
+						var wres: Dictionary = sim.cast_power("spark_war", kp)
+						if bool(wres.get("ok", false)):
+							_diplo_dirty = true
+						_renderer.push_world_banner(str(wres.get("msg", lbl)), wres.get("color", PixelTheme.COL_GOLD) as Color, kp)
+				else:
+					var mres: Dictionary = sim.cast_power(pid, ap)
+					_renderer.push_world_banner(str(mres.get("msg", lbl)), mres.get("color", PixelTheme.COL_GOLD) as Color, ap)
+				return
 			if _inspected_kingdom_id < 0:
 				return
 			var target_p: Vector2 = sim.capital_pos_map.get(_inspected_kingdom_id, WORLD_CENTER) as Vector2
@@ -635,6 +677,10 @@ func _generate_new_world() -> void:
 	director.disable()
 	_dir_btn.text = "Cam"
 	_style_toggle_btn(_dir_btn, false)
+	_inspected_agent_id = -1
+	_inspected_kingdom_id = -1
+	_renderer.set_selected_agent(-1)
+	_renderer.follow_agent_id = -1
 	_hide_panel_animated(_inspector_panel)
 	for ch: Node in _chronicle_vbox.get_children():
 		ch.queue_free()
@@ -727,6 +773,16 @@ func _process(delta: float) -> void:
 	if _hud_timer >= 0.65:
 		_hud_timer = 0.0
 		_refresh_hud()
+		if _inspector_panel.visible and _inspected_agent_id >= 0:
+			var live_a: Dictionary = sim.get_agent_by_id(_inspected_agent_id)
+			if live_a.is_empty() or float(live_a["hp"]) <= 0.0:
+				if not _insp_title.text.ends_with(" [Fallen]"):
+					_insp_title.text = _insp_title.text + " [Fallen]"
+					_insp_title.add_theme_color_override("font_color", Color(0.72, 0.50, 0.50))
+				_insp_follow_btn.text = "Fallen"
+				_renderer.follow_agent_id = -1
+			else:
+				_render_agent_inspector(live_a)
 
 	if _show_perf_overlay:
 		_frame_ms_avg = lerpf(_frame_ms_avg, delta * 1000.0, 0.12)
@@ -789,6 +845,7 @@ func _on_chronicle_added(entry: Dictionary) -> void:
 		_dir_btn.text = "Cam"
 		_style_toggle_btn(_dir_btn, false)
 		_renderer.follow_kingdom_id = -1
+		_renderer.follow_agent_id = -1
 		_renderer.glide_to(wp, 1.5)
 	)
 	card.add_child(btn)
@@ -815,6 +872,24 @@ func _on_world_tapped(wp: Vector2, tile: Vector2i) -> void:
 		else:
 			_renderer.push_world_banner(msg, Color(0.86, 0.72, 0.62, 1.0), wp)
 		return
+	# Priority 1: tap individual character for unique Character Card!
+	# (When zoomed far out, prioritize Heroes/Legends so kingdom taps stay effortless.)
+	var tap_r: float = clampf(24.0 / maxf(_camera.zoom.x, 0.85), 14.0, 28.0)
+	var hit_agent: Dictionary = sim.find_agent_near(wp, tap_r)
+	if not hit_agent.is_empty() and (_camera.zoom.x >= 0.78 or bool(hit_agent.get("is_hero", false)) or int(hit_agent.get("kills", 0)) >= 3):
+		_inspected_agent_id = int(hit_agent["id"])
+		_inspected_kingdom_id = int(hit_agent["kingdom_id"])
+		_renderer.set_selected_agent(_inspected_agent_id)
+		_render_agent_inspector(hit_agent)
+		_show_panel_animated(_inspector_panel, Vector2(0.0, 14.0))
+		if audio != null:
+			audio.play("tap", -12.0)
+		return
+
+	_inspected_agent_id = -1
+	_renderer.set_selected_agent(-1)
+	_insp_follow_btn.text = "Follow Empire"
+
 	var kid: int = sim.world.owner_grid[tile.y * RealmWorldGen.MAP_SIZE + tile.x]
 	var near_city: Dictionary = {}
 	var best_d: float = 10.0
@@ -873,6 +948,70 @@ func _on_world_tapped(wp: Vector2, tile: Vector2i) -> void:
 		audio.play("tap", -12.0)
 
 
+func _render_agent_inspector(a: Dictionary) -> void:
+	if a.is_empty():
+		return
+	var aid: int = int(a["id"])
+	var kid: int = int(a["kingdom_id"])
+	var race: int = int(a["race"])
+	var role: String = str(a["role"])
+	var nm: String = str(a.get("name", "Wanderer"))
+	var ep: String = str(a.get("epithet", ""))
+	var ttl: String = str(a.get("title", ""))
+	var age: int = int(a.get("age", 1))
+	var mood: String = str(a.get("mood", "Content"))
+	var hp_now: int = maxi(1, int(ceil(float(a["hp"]))))
+	var hp_max: int = maxi(1, int(ceil(float(a["max_hp"]))))
+	var dmg_v: int = int(round(float(a["dmg"])))
+	var kills_v: int = int(a.get("kills", 0))
+	var lvl_v: int = int(a.get("level", 1))
+
+	var portrait: Texture2D = _renderer.get_agent_portrait_tex(a)
+	if portrait != null:
+		_insp_banner.texture = portrait
+	elif kid >= 0:
+		var kk: Dictionary = sim.get_kingdom(kid)
+		_insp_banner.texture = sim.atlas.get_banner_tex(kid, kk.get("color", Color.GOLD) as Color)
+	else:
+		_insp_banner.texture = PixelTheme.get_ui_frame_icon("scroll")
+
+	var kcol: Color = sim.kingdom_color_map.get(kid, Color(0.92, 0.84, 0.60)) as Color
+	var full_title: String = ("%s %s" % [nm, ep]) if not ep.is_empty() else nm
+	if not ttl.is_empty() and role != "farm" and role != "wildlife":
+		full_title = "%s · %s" % [full_title, ttl]
+	_insp_title.text = full_title
+	_insp_title.add_theme_color_override("font_color", kcol.lightened(0.32))
+
+	var origin_s: String = "Wilderness"
+	if kid >= 0:
+		var kd: Dictionary = sim.get_kingdom(kid)
+		var rname: String = str(RealmWorldSim.RACE_NAMES.get(race, "?"))
+		origin_s = "%s · %s" % [rname, str(kd.get("name", "?"))]
+	else:
+		origin_s = str(a.get("species", "creature")).replace("_", " ").capitalize()
+
+	var trait_arr: Array = a.get("traits", []) as Array
+	var trait_names: Array[String] = []
+	for tk_var in trait_arr:
+		var tk: String = str(tk_var)
+		trait_names.append(str(RealmWorldSim.TRAIT_LABELS.get(tk, tk.capitalize())))
+	var trait_line: String = (", ".join(trait_names)) if not trait_names.is_empty() else "None"
+
+	var deeds_arr: Array = a.get("deeds", []) as Array
+	var deed_lines: Array[String] = []
+	var max_deeds: int = mini(deeds_arr.size(), 3)
+	for di in range(max_deeds):
+		deed_lines.append("• %s" % str(deeds_arr[di]))
+	var deeds_block: String = ("\n" + "\n".join(deed_lines)) if not deed_lines.is_empty() else "\n• No notable deeds yet"
+
+	_insp_body.text = "%s\nAge %d · %s · %s\nLv.%d · HP %d/%d · DMG %d · Kills %d\nTraits: %s%s" % [
+		origin_s, age, mood, role.capitalize(),
+		lvl_v, hp_now, hp_max, dmg_v, kills_v,
+		trait_line, deeds_block,
+	]
+	_insp_follow_btn.text = "Following" if _renderer.follow_agent_id == aid else "Follow Unit"
+
+
 func _refresh_diplo() -> void:
 	_diplo_dirty = false
 	_diplo_last_refresh_t = _diplo_elapsed
@@ -908,6 +1047,8 @@ func _refresh_diplo() -> void:
 				_dir_btn.text = "Cam"
 				_style_toggle_btn(_dir_btn, false)
 				_renderer.set_selected_city(int(cap.get("id", -1)))
+				_inspected_agent_id = -1
+				_renderer.follow_agent_id = -1
 				_renderer.glide_to(sim.world.tile_to_world(ct.x, ct.y), 1.6)
 				_renderer.follow_kingdom_id = kid
 				_hide_panel_animated(_diplo_drawer)

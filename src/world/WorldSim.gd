@@ -651,7 +651,7 @@ func _spawn_agent(kingdom_id: int, city_id: int, race: int, role: String, wpos: 
 		clampf(wpos.y, 8.0, float(RealmWorldGen.WORLD_PX) - 8.0)
 	)
 	var sp_id: String = _pick_agent_species(race, role, is_hero, is_captain)
-	var use_npc: bool = (not is_hero) and (not is_captain) and (role == "citizen" or role == "builder" or role == "soldier")
+	var use_npc: bool = (sp_id == "rpg_npc") and (not is_hero) and (not is_captain) and (role == "citizen" or role == "builder")
 	var npc_idx: int = _pick_npc_idx(race, role, aid) if use_npc else -1
 	var traits: Array[String] = _roll_agent_traits(role, is_hero, is_captain)
 	var sc_mult: float = 1.06 if is_hero else (1.02 if is_captain else lerpf(0.94, 1.06, float(posmod(aid * 41 + 7, 100)) / 99.0))
@@ -748,31 +748,65 @@ func _pick_agent_species(race: int, role: String, is_hero: bool, is_captain: boo
 		return "boar"
 	if race == Race.BLIGHT:
 		if is_hero:
-			return "apex_alpha"
-		var b_list: Array[String] = ["spore_boar", "stalker_jaguar", "acid_spitter", "armored_ape", "slime3"]
+			var bh: Array[String] = ["apex_alpha", "slime_void", "slime_magma"]
+			return bh[rng.randi() % bh.size()]
+		var b_list: Array[String] = ["spore_boar", "stalker_jaguar", "acid_spitter", "armored_ape", "slime3", "slime_magma", "slime_void", "a2_classic_blight", "cult_blight"]
 		return b_list[rng.randi() % b_list.size()]
 	if race == Race.ORCS:
-		if is_hero or is_captain:
-			return "orc3"
-		if role == "soldier":
-			return "orc2"
-		return "orc1"
-	if race == Race.ASHVEIL:
-		# Vampires lead & fight for Ashveil; clean cult2..6 serve as mystic citizens/builders!
 		if is_hero:
-			return "vamp3"
+			var oh: Array[String] = ["orc3", "orc_ash", "champ_chaos"]
+			return oh[rng.randi() % oh.size()]
 		if is_captain:
-			return "vamp2"
+			var oc: Array[String] = ["orc_blood", "orc_ash", "a2_armored_crimson"]
+			return oc[rng.randi() % oc.size()]
 		if role == "soldier":
-			return "vamp1" if rng.randf() < 0.55 else "vamp2"
-		var a_list: Array[String] = ["cult2", "cult3", "cult4", "cult5", "cult6"]
+			var os: Array[String] = ["orc2", "orc_blood", "a2_vanguard_blood", "a2_armored_crimson"]
+			return os[rng.randi() % os.size()]
+		return "orc1" if rng.randf() < 0.78 else "orc_blood"
+	if race == Race.ASHVEIL:
+		if is_hero:
+			var ah: Array[String] = ["vamp3", "vamp_gold", "a2_vanguard_void"]
+			return ah[rng.randi() % ah.size()]
+		if is_captain:
+			var ac: Array[String] = ["vamp2", "vamp_frost", "champ_chaos"]
+			return ac[rng.randi() % ac.size()]
+		if role == "soldier":
+			var as_: Array[String] = ["vamp1", "vamp2", "vamp_frost", "a2_vanguard_void", "a2_rifle_ash"]
+			return as_[rng.randi() % as_.size()]
+		var a_list: Array[String] = ["cult2", "cult3", "cult4", "cult5", "cult6", "cult_blight", "cult_ember"]
 		return a_list[rng.randi() % a_list.size()]
+	if race == Race.IRONKIN:
+		if is_hero:
+			var ih: Array[String] = ["hakon", "hakon_ember", "a2_vanguard_iron"]
+			return ih[rng.randi() % ih.size()]
+		if is_captain:
+			var ic: Array[String] = ["champ_r3", "a2_armored_iron"]
+			return ic[rng.randi() % ic.size()]
+		if role == "soldier":
+			var is_: Array[String] = ["a2_vanguard_iron", "a2_armored_iron", "a2_rifle_ash", "sw3"]
+			return is_[rng.randi() % is_.size()]
+		return "rpg_npc"
+	if race == Race.SYLVAN:
+		if is_hero:
+			var syh: Array[String] = ["leader_r1", "champ_r1", "a2_armored_sylvan"]
+			return syh[rng.randi() % syh.size()]
+		if is_captain:
+			var syc: Array[String] = ["champ_r1", "a2_armored_sylvan"]
+			return syc[rng.randi() % syc.size()]
+		if role == "soldier":
+			var sys_: Array[String] = ["a2_armored_sylvan", "a2_classic_scout", "sw2", "sw3"]
+			return sys_[rng.randi() % sys_.size()]
+		return "rpg_npc"
+	# HUMANS
 	if is_hero:
-		if race == Race.IRONKIN:
-			return "hakon"
-		return "leader_r%d" % clampi(race, 0, 3)
+		var hh: Array[String] = ["leader_r0", "champ_dawn", "a2_vanguard_gold"]
+		return hh[rng.randi() % hh.size()]
 	if is_captain:
-		return "champ_r%d" % clampi(race, 0, 3)
+		var hc: Array[String] = ["champ_r0", "champ_dawn", "a2_vanguard_gold"]
+		return hc[rng.randi() % hc.size()]
+	if role == "soldier":
+		var hs: Array[String] = ["a2_vanguard_gold", "a2_vanguard_blood", "a2_rifle_gold", "a2_classic_scout", "sw1", "sw2"]
+		return hs[rng.randi() % hs.size()]
 	return "rpg_npc"
 
 

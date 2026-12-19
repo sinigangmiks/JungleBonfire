@@ -191,12 +191,18 @@ var _glide_target_zoom: float = DEFAULT_START_ZOOM
 var _glide_t: float = 0.0
 var _glide_dur: float = 0.55
 
-# Touch & pointer state
+# Touch & pointer state + inertia + elastic zoom + double-tap
 var _touches: Dictionary = {}
 var _mouse_dragging: bool = false
 var _drag_start: Vector2 = Vector2.ZERO
 var _drag_moved: bool = false
 var _last_pan: Vector2 = Vector2.ZERO
+var _pan_vel: Vector2 = Vector2.ZERO
+var _last_move_usec: int = 0
+var _zoom_target: float = -1.0
+var _zoom_pivot: Vector2 = Vector2.ZERO
+var _last_tap_t: float = -10.0
+var _last_tap_sp: Vector2 = Vector2.ZERO
 var _pinch_dist: float = 0.0
 var _pinch_zoom: float = 1.0
 var _pinch_world_anchor: Vector2 = Vector2.ZERO
@@ -657,6 +663,8 @@ func focus_center() -> void:
 	if camera == null:
 		return
 	_glide_active = false
+	_pan_vel = Vector2.ZERO
+	_zoom_target = -1.0
 	follow_kingdom_id = -1
 	follow_agent_id = -1
 	var mid := Vector2(float(RealmWorldGen.WORLD_PX) * 0.5, float(RealmWorldGen.WORLD_PX) * 0.5)
@@ -740,13 +748,17 @@ func set_selected_agent(aid: int) -> void:
 		_sel_overlay.queue_redraw()
 
 
+func _is_custom_anim_species(sp_id: String) -> bool:
+	return sp_id == "hakon" or sp_id == "hakon_ember" or sp_id.begins_with("leader_") or sp_id.begins_with("champ_") or sp_id.begins_with("cult") or sp_id.begins_with("orc") or sp_id.begins_with("vamp") or sp_id.begins_with("slime") or sp_id.begins_with("a2_") or sp_id.begins_with("sw") or _is_blight_species(sp_id)
+
+
 func get_agent_portrait_tex(a: Dictionary) -> Texture2D:
 	if _atlas == null or a.is_empty():
 		return null
 	var sp_id: String = str(a.get("species", "rpg_npc"))
 	var is_hero: bool = bool(a.get("is_hero", false))
 	var npc_idx: int = int(a.get("npc_idx", -1))
-	var use_rpg_npc: bool = (npc_idx >= 0) and (not is_hero) and (sp_id != "hakon") and (not sp_id.begins_with("leader_")) and (not sp_id.begins_with("champ_")) and (not sp_id.begins_with("cult")) and (not sp_id.begins_with("orc")) and (not sp_id.begins_with("vamp")) and (not sp_id.begins_with("slime")) and (not _is_blight_species(sp_id))
+	var use_rpg_npc: bool = (npc_idx >= 0) and (not is_hero) and (not _is_custom_anim_species(sp_id))
 	if use_rpg_npc:
 		return _atlas.get_rpg_npc_tex(npc_idx)
 	return _resolve_agent_tex(sp_id, "idle", Vector2.DOWN, int(a.get("id", 0)))
@@ -1034,6 +1046,8 @@ func render_frame(delta: float, alpha: float) -> void:
 
 	# Smooth camera glide (cancelled on user touch/drag/pinch/wheel!)
 	if _glide_active and camera != null:
+		_pan_vel = Vector2.ZERO
+		_zoom_target = -1.0
 		_glide_t += delta
 		var u: float = clampf(_glide_t / maxf(_glide_dur, 0.01), 0.0, 1.0)
 		var ease_u: float = 1.0 - pow(1.0 - u, 3.0)
@@ -1043,14 +1057,36 @@ func render_frame(delta: float, alpha: float) -> void:
 		if u >= 1.0:
 			_glide_active = false
 	elif follow_agent_id >= 0 and camera != null:
+		_pan_vel = Vector2.ZERO
 		var fa: Dictionary = sim.get_agent_by_id(follow_agent_id)
 		if fa.is_empty() or float(fa["hp"]) <= 0.0:
 			follow_agent_id = -1
 		else:
-			camera.position = camera.position.lerp(fa["pos"] as Vector2, clampf(delta * 5.5, 0.0, 1.0))
+			camera.position = camera.position.lerp(fa["pos"] as Vector2, 1.0 - exp(-5.8 * delta))
 	elif follow_kingdom_id >= 0 and camera != null and sim.capital_pos_map.has(follow_kingdom_id):
+		_pan_vel = Vector2.ZERO
 		var cap_p: Vector2 = sim.capital_pos_map[follow_kingdom_id] as Vector2
-		camera.position = camera.position.lerp(cap_p, clampf(delta * 4.0, 0.0, 1.0))
+		camera.position = camera.position.lerp(cap_p, 1.0 - exp(-4.2 * delta))
+	elif camera != null:
+		# Smooth elastic zoom interpolation anchored at cursor/tap pivot
+		if _zoom_target > 0.0:
+			var old_z: float = maxf(camera.zoom.x, 0.001)
+			var nz: float = lerpf(old_z, _zoom_target, 1.0 - exp(-14.0 * delta))
+			if absf(nz - _zoom_target) < 0.004:
+				nz = _zoom_target
+				_zoom_target = -1.0
+			var vs_z: Vector2 = get_viewport_rect().size
+			var off_z: Vector2 = _zoom_pivot - vs_z * 0.5
+			var anchor_w: Vector2 = camera.position + off_z / old_z
+			camera.zoom = Vector2(nz, nz)
+			camera.position = anchor_w - off_z / nz
+		# Smooth inertial fling coast after drag release
+		if not _mouse_dragging and _touches.is_empty() and _pan_vel.length_squared() > 16.0:
+			_pan_by(_pan_vel * delta)
+			var damp: float = pow(0.055, delta)
+			_pan_vel *= damp
+		elif not _mouse_dragging and _touches.is_empty():
+			_pan_vel = Vector2.ZERO
 
 	if camera != null:
 		var eff_shake: float = _shake_mag
@@ -1586,6 +1622,19 @@ func _update_landmarks(vp: Rect2, _z: float, sh_idx: int, gl_idx: int) -> Vector
 		elif kind == "ow_campfire":
 			target_px = 26.0
 			gl_idx = _emit_glow(gl_idx, "amber", wp + Vector2(0.0, -4.0), 68.0, (0.42 + 0.10 * sin(_anim_time * 7.0 + float(idx))) * _dusk_glow_mult)
+		elif kind == "a2_lantern":
+			target_px = 34.0
+			has_shadow = true
+			gl_idx = _emit_glow(gl_idx, "amber", wp + Vector2(0.0, -24.0), 82.0, (0.46 + 0.08 * sin(_anim_time * 5.2 + float(idx))) * maxf(_dusk_glow_mult, 0.55))
+		elif kind == "a2_sign1" or kind == "a2_sign2":
+			target_px = 24.0
+			has_shadow = true
+		elif kind == "a2_bush1" or kind == "a2_bush2":
+			target_px = 24.0
+			has_shadow = true
+		elif kind == "a2_plant4":
+			target_px = 20.0
+			is_flat = true
 		elif kind == "ow_signpost":
 			target_px = 30.0
 			has_shadow = true
@@ -1882,7 +1931,7 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int, gl_idx: int)
 			var facing: Vector2 = a["facing"] as Vector2
 			var state: String = str(a.get("anim_state", "walk"))
 			var npc_idx: int = int(a.get("npc_idx", -1))
-			var use_rpg_npc: bool = (npc_idx >= 0) and (not is_hero) and (sp_id != "hakon") and (not sp_id.begins_with("leader_")) and (not sp_id.begins_with("champ_")) and (not sp_id.begins_with("cult")) and (not sp_id.begins_with("orc")) and (not sp_id.begins_with("vamp")) and (not sp_id.begins_with("slime")) and (not _is_blight_species(sp_id))
+			var use_rpg_npc: bool = (npc_idx >= 0) and (not is_hero) and (not _is_custom_anim_species(sp_id))
 			var tex: Texture2D = null
 			var sc_f: float = 0.66
 			var off: Vector2 = Vector2(0.0, -10.0)
@@ -1907,10 +1956,13 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int, gl_idx: int)
 					var th: float = maxf(float(tex.get_height()), 1.0)
 					var target_h: float = 28.0 if is_hero else 24.0
 					var off_y: float = -th * 0.36
-					if sp_id == "hakon":
+					if sp_id == "hakon" or sp_id == "hakon_ember":
 						target_h = 58.0
 						off_y = -th * 0.38
-					elif sp_id.begins_with("champ_"):
+					elif sp_id.begins_with("a2_"):
+						target_h = 58.0 if is_hero else 50.0
+						off_y = -th * 0.22
+					elif sp_id.begins_with("champ_") or sp_id.begins_with("sw"):
 						target_h = 62.0 if is_hero else 54.0
 						off_y = -th * 0.20
 					elif sp_id.begins_with("orc"):
@@ -2028,16 +2080,22 @@ func _is_blight_species(sp_id: String) -> bool:
 
 
 func _is_4dir_sheet(sp_id: String) -> bool:
-	return sp_id == "hakon" or sp_id.begins_with("orc") or sp_id.begins_with("vamp") or sp_id.begins_with("slime") or sp_id.begins_with("leader_") or sp_id.begins_with("champ_") or sp_id.begins_with("sw") or sp_id.begins_with("cult") or sp_id.begins_with("farm_") or sp_id == "boar" or sp_id == "deer" or sp_id == "jaguar" or sp_id == "swarm"
+	return sp_id == "hakon" or sp_id == "hakon_ember" or sp_id.begins_with("a2_") or sp_id.begins_with("orc") or sp_id.begins_with("vamp") or sp_id.begins_with("slime") or sp_id.begins_with("leader_") or sp_id.begins_with("champ_") or sp_id.begins_with("sw") or sp_id.begins_with("cult") or sp_id.begins_with("farm_") or sp_id == "boar" or sp_id == "deer" or sp_id == "jaguar" or sp_id == "swarm"
 
 
 func _resolve_agent_tex(sp_id: String, state: String, facing: Vector2, aid: int) -> Texture2D:
-	# v6.0.0 Hakon Frostwatch Ironkin hero (56x56, dir_mode=2)
-	if sp_id == "hakon":
+	# v6.0.0 / v7.3.0 Hakon Frostwatch & Ember-Forged Ironkin heroes (56x56, dir_mode=2)
+	if sp_id == "hakon" or sp_id == "hakon_ember":
 		var hsuf: String = "atk" if state == "attack" else ("idle" if state == "idle" else "walk")
-		var ht: Texture2D = _atlas.get_anim_frame("hakon_%s" % hsuf, facing, _anim_time, aid)
+		var ht: Texture2D = _atlas.get_anim_frame("%s_%s" % [sp_id, hsuf], facing, _anim_time, aid)
 		if ht != null:
 			return ht
+	# v7.3.0 assets2 TopDownSoldiers chaotic-fantasy regiments (64x64, dir_mode=2)
+	if sp_id.begins_with("a2_"):
+		var a2suf: String = "atk" if state == "attack" else ("idle" if state == "idle" else "walk")
+		var a2t: Texture2D = _atlas.get_anim_frame("%s_%s" % [sp_id, a2suf], facing, _anim_time, aid)
+		if a2t != null:
+			return a2t
 	# v5.0.0 Orcs, Vampires & Slimes (64x64, dir_mode=2: D,U,L,R inside AssetAtlas!)
 	if sp_id.begins_with("orc") or sp_id.begins_with("vamp") or sp_id.begins_with("slime"):
 		var vsuf: String = "atk" if state == "attack" else ("idle" if state == "idle" else "walk")
@@ -2427,12 +2485,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
 			_glide_active = false
-			_zoom_at(1.16, mb.position)
+			_pan_vel = Vector2.ZERO
+			_queue_zoom(1.18, mb.position)
 			user_interacted.emit()
 			get_viewport().set_input_as_handled()
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
 			_glide_active = false
-			_zoom_at(0.86, mb.position)
+			_pan_vel = Vector2.ZERO
+			_queue_zoom(0.84, mb.position)
 			user_interacted.emit()
 			get_viewport().set_input_as_handled()
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
@@ -2441,9 +2501,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				_drag_start = mb.position
 				_last_pan = mb.position
 				_drag_moved = false
+				_pan_vel = Vector2.ZERO
+				_last_move_usec = Time.get_ticks_usec()
 			else:
 				if _mouse_dragging and not _drag_moved:
-					_emit_tap(mb.position)
+					_handle_tap_or_double(mb.position)
+				elif (Time.get_ticks_usec() - _last_move_usec) > 120000:
+					_pan_vel = Vector2.ZERO
 				_mouse_dragging = false
 				_drag_moved = false
 	elif event is InputEventMouseMotion:
@@ -2455,15 +2519,20 @@ func _unhandled_input(event: InputEvent) -> void:
 			if mm.position.distance_to(_drag_start) > TAP_DRAG_THRESHOLD:
 				_drag_moved = true
 				_glide_active = false
+				_zoom_target = -1.0
 				follow_kingdom_id = -1
 				follow_agent_id = -1
 				user_interacted.emit()
 			if _drag_moved:
-				_pan_by(mm.position - _last_pan)
+				var sd_m: Vector2 = mm.position - _last_pan
+				_pan_by(sd_m)
+				_record_pan_vel(sd_m)
 			_last_pan = mm.position
 	elif event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
 		if st.pressed:
+			_pan_vel = Vector2.ZERO
+			_last_move_usec = Time.get_ticks_usec()
 			_touches[st.index] = {"pos": st.position, "start": st.position, "moved": false}
 			if _touches.size() == 2 and camera != null:
 				var ks: Array = _touches.keys()
@@ -2476,6 +2545,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_touches[ks[0]]["moved"] = true
 				_touches[ks[1]]["moved"] = true
 				_glide_active = false
+				_zoom_target = -1.0
 				follow_kingdom_id = -1
 				follow_agent_id = -1
 				user_interacted.emit()
@@ -2485,7 +2555,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				var single: bool = _touches.size() == 1
 				_touches.erase(st.index)
 				if single and not bool(info["moved"]):
-					_emit_tap(st.position)
+					_handle_tap_or_double(st.position)
+				elif (Time.get_ticks_usec() - _last_move_usec) > 120000:
+					_pan_vel = Vector2.ZERO
 			if _touches.size() < 2:
 				_pinch_dist = 0.0
 	elif event is InputEventScreenDrag:
@@ -2496,11 +2568,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			if sd.position.distance_to(_touches[sd.index]["start"] as Vector2) > TAP_DRAG_THRESHOLD:
 				_touches[sd.index]["moved"] = true
 				_glide_active = false
+				_zoom_target = -1.0
 				follow_kingdom_id = -1
 				follow_agent_id = -1
 				user_interacted.emit()
 			if _touches.size() == 1 and bool(_touches[sd.index]["moved"]):
-				_pan_by(sd.position - prev)
+				var d_s: Vector2 = sd.position - prev
+				_pan_by(d_s)
+				_record_pan_vel(d_s)
 			elif _touches.size() == 2 and camera != null and _pinch_dist > 1.0:
 				var ks: Array = _touches.keys()
 				var p0: Vector2 = _touches[ks[0]]["pos"] as Vector2
@@ -2510,8 +2585,42 @@ func _unhandled_input(event: InputEvent) -> void:
 				var nz: float = clampf(_pinch_zoom * (d / _pinch_dist), get_min_zoom(), ZOOM_MAX)
 				var screen_off: Vector2 = mid - get_viewport_rect().size * 0.5
 				camera.zoom = Vector2(nz, nz)
+				_zoom_target = -1.0
 				camera.position = _pinch_world_anchor - screen_off / nz
 				clamp_camera()
+
+
+func _record_pan_vel(screen_delta: Vector2) -> void:
+	var now: int = Time.get_ticks_usec()
+	var dt_s: float = clampf(float(now - _last_move_usec) / 1000000.0, 0.004, 0.08)
+	_last_move_usec = now
+	var inst_v: Vector2 = (screen_delta / dt_s).limit_length(2400.0)
+	_pan_vel = _pan_vel.lerp(inst_v, 0.42)
+
+
+func _queue_zoom(factor: float, pivot: Vector2) -> void:
+	if camera == null:
+		return
+	var base_z: float = _zoom_target if _zoom_target > 0.0 else camera.zoom.x
+	_zoom_target = clampf(base_z * factor, get_min_zoom(), ZOOM_MAX)
+	_zoom_pivot = pivot
+
+
+func _handle_tap_or_double(sp: Vector2) -> void:
+	var now_t: float = _anim_time
+	if _armed_power_id.is_empty() and (now_t - _last_tap_t) <= 0.30 and sp.distance_to(_last_tap_sp) <= 28.0:
+		_last_tap_t = -10.0
+		if camera != null:
+			var wp_d: Vector2 = _to_world(sp)
+			var next_z: float = DEFAULT_START_ZOOM if camera.zoom.x >= 1.50 else 1.85
+			_pan_vel = Vector2.ZERO
+			_zoom_target = -1.0
+			glide_to(wp_d, next_z)
+			user_interacted.emit()
+		return
+	_last_tap_t = now_t
+	_last_tap_sp = sp
+	_emit_tap(sp)
 
 
 func _pan_by(screen_delta: Vector2) -> void:

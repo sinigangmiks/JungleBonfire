@@ -94,6 +94,11 @@ const PROP_FILES := {
 	57: "trees/ow_summer_lush.png",
 	58: "trees/ow_summer_med1.png",
 	59: "trees/ow_summer_med2.png",
+	60: "trees/a2_tree1.png",
+	61: "trees/a2_tree2.png",
+	62: "trees/a2_tree3.png",
+	63: "trees/a2_tree_autumn.png",
+	64: "trees/a2_tree_blight.png",
 }
 
 const OCEAN_FILES := {
@@ -194,6 +199,12 @@ const EXTRA_PROP_FILES := {
 	"ow_signpost": "props/ow_signpost.png",
 	"ow_campfire": "props/ow_campfire.png",
 	"ow_tent": "props/ow_tent.png",
+	"a2_bush1": "props/a2_bush1.png",
+	"a2_bush2": "props/a2_bush2.png",
+	"a2_plant4": "props/a2_plant4.png",
+	"a2_sign1": "props/a2_sign1.png",
+	"a2_sign2": "props/a2_sign2.png",
+	"a2_lantern": "props/a2_lantern.png",
 }
 
 const GLOW_FILES := {
@@ -513,6 +524,50 @@ func _load_animations() -> void:
 	_reg_anim("hakon_idle", "races/hakon_idle.png", 1, 4, 56, 56, 4.0, [1, 1, 1, 1], 2)
 	_reg_anim("hakon_walk", "races/hakon_walk.png", 4, 4, 56, 56, 7.0, [4, 4, 4, 4], 2)
 	_reg_anim("hakon_atk", "races/hakon_atk.png", 3, 4, 56, 56, 11.0, [3, 3, 3, 3], 2)
+
+	# v7.3.0 Previously unused swordsman tiers (sw1..3, 64x64, dir_mode=0, idle row 3 has 4 frames)
+	for sw_i in range(1, 4):
+		_reg_anim("sw%d_idle" % sw_i, "races/swordsman_lvl%d_idle.png" % sw_i, 12, 4, 64, 64, 6.0, [12, 12, 12, 4], 0)
+		_reg_anim("sw%d_walk" % sw_i, "races/swordsman_lvl%d_walk.png" % sw_i, 6, 4, 64, 64, 8.0, [6, 6, 6, 6], 0)
+		_reg_anim("sw%d_atk" % sw_i, "races/swordsman_lvl%d_attack.png" % sw_i, 8, 4, 64, 64, 12.0, [8, 8, 8, 8], 0)
+
+	# v7.3.0 Chaotic-world palette-edited variants (exact source sheet geometry!)
+	for orc_v: String in ["orc_blood", "orc_ash"]:
+		_reg_anim("%s_idle" % orc_v, "races/%s_idle.png" % orc_v, 4, 4, 64, 64, 6.0, [4, 4, 4, 4], 2)
+		_reg_anim("%s_walk" % orc_v, "races/%s_walk.png" % orc_v, 6, 4, 64, 64, 8.0, [6, 6, 6, 6], 2)
+		_reg_anim("%s_atk" % orc_v, "races/%s_atk.png" % orc_v, 8, 4, 64, 64, 12.0, [8, 8, 8, 8], 2)
+	for vamp_v: String in ["vamp_gold", "vamp_frost"]:
+		_reg_anim("%s_idle" % vamp_v, "races/%s_idle.png" % vamp_v, 4, 4, 64, 64, 6.0, [4, 4, 4, 4], 2)
+		_reg_anim("%s_walk" % vamp_v, "races/%s_walk.png" % vamp_v, 6, 4, 64, 64, 8.0, [6, 6, 6, 6], 2)
+		_reg_anim("%s_atk" % vamp_v, "races/%s_atk.png" % vamp_v, 12, 4, 64, 64, 14.0, [12, 12, 12, 12], 2)
+	_reg_anim("hakon_ember_idle", "races/hakon_ember_idle.png", 1, 4, 56, 56, 4.0, [1, 1, 1, 1], 2)
+	_reg_anim("hakon_ember_walk", "races/hakon_ember_walk.png", 4, 4, 56, 56, 7.0, [4, 4, 4, 4], 2)
+	_reg_anim("hakon_ember_atk", "races/hakon_ember_atk.png", 3, 4, 56, 56, 11.0, [3, 3, 3, 3], 2)
+	for cv: String in ["cult_blight", "cult_ember"]:
+		_reg_anim("%s_idle" % cv, "races/%s_idle.png" % cv, 12, 4, 32, 32, 5.0, [12, 12, 12, 6], 0)
+		_reg_anim("%s_walk" % cv, "races/%s_walk.png" % cv, 6, 4, 32, 32, 7.0, [6, 6, 6, 6], 0)
+		_reg_anim("%s_pray" % cv, "races/%s_pray.png" % cv, 12, 4, 32, 32, 6.0, [12, 12, 12, 12], 0)
+	for chv: String in ["champ_chaos", "champ_dawn"]:
+		_reg_anim("%s_idle" % chv, "races/%s_idle.png" % chv, 12, 4, 64, 64, 6.0, [12, 12, 12, 4], 0)
+		_reg_anim("%s_walk" % chv, "races/%s_walk.png" % chv, 6, 4, 64, 64, 8.0, [6, 6, 6, 6], 0)
+		_reg_anim("%s_atk" % chv, "races/%s_atk.png" % chv, 8, 4, 64, 64, 12.0, [8, 8, 8, 8], 0)
+	_reg_anim("slime_magma_idle", "enemies/slime_magma_idle.png", 6, 4, 64, 64, 6.0, [6, 6, 6, 6], 2)
+	_reg_anim("slime_magma_walk", "enemies/slime_magma_walk.png", 8, 4, 64, 64, 8.0, [8, 8, 8, 8], 2)
+	_reg_anim("slime_magma_atk", "enemies/slime_magma_atk.png", 9, 4, 64, 64, 13.0, [9, 9, 9, 9], 2)
+	_reg_anim("slime_void_idle", "enemies/slime_void_idle.png", 6, 4, 64, 64, 6.0, [6, 6, 6, 6], 2)
+	_reg_anim("slime_void_walk", "enemies/slime_void_walk.png", 8, 4, 64, 64, 8.0, [8, 8, 8, 8], 2)
+	_reg_anim("slime_void_atk", "enemies/slime_void_atk.png", 11, 4, 64, 64, 13.0, [11, 11, 11, 11], 2)
+
+	# v7.3.0 assets2 TopDownSoldiers chaotic-fantasy regiments (64x64, dir_mode=2 -> 0=D,1=U,2=L,3=R; cols 4/8/4)
+	for a2_id: String in [
+		"a2_vanguard_gold", "a2_vanguard_iron", "a2_vanguard_blood", "a2_vanguard_void",
+		"a2_armored_sylvan", "a2_armored_iron", "a2_armored_crimson",
+		"a2_rifle_ash", "a2_rifle_gold",
+		"a2_classic_scout", "a2_classic_blight",
+	]:
+		_reg_anim("%s_idle" % a2_id, "races/%s_idle.png" % a2_id, 4, 4, 64, 64, 6.0, [4, 4, 4, 4], 2)
+		_reg_anim("%s_walk" % a2_id, "races/%s_walk.png" % a2_id, 8, 4, 64, 64, 10.0, [8, 8, 8, 8], 2)
+		_reg_anim("%s_atk" % a2_id, "races/%s_atk.png" % a2_id, 4, 4, 64, 64, 12.0, [4, 4, 4, 4], 2)
 
 	# Farm animals (verified: 6x8 grid, dir_mode=1 -> rows 0=Up, 1=Down, 2=Left, 3=Right!)
 	_reg_anim("farm_bull", "farm/bull.png", 6, 4, 64, 64, 5.0, [6, 6, 6, 6], 1)

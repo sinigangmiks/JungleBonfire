@@ -345,12 +345,12 @@ func generate(seed_val: int = -1) -> void:
 							biomes[py * MAP_SIZE + px] = Biome.BLIGHT
 				break
 
-	# Pass 5: Biome-specific flora placement (mixes v4 trees + v6 painted ow_* trees 51..59!)
-	var rf_ids: Array[int] = [1, 2, 3, 4, 5, 15, 16, 17, 45, 46, 49, 50, 51, 55, 56, 57]
-	var gr_ids: Array[int] = [3, 4, 5, 6, 15, 20, 23, 24, 47, 48, 51, 52, 53, 54, 58, 59]
-	var hl_ids: Array[int] = [9, 10, 22, 52, 58, 100, 101, 102]
-	var aw_ids: Array[int] = [13, 14, 18, 19, 21, 103]
-	var bl_ids: Array[int] = [33, 34, 35, 36, 37, 38, 39, 40, 41, 42]
+	# Pass 5: Biome-specific flora placement (mixes v4 trees + v6 ow_* 51..59 + v7.3 assets2 60..64!)
+	var rf_ids: Array[int] = [1, 2, 3, 4, 5, 15, 16, 17, 45, 46, 49, 50, 51, 55, 56, 57, 60, 61, 62]
+	var gr_ids: Array[int] = [3, 4, 5, 6, 15, 20, 23, 24, 47, 48, 51, 52, 53, 54, 58, 59, 60, 62, 63]
+	var hl_ids: Array[int] = [9, 10, 22, 52, 58, 61, 63, 100, 101, 102]
+	var aw_ids: Array[int] = [13, 14, 18, 19, 21, 64, 103]
+	var bl_ids: Array[int] = [33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 64]
 	var palm_ids: Array[int] = [7, 8, 43, 44]
 
 	for y in range(MAP_SIZE):
@@ -734,11 +734,13 @@ func _place_landmarks(rng: RandomNumberGenerator) -> void:
 		"barrel_a", "barrel_b", "banner_red_sm", "banner_blue_sm",
 		"banner_red_sm_low", "banner_blue_sm_low", "statue_knight_a",
 		"ow_campfire", "ow_tent", "ow_signpost", "ow_log", "ow_stump",
+		"a2_sign1", "a2_sign2", "a2_lantern",
 	]
 	var ow_nature_props: Array[String] = [
 		"ow_bush1", "ow_bush2", "ow_flowers", "ow_pebbles", "ow_shrub",
 		"ow_stone_small", "ow_paid_bush", "ow_paid_berry_bush",
 		"ow_plant_flower_gold", "ow_plant_flower_violet",
+		"a2_bush1", "a2_bush2", "a2_plant4", "a2_lantern",
 	]
 	var extra_ruins: int = 0
 	var extra_props_placed: int = 0

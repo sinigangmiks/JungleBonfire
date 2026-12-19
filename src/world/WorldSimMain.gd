@@ -171,6 +171,12 @@ func _ready() -> void:
 	)
 
 	sim.chronicle_added.connect(_on_chronicle_added)
+	sim.power_fx_triggered.connect(func(payload: Dictionary) -> void:
+		if director.enabled:
+			var pk: String = str(payload.get("kind", "Event"))
+			var pp: Vector2 = payload.get("pos", WORLD_CENTER) as Vector2
+			director.notify_event(pp, pk.replace("_", " ").capitalize(), 1.48, 130.0)
+	)
 	sim.sound_cue.connect(func(sfx: String) -> void:
 		if audio != null:
 			audio.play(sfx, -10.0)
@@ -823,6 +829,8 @@ func _on_chronicle_added(entry: Dictionary) -> void:
 	# Surface major world banners softly in-world during active play
 	if not _title_overlay.visible and (icon_key == "sword" or icon_key == "flame" or icon_key == "skull"):
 		_renderer.push_world_banner(msg, accent, wp)
+	if director.enabled and (icon_key == "crown" or icon_key == "flame" or icon_key == "skull"):
+		director.notify_event(wp, msg.substr(0, 32), 1.56, 118.0)
 
 	var card := PanelContainer.new()
 	card.add_theme_stylebox_override("panel", PixelTheme.make_card_box(accent))

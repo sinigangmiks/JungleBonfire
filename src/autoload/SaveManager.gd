@@ -1,10 +1,11 @@
 extends Node
 
-## Living Realms v13.0.0 — Atomic Multi-Slot Compressed Save/Load & Storage Manager.
-## Schema v5 persists A* road_paths, milestones_unlocked, fertility_years, farm_meta & volcano calderas
-## and loads legacy v1..v4 saves seamlessly (auto-rescaling 320x320 -> 768x768).
-## Adds Thread-offloaded load_realm_slot_async(), corrupt-slot quarantine (*.corrupt),
-## autosave/generation guards, and crash breadcrumb logging (user://boot_trace.log).
+## Living Realms v14.0.0 — Crash-Proof Multi-Slot Compressed Save/Load & Storage Manager.
+## Schema v6 persists weapon archetypes, RPG stats, live AI goals, morale/needs, ambitions,
+## A* road_paths, milestones_unlocked, fertility_years, farm_meta & volcano calderas,
+## and loads legacy v1..v5 saves seamlessly (auto-rescaling 320x320 -> 768x768).
+## Uses pure main-thread frame-sliced GZIP reads (ZERO worker Thread.new() crashes on Android!)
+## plus corrupt-slot quarantine (*.corrupt) and boot_trace.log diagnostics.
 ## Stores compact GZIP-compressed binary world snapshots (`user://lr_slot_<name>.lrs`)
 ## with tiny JSON metadata sidecars (`user://lr_slot_<name>.meta`) so slot menus open
 ## instantaneously with exact Year/Empires/Cities/Pop/KB info!
@@ -16,7 +17,7 @@ signal load_completed(ok: bool, data: Dictionary)
 const SAVE_PATH: String = "user://savegame.json"
 const SAVE_TMP_PATH: String = "user://savegame.tmp"
 const SAVE_BAK_PATH: String = "user://savegame.bak"
-const SAVE_SCHEMA_VERSION: int = 5
+const SAVE_SCHEMA_VERSION: int = 6
 
 const REALM_SLOTS: Array[String] = ["auto", "slot1", "slot2", "slot3"]
 const SLOT_PREFIX: String = "user://lr_"
@@ -252,34 +253,42 @@ func _quarantine_corrupt_slot(slot_id: String) -> void:
 	append_boot_trace("quarantined corrupt slot: " + slot_id)
 
 
-func _thread_decode_slot(job: Dictionary) -> Dictionary:
-	# Pure data only: NO SceneTree/Node access, NO signals!
-	var path: String = str(job.get("path", ""))
-	var bak_path: String = str(job.get("bak_path", ""))
-	var env: Dictionary = _read_compressed_slot_pure(path)
-	var used_bak: bool = false
-	var primary_failed: bool = false
-	if env.is_empty():
-		if str(job.get("has_primary", "0")) == "1":
-			primary_failed = true
-		if FileAccess.file_exists(bak_path):
-			env = _read_compressed_slot_pure(bak_path)
-			used_bak = not env.is_empty()
-	if env.is_empty():
-		return {"ok": false, "msg": "Save slot empty or unreadable.", "used_bak": false, "primary_failed": primary_failed, "env": {}}
-	return {"ok": true, "msg": "", "used_bak": used_bak, "primary_failed": primary_failed, "env": env}
+func _read_all_compressed_sliced_async(rf: FileAccess, progress: Callable = Callable(), p_lo: float = 0.06, p_hi: float = 0.16) -> PackedByteArray:
+	var out := PackedByteArray()
+	var t0: int = Time.get_ticks_usec()
+	var tree: SceneTree = Engine.get_main_loop() as SceneTree
+	var iter: int = 0
+	while out.size() <= MAX_DECOMPRESSED_BYTES:
+		var chunk: PackedByteArray = rf.get_buffer(65536)
+		if chunk.is_empty():
+			break
+		out.append_array(chunk)
+		iter += 1
+		if (Time.get_ticks_usec() - t0) > 7500:
+			if progress.is_valid():
+				var est: float = clampf(float(iter) / 64.0, 0.0, 1.0)
+				progress.call(lerpf(p_lo, p_hi, est), "Reading save archive...")
+			if tree != null:
+				await tree.process_frame
+			t0 = Time.get_ticks_usec()
+	if out.size() > MAX_DECOMPRESSED_BYTES:
+		return PackedByteArray()
+	return out
 
 
-func _read_compressed_slot_pure(path: String) -> Dictionary:
+func _read_compressed_slot_sliced_async(path: String, progress: Callable = Callable()) -> Dictionary:
 	if not FileAccess.file_exists(path) or _get_file_size(path) < 16:
 		return {}
 	var rf: FileAccess = FileAccess.open_compressed(path, FileAccess.READ, FileAccess.COMPRESSION_GZIP)
 	if rf == null:
 		return {}
-	var buf: PackedByteArray = _read_all_compressed(rf)
+	var buf: PackedByteArray = await _read_all_compressed_sliced_async(rf, progress, 0.06, 0.16)
 	rf.close()
 	if buf.size() < 16:
 		return {}
+	var tree: SceneTree = Engine.get_main_loop() as SceneTree
+	if tree != null:
+		await tree.process_frame
 	var dec: Variant = bytes_to_var(buf)
 	if not (dec is Dictionary):
 		return {}
@@ -289,181 +298,44 @@ func _read_compressed_slot_pure(path: String) -> Dictionary:
 	return d
 
 
-func _thread_write_slot(job: Dictionary) -> Dictionary:
-	# Pure data only: NO SceneTree/Node access, NO signals!
-	var envelope: Dictionary = job["envelope"] as Dictionary
-	var tmp_path: String = str(job["tmp_path"])
-	var abs_tmp: String = str(job["abs_tmp"])
-	var abs_dst: String = str(job["abs_dst"])
-	var abs_bak: String = str(job["abs_bak"])
-	var path: String = str(job["path"])
-	var meta_path: String = str(job["meta_path"])
-	var meta: Dictionary = job["meta"] as Dictionary
-
-	var raw_bytes: PackedByteArray = var_to_bytes(envelope)
-	if raw_bytes.is_empty():
-		return {"ok": false, "msg": "Serialization failed.", "size_bytes": 0}
-
-	var wf: FileAccess = FileAccess.open_compressed(tmp_path, FileAccess.WRITE, FileAccess.COMPRESSION_GZIP)
-	if wf == null:
-		return {"ok": false, "msg": "Storage write error.", "size_bytes": 0}
-	wf.store_buffer(raw_bytes)
-	wf.flush()
-	wf.close()
-
-	var check_bytes: int = _verify_compressed_slot(tmp_path)
-	if check_bytes <= 0:
-		if FileAccess.file_exists(tmp_path):
-			DirAccess.remove_absolute(abs_tmp)
-		return {"ok": false, "msg": "Save verification failed.", "size_bytes": 0}
-
-	if _get_file_size(path) >= 16:
-		DirAccess.copy_absolute(abs_dst, abs_bak)
-
-	var rerr: Error = DirAccess.rename_absolute(abs_tmp, abs_dst)
-	if rerr != OK:
-		if FileAccess.file_exists(path):
-			DirAccess.remove_absolute(abs_dst)
-		rerr = DirAccess.rename_absolute(abs_tmp, abs_dst)
-		if rerr != OK:
-			if FileAccess.file_exists(tmp_path):
-				DirAccess.remove_absolute(abs_tmp)
-			return {"ok": false, "msg": "Could not commit save file.", "size_bytes": 0}
-
-	var final_size: int = _get_file_size(path)
-	meta["size_bytes"] = final_size
-	var mf: FileAccess = FileAccess.open(meta_path, FileAccess.WRITE)
-	if mf != null:
-		mf.store_string(JSON.stringify(meta))
-		mf.close()
-	return {"ok": true, "msg": "", "size_bytes": final_size, "meta": meta}
-
-
 func save_realm_slot_async(slot_id: String, sim_override: RefCounted = null) -> Dictionary:
-	if not _is_valid_slot_id(slot_id):
-		save_completed.emit(false, "")
-		return {"ok": false, "msg": "Invalid save slot.", "size_kb": 0.0}
-	if _saving_in_progress:
-		return {"ok": false, "msg": "Save already in progress.", "size_kb": 0.0}
-	if _loading_in_progress:
-		return {"ok": false, "msg": "Cannot save while loading.", "size_kb": 0.0}
-	var target_sim: RefCounted = sim_override if sim_override != null else active_world_sim
-	if target_sim == null or not target_sim.has_method("get_save_data"):
-		save_completed.emit(false, get_slot_path(slot_id))
-		return {"ok": false, "msg": "No active world to save.", "size_kb": 0.0}
-	if _is_sim_generating(target_sim):
-		return {"ok": false, "msg": "Cannot save while world is generating.", "size_kb": 0.0}
-	if target_sim.has_method("is_ready_to_save") and not bool(target_sim.call("is_ready_to_save")):
-		return {"ok": false, "msg": "World is not ready to save.", "size_kb": 0.0}
-	_saving_in_progress = true
-	var fetched: Variant = target_sim.call("get_save_data")
-	if not (fetched is Dictionary) or (fetched as Dictionary).is_empty():
-		_saving_in_progress = false
-		save_completed.emit(false, get_slot_path(slot_id))
-		return {"ok": false, "msg": "Failed to capture world state.", "size_kb": 0.0}
-	var sim_data: Dictionary = fetched as Dictionary
-	if active_camera != null and is_instance_valid(active_camera):
-		sim_data["cam_pos"] = active_camera.position
-		sim_data["cam_zoom"] = active_camera.zoom.x
-	var saved_at: int = int(Time.get_unix_time_from_system())
-	var path: String = get_slot_path(slot_id)
-	var tmp_path: String = path + ".tmp"
-	var bak_path: String = path + ".bak"
-	var envelope: Dictionary = {
-		"magic": SLOT_MAGIC,
-		"schema_version": SAVE_SCHEMA_VERSION,
-		"app_version": GameConstants.APP_VERSION,
-		"saved_at_unix": saved_at,
-		"data": sim_data,
-	}
-	var meta: Dictionary = {
-		"slot": slot_id,
-		"schema_version": SAVE_SCHEMA_VERSION,
-		"app_version": GameConstants.APP_VERSION,
-		"saved_at_unix": saved_at,
-		"year": int(sim_data.get("year", 1)),
-		"era": str(sim_data.get("era_name", "Age of Dawn")),
-		"empires": int(sim_data.get("meta_alive_empires", 0)),
-		"cities": int(sim_data.get("meta_cities", 0)),
-		"pop": int(sim_data.get("meta_pop", 0)),
-		"seed": int(sim_data.get("world_seed", 0)),
-		"size_bytes": 0,
-	}
-	var job: Dictionary = {
-		"envelope": envelope,
-		"path": path,
-		"tmp_path": tmp_path,
-		"meta_path": get_meta_path(slot_id),
-		"abs_tmp": ProjectSettings.globalize_path(tmp_path),
-		"abs_dst": ProjectSettings.globalize_path(path),
-		"abs_bak": ProjectSettings.globalize_path(bak_path),
-		"meta": meta,
-	}
-	var th := Thread.new()
-	var start_err: Error = th.start(_thread_write_slot.bind(job))
-	if start_err != OK:
-		_saving_in_progress = false
-		return save_realm_slot(slot_id, target_sim)
+	# Zero worker Thread.new() — synchronous atomic write avoids Android ARM64 thread/zlib races!
+	var res: Dictionary = save_realm_slot(slot_id, sim_override)
 	var tree: SceneTree = Engine.get_main_loop() as SceneTree
-	while th.is_alive():
-		if tree != null:
-			await tree.process_frame
-		else:
-			OS.delay_msec(2)
-	var res_var: Variant = th.wait_to_finish()
-	_saving_in_progress = false
-	if not (res_var is Dictionary) or not bool((res_var as Dictionary).get("ok", false)):
-		var emsg: String = str((res_var as Dictionary).get("msg", "Save failed.")) if (res_var is Dictionary) else "Save failed."
-		save_completed.emit(false, path)
-		return {"ok": false, "msg": emsg, "size_kb": 0.0}
-	var res: Dictionary = res_var as Dictionary
-	var kb: float = float(int(res.get("size_bytes", 0))) / 1024.0
-	save_completed.emit(true, path)
-	return {"ok": true, "msg": "Saved (%s · %.0f KB)" % [slot_id.capitalize(), kb], "size_kb": kb, "meta": res.get("meta", meta)}
+	if tree != null:
+		await tree.process_frame
+	return res
 
 
 func load_realm_slot_async(slot_id: String, sim_override: RefCounted = null, progress: Callable = Callable()) -> Dictionary:
 	if not _is_valid_slot_id(slot_id):
 		load_completed.emit(false, {})
 		return {"ok": false, "msg": "Invalid save slot.", "data": {}}
-	if _loading_in_progress:
-		return {"ok": false, "msg": "Load already in progress.", "data": {}}
+	if _loading_in_progress or _saving_in_progress:
+		return {"ok": false, "msg": "Save system busy.", "data": {}}
 	_loading_in_progress = true
 	append_boot_trace("load_slot_async start: " + slot_id)
 	if progress.is_valid():
-		progress.call(0.05, "Reading save file...")
+		progress.call(0.05, "Reading save archive...")
 
 	var path: String = get_slot_path(slot_id)
 	var bak_path: String = path + ".bak"
-	var job: Dictionary = {
-		"path": path,
-		"bak_path": bak_path,
-		"has_primary": "1" if FileAccess.file_exists(path) else "0",
-	}
-	var th := Thread.new()
-	var start_err: Error = th.start(_thread_decode_slot.bind(job))
-	var res: Dictionary = {}
-	if start_err == OK:
-		var tree: SceneTree = Engine.get_main_loop() as SceneTree
-		while th.is_alive():
-			if tree != null:
-				await tree.process_frame
-			else:
-				OS.delay_msec(2)
-		var res_var: Variant = th.wait_to_finish()
-		res = res_var as Dictionary if (res_var is Dictionary) else {"ok": false, "msg": "Decode thread error."}
-	else:
-		res = _thread_decode_slot(job)
-
-	if not bool(res.get("ok", false)):
-		if bool(res.get("primary_failed", false)):
+	var primary_existed: bool = FileAccess.file_exists(path)
+	var env: Dictionary = await _read_compressed_slot_sliced_async(path, progress)
+	var used_bak: bool = false
+	if env.is_empty():
+		if primary_existed:
 			_quarantine_corrupt_slot(slot_id)
+		if FileAccess.file_exists(bak_path):
+			if progress.is_valid():
+				progress.call(0.10, "Recovering backup save...")
+			env = await _read_compressed_slot_sliced_async(bak_path, progress)
+			used_bak = not env.is_empty()
+	if env.is_empty():
 		_loading_in_progress = false
 		load_completed.emit(false, {})
-		return {"ok": false, "msg": str(res.get("msg", "Save slot empty or unreadable.")), "data": {}}
+		return {"ok": false, "msg": "Save slot empty or unreadable.", "data": {}}
 
-	var env: Dictionary = res["env"] as Dictionary
-	var used_bak: bool = bool(res.get("used_bak", false))
 	var schema_ver: int = int(env.get("schema_version", 2))
 	if schema_ver < 1 or schema_ver > SAVE_SCHEMA_VERSION:
 		_loading_in_progress = false
@@ -477,7 +349,8 @@ func load_realm_slot_async(slot_id: String, sim_override: RefCounted = null, pro
 		load_completed.emit(false, {})
 		return {"ok": false, "msg": "Corrupt save payload.", "data": {}}
 	var sim_data: Dictionary = data_var as Dictionary
-	if not sim_data.has("owner_grid") or not (sim_data["owner_grid"] is PackedInt32Array) or not sim_data.has("kingdoms"):
+	var og_var: Variant = sim_data.get("owner_grid", null)
+	if not (og_var is PackedInt32Array) or (og_var as PackedInt32Array).size() < 64 or not (sim_data.get("kingdoms", null) is Array):
 		_quarantine_corrupt_slot(slot_id)
 		_loading_in_progress = false
 		load_completed.emit(false, {})
@@ -491,20 +364,23 @@ func load_realm_slot_async(slot_id: String, sim_override: RefCounted = null, pro
 
 	var target_sim: RefCounted = sim_override if sim_override != null else active_world_sim
 	if target_sim != null:
-		if target_sim.has_method("release_world_memory"):
-			target_sim.call("release_world_memory")
-		var ok_apply: bool = true
-		if target_sim.has_method("load_save_async"):
-			var ok_async_v: Variant = await target_sim.call("load_save_async", sim_data, progress)
-			ok_apply = bool(ok_async_v) if (ok_async_v is bool) else true
+		if target_sim is RealmWorldSim:
+			var rsim: RealmWorldSim = target_sim as RealmWorldSim
+			rsim.release_world_memory()
+			var ok_r: bool = await rsim.load_save_async(sim_data, progress)
+			if not ok_r:
+				rsim.is_generating = false
+				_quarantine_corrupt_slot(slot_id)
+				_loading_in_progress = false
+				load_completed.emit(false, {})
+				return {"ok": false, "msg": "World failed to restore.", "data": {}}
 		elif target_sim.has_method("load_save_data"):
 			var ok_v: Variant = target_sim.call("load_save_data", sim_data)
-			ok_apply = bool(ok_v) if (ok_v is bool) else true
-		if not ok_apply:
-			_quarantine_corrupt_slot(slot_id)
-			_loading_in_progress = false
-			load_completed.emit(false, {})
-			return {"ok": false, "msg": "World failed to restore.", "data": {}}
+			if ok_v is bool and not bool(ok_v):
+				_quarantine_corrupt_slot(slot_id)
+				_loading_in_progress = false
+				load_completed.emit(false, {})
+				return {"ok": false, "msg": "World failed to restore.", "data": {}}
 
 	_loading_in_progress = false
 	append_boot_trace("load_slot_async applied ok: " + slot_id)

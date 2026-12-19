@@ -214,6 +214,60 @@ const GEAR_NAMES: Array[String] = ["Crude", "Iron", "Steel", "Runed", "Mythic"]
 const CITY_SPECS: Array[String] = ["Settlement", "Port", "Foundry", "Sanctuary", "Fortress", "Market"]
 const RULER_TEMPERAMENTS: Array[String] = ["Warmonger", "Builder", "Scholar", "Pious", "Merchant"]
 
+# Living Realms v14.0.0 — 10 Distinct Weapon Archetypes & Combat Mechanics
+const WEAPONS := {
+	"sword": {"name": "Longsword", "range": 28.0, "cd": 1.10, "dmg_mult": 1.00, "crit": 0.14, "parry": 0.18, "cleave": 0, "kb": 6.0, "pierce": 0.0, "proj": "", "fx": "slash", "desc": "Balanced · Parry"},
+	"spear": {"name": "War Spear", "range": 38.0, "cd": 1.18, "dmg_mult": 1.05, "crit": 0.16, "parry": 0.10, "cleave": 0, "kb": 12.0, "pierce": 0.18, "proj": "", "fx": "thrust", "desc": "Reach · Pierce"},
+	"axe": {"name": "Battleaxe", "range": 29.0, "cd": 1.32, "dmg_mult": 1.24, "crit": 0.15, "parry": 0.06, "cleave": 2, "kb": 10.0, "pierce": 0.10, "proj": "", "fx": "cleave", "desc": "Heavy · Cleave"},
+	"hammer": {"name": "Warhammer", "range": 28.0, "cd": 1.48, "dmg_mult": 1.30, "crit": 0.12, "parry": 0.05, "cleave": 1, "kb": 24.0, "pierce": 0.30, "proj": "", "fx": "crush", "desc": "Stun · Knockback"},
+	"bow": {"name": "Longbow", "range": 112.0, "cd": 1.35, "dmg_mult": 0.90, "crit": 0.20, "parry": 0.02, "cleave": 0, "kb": 4.0, "pierce": 0.10, "proj": "arrow", "fx": "arrow", "desc": "Ranged · Volley"},
+	"crossbow": {"name": "Arbalest", "range": 102.0, "cd": 1.55, "dmg_mult": 1.18, "crit": 0.32, "parry": 0.02, "cleave": 0, "kb": 9.0, "pierce": 0.35, "proj": "bolt", "fx": "bolt", "desc": "Ranged · Armor-Pierce"},
+	"dagger": {"name": "Twin Daggers", "range": 24.0, "cd": 0.68, "dmg_mult": 0.72, "crit": 0.35, "parry": 0.12, "cleave": 0, "kb": 2.0, "pierce": 0.12, "proj": "", "fx": "flurry", "desc": "Fast · Ambush Crit"},
+	"staff": {"name": "Firebrand Staff", "range": 96.0, "cd": 1.42, "dmg_mult": 1.06, "crit": 0.18, "parry": 0.04, "cleave": 2, "kb": 8.0, "pierce": 0.20, "proj": "fireball", "fx": "burn", "desc": "Ranged · Burn AoE"},
+	"halberd": {"name": "Frost Halberd", "range": 42.0, "cd": 1.28, "dmg_mult": 1.15, "crit": 0.16, "parry": 0.14, "cleave": 2, "kb": 14.0, "pierce": 0.22, "proj": "", "fx": "frost", "desc": "Sweep · Slow"},
+	"claws": {"name": "Blight Claws", "range": 26.0, "cd": 0.88, "dmg_mult": 0.94, "crit": 0.22, "parry": 0.08, "cleave": 1, "kb": 5.0, "pierce": 0.14, "proj": "", "fx": "poison", "desc": "Venom · Lifesteal"},
+}
+
+const WEAPON_POOL_BY_RACE := {
+	Race.HUMANS: ["sword", "spear", "bow", "crossbow", "halberd", "hammer"],
+	Race.SYLVAN: ["bow", "spear", "dagger", "staff", "sword"],
+	Race.ASHVEIL: ["dagger", "staff", "crossbow", "halberd", "sword"],
+	Race.IRONKIN: ["hammer", "axe", "halberd", "crossbow", "spear", "sword"],
+	Race.BLIGHT: ["claws", "claws", "staff", "spear"],
+	Race.ORCS: ["axe", "hammer", "spear", "dagger", "sword", "bow"],
+}
+
+const AMBITIONS: Array[String] = [
+	"Become a Captain",
+	"Slay the Apex Alpha",
+	"Guard the Homeland",
+	"Reach Mythic Mastery",
+	"Visit a World Wonder",
+	"Claim Blood Vengeance",
+	"Forge an Empire",
+	"Hunt Rare Beasts",
+	"Lead a Siege",
+	"Survive the Cataclysm",
+]
+
+const GOAL_LABELS := {
+	"IDLE": "Idle",
+	"PATROL": "Patrol",
+	"DEFEND_CITY": "Defend",
+	"MARCH_WAR": "March",
+	"RAID": "Raid",
+	"HUNT": "Hunt",
+	"FORAGE": "Forage",
+	"BUILD": "Build",
+	"REST": "Rest",
+	"FLEE": "Retreat",
+	"ESCORT": "Escort",
+	"PILGRIMAGE": "Pilgrimage",
+	"VENGEANCE": "Vengeance",
+	"TRADE": "Trade",
+	"DUEL": "Duel",
+}
+
 var kingdom_map: Dictionary = {}
 var kingdom_color_map: Dictionary = {}
 var kingdom_race_map: Dictionary = {}
@@ -1084,8 +1138,141 @@ func _spawn_agent(kingdom_id: int, city_id: int, race: int, role: String, wpos: 
 		"kills": 0,
 		"flash": 0.0,
 	}
+	_init_agent_rpg_brain(a, traits, role, race, is_hero, is_captain, sp_id, aid)
 	agents.append(a)
 	return a
+
+
+func _pick_weapon_for_agent(race: int, role: String, is_hero: bool, sp_id: String, seed_id: int) -> String:
+	if role == "farm" or role == "wildlife":
+		return "claws"
+	if sp_id == "acid_spitter" or sp_id.begins_with("slime") or sp_id == "apex_alpha" or sp_id == "spore_boar" or sp_id == "stalker_jaguar":
+		return "claws"
+	if sp_id == "a2_rifle_ash":
+		return "crossbow"
+	if sp_id.begins_with("cult") or sp_id.begins_with("vamp"):
+		return "staff" if (seed_id % 3 == 0) else ("dagger" if (seed_id % 2 == 0) else "halberd")
+	if sp_id == "hakon" or sp_id == "hakon_ember":
+		return "halberd" if is_hero else "hammer"
+	var pool: Array = WEAPON_POOL_BY_RACE.get(race, ["sword", "spear", "axe", "bow"]) as Array
+	if role == "citizen" or role == "builder":
+		return str(["dagger", "spear", "bow", "axe", "hammer"][posmod(seed_id * 7 + race, 5)])
+	if is_hero:
+		var hp_pool: Array[String] = ["halberd", "staff", "sword", "hammer", "crossbow", "axe"]
+		return hp_pool[posmod(seed_id * 11 + race * 3, hp_pool.size())]
+	return str(pool[posmod(seed_id * 13 + race * 5, pool.size())])
+
+
+func _compute_agent_stats(role: String, race: int, traits: Array, is_hero: bool, is_captain: bool, lvl: int, seed_id: int) -> Dictionary:
+	var s_str: int = 8 + posmod(seed_id * 3, 4)
+	var s_agi: int = 8 + posmod(seed_id * 5 + 1, 4)
+	var s_int: int = 8 + posmod(seed_id * 7 + 2, 4)
+	var s_vit: int = 8 + posmod(seed_id * 11 + 3, 4)
+	var s_mor: int = 62 + posmod(seed_id * 17, 24)
+	if race == Race.ORCS:
+		s_str += 3; s_vit += 2; s_int -= 1
+	elif race == Race.SYLVAN:
+		s_agi += 3; s_int += 2
+	elif race == Race.IRONKIN:
+		s_vit += 3; s_str += 2; s_agi -= 1
+	elif race == Race.ASHVEIL:
+		s_int += 3; s_agi += 2
+	elif race == Race.BLIGHT:
+		s_vit += 3; s_str += 2; s_mor += 15
+	if role == "soldier":
+		s_str += 2; s_vit += 2; s_mor += 8
+	elif role == "builder":
+		s_str += 1; s_int += 2
+	if is_captain:
+		s_str += 2; s_vit += 2; s_mor += 12
+	if is_hero:
+		s_str += 4; s_agi += 3; s_int += 3; s_vit += 4; s_mor = maxi(s_mor, 88)
+	for tk_v in traits:
+		var tk: String = str(tk_v)
+		if tk == "GIANT": s_str += 4; s_vit += 4; s_agi -= 2
+		elif tk == "TINY": s_agi += 4; s_vit -= 2
+		elif tk == "SWIFT": s_agi += 4
+		elif tk == "BERSERKER": s_str += 5; s_mor += 18; s_vit -= 1
+		elif tk == "STALWART": s_vit += 5; s_mor += 10
+		elif tk == "WISE": s_int += 5
+		elif tk == "BLESSED": s_mor += 15; s_int += 2; s_vit += 2
+		elif tk == "CURSED": s_str += 3; s_mor -= 8
+		elif tk == "VETERAN": s_str += 2; s_agi += 2; s_mor += 12
+	var bonus: int = maxi(0, lvl - 1)
+	return {
+		"str": clampi(s_str + bonus, 3, 40),
+		"agi": clampi(s_agi + bonus, 3, 40),
+		"int": clampi(s_int + bonus, 3, 40),
+		"vit": clampi(s_vit + bonus, 3, 40),
+		"mor": clampi(s_mor, 10, 100),
+	}
+
+
+func _init_agent_rpg_brain(a: Dictionary, traits: Array, role: String, race: int, is_hero: bool, is_captain: bool, sp_id: String, seed_id: int) -> void:
+	var wpn: String = _pick_weapon_for_agent(race, role, is_hero, sp_id, seed_id)
+	var st: Dictionary = _compute_agent_stats(role, race, traits, is_hero, is_captain, int(a.get("level", 1)), seed_id)
+	a["weapon_id"] = wpn
+	a["stats"] = st
+	a["vel"] = Vector2.ZERO
+	a["energy"] = 100.0
+	a["hunger"] = 92.0
+	a["morale"] = float(st["mor"])
+	a["goal"] = "PATROL" if (role == "soldier" or role == "hero") else ("FORAGE" if role == "farm" else ("HUNT" if role == "wildlife" else "FORAGE"))
+	a["goal_label"] = "Guarding Borders" if (role == "soldier" or role == "hero") else ("Working the Fields" if role == "farm" else ("Roaming Wilds" if role == "wildlife" else "Tending Home"))
+	a["goal_target_id"] = -1
+	a["ambition"] = "Graze in Peace" if role == "farm" else ("Survive the Wilds" if role == "wildlife" else AMBITIONS[posmod(seed_id * 29 + race * 7, AMBITIONS.size())])
+	a["nemesis_id"] = -1
+	a["nemesis_name"] = ""
+	a["burn_t"] = 0.0
+	a["poison_t"] = 0.0
+	a["slow_t"] = 0.0
+	a["stagger_t"] = 0.0
+	a["rally_cd"] = 0.0
+
+
+func _ensure_agent_brain_fields(ad: Dictionary) -> void:
+	var aid: int = int(ad.get("id", 0))
+	var role: String = str(ad.get("role", "citizen"))
+	var race: int = int(ad.get("race", Race.HUMANS))
+	var sp_id: String = str(ad.get("species", ""))
+	var is_hero: bool = bool(ad.get("is_hero", false))
+	var is_cap: bool = bool(ad.get("is_captain", false))
+	var traits: Array = ad.get("traits", []) as Array if (ad.get("traits", null) is Array) else []
+	if not ad.has("weapon_id") or not WEAPONS.has(str(ad.get("weapon_id", ""))):
+		ad["weapon_id"] = _pick_weapon_for_agent(race, role, is_hero, sp_id, aid)
+	if not ad.has("stats") or not (ad["stats"] is Dictionary):
+		ad["stats"] = _compute_agent_stats(role, race, traits, is_hero, is_cap, int(ad.get("level", 1)), aid)
+	if not ad.has("vel") or not (ad["vel"] is Vector2):
+		ad["vel"] = Vector2.ZERO
+	if not ad.has("energy"):
+		ad["energy"] = 95.0
+	if not ad.has("hunger"):
+		ad["hunger"] = 90.0
+	if not ad.has("morale"):
+		var sd: Dictionary = ad["stats"] as Dictionary
+		ad["morale"] = float(sd.get("mor", 72))
+	if not ad.has("goal"):
+		ad["goal"] = "PATROL" if (role == "soldier" or role == "hero") else "FORAGE"
+	if not ad.has("goal_label"):
+		ad["goal_label"] = "Guarding Borders" if (role == "soldier" or role == "hero") else "Tending Home"
+	if not ad.has("goal_target_id"):
+		ad["goal_target_id"] = -1
+	if not ad.has("ambition"):
+		ad["ambition"] = AMBITIONS[posmod(aid * 29 + race * 7, AMBITIONS.size())]
+	if not ad.has("nemesis_id"):
+		ad["nemesis_id"] = -1
+	if not ad.has("nemesis_name"):
+		ad["nemesis_name"] = ""
+	if not ad.has("burn_t"):
+		ad["burn_t"] = 0.0
+	if not ad.has("poison_t"):
+		ad["poison_t"] = 0.0
+	if not ad.has("slow_t"):
+		ad["slow_t"] = 0.0
+	if not ad.has("stagger_t"):
+		ad["stagger_t"] = 0.0
+	if not ad.has("rally_cd"):
+		ad["rally_cd"] = 0.0
 
 
 func _pick_agent_species(race: int, role: String, is_hero: bool, is_captain: bool) -> String:
@@ -3034,26 +3221,88 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 			a["atk_timer"] = maxf(0.0, float(a["atk_timer"]) - dt)
 		if float(a["flash"]) > 0.0:
 			a["flash"] = maxf(0.0, float(a["flash"]) - dt * 3.0)
+		if float(a.get("rally_cd", 0.0)) > 0.0:
+			a["rally_cd"] = maxf(0.0, float(a["rally_cd"]) - dt)
 
-		var pos: Vector2 = a["pos"]
+		var pos: Vector2 = a["pos"] as Vector2
 		var role: String = str(a["role"])
+		var my_kid: int = int(a["kingdom_id"])
+		var my_race: int = int(a["race"])
+		var my_species: String = str(a["species"])
+
+		# Status effects (burn, poison, slow, stagger)
+		var slow_mult: float = 1.0
+		var burn_t: float = float(a.get("burn_t", 0.0))
+		if burn_t > 0.0:
+			burn_t = maxf(0.0, burn_t - dt)
+			a["burn_t"] = burn_t
+			a["hp"] = float(a["hp"]) - 3.6 * dt
+			if (not is_fast) and (_tick_parity & 7) == (i & 7):
+				visual_fx_cue.emit("burn", pos + Vector2(0.0, -8.0), Color(1.0, 0.52, 0.14))
+		var poison_t: float = float(a.get("poison_t", 0.0))
+		if poison_t > 0.0:
+			poison_t = maxf(0.0, poison_t - dt)
+			a["poison_t"] = poison_t
+			a["hp"] = float(a["hp"]) - 2.6 * dt
+			if (not is_fast) and (_tick_parity & 7) == (i & 7):
+				visual_fx_cue.emit("poison", pos + Vector2(0.0, -8.0), Color(0.58, 0.96, 0.28))
+		var slow_t: float = float(a.get("slow_t", 0.0))
+		if slow_t > 0.0:
+			slow_t = maxf(0.0, slow_t - dt)
+			a["slow_t"] = slow_t
+			slow_mult = 0.62
+		var stagger_t: float = float(a.get("stagger_t", 0.0))
+		if stagger_t > 0.0:
+			a["stagger_t"] = maxf(0.0, stagger_t - dt)
+		if float(a["hp"]) <= 0.0:
+			_dead_indices.append(i)
+			continue
+
 		# Thermal optimization: stagger idle wildlife on 4x/8x fast-forward frames!
 		if is_fast and role == "wildlife" and int(a["combat_target_id"]) < 0 and float(a["flash"]) <= 0.0 and ((i & 1) != (_tick_parity & 1)):
 			continue
 		var step_dt: float = (dt * 2.0) if (is_fast and role == "wildlife" and int(a["combat_target_id"]) < 0 and float(a["flash"]) <= 0.0) else dt
-		var my_kid: int = int(a["kingdom_id"])
-		var my_race: int = int(a["race"])
-		var my_species: String = str(a["species"])
 		var eval_ai: bool = (not is_fast) or ((i & 1) == _rr_parity)
 		var traits: Array = a.get("traits", []) as Array
 		var is_pacifist: bool = traits.has("PACIFIST")
+		var is_berserker: bool = traits.has("BERSERKER")
+		var wpn_id: String = str(a.get("weapon_id", "sword"))
+		var wpn: Dictionary = WEAPONS.get(wpn_id, WEAPONS["sword"]) as Dictionary
+		var wpn_range: float = float(wpn.get("range", 28.0))
+		var stats_d: Dictionary = a.get("stats", {}) as Dictionary
 
-		# Throttled passive trait ticks + reactive mood updates (uses step_dt for staggered wildlife!)
+		# Throttled passive trait ticks + needs (energy, hunger, morale) + reactive mood updates
 		var p_timer: float = float(a.get("passive_timer", 1.5)) - step_dt
 		if p_timer <= 0.0:
-			a["passive_timer"] = 2.5
+			a["passive_timer"] = 2.4
+			var in_home_city: bool = false
+			var hc_need: Dictionary = get_city(int(a.get("city_id", -1)))
+			if not hc_need.is_empty():
+				var hct_n: Vector2i = hc_need["tile"] as Vector2i
+				in_home_city = pos.distance_squared_to(world.tile_to_world(hct_n.x, hct_n.y)) <= 120.0 * 120.0
+			var cur_en: float = float(a.get("energy", 95.0))
+			var cur_hu: float = float(a.get("hunger", 90.0))
+			var cur_mo: float = float(a.get("morale", 75.0))
+			if str(a.get("goal", "")) == "REST" or in_home_city:
+				cur_en = minf(100.0, cur_en + 11.0)
+				cur_hu = minf(100.0, cur_hu + 8.0)
+				cur_mo = minf(100.0, cur_mo + 5.0)
+				if float(a["hp"]) < float(a["max_hp"]) and in_home_city:
+					a["hp"] = minf(float(a["max_hp"]), float(a["hp"]) + 3.5)
+			else:
+				cur_en = maxf(18.0, cur_en - 1.8)
+				cur_hu = maxf(22.0, cur_hu - 1.1)
+			if int(a["combat_target_id"]) >= 0 and not is_berserker:
+				var hp_pct_m: float = float(a["hp"]) / maxf(float(a["max_hp"]), 1.0)
+				if hp_pct_m < 0.35:
+					cur_mo = maxf(5.0, cur_mo - 9.0)
+			a["energy"] = cur_en
+			a["hunger"] = cur_hu
+			a["morale"] = cur_mo
+			stats_d["mor"] = clampi(int(round(cur_mo)), 10, 100)
+
 			if traits.has("BLESSED") and float(a["hp"]) < float(a["max_hp"]):
-				a["hp"] = minf(float(a["max_hp"]), float(a["hp"]) + 4.5)
+				a["hp"] = minf(float(a["max_hp"]), float(a["hp"]) + 5.0)
 			if traits.has("GREEDY") and my_kid >= 0:
 				var gk_p: Dictionary = get_kingdom(my_kid)
 				if not gk_p.is_empty():
@@ -3076,33 +3325,49 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 					var ally: Dictionary = agents[hj]
 					if int(ally["kingdom_id"]) != my_kid or float(ally["hp"]) <= 0.0:
 						continue
-					if pos.distance_squared_to(ally["pos"] as Vector2) <= 56.0 * 56.0:
+					if pos.distance_squared_to(ally["pos"] as Vector2) <= 64.0 * 64.0:
 						var ratio: float = float(ally["hp"]) / maxf(float(ally["max_hp"]), 1.0)
 						if ratio < lowest_ratio:
 							lowest_ratio = ratio
 							best_ally_idx = hj
 				if best_ally_idx >= 0:
 					var ha: Dictionary = agents[best_ally_idx]
-					ha["hp"] = minf(float(ha["max_hp"]), float(ha["hp"]) + 8.0)
+					ha["hp"] = minf(float(ha["max_hp"]), float(ha["hp"]) + 10.0)
+					ha["morale"] = minf(100.0, float(ha.get("morale", 70.0)) + 6.0)
+					ha["poison_t"] = 0.0
 					if str(ha.get("mood", "")) != "Inspired":
 						ha["mood"] = "Joyful"
 					visual_fx_cue.emit("heal", (ha["pos"] as Vector2) + Vector2(0.0, -10.0), Color(0.38, 0.98, 0.58))
 			var hp_ratio_m: float = float(a["hp"]) / maxf(float(a["max_hp"]), 1.0)
-			if hp_ratio_m < 0.40:
-				a["mood"] = "Wounded"
-			elif traits.has("BERSERKER") or int(a["combat_target_id"]) >= 0:
+			if hp_ratio_m < 0.34:
+				a["mood"] = "Shaken" if cur_mo < 35.0 else "Wounded"
+			elif is_berserker or int(a["combat_target_id"]) >= 0:
 				a["mood"] = "Furious"
+			elif cur_mo >= 88.0:
+				a["mood"] = "Inspired" if bool(a["is_hero"]) else "Joyful"
 			elif str(a.get("mood", "")) != "Inspired":
 				a["mood"] = "Joyful" if traits.has("BLESSED") else "Content"
 		else:
 			a["passive_timer"] = p_timer
 
+		# Check tactical morale retreat (non-berserker wounded fighters seek city!)
+		var hp_frac: float = float(a["hp"]) / maxf(float(a["max_hp"]), 1.0)
+		var morale_v: float = float(a.get("morale", 75.0))
+		var should_flee: bool = (
+			(role == "soldier" or role == "hero")
+			and not is_berserker
+			and my_kid >= 0
+			and (hp_frac < 0.24 or (morale_v < 22.0 and hp_frac < 0.55))
+		)
+
 		var combat_target_pos := Vector2(-1, -1)
 		var combat_target_idx: int = -1
+		var nem_id: int = int(a.get("nemesis_id", -1))
 
-		if (role == "soldier" or role == "hero") and not is_pacifist:
+		if (not should_flee) and (role == "soldier" or role == "hero") and not is_pacifist:
 			if eval_ai:
-				var best_d2: float = AGGRO_RANGE_SQ
+				var aggro_r2: float = AGGRO_RANGE_SQ * (1.35 if wpn_range > 50.0 else 1.0)
+				var best_score: float = -1000000.0
 				var cx: int = clampi(int(pos.x / HASH_CELL_PX), 0, HASH_W - 1)
 				var cy: int = clampi(int(pos.y / HASH_CELL_PX), 0, HASH_W - 1)
 				for by in range(maxi(cy - 2, 0), mini(cy + 2, HASH_W - 1) + 1):
@@ -3118,13 +3383,18 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 								continue
 							if _are_agents_hostile(my_kid, my_race, my_species, other):
 								var d2: float = pos.distance_squared_to(other["pos"] as Vector2)
-								if d2 < best_d2:
-									best_d2 = d2
-									combat_target_pos = other["pos"] as Vector2
-									combat_target_idx = j
+								if d2 < aggro_r2:
+									var score: float = -d2
+									if int(other["id"]) == nem_id:
+										score += 6400.0 # grudge priority!
+									if bool(other.get("is_hero", false)):
+										score += 1400.0
+									if score > best_score:
+										best_score = score
+										combat_target_pos = other["pos"] as Vector2
+										combat_target_idx = j
 				a["combat_target_id"] = int(agents[combat_target_idx]["id"]) if combat_target_idx >= 0 else -1
 			else:
-				# Bug #8 fix: reuse live persistent duel target on odd is_fast round-robin ticks!
 				var prev_tid: int = int(a["combat_target_id"])
 				if prev_tid >= 0 and _agent_idx_by_id.has(prev_tid):
 					var p_idx: int = int(_agent_idx_by_id[prev_tid])
@@ -3132,7 +3402,7 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 						var p_other: Dictionary = agents[p_idx]
 						if float(p_other["hp"]) > 0.0 and str(p_other["role"]) != "farm" and _are_agents_hostile(my_kid, my_race, my_species, p_other):
 							var pd2: float = pos.distance_squared_to(p_other["pos"] as Vector2)
-							if pd2 <= AGGRO_RANGE_SQ * 1.32:
+							if pd2 <= AGGRO_RANGE_SQ * 1.45:
 								combat_target_idx = p_idx
 								combat_target_pos = p_other["pos"] as Vector2
 							else:
@@ -3144,194 +3414,438 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 				elif prev_tid >= 0:
 					a["combat_target_id"] = -1
 
-		if combat_target_idx >= 0:
+		if stagger_t > 0.0:
+			a["anim_state"] = "idle"
+			continue
+
+		if should_flee:
+			a["combat_target_id"] = -1
+			var flee_c: Dictionary = get_city(int(a.get("city_id", -1)))
+			if not flee_c.is_empty():
+				var fct: Vector2i = flee_c["tile"] as Vector2i
+				a["target"] = world.tile_to_world(fct.x, fct.y)
+				a["goal"] = "FLEE"
+				a["goal_label"] = "Retreating to %s" % str(flee_c["name"])
+		elif combat_target_idx >= 0:
+			var foe_ref: Dictionary = agents[combat_target_idx]
+			var foe_nm: String = str(foe_ref.get("name", "Foe"))
+			a["goal"] = "VENGEANCE" if int(foe_ref["id"]) == nem_id else "DUEL"
+			a["goal_label"] = ("Avenging vs %s" % foe_nm) if int(foe_ref["id"]) == nem_id else ("Fighting %s" % foe_nm)
 			var dist: float = pos.distance_to(combat_target_pos)
-			if dist <= 26.0:
+			# Hero Rally War-Cry when charging into combat alongside allies
+			if (bool(a["is_hero"]) or bool(a.get("is_captain", false))) and float(a.get("rally_cd", 0.0)) <= 0.0:
+				a["rally_cd"] = 18.0
+				visual_fx_cue.emit("rally", pos, kingdom_color_map.get(my_kid, Color(1.0, 0.86, 0.36)) as Color)
+				a["morale"] = minf(100.0, float(a.get("morale", 75.0)) + 16.0)
+			if dist <= wpn_range:
 				a["facing"] = (combat_target_pos - pos).normalized()
 				if float(a["cooldown"]) <= 0.0:
-					a["cooldown"] = ATTACK_COOLDOWN
-					a["atk_timer"] = ATTACK_LUNGE_TIME
-					a["anim_state"] = "attack"
-					var foe: Dictionary = agents[combat_target_idx]
-					var mk_tech: Dictionary = get_kingdom(my_kid)
-					var tech_mult: float = 1.0 + (float(int(mk_tech["tech"])) * 0.12 if not mk_tech.is_empty() else 0.0)
-					var dealt: float = float(a["dmg"]) * tech_mult * (1.3 if bool(a["is_hero"]) else 1.0)
-					foe["hp"] = float(foe["hp"]) - dealt
-					foe["flash"] = 1.0
-					var hit_pos: Vector2 = (foe["pos"] as Vector2) + Vector2(0.0, -6.0)
-					var hit_col: Color = Color(0.55, 1.0, 0.24) if my_race == Race.BLIGHT else (Color(1.0, 0.88, 0.42) if bool(a["is_hero"]) else Color(1.0, 0.94, 0.82))
-					visual_fx_cue.emit("hit", hit_pos, hit_col)
-					if projectiles.size() < MAX_PROJECTILES and (my_species == "acid_spitter" or my_species.begins_with("cult") or bool(a["is_hero"])):
-						var proj_dur: float = 0.28
-						projectiles.append({
-							"pos": pos,
-							"start_pos": pos,
-							"end_pos": combat_target_pos,
-							"vel": (combat_target_pos - pos).normalized() * (maxf(dist, 12.0) / proj_dur),
-							"arc_h": 22.0 if my_species == "acid_spitter" else (18.0 if bool(a["is_hero"]) else 14.0),
-							"age": 0.0,
-							"life": proj_dur,
-							"ttl": proj_dur,
-							"color": Color(0.55, 1.0, 0.22) if my_race == Race.BLIGHT else Color(1.0, 0.85, 0.35),
-						})
-					if float(foe["hp"]) <= 0.0:
-						a["combat_target_id"] = -1
-						var new_kills: int = int(a["kills"]) + 1
-						a["kills"] = new_kills
-						a["xp"] = int(a.get("xp", 0)) + 25
-						total_deaths += 1
-						# Upgrade Gear Tier automatically on combat mastery!
-						var cur_gt: int = int(a.get("gear_tier", 0))
-						var target_gt: int = 4 if new_kills >= 10 else (3 if new_kills >= 6 else (2 if new_kills >= 3 else (1 if new_kills >= 1 else 0)))
-						if target_gt > cur_gt:
-							a["gear_tier"] = target_gt
-							a["dmg"] = float(a["dmg"]) + 2.5
-							a["max_hp"] = float(a["max_hp"]) + 8.0
-							a["hp"] = minf(float(a["max_hp"]), float(a["hp"]) + 12.0)
-							add_agent_deed(a, "Forged %s Gear" % GEAR_NAMES[target_gt])
-						var foe_name: String = str(foe.get("name", "a foe"))
-						add_agent_deed(a, "Slayed %s" % foe_name)
-						if str(foe.get("species", "")) == "apex_alpha":
-							_unlock_milestone("apex_slain", "Apex Slain", "%s defeated the Apex Alpha!" % str(a.get("name", "Champion")), foe["pos"] as Vector2)
-						if new_kills >= 10:
-							_unlock_milestone("mythic_legend", "Mythic Legend", "%s claimed 10+ foes!" % str(a.get("name", "Champion")), pos)
-						visual_fx_cue.emit("kill", foe["pos"] as Vector2, kingdom_color_map.get(int(foe["kingdom_id"]), Color(0.95, 0.45, 0.35)) as Color)
-						if traits.has("GREEDY") and not mk_tech.is_empty():
-							mk_tech["gold"] = float(mk_tech["gold"]) + 3.0
-						var okid_dead: int = int(foe["kingdom_id"])
-						var wkey: String = "%d_%d" % [mini(my_kid, okid_dead), maxi(my_kid, okid_dead)]
-						if active_wars.has(wkey):
-							var wd: Dictionary = active_wars[wkey] as Dictionary
-							wd["casualties"] = int(wd["casualties"]) + 1
-						if not mk_tech.is_empty():
-							mk_tech["kills"] = int(mk_tech["kills"]) + 1
-						if ghosts.size() < MAX_GHOSTS and (bool(foe["is_hero"]) or str(foe["role"]) == "soldier"):
-							ghosts.append({"pos": foe["pos"] as Vector2, "age": 0.0, "ttl": 2.4})
-						var lvl_mod: int = 2 if traits.has("WISE") else 3
-						if (bool(a["is_hero"]) or role == "soldier") and new_kills % lvl_mod == 0:
-							a["level"] = int(a["level"]) + 1
-							a["max_hp"] = float(a["max_hp"]) + 22.0
-							a["hp"] = a["max_hp"]
-							a["dmg"] = float(a["dmg"]) + 4.5
-						var aname: String = str(a.get("name", "Warrior"))
-						var kcol_p: Color = kingdom_color_map.get(my_kid, Color.GOLD) as Color
-						if new_kills == 3:
-							a["title"] = "Slayer"
-							a["max_hp"] = float(a["max_hp"]) + 18.0
-							a["hp"] = a["max_hp"]
-							a["dmg"] = float(a["dmg"]) + 4.0
-							a["scale_mult"] = minf(1.30, float(a.get("scale_mult", 1.0)) + 0.05)
-							if str(a.get("aura", "")).is_empty():
-								a["aura"] = "crimson"
-							add_agent_deed(a, "Named Slayer (3 kills)")
-							visual_fx_cue.emit("promote", pos, kcol_p)
-							_log("Y%d: %s became a Slayer!" % [year, aname], kcol_p, pos, "sword")
-						elif new_kills == 7:
-							a["title"] = "Legend"
-							a["max_hp"] = float(a["max_hp"]) + 28.0
-							a["hp"] = a["max_hp"]
-							a["dmg"] = float(a["dmg"]) + 6.0
-							a["scale_mult"] = minf(1.34, float(a.get("scale_mult", 1.0)) + 0.05)
-							if str(a.get("aura", "")) != "violet" and str(a.get("aura", "")) != "emerald":
-								a["aura"] = "amber"
-							add_agent_deed(a, "Ascended to Legend")
-							visual_fx_cue.emit("promote", pos, Color(1.0, 0.84, 0.32))
-							_log("Y%d: %s rose as a Legend!" % [year, aname], kcol_p, pos, "crown")
-						elif new_kills == 12:
-							a["title"] = "Immortal"
-							a["max_hp"] = float(a["max_hp"]) + 40.0
-							a["hp"] = a["max_hp"]
-							a["dmg"] = float(a["dmg"]) + 8.0
-							a["mood"] = "Inspired"
-							add_agent_deed(a, "Became Immortal")
-							visual_fx_cue.emit("promote", pos, Color(1.0, 0.92, 0.48))
-							_log("Y%d: %s became Immortal!" % [year, aname], Color(1.0, 0.88, 0.42), pos, "crown")
+					_execute_weapon_attack(a, foe_ref, wpn, wpn_id, i, agent_count)
+				# Ranged skirmish kite when foe closes dangerously near!
+				if wpn_range > 60.0 and dist < 44.0:
+					var kite_dir: Vector2 = (pos - combat_target_pos).normalized()
+					a["target"] = pos + kite_dir * 42.0
+				else:
+					a["target"] = pos
 			else:
 				a["target"] = combat_target_pos
 		elif eval_ai:
 			if (role == "soldier" or role == "hero") and my_kid >= 0 and float(a["cooldown"]) <= 0.0:
-				var near_ec: Dictionary = _find_enemy_city_in_range(my_kid, pos, 48.0)
+				var near_ec: Dictionary = _find_enemy_city_in_range(my_kid, pos, maxf(48.0, wpn_range * 0.65))
 				if not near_ec.is_empty():
-					a["cooldown"] = ATTACK_COOLDOWN
+					a["cooldown"] = float(wpn.get("cd", ATTACK_COOLDOWN))
 					a["atk_timer"] = ATTACK_LUNGE_TIME
 					a["anim_state"] = "attack"
-					_siege_city(near_ec, my_kid, float(a["dmg"]) * 1.15)
-
+					a["goal"] = "RAID"
+					a["goal_label"] = "Besieging %s" % str(near_ec["name"])
+					_siege_city(near_ec, my_kid, float(a["dmg"]) * float(wpn.get("dmg_mult", 1.0)) * 1.15)
 			var think_step: float = dt * 2.0 if is_fast else dt
 			a["think_timer"] = float(a["think_timer"]) - think_step
 			if float(a["think_timer"]) <= 0.0:
-				a["think_timer"] = rng.randf_range(1.6, 3.8)
-				if role == "wildlife":
-					a["target"] = pos + Vector2(rng.randf_range(-90.0, 90.0), rng.randf_range(-90.0, 90.0))
-				elif role == "farm":
-					var fc: Dictionary = get_city(int(a["city_id"]))
-					if not fc.is_empty():
-						var fct: Vector2i = fc["tile"]
-						a["target"] = world.tile_to_world(fct.x, fct.y) + Vector2(rng.randf_range(-88.0, 88.0), rng.randf_range(-64.0, 84.0))
-				elif (role == "soldier" or role == "hero") and rng.randf() < 0.56:
-					var enemy_city: Dictionary = _find_nearest_enemy_city(my_kid, pos)
-					if not enemy_city.is_empty():
-						var ect: Vector2i = enemy_city["tile"]
-						a["target"] = world.tile_to_world(ect.x, ect.y)
-					else:
-						var hc: Dictionary = get_city(int(a["city_id"]))
-						if not hc.is_empty():
-							var hct: Vector2i = hc["tile"]
-							a["target"] = world.tile_to_world(hct.x, hct.y) + Vector2(rng.randf_range(-78.0, 78.0), rng.randf_range(-78.0, 78.0))
-				else:
-					var hc2: Dictionary = get_city(int(a["city_id"]))
-					if not hc2.is_empty():
-						var hct2: Vector2i = hc2["tile"]
-						var rad_px: float = float(int(hc2["radius"]) * RealmWorldGen.TILE_PX) * 0.85
-						a["target"] = world.tile_to_world(hct2.x, hct2.y) + Vector2(rng.randf_range(-rad_px, rad_px), rng.randf_range(-rad_px, rad_px))
+				_evaluate_agent_goal(a, pos, role, my_kid, my_race, traits, nem_id)
 
-		# ALL agents move smoothly every tick with 2-direction tangent steering (Bug #12)!
-		var target: Vector2 = a["target"]
-		var diff: Vector2 = target - pos
-		if float(a["atk_timer"]) <= 0.0:
-			if diff.length_squared() > 25.0:
-				var dir: Vector2 = diff.normalized()
-				var cur_at: Vector2i = world.world_to_tile(pos)
-				var on_road_a: bool = _is_tile_road_or_bridge(cur_at.x, cur_at.y)
-				var spd_a: float = float(a["speed"]) * (1.35 if on_road_a else 1.0)
-				var nxt: Vector2 = pos + dir * spd_a * step_dt
-				var nt: Vector2i = world.world_to_tile(nxt)
-				var can_fly: bool = (my_species == "swarm")
-				if can_fly or world.is_walkable(nt.x, nt.y):
-					a["pos"] = Vector2(
-						clampf(nxt.x, 8.0, float(RealmWorldGen.WORLD_PX) - 8.0),
-						clampf(nxt.y, 8.0, float(RealmWorldGen.WORLD_PX) - 8.0)
-					)
-					a["facing"] = dir
-					a["anim_state"] = "walk"
-				else:
-					var probe_d: float = maxf(spd_a * dt, 10.0)
-					var t1 := Vector2(-dir.y, dir.x)
-					var t2 := Vector2(dir.y, -dir.x)
-					if (int(a["id"]) & 1) == 1:
-						var tmp: Vector2 = t1
-						t1 = t2
-						t2 = tmp
-					var n1: Vector2 = pos + t1 * probe_d
-					var n2: Vector2 = pos + t2 * probe_d
-					var nt1: Vector2i = world.world_to_tile(n1)
-					var nt2: Vector2i = world.world_to_tile(n2)
-					if world.is_walkable(nt1.x, nt1.y):
-						a["pos"] = Vector2(clampf(n1.x, 8.0, float(RealmWorldGen.WORLD_PX) - 8.0), clampf(n1.y, 8.0, float(RealmWorldGen.WORLD_PX) - 8.0))
-						a["facing"] = t1
-						a["anim_state"] = "walk"
-					elif world.is_walkable(nt2.x, nt2.y):
-						a["pos"] = Vector2(clampf(n2.x, 8.0, float(RealmWorldGen.WORLD_PX) - 8.0), clampf(n2.y, 8.0, float(RealmWorldGen.WORLD_PX) - 8.0))
-						a["facing"] = t2
-						a["anim_state"] = "walk"
-					else:
-						a["target"] = pos + Vector2(rng.randf_range(-52.0, 52.0), rng.randf_range(-52.0, 52.0))
-						a["anim_state"] = "idle"
-			else:
-				a["anim_state"] = "pray" if (my_race == Race.ASHVEIL and role == "citizen" and (int(a["id"]) & 1) == 0) else "idle"
+		_steer_agent_smooth(a, pos, i, agent_count, my_species, my_race, role, slow_mult, step_dt)
 
 	for di in range(_dead_indices.size() - 1, -1, -1):
 		agents.remove_at(_dead_indices[di])
+
+
+func _execute_weapon_attack(a: Dictionary, foe: Dictionary, wpn: Dictionary, wpn_id: String, self_idx: int, agent_count: int) -> void:
+	var pos: Vector2 = a["pos"] as Vector2
+	var foe_pos: Vector2 = foe["pos"] as Vector2
+	var dist: float = maxf(pos.distance_to(foe_pos), 1.0)
+	var dir: Vector2 = (foe_pos - pos) / dist
+	var my_kid: int = int(a["kingdom_id"])
+	var my_race: int = int(a["race"])
+	var traits: Array = a.get("traits", []) as Array
+	var stats_a: Dictionary = a.get("stats", {}) as Dictionary
+	var stats_f: Dictionary = foe.get("stats", {}) as Dictionary
+	var agi_a: float = float(stats_a.get("agi", 10))
+	var str_a: float = float(stats_a.get("str", 10))
+	var int_a: float = float(stats_a.get("int", 10))
+	var cd_scale: float = clampf(1.0 - (agi_a - 10.0) * 0.015, 0.72, 1.12)
+	a["cooldown"] = float(wpn.get("cd", ATTACK_COOLDOWN)) * cd_scale
+	a["atk_timer"] = ATTACK_LUNGE_TIME
+	a["anim_state"] = "attack"
+
+	# Check defender parry/block chance
+	var foe_wpn_id: String = str(foe.get("weapon_id", "sword"))
+	var foe_wpn: Dictionary = WEAPONS.get(foe_wpn_id, WEAPONS["sword"]) as Dictionary
+	var parry_ch: float = float(foe_wpn.get("parry", 0.05)) + float(stats_f.get("agi", 10)) * 0.004 - float(wpn.get("pierce", 0.0)) * 0.25
+	if float(foe.get("stagger_t", 0.0)) <= 0.0 and dist < 48.0 and rng.randf() < clampf(parry_ch, 0.0, 0.28):
+		foe["flash"] = 0.65
+		foe["morale"] = minf(100.0, float(foe.get("morale", 70.0)) + 4.0)
+		visual_fx_cue.emit("parry", (pos + foe_pos) * 0.5 + Vector2(0.0, -8.0), Color(0.86, 0.94, 1.0))
+		return
+
+	var mk_tech: Dictionary = get_kingdom(my_kid)
+	var tech_mult: float = 1.0 + (float(int(mk_tech["tech"])) * 0.12 if not mk_tech.is_empty() else 0.0)
+	var stat_mult: float = 1.0 + (str_a - 10.0) * 0.022 if float(wpn.get("range", 28.0)) < 60.0 else (1.0 + (agi_a + int_a * 0.5 - 14.0) * 0.018)
+	var crit_ch: float = float(wpn.get("crit", 0.12)) + (agi_a * 0.005)
+	var is_crit: bool = rng.randf() < clampf(crit_ch, 0.05, 0.52)
+	var crit_mult: float = 1.75 if is_crit else 1.0
+	var dealt: float = float(a["dmg"]) * float(wpn.get("dmg_mult", 1.0)) * tech_mult * clampf(stat_mult, 0.85, 1.85) * crit_mult * (1.25 if bool(a["is_hero"]) else 1.0)
+	var foe_was_alive: bool = float(foe["hp"]) > 0.0
+	foe["hp"] = float(foe["hp"]) - dealt
+	foe["flash"] = 1.0
+
+	# Record nemesis if struck hard!
+	if foe_was_alive and float(foe["hp"]) > 0.0 and (is_crit or dealt >= float(foe["max_hp"]) * 0.20):
+		foe["nemesis_id"] = int(a["id"])
+		foe["nemesis_name"] = str(a.get("name", "Rival"))
+
+	# Weapon-specific effects (knockback, stagger, burn, poison, slow, lifesteal)
+	var kb: float = float(wpn.get("kb", 0.0)) * (1.35 if is_crit else 1.0)
+	if kb > 1.0:
+		var kpos: Vector2 = foe_pos + dir * kb
+		var kt: Vector2i = world.world_to_tile(kpos)
+		if world.is_walkable(kt.x, kt.y):
+			foe["pos"] = Vector2(clampf(kpos.x, 8.0, float(RealmWorldGen.WORLD_PX) - 8.0), clampf(kpos.y, 8.0, float(RealmWorldGen.WORLD_PX) - 8.0))
+	if wpn_id == "hammer" and (is_crit or rng.randf() < 0.35):
+		foe["stagger_t"] = 0.65
+		foe["morale"] = maxf(5.0, float(foe.get("morale", 70.0)) - 10.0)
+	elif wpn_id == "staff":
+		foe["burn_t"] = maxf(float(foe.get("burn_t", 0.0)), 3.2)
+	elif wpn_id == "halberd":
+		foe["slow_t"] = maxf(float(foe.get("slow_t", 0.0)), 2.8)
+	elif wpn_id == "claws":
+		foe["poison_t"] = maxf(float(foe.get("poison_t", 0.0)), 3.6)
+		a["hp"] = minf(float(a["max_hp"]), float(a["hp"]) + dealt * 0.14)
+
+	# Visual hit / slash / crit / projectile cues
+	var hit_col: Color = Color(0.55, 1.0, 0.24) if (my_race == Race.BLIGHT or wpn_id == "claws") else (
+		Color(0.52, 0.88, 1.0) if wpn_id == "halberd" else (
+		Color(1.0, 0.56, 0.18) if wpn_id == "staff" else (
+		Color(1.0, 0.90, 0.42) if (is_crit or bool(a["is_hero"])) else Color(1.0, 0.94, 0.84))))
+	var hit_pos: Vector2 = (foe["pos"] as Vector2) + Vector2(0.0, -7.0)
+	if is_crit:
+		visual_fx_cue.emit("crit", hit_pos, hit_col)
+	elif float(wpn.get("range", 28.0)) < 60.0:
+		visual_fx_cue.emit("slash", (pos + foe_pos) * 0.5 + Vector2(0.0, -6.0), hit_col)
+	else:
+		visual_fx_cue.emit("hit", hit_pos, hit_col)
+
+	var proj_kind: String = str(wpn.get("proj", ""))
+	if projectiles.size() < MAX_PROJECTILES and (not proj_kind.is_empty() or str(a["species"]) == "acid_spitter"):
+		var pk: String = "acid" if str(a["species"]) == "acid_spitter" else proj_kind
+		var proj_dur: float = clampf(dist / 260.0, 0.16, 0.46)
+		var arc_h: float = 24.0 if pk == "arrow" else (22.0 if pk == "acid" else (18.0 if pk == "fireball" else 6.0))
+		projectiles.append({
+			"kind": pk,
+			"pos": pos,
+			"start_pos": pos,
+			"end_pos": foe_pos,
+			"vel": dir * (dist / proj_dur),
+			"arc_h": arc_h,
+			"age": 0.0,
+			"life": proj_dur,
+			"ttl": proj_dur,
+			"color": Color(0.55, 1.0, 0.22) if pk == "acid" else (Color(1.0, 0.52, 0.16) if pk == "fireball" else (Color(0.95, 0.88, 0.62) if pk == "arrow" else Color(0.92, 0.96, 1.0))),
+		})
+
+	# Cleave splash (Battleaxe / Frost Halberd / Firebrand Staff / Warhammer / Blight Claws)
+	var cleave_max: int = int(wpn.get("cleave", 0))
+	if cleave_max > 0:
+		var cl_done: int = 0
+		var ccx: int = clampi(int(foe_pos.x / HASH_CELL_PX), 0, HASH_W - 1)
+		var ccy: int = clampi(int(foe_pos.y / HASH_CELL_PX), 0, HASH_W - 1)
+		var cbk: Array = _hash_buckets[ccy * HASH_W + ccx]
+		for cj_var in cbk:
+			if cl_done >= cleave_max:
+				break
+			var cj: int = int(cj_var)
+			if cj == self_idx or cj < 0 or cj >= agent_count:
+				continue
+			var splash: Dictionary = agents[cj]
+			if int(splash["id"]) == int(foe["id"]) or float(splash["hp"]) <= 0.0 or str(splash["role"]) == "farm":
+				continue
+			if _are_agents_hostile(my_kid, my_race, str(a["species"]), splash):
+				if foe_pos.distance_squared_to(splash["pos"] as Vector2) <= 36.0 * 36.0:
+					splash["hp"] = float(splash["hp"]) - dealt * 0.45
+					splash["flash"] = 0.72
+					if wpn_id == "staff":
+						splash["burn_t"] = maxf(float(splash.get("burn_t", 0.0)), 2.2)
+					elif wpn_id == "halberd":
+						splash["slow_t"] = maxf(float(splash.get("slow_t", 0.0)), 2.0)
+					cl_done += 1
+
+	# Kill resolution, gear upgrades & deeds
+	if foe_was_alive and float(foe["hp"]) <= 0.0:
+		_on_agent_kill(a, foe, mk_tech, traits, wpn, pos)
+
+
+func _on_agent_kill(a: Dictionary, foe: Dictionary, mk_tech: Dictionary, traits: Array, wpn: Dictionary, pos: Vector2) -> void:
+	var my_kid: int = int(a["kingdom_id"])
+	var role: String = str(a["role"])
+	a["combat_target_id"] = -1
+	var new_kills: int = int(a["kills"]) + 1
+	a["kills"] = new_kills
+	a["xp"] = int(a.get("xp", 0)) + 28
+	a["morale"] = minf(100.0, float(a.get("morale", 75.0)) + 14.0)
+	if int(foe["id"]) == int(a.get("nemesis_id", -1)):
+		a["nemesis_id"] = -1
+		a["nemesis_name"] = ""
+		add_agent_deed(a, "Avenged vs %s" % str(foe.get("name", "Nemesis")))
+		a["mood"] = "Inspired"
+	total_deaths += 1
+	var cur_gt: int = int(a.get("gear_tier", 0))
+	var target_gt: int = 4 if new_kills >= 10 else (3 if new_kills >= 6 else (2 if new_kills >= 3 else (1 if new_kills >= 1 else 0)))
+	if target_gt > cur_gt:
+		a["gear_tier"] = target_gt
+		a["dmg"] = float(a["dmg"]) + 2.5
+		a["max_hp"] = float(a["max_hp"]) + 8.0
+		a["hp"] = minf(float(a["max_hp"]), float(a["hp"]) + 12.0)
+		add_agent_deed(a, "Forged %s %s" % [GEAR_NAMES[target_gt], str(wpn.get("name", "Blade"))])
+	var foe_name: String = str(foe.get("name", "a foe"))
+	add_agent_deed(a, "Slayed %s" % foe_name)
+	if str(foe.get("species", "")) == "apex_alpha":
+		_unlock_milestone("apex_slain", "Apex Slain", "%s defeated the Apex Alpha!" % str(a.get("name", "Champion")), foe["pos"] as Vector2)
+	if new_kills >= 10:
+		_unlock_milestone("mythic_legend", "Mythic Legend", "%s claimed 10+ foes!" % str(a.get("name", "Champion")), pos)
+	visual_fx_cue.emit("kill", foe["pos"] as Vector2, kingdom_color_map.get(int(foe["kingdom_id"]), Color(0.95, 0.45, 0.35)) as Color)
+	if traits.has("GREEDY") and not mk_tech.is_empty():
+		mk_tech["gold"] = float(mk_tech["gold"]) + 3.5
+	var okid_dead: int = int(foe["kingdom_id"])
+	var wkey: String = "%d_%d" % [mini(my_kid, okid_dead), maxi(my_kid, okid_dead)]
+	if active_wars.has(wkey):
+		var wd: Dictionary = active_wars[wkey] as Dictionary
+		wd["casualties"] = int(wd["casualties"]) + 1
+	if not mk_tech.is_empty():
+		mk_tech["kills"] = int(mk_tech["kills"]) + 1
+	if ghosts.size() < MAX_GHOSTS and (bool(foe["is_hero"]) or str(foe["role"]) == "soldier"):
+		ghosts.append({"pos": foe["pos"] as Vector2, "age": 0.0, "ttl": 2.4})
+	var lvl_mod: int = 2 if traits.has("WISE") else 3
+	if (bool(a["is_hero"]) or role == "soldier") and new_kills % lvl_mod == 0:
+		a["level"] = int(a["level"]) + 1
+		a["max_hp"] = float(a["max_hp"]) + 22.0
+		a["hp"] = a["max_hp"]
+		a["dmg"] = float(a["dmg"]) + 4.5
+		var sd: Dictionary = a.get("stats", {}) as Dictionary
+		sd["str"] = clampi(int(sd.get("str", 10)) + 1, 3, 40)
+		sd["vit"] = clampi(int(sd.get("vit", 10)) + 1, 3, 40)
+		sd["agi"] = clampi(int(sd.get("agi", 10)) + (1 if (new_kills & 1) == 0 else 0), 3, 40)
+	var aname: String = str(a.get("name", "Warrior"))
+	var kcol_p: Color = kingdom_color_map.get(my_kid, Color.GOLD) as Color
+	if new_kills == 3:
+		a["title"] = "Slayer"
+		a["max_hp"] = float(a["max_hp"]) + 18.0
+		a["hp"] = a["max_hp"]
+		a["dmg"] = float(a["dmg"]) + 4.0
+		a["scale_mult"] = minf(1.30, float(a.get("scale_mult", 1.0)) + 0.05)
+		if str(a.get("aura", "")).is_empty():
+			a["aura"] = "crimson"
+		add_agent_deed(a, "Named Slayer (3 kills)")
+		visual_fx_cue.emit("promote", pos, kcol_p)
+		_log("Y%d: %s became a Slayer!" % [year, aname], kcol_p, pos, "sword")
+	elif new_kills == 7:
+		a["title"] = "Legend"
+		a["max_hp"] = float(a["max_hp"]) + 28.0
+		a["hp"] = a["max_hp"]
+		a["dmg"] = float(a["dmg"]) + 6.0
+		a["scale_mult"] = minf(1.34, float(a.get("scale_mult", 1.0)) + 0.05)
+		if str(a.get("aura", "")) != "violet" and str(a.get("aura", "")) != "emerald":
+			a["aura"] = "amber"
+		add_agent_deed(a, "Ascended to Legend")
+		visual_fx_cue.emit("promote", pos, Color(1.0, 0.84, 0.32))
+		_log("Y%d: %s rose as a Legend!" % [year, aname], kcol_p, pos, "crown")
+	elif new_kills == 12:
+		a["title"] = "Immortal"
+		a["max_hp"] = float(a["max_hp"]) + 40.0
+		a["hp"] = a["max_hp"]
+		a["dmg"] = float(a["dmg"]) + 8.0
+		a["mood"] = "Inspired"
+		add_agent_deed(a, "Became Immortal")
+		visual_fx_cue.emit("promote", pos, Color(1.0, 0.92, 0.48))
+		_log("Y%d: %s became Immortal!" % [year, aname], Color(1.0, 0.88, 0.42), pos, "crown")
+
+
+func _evaluate_agent_goal(a: Dictionary, pos: Vector2, role: String, my_kid: int, my_race: int, traits: Array, nem_id: int) -> void:
+	a["think_timer"] = rng.randf_range(1.6, 3.6)
+	if role == "wildlife":
+		a["goal"] = "HUNT"
+		a["goal_label"] = "Roaming the Wilds"
+		a["target"] = pos + Vector2(rng.randf_range(-95.0, 95.0), rng.randf_range(-95.0, 95.0))
+		return
+	if role == "farm":
+		a["goal"] = "FORAGE"
+		a["goal_label"] = "Grazing Fields"
+		var fc: Dictionary = get_city(int(a["city_id"]))
+		if not fc.is_empty():
+			var fct: Vector2i = fc["tile"] as Vector2i
+			a["target"] = world.tile_to_world(fct.x, fct.y) + Vector2(rng.randf_range(-88.0, 88.0), rng.randf_range(-64.0, 84.0))
+		return
+
+	var hc: Dictionary = get_city(int(a.get("city_id", -1)))
+	var en_v: float = float(a.get("energy", 90.0))
+	var hu_v: float = float(a.get("hunger", 90.0))
+
+	# 1. Rest when exhausted or hungry
+	if (en_v < 34.0 or hu_v < 32.0) and not hc.is_empty():
+		var rct: Vector2i = hc["tile"] as Vector2i
+		a["goal"] = "REST"
+		a["goal_label"] = "Resting at %s" % str(hc["name"])
+		a["target"] = world.tile_to_world(rct.x, rct.y) + Vector2(rng.randf_range(-28.0, 28.0), rng.randf_range(-28.0, 28.0))
+		return
+
+	# 2. Defend home city if under siege!
+	if (role == "soldier" or role == "hero") and not hc.is_empty() and bool(hc.get("under_siege", false)):
+		var dct: Vector2i = hc["tile"] as Vector2i
+		a["goal"] = "DEFEND_CITY"
+		a["goal_label"] = "Defending %s" % str(hc["name"])
+		a["target"] = world.tile_to_world(dct.x, dct.y) + Vector2(rng.randf_range(-42.0, 42.0), rng.randf_range(-42.0, 42.0))
+		return
+
+	# 3. Vengeance hunt against live nemesis
+	if (role == "soldier" or role == "hero") and nem_id >= 0 and rng.randf() < 0.65:
+		var nem: Dictionary = get_agent_by_id(nem_id)
+		if not nem.is_empty() and float(nem["hp"]) > 0.0:
+			a["goal"] = "VENGEANCE"
+			a["goal_label"] = "Hunting %s" % str(nem.get("name", "Nemesis"))
+			a["target"] = nem["pos"] as Vector2
+			return
+		a["nemesis_id"] = -1
+		a["nemesis_name"] = ""
+
+	# 4. Pilgrimage to world wonders for morale/inspiration!
+	if not world.landmarks.is_empty() and (role == "hero" or traits.has("WISE")) and rng.randf() < 0.14:
+		var lm: Dictionary = world.landmarks[rng.randi() % world.landmarks.size()]
+		var lmt: Vector2i = lm["tile"] as Vector2i
+		var lmp: Vector2 = world.tile_to_world(lmt.x, lmt.y)
+		if pos.distance_to(lmp) < 480.0:
+			a["goal"] = "PILGRIMAGE"
+			a["goal_label"] = "Pilgrimage: %s" % str(lm.get("name", "Wonder"))
+			a["target"] = lmp
+			return
+
+	# 5. March to War / Raid enemy city
+	if (role == "soldier" or role == "hero") and rng.randf() < 0.60:
+		var enemy_city: Dictionary = _find_nearest_enemy_city(my_kid, pos)
+		if not enemy_city.is_empty():
+			var ect: Vector2i = enemy_city["tile"] as Vector2i
+			var is_raid: bool = (str(a.get("weapon_id", "")) == "dagger" or str(a.get("weapon_id", "")) == "bow" or rng.randf() < 0.42)
+			a["goal"] = "RAID" if is_raid else "MARCH_WAR"
+			a["goal_label"] = ("Raiding %s" if is_raid else "Marching: %s") % str(enemy_city["name"])
+			a["target"] = world.tile_to_world(ect.x, ect.y) + Vector2(rng.randf_range(-26.0, 26.0), rng.randf_range(-26.0, 26.0))
+			return
+
+	# 6. Citizen / Builder vocation-aware goals (Forage / Build / Trade / Patrol)
+	if role == "builder" and not hc.is_empty():
+		var bct: Vector2i = hc["tile"] as Vector2i
+		var br: float = float(int(hc["radius"]) * RealmWorldGen.TILE_PX) * 0.90
+		a["goal"] = "BUILD"
+		a["goal_label"] = "Building %s" % str(hc["name"])
+		a["target"] = world.tile_to_world(bct.x, bct.y) + Vector2(rng.randf_range(-br, br), rng.randf_range(-br, br))
+		return
+
+	if not hc.is_empty():
+		var cid_i: int = int(hc["id"])
+		if role == "citizen" and farm_meta.has(cid_i) and rng.randf() < 0.45:
+			var fm: Dictionary = farm_meta[cid_i] as Dictionary
+			var fmc: Vector2i = fm["center"] as Vector2i
+			a["goal"] = "FORAGE"
+			a["goal_label"] = "Tending %s Farms" % str(hc["name"])
+			a["target"] = world.tile_to_world(fmc.x, fmc.y) + Vector2(rng.randf_range(-32.0, 32.0), rng.randf_range(-24.0, 24.0))
+			return
+		var hct2: Vector2i = hc["tile"] as Vector2i
+		var rad_px: float = float(int(hc["radius"]) * RealmWorldGen.TILE_PX) * 0.85
+		if my_race == Race.ASHVEIL and role == "citizen" and rng.randf() < 0.25:
+			a["goal"] = "PILGRIMAGE"
+			a["goal_label"] = "Night Vigil"
+		elif role == "soldier" or role == "hero":
+			a["goal"] = "PATROL"
+			a["goal_label"] = "Patrolling %s" % str(hc["name"])
+		else:
+			a["goal"] = "TRADE" if rng.randf() < 0.25 else "FORAGE"
+			a["goal_label"] = ("Trading in %s" if a["goal"] == "TRADE" else "Tending %s") % str(hc["name"])
+		a["target"] = world.tile_to_world(hct2.x, hct2.y) + Vector2(rng.randf_range(-rad_px, rad_px), rng.randf_range(-rad_px, rad_px))
+
+
+func _steer_agent_smooth(a: Dictionary, pos: Vector2, self_idx: int, agent_count: int, my_species: String, my_race: int, role: String, slow_mult: float, step_dt: float) -> void:
+	var target: Vector2 = a["target"] as Vector2
+	var diff: Vector2 = target - pos
+	var cur_vel: Vector2 = a.get("vel", Vector2.ZERO) as Vector2
+	if float(a["atk_timer"]) > 0.0:
+		a["vel"] = cur_vel * 0.5
+		return
+	if diff.length_squared() <= 25.0:
+		a["vel"] = cur_vel * 0.4
+		a["anim_state"] = "pray" if (my_race == Race.ASHVEIL and role == "citizen" and (int(a["id"]) & 1) == 0) else "idle"
+		return
+	var desired_dir: Vector2 = diff.normalized()
+	# O(1) lightweight crowd separation (checks at most 3 neighbors in same spatial hash cell)
+	var sep := Vector2.ZERO
+	var scx: int = clampi(int(pos.x / HASH_CELL_PX), 0, HASH_W - 1)
+	var scy: int = clampi(int(pos.y / HASH_CELL_PX), 0, HASH_W - 1)
+	var bk: Array = _hash_buckets[scy * HASH_W + scx]
+	var checked: int = 0
+	for nj_v in bk:
+		if checked >= 3:
+			break
+		var nj: int = int(nj_v)
+		if nj == self_idx or nj < 0 or nj >= agent_count:
+			continue
+		var nb: Dictionary = agents[nj]
+		var dv: Vector2 = pos - (nb["pos"] as Vector2)
+		var d2: float = dv.length_squared()
+		if d2 > 0.5 and d2 < 225.0:
+			sep += dv / maxf(sqrt(d2), 1.0) * (1.0 - sqrt(d2) / 15.0)
+			checked += 1
+	var steer_dir: Vector2 = (desired_dir + sep * 0.55).normalized()
+	var cur_at: Vector2i = world.world_to_tile(pos)
+	var on_road_a: bool = _is_tile_road_or_bridge(cur_at.x, cur_at.y)
+	var agi_spd: float = 1.0 + clampf((float((a.get("stats", {}) as Dictionary).get("agi", 10)) - 10.0) * 0.015, -0.08, 0.24)
+	var spd_a: float = float(a["speed"]) * agi_spd * slow_mult * (1.35 if on_road_a else 1.0)
+	var desired_vel: Vector2 = steer_dir * spd_a
+	var blend_v: float = clampf(step_dt * 8.5, 0.15, 1.0)
+	var smooth_vel: Vector2 = cur_vel.lerp(desired_vel, blend_v)
+	var move_dir: Vector2 = smooth_vel.normalized() if smooth_vel.length_squared() > 1.0 else desired_dir
+	var nxt: Vector2 = pos + smooth_vel * step_dt
+	var nt: Vector2i = world.world_to_tile(nxt)
+	var can_fly: bool = (my_species == "swarm")
+	var max_w: float = float(RealmWorldGen.WORLD_PX) - 8.0
+	if can_fly or world.is_walkable(nt.x, nt.y):
+		a["pos"] = Vector2(clampf(nxt.x, 8.0, max_w), clampf(nxt.y, 8.0, max_w))
+		a["vel"] = smooth_vel
+		a["facing"] = move_dir
+		a["anim_state"] = "walk"
+		return
+	# 4-angle tangent obstacle sliding (+45, -45, +90, -90) for silky wall/river avoidance!
+	var probe_d: float = maxf(spd_a * step_dt, 10.0)
+	var side_sign: float = -1.0 if ((int(a["id"]) & 1) == 1) else 1.0
+	var angles: Array[float] = [0.785 * side_sign, -0.785 * side_sign, 1.57 * side_sign, -1.57 * side_sign]
+	for ang: float in angles:
+		var sd: Vector2 = desired_dir.rotated(ang)
+		var cand: Vector2 = pos + sd * probe_d
+		var ct: Vector2i = world.world_to_tile(cand)
+		if world.is_walkable(ct.x, ct.y):
+			a["pos"] = Vector2(clampf(cand.x, 8.0, max_w), clampf(cand.y, 8.0, max_w))
+			a["vel"] = sd * spd_a * 0.78
+			a["facing"] = sd
+			a["anim_state"] = "walk"
+			return
+	a["vel"] = Vector2.ZERO
+	a["target"] = pos + Vector2(rng.randf_range(-56.0, 56.0), rng.randf_range(-56.0, 56.0))
+	a["anim_state"] = "idle"
 
 
 func _siege_city(c: Dictionary, attacker_kid: int, dmg: float) -> void:
@@ -3769,6 +4283,17 @@ func bless_agent(aid: int) -> Dictionary:
 	a["hp"] = a["max_hp"]
 	a["dmg"] = float(a["dmg"]) + 2.0
 	a["mood"] = "Inspired"
+	a["morale"] = 100.0
+	a["energy"] = 100.0
+	a["hunger"] = 100.0
+	a["burn_t"] = 0.0
+	a["poison_t"] = 0.0
+	a["slow_t"] = 0.0
+	if a.has("stats") and a["stats"] is Dictionary:
+		var bs: Dictionary = a["stats"] as Dictionary
+		bs["str"] = clampi(int(bs.get("str", 10)) + 1, 3, 40)
+		bs["vit"] = clampi(int(bs.get("vit", 10)) + 1, 3, 40)
+		bs["mor"] = 100
 	var role: String = str(a["role"])
 	if role != "farm" and role != "wildlife":
 		var traits: Array = a.get("traits", []) as Array
@@ -3954,6 +4479,14 @@ func promote_agent(aid: int) -> Dictionary:
 	a["speed"] = maxf(float(a["speed"]), 44.0)
 	a["scale_mult"] = clampf(maxf(float(a.get("scale_mult", 1.0)), 1.06), 0.90, 1.32)
 	a["mood"] = "Inspired"
+	a["morale"] = 100.0
+	a["gear_tier"] = maxi(int(a.get("gear_tier", 1)), 2)
+	if a.has("stats") and a["stats"] is Dictionary:
+		var ps: Dictionary = a["stats"] as Dictionary
+		ps["str"] = clampi(int(ps.get("str", 10)) + 2, 3, 40)
+		ps["agi"] = clampi(int(ps.get("agi", 10)) + 1, 3, 40)
+		ps["vit"] = clampi(int(ps.get("vit", 10)) + 2, 3, 40)
+		ps["mor"] = 100
 	if race >= 0:
 		a["species"] = _pick_agent_species(race, "hero", true, false)
 		a["npc_idx"] = -1
@@ -4159,7 +4692,7 @@ func get_save_data() -> Dictionary:
 	for c: Dictionary in cities:
 		total_pop_m += int(c["pop"])
 	return {
-		"save_schema": 5,
+		"save_schema": 6,
 		"map_size": RealmWorldGen.MAP_SIZE,
 		"world_seed": world.world_seed,
 		"year": year,
@@ -4458,6 +4991,7 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 				var bank: Array = CITIZEN_KEYS_BY_RACE.get(arace, CITIZEN_KEYS_BY_RACE[Race.HUMANS]) as Array
 				ad["species"] = str(bank[posmod(int(ad.get("id", 0)), bank.size())])
 				ad["npc_idx"] = -1
+			_ensure_agent_brain_fields(ad)
 			agents.append(ad)
 			if (ag_cnt & 63) == 0:
 				await _slice_yield()
@@ -4863,6 +5397,7 @@ func load_save_data(d: Dictionary) -> bool:
 				var bank: Array = CITIZEN_KEYS_BY_RACE.get(arace, CITIZEN_KEYS_BY_RACE[Race.HUMANS]) as Array
 				ad["species"] = str(bank[posmod(int(ad.get("id", 0)), bank.size())])
 				ad["npc_idx"] = -1
+			_ensure_agent_brain_fields(ad)
 			agents.append(ad)
 	caravans.clear()
 	if d.has("caravans") and d["caravans"] is Array:

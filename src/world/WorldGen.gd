@@ -136,12 +136,14 @@ func generate_async(seed_val: int = -1, progress: Callable = Callable()) -> void
 		var sr := RandomNumberGenerator.new()
 		sr.randomize()
 		base_seed = sr.randi_range(1, 99999999)
-	for att in range(4):
+	for att in range(3):
 		var cur_seed: int = base_seed if att == 0 else (base_seed + att * 97)
+		if att > 0:
+			release_memory()
 		prepare_generate(cur_seed)
 		_emit_progress(progress, 0.02, "Shaping continents...")
 		await _generate_terrain_passes_async(progress)
-		if _passes_quality_check() or att == 3:
+		if _passes_quality_check() or att == 2:
 			break
 		_emit_progress(progress, 0.06, "Refining geography...")
 		await _slice_yield()
@@ -173,7 +175,7 @@ func _passes_quality_check() -> bool:
 				elif b == Biome.HIGHLAND or b == Biome.MOUNTAIN:
 					seen_fams["rock"] = true
 	var land_frac: float = float(land_cnt) / float(maxi(samples, 1))
-	return land_frac >= 0.50 and seen_fams.size() >= 3 and _last_rivers_spawned >= 2
+	return land_frac >= 0.42 and land_frac <= 0.72 and seen_fams.size() >= 3 and _last_rivers_spawned >= 4
 
 
 func prepare_generate(seed_val: int = -1) -> void:
@@ -388,24 +390,26 @@ func generate_terrain_passes() -> void:
 
 			e += sea_off
 
-			# Smooth natural edge margin taper (preserving occasional outer volcanic/barrier island arcs!)
+			# Smooth organic ocean margin framing (zero boxy edge cuts!)
 			var edge_d: float = maxf(absf(dx0), absf(dy0))
-			if edge_d > 0.80:
-				var et: float = (edge_d - 0.80) / 0.20
-				var barrier: float = 0.14 if (w2x > 0.32 and base > 0.52) else 0.0
-				e -= et * et * 0.32 - barrier
+			var rad_d: float = sqrt(dx0 * dx0 + dy0 * dy0) * 0.78
+			var frame_d: float = maxf(edge_d, rad_d)
+			if frame_d > 0.70:
+				var et: float = (frame_d - 0.70) / 0.30
+				var barrier: float = 0.09 if (w2x > 0.38 and base > 0.58 and edge_d < 0.90) else 0.0
+				e -= et * et * 0.52 - barrier
 
-			# Coherent NARROW ridged mountain belts with craggy peaks & passable saddles!
-			if e > 0.34:
+			# Sculpted narrow ridged mountain spines w/ passable valleys (zero grey puddles!)
+			if e > 0.32:
 				var belt: float = n_bay.get_noise_2d(fx + 840.0, fy - 540.0) * 0.5 + 0.5
-				if belt > 0.60:
-					var r_mask: float = clampf((belt - 0.60) * 3.4, 0.0, 1.0)
-					var wx_m: float = fx + w1x * 58.0
-					var wy_m: float = fy + w1y * 54.0
+				if belt > 0.55:
+					var r_mask: float = clampf((belt - 0.55) * 3.0, 0.0, 1.0)
+					var wx_m: float = fx + w1x * 62.0
+					var wy_m: float = fy + w1y * 58.0
 					var r1: float = 1.0 - absf(n_ridge.get_noise_2d(wx_m, wy_m))
 					var saddle: float = n_saddle.get_noise_2d(fx - 620.0, fy + 360.0) * 0.5 + 0.5
-					var amp: float = ridge_amp * (0.38 if saddle > 0.60 else 1.05)
-					e += pow(clampf(r1, 0.0, 1.0), 3.1) * r_mask * amp
+					var amp: float = (ridge_amp + 0.07) * (0.42 if saddle > 0.58 else 1.25)
+					e += pow(clampf(r1, 0.0, 1.0), 3.85) * r_mask * amp
 
 			elevation[idx] = e
 			moisture[idx] = clampf((n_moist.get_noise_2d(fx, fy) * 0.5 + 0.5) + moist_bias, 0.0, 1.0)
@@ -448,30 +452,30 @@ func generate_terrain_passes() -> void:
 				moisture[idx] = m
 
 			var b: int = Biome.GRASSLAND
-			if e > 0.80:
-				b = Biome.SNOW_PEAK if temp < 0.74 else Biome.MOUNTAIN
-			elif e > 0.69:
+			if e > 0.835:
+				b = Biome.SNOW_PEAK if temp < 0.78 else Biome.MOUNTAIN
+			elif e > 0.745:
 				b = Biome.MOUNTAIN
-			elif e > 0.59:
+			elif e > 0.635:
 				b = Biome.HIGHLAND
 			else:
 				if temp < 0.34:
 					b = Biome.TUNDRA
-				elif temp > 0.59 and m < 0.35:
+				elif temp > 0.63 and m < 0.34:
 					b = Biome.DESERT
-				elif temp > 0.56 and m < 0.44 and e >= 0.44 and n_saddle.get_noise_2d(fx2 + 190.0, fy2 - 280.0) > 0.02:
+				elif temp > 0.60 and m < 0.42 and e >= 0.44 and n_saddle.get_noise_2d(fx2 + 190.0, fy2 - 280.0) > 0.08:
 					b = Biome.BADLANDS
-				elif temp > 0.55 and m >= 0.35 and m <= 0.51:
+				elif temp > 0.60 and m >= 0.34 and m <= 0.49:
 					b = Biome.SAVANNA
 				elif m > 0.54 and temp > 0.35:
-					if temp < 0.66 and e >= 0.36 and (n_grove.get_noise_2d(fx2, fy2) * 0.5 + 0.5) > 0.72:
+					if temp < 0.68 and e >= 0.35 and (n_grove.get_noise_2d(fx2, fy2) * 0.5 + 0.5) > 0.67:
 						b = Biome.BLOSSOM_GROVE
 					else:
 						b = Biome.RAINFOREST
 				elif m > 0.49 and e < 0.45 and n_temp.get_noise_2d(fx2 + 800.0, fy2) > 0.14:
 					b = Biome.ASH_SWAMP
 				else:
-					if temp >= 0.34 and temp <= 0.66 and m >= 0.44 and e >= 0.36 and (n_grove.get_noise_2d(fx2, fy2) * 0.5 + 0.5) > 0.74:
+					if temp >= 0.34 and temp <= 0.68 and m >= 0.42 and e >= 0.35 and (n_grove.get_noise_2d(fx2, fy2) * 0.5 + 0.5) > 0.69:
 						b = Biome.BLOSSOM_GROVE
 					else:
 						b = Biome.GRASSLAND
@@ -931,20 +935,22 @@ func _generate_terrain_passes_async(progress: Callable) -> void:
 						e += (0.10 - arc_d) * 2.2
 			e += sea_off
 			var edge_d: float = maxf(absf(dx0), absf(dy0))
-			if edge_d > 0.80:
-				var et: float = (edge_d - 0.80) / 0.20
-				var barrier: float = 0.14 if (w2x > 0.32 and base > 0.52) else 0.0
-				e -= et * et * 0.32 - barrier
-			if e > 0.34:
+			var rad_d: float = sqrt(dx0 * dx0 + dy0 * dy0) * 0.78
+			var frame_d: float = maxf(edge_d, rad_d)
+			if frame_d > 0.70:
+				var et: float = (frame_d - 0.70) / 0.30
+				var barrier: float = 0.09 if (w2x > 0.38 and base > 0.58 and edge_d < 0.90) else 0.0
+				e -= et * et * 0.52 - barrier
+			if e > 0.32:
 				var belt: float = n_bay.get_noise_2d(fx + 840.0, fy - 540.0) * 0.5 + 0.5
-				if belt > 0.60:
-					var r_mask: float = clampf((belt - 0.60) * 3.4, 0.0, 1.0)
-					var wx_m: float = fx + w1x * 58.0
-					var wy_m: float = fy + w1y * 54.0
+				if belt > 0.55:
+					var r_mask: float = clampf((belt - 0.55) * 3.0, 0.0, 1.0)
+					var wx_m: float = fx + w1x * 62.0
+					var wy_m: float = fy + w1y * 58.0
 					var r1: float = 1.0 - absf(n_ridge.get_noise_2d(wx_m, wy_m))
 					var saddle: float = n_saddle.get_noise_2d(fx - 620.0, fy + 360.0) * 0.5 + 0.5
-					var amp: float = ridge_amp * (0.38 if saddle > 0.60 else 1.05)
-					e += pow(clampf(r1, 0.0, 1.0), 3.1) * r_mask * amp
+					var amp: float = (ridge_amp + 0.07) * (0.42 if saddle > 0.58 else 1.25)
+					e += pow(clampf(r1, 0.0, 1.0), 3.85) * r_mask * amp
 			elevation[idx] = e
 			moisture[idx] = clampf((n_moist.get_noise_2d(fx, fy) * 0.5 + 0.5) + moist_bias, 0.0, 1.0)
 		if (y & 3) == 3:
@@ -985,30 +991,30 @@ func _generate_terrain_passes_async(progress: Callable) -> void:
 				m = clampf(m - shadow * 0.30 + (0.06 if (up_e < 0.305) else 0.0), 0.0, 1.0)
 				moisture[idx] = m
 			var b: int = Biome.GRASSLAND
-			if e > 0.80:
-				b = Biome.SNOW_PEAK if temp < 0.74 else Biome.MOUNTAIN
-			elif e > 0.69:
+			if e > 0.835:
+				b = Biome.SNOW_PEAK if temp < 0.78 else Biome.MOUNTAIN
+			elif e > 0.745:
 				b = Biome.MOUNTAIN
-			elif e > 0.59:
+			elif e > 0.635:
 				b = Biome.HIGHLAND
 			else:
 				if temp < 0.34:
 					b = Biome.TUNDRA
-				elif temp > 0.59 and m < 0.35:
+				elif temp > 0.63 and m < 0.34:
 					b = Biome.DESERT
-				elif temp > 0.56 and m < 0.44 and e >= 0.44 and n_saddle.get_noise_2d(fx2 + 190.0, fy2 - 280.0) > 0.02:
+				elif temp > 0.60 and m < 0.42 and e >= 0.44 and n_saddle.get_noise_2d(fx2 + 190.0, fy2 - 280.0) > 0.08:
 					b = Biome.BADLANDS
-				elif temp > 0.55 and m >= 0.35 and m <= 0.51:
+				elif temp > 0.60 and m >= 0.34 and m <= 0.49:
 					b = Biome.SAVANNA
 				elif m > 0.54 and temp > 0.35:
-					if temp < 0.66 and e >= 0.36 and (n_grove.get_noise_2d(fx2, fy2) * 0.5 + 0.5) > 0.72:
+					if temp < 0.68 and e >= 0.35 and (n_grove.get_noise_2d(fx2, fy2) * 0.5 + 0.5) > 0.67:
 						b = Biome.BLOSSOM_GROVE
 					else:
 						b = Biome.RAINFOREST
 				elif m > 0.49 and e < 0.45 and n_temp.get_noise_2d(fx2 + 800.0, fy2) > 0.14:
 					b = Biome.ASH_SWAMP
 				else:
-					if temp >= 0.34 and temp <= 0.66 and m >= 0.44 and e >= 0.36 and (n_grove.get_noise_2d(fx2, fy2) * 0.5 + 0.5) > 0.74:
+					if temp >= 0.34 and temp <= 0.68 and m >= 0.42 and e >= 0.35 and (n_grove.get_noise_2d(fx2, fy2) * 0.5 + 0.5) > 0.69:
 						b = Biome.BLOSSOM_GROVE
 					else:
 						b = Biome.GRASSLAND
@@ -2515,50 +2521,50 @@ func _biome_color(b: int, e: float, x: int, y: int, cd: int) -> Color:
 	var t: float = clampf(n * 0.35 + nm * 0.35 + 0.5, 0.0, 1.0)
 	match b:
 		Biome.DEEP_OCEAN:
-			return Color(0.038, 0.135, 0.245).lerp(Color(0.088, 0.295, 0.435), clampf((e - 0.02) * 5.2, 0.0, 1.0))
+			return Color(0.032, 0.118, 0.258).lerp(Color(0.072, 0.278, 0.452), clampf((e - 0.02) * 5.2, 0.0, 1.0))
 		Biome.SHALLOW_WATER:
-			return Color(0.125, 0.455, 0.555).lerp(Color(0.315, 0.745, 0.710), clampf((e - 0.20) * 8.8 + nm * 0.15, 0.0, 1.0))
+			return Color(0.112, 0.478, 0.595).lerp(Color(0.320, 0.805, 0.768), clampf((e - 0.20) * 8.8 + nm * 0.15, 0.0, 1.0))
 		Biome.RIVER:
-			return Color(0.155, 0.495, 0.605).lerp(Color(0.305, 0.705, 0.715), t)
+			return Color(0.138, 0.525, 0.665).lerp(Color(0.305, 0.765, 0.785), t)
 		Biome.SAND_BEACH:
 			if cd <= 4:
-				return Color(0.585, 0.470, 0.315).lerp(Color(0.665, 0.545, 0.375), t)
+				return Color(0.655, 0.535, 0.362).lerp(Color(0.735, 0.618, 0.425), t)
 			elif cd <= 13:
-				return Color(0.835, 0.715, 0.475).lerp(Color(0.875, 0.768, 0.530), t)
+				return Color(0.878, 0.768, 0.522).lerp(Color(0.922, 0.822, 0.590), t)
 			else:
-				return Color(0.905, 0.825, 0.620).lerp(Color(0.935, 0.865, 0.680), t)
+				return Color(0.928, 0.858, 0.660).lerp(Color(0.960, 0.895, 0.720), t)
 		Biome.GRASSLAND:
-			var g_base: Color = Color(0.265, 0.468, 0.228).lerp(Color(0.455, 0.618, 0.278), t)
-			if nm > 0.48 and n > 0.05:
-				g_base = g_base.lerp(Color(0.720, 0.690, 0.330), clampf((nm - 0.48) * 1.1, 0.0, 0.42))
+			var g_base: Color = Color(0.242, 0.492, 0.212).lerp(Color(0.448, 0.668, 0.272), t)
+			if nm > 0.46 and n > 0.04:
+				g_base = g_base.lerp(Color(0.710, 0.722, 0.312), clampf((nm - 0.46) * 1.15, 0.0, 0.38))
 			return g_base
 		Biome.RAINFOREST:
-			return Color(0.118, 0.295, 0.185).lerp(Color(0.215, 0.425, 0.225), t)
+			return Color(0.105, 0.325, 0.188).lerp(Color(0.195, 0.468, 0.228), t)
 		Biome.DESERT:
-			return Color(0.790, 0.598, 0.335).lerp(Color(0.880, 0.732, 0.462), t)
+			return Color(0.835, 0.642, 0.362).lerp(Color(0.922, 0.788, 0.502), t)
 		Biome.HIGHLAND:
-			return Color(0.365, 0.425, 0.305).lerp(Color(0.505, 0.502, 0.415), clampf((e - 0.59) * 9.0, 0.0, 1.0))
+			return Color(0.335, 0.455, 0.285).lerp(Color(0.515, 0.522, 0.405), clampf((e - 0.63) * 8.5, 0.0, 1.0))
 		Biome.MOUNTAIN:
-			return Color(0.335, 0.365, 0.422).lerp(Color(0.558, 0.585, 0.635), clampf((e - 0.69) * 8.5, 0.0, 1.0))
+			return Color(0.355, 0.382, 0.448).lerp(Color(0.618, 0.648, 0.710), clampf((e - 0.74) * 9.5, 0.0, 1.0))
 		Biome.SNOW_PEAK:
-			return Color(0.835, 0.885, 0.945).lerp(Color(0.955, 0.975, 0.995), t)
+			return Color(0.865, 0.912, 0.972).lerp(Color(0.978, 0.990, 1.000), t)
 		Biome.ASH_SWAMP:
-			return Color(0.235, 0.220, 0.295).lerp(Color(0.335, 0.305, 0.365), t)
+			return Color(0.225, 0.215, 0.305).lerp(Color(0.325, 0.300, 0.375), t)
 		Biome.BLIGHT:
 			return Color(0.235, 0.329, 0.180).lerp(Color(0.345, 0.459, 0.204), t)
 		Biome.VOLCANO_LAVA:
-			return Color(0.920, 0.280, 0.080).lerp(Color(1.000, 0.720, 0.200), t)
+			return Color(0.940, 0.300, 0.080).lerp(Color(1.000, 0.750, 0.220), t)
 		Biome.VOLCANIC_ASH:
-			return Color(0.205, 0.190, 0.205).lerp(Color(0.345, 0.310, 0.305), t)
+			return Color(0.210, 0.195, 0.215).lerp(Color(0.355, 0.315, 0.310), t)
 		Biome.TUNDRA:
-			return Color(0.535, 0.618, 0.612).lerp(Color(0.715, 0.775, 0.768), t)
+			return Color(0.565, 0.658, 0.672).lerp(Color(0.768, 0.832, 0.848), t)
 		Biome.SAVANNA:
-			return Color(0.618, 0.578, 0.285).lerp(Color(0.768, 0.678, 0.362), t)
+			return Color(0.665, 0.608, 0.292).lerp(Color(0.822, 0.728, 0.382), t)
 		Biome.BADLANDS:
-			return Color(0.625, 0.335, 0.228).lerp(Color(0.765, 0.462, 0.305), t)
+			return Color(0.665, 0.355, 0.225).lerp(Color(0.818, 0.492, 0.312), t)
 		Biome.BLOSSOM_GROVE:
-			return Color(0.465, 0.615, 0.380).lerp(Color(0.865, 0.640, 0.735), t)
+			return Color(0.468, 0.648, 0.390).lerp(Color(0.942, 0.672, 0.778), t)
 		Biome.OASIS:
-			return Color(0.225, 0.545, 0.315).lerp(Color(0.355, 0.660, 0.365), t)
+			return Color(0.185, 0.595, 0.365).lerp(Color(0.345, 0.735, 0.415), t)
 		_:
 			return Color(0.298, 0.478, 0.259)

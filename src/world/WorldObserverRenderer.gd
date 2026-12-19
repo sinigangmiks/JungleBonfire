@@ -697,8 +697,10 @@ func attach_sim(world_sim: RealmWorldSim) -> void:
 			_fx_mm.texture = _atlas.white_tex
 			_dots_mm.texture = _atlas.white_tex
 			_shadow_mm.texture = _atlas.white_tex
-		if _water_sprite != null and _atlas.white_tex != null:
+			if _water_sprite != null and _atlas.white_tex != null:
 			_water_sprite.texture = _atlas.white_tex
+		if _water_mat != null and _atlas.white_tex != null:
+			_water_mat.set_shader_parameter("water_mask_tex", _atlas.white_tex)
 		if _cloud_sprite != null and _atlas.white_tex != null:
 			_cloud_sprite.texture = _atlas.white_tex
 		if not sim.world_event_fx.is_connected(_on_event_fx):
@@ -721,7 +723,14 @@ func attach_sim(world_sim: RealmWorldSim) -> void:
 		focus_center()
 
 
+func _safe_fallback_tex() -> Texture2D:
+	if _atlas != null and _atlas.white_tex != null:
+		return _atlas.white_tex
+	return ArtFactory.white_pixel_tex
+
+
 func release_world_textures() -> void:
+	var fb_tex: Texture2D = _safe_fallback_tex()
 	for i in range(CHUNK_COUNT):
 		_chunk_textures[i] = null
 		var sp: Sprite2D = _chunk_sprites[i]
@@ -732,14 +741,18 @@ func release_world_textures() -> void:
 		_chunk_vis[i] = 0
 	_visible_chunks.clear()
 	_border_tex = null
-	if _border_sprite != null and _border_sprite.texture != null:
-		_border_sprite.texture = null
+	if _border_sprite != null:
+		_border_sprite.visible = false
+		if fb_tex != null:
+			_border_sprite.texture = fb_tex
 	_water_mask_tex = null
-	if _water_mat != null:
-		_water_mat.set_shader_parameter("water_mask_tex", null)
 	if _water_sprite != null:
 		_water_sprite.visible = false
+	# NEVER pass null to a sampler2D uniform on Android GLES3 (causes native crash!)
+	if _water_mat != null and fb_tex != null:
+		_water_mat.set_shader_parameter("water_mask_tex", fb_tex)
 	if _road_mesh_inst != null:
+		_road_mesh_inst.visible = false
 		_road_mesh_inst.mesh = null
 	_active_sky_fx.clear()
 	_active_impacts.clear()
@@ -838,7 +851,7 @@ func sync_textures_full() -> void:
 
 	if _water_sprite != null and _water_mat != null:
 		var wm: Image = sim.world.water_mask_img
-		if wm != null and not wm.is_empty():
+		if wm != null and not wm.is_empty() and wm.get_width() > 0 and wm.get_height() > 0:
 			if _water_mask_tex != null and _water_mask_tex.get_width() == wm.get_width() and _water_mask_tex.get_height() == wm.get_height():
 				_water_mask_tex.update(wm)
 			else:
@@ -846,6 +859,9 @@ func sync_textures_full() -> void:
 			_water_mat.set_shader_parameter("water_mask_tex", _water_mask_tex)
 			_water_sprite.visible = true
 		else:
+			var fb_w: Texture2D = _safe_fallback_tex()
+			if fb_w != null:
+				_water_mat.set_shader_parameter("water_mask_tex", fb_w)
 			_water_sprite.visible = false
 		if _atlas != null and _water_mat.get_shader_parameter("caustic_tex") == null:
 			var cimg: Image = _atlas.get_biome_tex_image("water_caustic")
@@ -1039,6 +1055,25 @@ func _on_visual_fx_cue(kind: String, pos: Vector2, col: Color) -> void:
 		"hit":
 			_burst_particles_3d(pos, 3, 62.0, col, 2.5, 0.26, 48.0, 210.0, false)
 			_burst_particles(pos, 1, 18.0, Color(1.0, 0.98, 0.90, 0.92), 4.2, 0.12, 0.0)
+		"slash":
+			_burst_particles_3d(pos, 4, 88.0, col.lightened(0.18), 2.4, 0.20, 42.0, 180.0, false)
+			_spawn_ring(pos, 26.0, Color(col.r, col.g, col.b, 0.72), 0.16)
+		"parry":
+			_spawn_ring(pos, 32.0, Color(0.92, 0.96, 1.0, 0.95), 0.20)
+			_burst_particles_3d(pos, 6, 98.0, Color(0.94, 0.98, 1.0, 0.98), 2.2, 0.24, 64.0, 220.0, true)
+		"crit":
+			_spawn_ring(pos, 48.0, Color(1.0, 0.88, 0.34, 0.96), 0.26)
+			_spawn_fx_glow("amber", pos, 62.0, 0.72, 0.22)
+			_burst_particles_3d(pos, 8, 112.0, Color(1.0, 0.92, 0.42, 0.98), 2.8, 0.32, 78.0, 210.0, true)
+			_shake_mag = maxf(_shake_mag, 1.6)
+		"burn":
+			_burst_particles(pos, 2, 18.0, Color(1.0, 0.46, 0.14, 0.90), 2.4, 0.38, -32.0)
+		"poison":
+			_burst_particles(pos, 2, 16.0, Color(0.56, 0.96, 0.28, 0.88), 2.4, 0.42, -26.0)
+		"rally":
+			_spawn_ring(pos, 96.0, Color(col.r, col.g, col.b, 0.88), 0.44)
+			_spawn_fx_glow("amber", pos, 84.0, 0.56, 0.40)
+			_burst_particles(pos, 6, 48.0, Color(1.0, 0.90, 0.48, 0.92), 2.5, 0.50, -34.0)
 		"kill":
 			_spawn_ring(pos, 38.0, Color(col.r, col.g, col.b, 0.85), 0.34)
 			_burst_particles_3d(pos, 7, 74.0, col.lightened(0.25), 2.8, 0.52, 72.0, 220.0, true)
@@ -1553,13 +1588,17 @@ func render_frame(delta: float, alpha: float) -> void:
 
 	_update_terrain_chunks(vp, delta)
 
-	var show_b: bool = user_borders_enabled and show_borders and lens != Lens.BIOMES
+	var show_b: bool = user_borders_enabled and show_borders and lens != Lens.BIOMES and _border_tex != null
 	if _border_sprite.visible != show_b:
 		_border_sprite.visible = show_b
 	if _border_mat != null:
 		_border_mat.set_shader_parameter("show_borders", 1.0 if show_b else 0.0)
-	if show_b and _border_tex != null and sim.border_image != null and _last_border_ver != sim.border_version:
-		_border_tex.update(sim.border_image)
+	if show_b and _border_tex != null and sim.border_image != null and not sim.border_image.is_empty() and _last_border_ver != sim.border_version:
+		if _border_tex.get_width() == sim.border_image.get_width() and _border_tex.get_height() == sim.border_image.get_height():
+			_border_tex.update(sim.border_image)
+		else:
+			_border_tex = ImageTexture.create_from_image(sim.border_image)
+			_border_sprite.texture = _border_tex
 		_last_border_ver = sim.border_version
 
 	var sh_idx: int = 0
@@ -2152,6 +2191,7 @@ func _rebuild_road_mesh() -> void:
 			_add_road_cap_uv(verts, uvs, cols, indices, pts[0], (pts[0] - pts[1]).normalized(), half_w, 0.0, cap_c)
 			_add_road_cap_uv(verts, uvs, cols, indices, pts[n - 1], (pts[n - 1] - pts[n - 2]).normalized(), half_w, arc_px / 24.0, cap_c)
 		if verts.is_empty():
+			_road_mesh_inst.visible = false
 			_road_mesh_inst.mesh = null
 			return
 		var arrays_t: Array = []
@@ -2163,6 +2203,7 @@ func _rebuild_road_mesh() -> void:
 		var amt := ArrayMesh.new()
 		amt.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays_t)
 		_road_mesh_inst.mesh = amt
+		_road_mesh_inst.visible = true
 		return
 
 	# Untextured fallback if road_ribbon.gdshader or v11_road_atlas.png is unavailable
@@ -2211,6 +2252,7 @@ func _rebuild_road_mesh() -> void:
 			var d_end: Vector2 = (pts[n - 1] - pts[n - 2]).normalized()
 			_add_road_cap(verts, cols, indices, pts[n - 1], d_end, half_w, base_col)
 	if verts.is_empty():
+		_road_mesh_inst.visible = false
 		_road_mesh_inst.mesh = null
 		return
 	var arrays: Array = []
@@ -2221,6 +2263,7 @@ func _rebuild_road_mesh() -> void:
 	var am := ArrayMesh.new()
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	_road_mesh_inst.mesh = am
+	_road_mesh_inst.visible = true
 
 
 func _add_road_cap_uv(
@@ -3315,6 +3358,8 @@ func _update_world_banners(delta: float) -> void:
 # --- Smooth Pan / Midpoint Pinch Zoom / Tap ---
 
 func _unhandled_input(event: InputEvent) -> void:
+	if sim == null or sim.is_generating:
+		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
@@ -3544,7 +3589,7 @@ class _SelectionOverlay extends Node2D:
 		draw_colored_polygon(pts, col)
 
 	func _draw() -> void:
-		if renderer == null or renderer.sim == null:
+		if renderer == null or renderer.sim == null or renderer.sim.is_generating:
 			return
 		var s: RealmWorldSim = renderer.sim
 		var t: float = renderer._anim_time
@@ -3585,7 +3630,7 @@ class _DiplomacyOverlay extends Node2D:
 	var renderer: WorldObserverRenderer = null
 
 	func _draw() -> void:
-		if renderer == null or renderer.sim == null:
+		if renderer == null or renderer.sim == null or renderer.sim.is_generating:
 			return
 		var show_all_lines: bool = (renderer.lens == Lens.WARS_TRADE) or renderer.show_war_lines
 		if not show_all_lines or renderer.lens == Lens.BIOMES:

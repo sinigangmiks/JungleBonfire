@@ -48,6 +48,7 @@ var _splash: SplashLoadingOverlay = null
 var _loader: WorldLoader = null
 var _boot_loading: bool = true
 var _is_initial_boot: bool = true
+var _enter_after_load: bool = false
 var _boot_loaded_save: bool = false
 var _shown_crash_recovery: bool = false
 
@@ -80,6 +81,16 @@ var _bounce_tweens: Dictionary = {}
 var _title_fade_tw: Tween = null
 var _insp_bar: ProgressBar = null
 var _insp_bar_fill: StyleBoxFlat = null
+var _insp_mor_bar: ProgressBar = null
+var _insp_mor_fill: StyleBoxFlat = null
+var _insp_goal_pill: PanelContainer = null
+var _insp_goal_lbl: Label = null
+var _insp_wpn_pill: PanelContainer = null
+var _insp_wpn_icon: TextureRect = null
+var _insp_wpn_lbl: Label = null
+var _insp_stats_row: HBoxContainer = null
+var _insp_stat_vals: Array[Label] = []
+var _insp_div: TextureRect = null
 var _toast_pill: PanelContainer = null
 var _toast_lbl: Label = null
 var _toast_t: float = 0.0
@@ -103,10 +114,10 @@ var _last_pop_val: int = -1
 var _last_war_val: int = -1
 var _show_perf_overlay: bool = false
 
-var _gold_btn_sb: StyleBoxFlat = null
-var _solid_gold_btn_sb: StyleBoxFlat = null
-var _normal_btn_sb: StyleBoxFlat = null
-var _ghost_btn_sb: StyleBoxFlat = null
+var _gold_btn_sb: StyleBox = null
+var _solid_gold_btn_sb: StyleBox = null
+var _normal_btn_sb: StyleBox = null
+var _ghost_btn_sb: StyleBox = null
 
 @onready var _camera: Camera2D = $WorldCanvas/Camera
 @onready var _mod_tint: CanvasModulate = $WorldCanvas/SeasonTint
@@ -519,6 +530,7 @@ func _start_boot_load() -> void:
 	if _loader == null:
 		return
 	_is_initial_boot = true
+	_enter_after_load = false
 	_boot_loading = true
 	if _splash != null:
 		_splash.snap_visible("Awakening the Realm...")
@@ -529,6 +541,7 @@ func _request_new_world() -> void:
 	if _loader == null or _loader.busy:
 		return
 	_is_initial_boot = false
+	_enter_after_load = true
 	_boot_loaded_save = false
 	_boot_loading = true
 	_prepare_for_world_swap()
@@ -541,6 +554,7 @@ func _request_load_slot(slot_id: String) -> void:
 	if _loader == null or _loader.busy:
 		return
 	_is_initial_boot = false
+	_enter_after_load = true
 	_boot_loading = true
 	_prepare_for_world_swap()
 	if _splash != null:
@@ -605,10 +619,11 @@ func _on_loader_finished(ok: bool, msg: String, was_load: bool) -> void:
 	if ok and not was_load:
 		_boot_loaded_save = false
 
-	if ok and _title_overlay.visible and not _boot_loaded_save:
-		# Keep title up on very first fresh boot; dismiss on explicit New World / Load
-		pass
-	if ok and (was_load or not _title_overlay.visible):
+	var enter_now: bool = _enter_after_load
+	_enter_after_load = false
+	if ok and enter_now and _title_overlay.visible:
+		_dismiss_title_overlay()
+	if ok and (was_load or enter_now or not _title_overlay.visible):
 		if audio != null:
 			audio.play("dawn", -8.0)
 
@@ -648,35 +663,35 @@ func _apply_v13_styling() -> void:
 	var disp_bold: Font = PixelTheme.get_display_font_bold()
 	var body_semi: Font = PixelTheme.get_body_font_semi()
 
-	# Aetherial Glass container surfaces
-	var bar_sb: StyleBoxFlat = PixelTheme.make_unified_bar_box()
-	var sub_sb: StyleBoxFlat = PixelTheme.make_subcard_box()
-	var date_sb: StyleBoxFlat = PixelTheme.make_flat_btn(Color(1.0, 1.0, 1.0, 0.06), Color(1.0, 1.0, 1.0, 0.10), 8, 8.0, 2.0)
+	# Royal Cartographer's Atlas 9-patch espresso-oak & brushed-gold surfaces
+	var bar_sb: StyleBox = PixelTheme.make_unified_bar_box()
+	var sub_sb: StyleBox = PixelTheme.make_subcard_box()
+	var date_sb: StyleBox = PixelTheme.make_9p("frame_subcard_9p.png", 9.0, 8.0, 2.0)
 
 	_realm_ribbon.add_theme_stylebox_override("panel", bar_sb)
 	_top_center_pill.add_theme_stylebox_override("panel", bar_sb)
 	_top_right_pill.add_theme_stylebox_override("panel", bar_sb)
 	_date_pill.add_theme_stylebox_override("panel", date_sb)
-	_lens_pill.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(11, PixelTheme.COL_GLASS, PixelTheme.COL_BORDER_GLASS, 8, 4.0, 3.0))
-	_powers_dock.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(14, PixelTheme.COL_GLASS, PixelTheme.COL_BORDER_GLASS, 12, 0.0, 0.0))
-	_inspector_panel.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(14, PixelTheme.COL_GLASS, PixelTheme.COL_BORDER_GLASS, 12, 0.0, 0.0))
-	_diplo_drawer.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(14, PixelTheme.COL_GLASS, PixelTheme.COL_BORDER_GLASS, 12, 12.0, 10.0))
-	_menu_panel.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(16, PixelTheme.COL_BG_DARK, PixelTheme.COL_BORDER_GLASS, 16, 0.0, 0.0))
+	_lens_pill.add_theme_stylebox_override("panel", PixelTheme.make_9p("frame_subcard_9p.png", 10.0, 4.0, 3.0))
+	_powers_dock.add_theme_stylebox_override("panel", PixelTheme.make_9p("frame_panel_9p.png", 20.0, 0.0, 0.0))
+	_inspector_panel.add_theme_stylebox_override("panel", PixelTheme.make_9p("frame_panel_9p.png", 20.0, 0.0, 0.0))
+	_diplo_drawer.add_theme_stylebox_override("panel", PixelTheme.make_9p("frame_panel_9p.png", 20.0, 12.0, 10.0))
+	_menu_panel.add_theme_stylebox_override("panel", PixelTheme.make_9p("frame_panel_9p.png", 20.0, 0.0, 0.0))
 	_insp_body_card.add_theme_stylebox_override("panel", sub_sb)
 	_world_col.add_theme_stylebox_override("panel", sub_sb)
 	_perf_col.add_theme_stylebox_override("panel", sub_sb)
-	_milestones_pill.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(10, PixelTheme.COL_GLASS_DEEP, PixelTheme.COL_HAIRLINE_GOLD, 0, 10.0, 6.0))
-	_armed_pill.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(18, Color(0.11, 0.086, 0.047, 0.92), PixelTheme.COL_BORDER_GOLD, 10, 12.0, 5.0))
+	_milestones_pill.add_theme_stylebox_override("panel", PixelTheme.make_9p("btn_tab_active_9p.png", 10.0, 10.0, 6.0))
+	_armed_pill.add_theme_stylebox_override("panel", PixelTheme.make_9p("btn_tab_active_9p.png", 10.0, 14.0, 5.0))
 	_armed_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT)
 	_armed_lbl.add_theme_font_override("font", body_semi)
-	_fps_chip.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(8, PixelTheme.COL_GLASS, PixelTheme.COL_BORDER_SUBTLE, 4, 8.0, 4.0))
+	_fps_chip.add_theme_stylebox_override("panel", PixelTheme.make_9p("frame_subcard_9p.png", 9.0, 8.0, 4.0))
 
-	# Typography hierarchy & semantic status tints
+	# Typography hierarchy & semantic enamel tints
 	_era_lbl.add_theme_font_override("font", disp_f)
 	_era_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
 	_season_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
 	_emp_lbl.add_theme_font_override("font", body_semi)
-	_emp_lbl.add_theme_color_override("font_color", PixelTheme.COL_AMBER)
+	_emp_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
 	_city_lbl.add_theme_font_override("font", body_semi)
 	_city_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
 	_pop_lbl.add_theme_font_override("font", body_semi)
@@ -696,21 +711,21 @@ func _apply_v13_styling() -> void:
 	_perf_hdr.add_theme_font_override("font", body_semi)
 	_perf_hdr.add_theme_color_override("font_color", PixelTheme.COL_SKY)
 
-	# Supersampled white line-icons tinted via modulate / icon color
-	_era_icon.texture = PixelTheme.get_hud_icon("milestone")
-	_era_icon.modulate = PixelTheme.COL_GOLD
+	# Full-color painted miniature fantasy icons (NO flat monochrome tint washing!)
+	_era_icon.texture = PixelTheme.get_hud_icon("crown")
+	_era_icon.modulate = Color.WHITE
 	_emp_icon.texture = PixelTheme.get_hud_icon("empire")
-	_emp_icon.modulate = PixelTheme.COL_AMBER
+	_emp_icon.modulate = Color.WHITE
 	_city_icon.texture = PixelTheme.get_hud_icon("city")
-	_city_icon.modulate = PixelTheme.COL_TEXT
+	_city_icon.modulate = Color.WHITE
 	_pop_icon.texture = PixelTheme.get_hud_icon("pop")
-	_pop_icon.modulate = PixelTheme.COL_EMERALD
+	_pop_icon.modulate = Color.WHITE
 	_war_icon.texture = PixelTheme.get_hud_icon("war")
-	_war_icon.modulate = PixelTheme.COL_MUTED
+	_war_icon.modulate = Color.WHITE
 	_season_icon.texture = PixelTheme.get_hud_icon("season_spring")
-	_season_icon.modulate = PixelTheme.COL_EMERALD
+	_season_icon.modulate = Color.WHITE
 	_weather_icon.texture = PixelTheme.get_hud_icon("weather_clear")
-	_weather_icon.modulate = PixelTheme.COL_SKY
+	_weather_icon.modulate = Color.WHITE
 
 	# Top-right icon+caption buttons
 	_action_btn.icon = PixelTheme.get_hud_icon("action")
@@ -761,7 +776,7 @@ func _apply_v13_styling() -> void:
 	_watch_btn.add_theme_color_override("font_hover_color", PixelTheme.COL_TEXT_DARK)
 	_watch_btn.add_theme_font_override("font", body_semi)
 	_watch_btn.icon = PixelTheme.get_hud_icon("enter")
-	_watch_btn.add_theme_color_override("icon_normal_color", PixelTheme.COL_TEXT_DARK)
+	_watch_btn.add_theme_color_override("icon_normal_color", Color.WHITE)
 
 	_title_continue_btn.add_theme_stylebox_override("normal", _solid_gold_btn_sb)
 	_title_continue_btn.add_theme_stylebox_override("hover", _solid_gold_btn_sb)
@@ -769,7 +784,7 @@ func _apply_v13_styling() -> void:
 	_title_continue_btn.add_theme_color_override("font_hover_color", PixelTheme.COL_TEXT_DARK)
 	_title_continue_btn.add_theme_font_override("font", body_semi)
 	_title_continue_btn.icon = PixelTheme.get_hud_icon("continue")
-	_title_continue_btn.add_theme_color_override("icon_normal_color", PixelTheme.COL_TEXT_DARK)
+	_title_continue_btn.add_theme_color_override("icon_normal_color", Color.WHITE)
 
 	_title_new_btn.add_theme_stylebox_override("normal", _ghost_btn_sb)
 	_title_new_btn.icon = PixelTheme.get_hud_icon("world_new")
@@ -855,9 +870,56 @@ func _hide_panel_animated(panel: Control) -> void:
 
 
 func _build_studio_overlays() -> void:
-	# 1. HP / Stability ProgressBar inside InspectorPanel
+	# 1. Royal Cartographer Character / City Inspector widgets inside InspectorPanel
 	var insp_vbox: Node = _inspector_panel.get_node_or_null("Margin/VBox")
 	if insp_vbox != null:
+		# Weapon badge pill (shown for agents)
+		_insp_wpn_pill = PanelContainer.new()
+		_insp_wpn_pill.visible = false
+		_insp_wpn_pill.add_theme_stylebox_override("panel", PixelTheme.make_9p("frame_subcard_9p.png", 9.0, 8.0, 3.0))
+		var wrow := HBoxContainer.new()
+		wrow.add_theme_constant_override("separation", 6)
+		_insp_wpn_icon = TextureRect.new()
+		_insp_wpn_icon.custom_minimum_size = Vector2(18, 18)
+		_insp_wpn_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		_insp_wpn_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		_insp_wpn_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		wrow.add_child(_insp_wpn_icon)
+		_insp_wpn_lbl = Label.new()
+		_insp_wpn_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_insp_wpn_lbl.add_theme_font_override("font", PixelTheme.get_body_font_semi())
+		_insp_wpn_lbl.add_theme_font_size_override("font_size", 10)
+		_insp_wpn_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT)
+		wrow.add_child(_insp_wpn_lbl)
+		_insp_wpn_pill.add_child(wrow)
+		insp_vbox.add_child(_insp_wpn_pill)
+		insp_vbox.move_child(_insp_wpn_pill, 2)
+
+		# Live AI Goal banner pill
+		_insp_goal_pill = PanelContainer.new()
+		_insp_goal_pill.visible = false
+		_insp_goal_pill.add_theme_stylebox_override("panel", PixelTheme.make_9p("btn_tab_active_9p.png", 9.0, 8.0, 4.0))
+		var grow := HBoxContainer.new()
+		grow.add_theme_constant_override("separation", 6)
+		var gic := TextureRect.new()
+		gic.texture = PixelTheme.get_hud_icon("target")
+		gic.custom_minimum_size = Vector2(16, 16)
+		gic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		gic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		gic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		grow.add_child(gic)
+		_insp_goal_lbl = Label.new()
+		_insp_goal_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_insp_goal_lbl.clip_text = true
+		_insp_goal_lbl.add_theme_font_override("font", PixelTheme.get_body_font_semi())
+		_insp_goal_lbl.add_theme_font_size_override("font_size", 10)
+		_insp_goal_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
+		grow.add_child(_insp_goal_lbl)
+		_insp_goal_pill.add_child(grow)
+		insp_vbox.add_child(_insp_goal_pill)
+		insp_vbox.move_child(_insp_goal_pill, 3)
+
+		# HP / Stability enamel ProgressBar
 		_insp_bar = ProgressBar.new()
 		_insp_bar.custom_minimum_size = Vector2(0, 7)
 		_insp_bar.show_percentage = false
@@ -867,7 +929,68 @@ func _build_studio_overlays() -> void:
 		_insp_bar_fill = PixelTheme.make_bar_fill(PixelTheme.COL_EMERALD)
 		_insp_bar.add_theme_stylebox_override("fill", _insp_bar_fill)
 		insp_vbox.add_child(_insp_bar)
-		insp_vbox.move_child(_insp_bar, 2)
+		insp_vbox.move_child(_insp_bar, 4)
+
+		# Morale enamel ProgressBar (agents)
+		_insp_mor_bar = ProgressBar.new()
+		_insp_mor_bar.visible = false
+		_insp_mor_bar.custom_minimum_size = Vector2(0, 5)
+		_insp_mor_bar.show_percentage = false
+		_insp_mor_bar.max_value = 100.0
+		_insp_mor_bar.value = 80.0
+		_insp_mor_bar.add_theme_stylebox_override("background", PixelTheme.make_bar_bg())
+		_insp_mor_fill = PixelTheme.make_bar_fill(PixelTheme.COL_GOLD)
+		_insp_mor_bar.add_theme_stylebox_override("fill", _insp_mor_fill)
+		insp_vbox.add_child(_insp_mor_bar)
+		insp_vbox.move_child(_insp_mor_bar, 5)
+
+		# 5 RPG Stat Medallions (STR / AGI / INT / VIT / MOR)
+		_insp_stats_row = HBoxContainer.new()
+		_insp_stats_row.visible = false
+		_insp_stats_row.add_theme_constant_override("separation", 4)
+		_insp_stat_vals.clear()
+		var stat_names: Array[String] = ["STR", "AGI", "INT", "VIT", "MOR"]
+		var stat_cols: Array[Color] = [
+			Color(0.95, 0.54, 0.42),
+			Color(0.50, 0.89, 0.66),
+			Color(0.53, 0.78, 0.98),
+			Color(0.96, 0.80, 0.40),
+			Color(0.86, 0.65, 0.97),
+		]
+		for si in range(5):
+			var st_card := PanelContainer.new()
+			st_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			st_card.add_theme_stylebox_override("panel", PixelTheme.make_9p("frame_subcard_9p.png", 8.0, 2.0, 3.0))
+			var st_v := VBoxContainer.new()
+			st_v.add_theme_constant_override("separation", 0)
+			var sl := Label.new()
+			sl.text = stat_names[si]
+			sl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			sl.add_theme_font_size_override("font_size", 8)
+			sl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
+			st_v.add_child(sl)
+			var sv := Label.new()
+			sv.text = "10"
+			sv.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			sv.add_theme_font_override("font", PixelTheme.get_body_font_semi())
+			sv.add_theme_font_size_override("font_size", 11)
+			sv.add_theme_color_override("font_color", stat_cols[si])
+			st_v.add_child(sv)
+			_insp_stat_vals.append(sv)
+			st_card.add_child(st_v)
+			_insp_stats_row.add_child(st_card)
+		insp_vbox.add_child(_insp_stats_row)
+		insp_vbox.move_child(_insp_stats_row, 6)
+
+		# Ornate brass hairline divider
+		_insp_div = TextureRect.new()
+		_insp_div.texture = PixelTheme.get_v14_tex("divider_ornate.png")
+		_insp_div.custom_minimum_size = Vector2(0, 10)
+		_insp_div.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		_insp_div.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		_insp_div.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		insp_vbox.add_child(_insp_div)
+		insp_vbox.move_child(_insp_div, 7)
 
 	# 2. Non-blocking sleek Toast notification pill
 	_toast_pill = PanelContainer.new()
@@ -1145,12 +1268,12 @@ func _bounce_btn(btn: Control) -> void:
 func _style_toggle_btn(btn: Button, active: bool) -> void:
 	if btn == null:
 		return
-	btn.add_theme_stylebox_override("normal", _gold_btn_sb if active else _normal_btn_sb)
-	btn.add_theme_stylebox_override("hover", _gold_btn_sb if active else PixelTheme.make_flat_btn(PixelTheme.COL_BTN_HOVER, Color(1.0, 1.0, 1.0, 0.20), 9, 10.0, 6.0))
-	var fg: Color = PixelTheme.COL_GOLD_TEXT if active else PixelTheme.COL_TEXT
-	var ic_c: Color = PixelTheme.COL_GOLD if active else PixelTheme.COL_TEXT
+	var use_gold: bool = (btn == _action_btn and active)
+	btn.add_theme_stylebox_override("normal", (_solid_gold_btn_sb if use_gold else _gold_btn_sb) if active else _normal_btn_sb)
+	btn.add_theme_stylebox_override("hover", (_solid_gold_btn_sb if use_gold else _gold_btn_sb) if active else PixelTheme.make_9p("btn_brass_hover_9p.png", 10.0, 10.0, 6.0))
+	var fg: Color = PixelTheme.COL_TEXT_DARK if use_gold else (PixelTheme.COL_GOLD_TEXT if active else PixelTheme.COL_TEXT)
 	btn.add_theme_color_override("font_color", fg)
-	btn.add_theme_color_override("icon_normal_color", ic_c)
+	btn.add_theme_color_override("icon_normal_color", Color.WHITE)
 
 
 func _build_speed_buttons() -> void:
@@ -1208,11 +1331,11 @@ func _highlight_lens_btn(active_lens: int) -> void:
 		var b: Button = ch[i] as Button
 		if b != null:
 			var is_act: bool = (i == active_lens)
-			var seg_sb: StyleBoxFlat = PixelTheme.make_segment_btn_box(is_act, i, total)
+			var seg_sb: StyleBox = PixelTheme.make_segment_btn_box(is_act, i, total)
 			b.add_theme_stylebox_override("normal", seg_sb)
 			b.add_theme_stylebox_override("hover", seg_sb)
-			b.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT if is_act else PixelTheme.COL_MUTED)
-			b.add_theme_color_override("icon_normal_color", PixelTheme.COL_GOLD if is_act else PixelTheme.COL_MUTED)
+			b.add_theme_color_override("font_color", PixelTheme.COL_TEXT_DARK if is_act else PixelTheme.COL_MUTED)
+			b.add_theme_color_override("icon_normal_color", Color.WHITE)
 
 
 func _get_power_icon_safe(power_id: String, fallback_hud: String = "") -> Texture2D:
@@ -1248,7 +1371,7 @@ func _arm_or_toggle_power(power_id: String) -> void:
 	_armed_power_color = pd.get("color", PixelTheme.COL_GOLD) as Color
 	var rad: float = float(pd.get("radius", 64.0))
 	_armed_icon.texture = _get_power_icon_safe(power_id, str(pd.get("icon", "")))
-	_armed_icon.modulate = _armed_power_color
+	_armed_icon.modulate = Color.WHITE
 	_armed_lbl.text = "%s · Tap map to cast" % _armed_power_label
 	_armed_pill.visible = true
 	if _renderer.has_method("set_armed_power"):
@@ -1316,7 +1439,7 @@ func _refresh_powers_grid() -> void:
 		btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		btn.expand_icon = false
 		btn.add_theme_font_size_override("font_size", 10)
-		btn.add_theme_color_override("icon_normal_color", tint)
+		btn.add_theme_color_override("icon_normal_color", Color.WHITE)
 		_style_toggle_btn(btn, is_armed)
 		btn.pressed.connect(func() -> void:
 			_bounce_btn(btn)
@@ -1604,7 +1727,7 @@ func _refresh_hud() -> void:
 			scol = Color(0.95, 0.56, 0.28)
 		elif s_name == "Winter":
 			scol = PixelTheme.COL_SKY
-		_season_icon.modulate = scol
+		_season_icon.modulate = Color.WHITE
 	var w_name: String = sim.get_weather_name().to_lower()
 	var wkey: String = "weather_clear"
 	if w_name.contains("snow"):
@@ -1616,7 +1739,7 @@ func _refresh_hud() -> void:
 		var wtex: Texture2D = PixelTheme.get_hud_icon(wkey)
 		if wtex != null:
 			_weather_icon.texture = wtex
-		_weather_icon.modulate = PixelTheme.COL_SKY if wkey != "weather_clear" else PixelTheme.COL_GOLD
+		_weather_icon.modulate = Color.WHITE
 	var emp_v: int = sim.get_alive_kingdoms_count()
 	if emp_v != _last_emp_val:
 		_emp_lbl.text = str(emp_v)
@@ -1636,7 +1759,7 @@ func _refresh_hud() -> void:
 		_war_lbl.text = str(war_v)
 		var wcol: Color = PixelTheme.COL_CRIMSON if war_v > 0 else PixelTheme.COL_MUTED
 		_war_lbl.add_theme_color_override("font_color", wcol)
-		_war_icon.modulate = wcol
+		_war_icon.modulate = Color.WHITE if war_v > 0 else Color(0.75, 0.68, 0.60, 0.80)
 		_last_war_val = war_v
 
 
@@ -1666,7 +1789,7 @@ func _on_chronicle_added(entry: Dictionary) -> void:
 	if itex != null:
 		var badge := TextureRect.new()
 		badge.texture = itex
-		badge.modulate = accent
+		badge.modulate = Color.WHITE
 		badge.custom_minimum_size = Vector2(18, 18)
 		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		badge.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -1795,6 +1918,14 @@ func _render_kingdom_city_inspector(kid: int, near_city: Dictionary) -> void:
 		elif rel == RealmWorldSim.Relation.ALLIANCE:
 			allies.append(str(ok["name"]))
 
+	if _insp_wpn_pill != null:
+		_insp_wpn_pill.visible = false
+	if _insp_goal_pill != null:
+		_insp_goal_pill.visible = false
+	if _insp_mor_bar != null:
+		_insp_mor_bar.visible = false
+	if _insp_stats_row != null:
+		_insp_stats_row.visible = false
 	var kcol_bar: Color = k["color"] as Color
 	if _insp_accent_bar != null:
 		_insp_accent_bar.color = kcol_bar
@@ -1893,10 +2024,38 @@ func _render_agent_inspector(a: Dictionary) -> void:
 		_insp_bar_fill.bg_color = PixelTheme.COL_EMERALD if hp_ratio >= 0.60 else (PixelTheme.COL_GOLD if hp_ratio >= 0.30 else PixelTheme.COL_CRIMSON)
 	var gear_idx: int = clampi(int(a.get("gear_tier", 0)), 0, RealmWorldSim.GEAR_NAMES.size() - 1)
 	var gear_s: String = RealmWorldSim.GEAR_NAMES[gear_idx]
-	_insp_body.text = "%s\nAge %d · %s · %s · %s Gear\nLv.%d · HP %d/%d · DMG %d · Kills %d\nTraits: %s%s" % [
-		origin_s, age, mood, role.capitalize(), gear_s,
-		lvl_v, hp_now, hp_max, dmg_v, kills_v,
-		trait_line, deeds_block,
+	var wpn_id: String = str(a.get("weapon_id", "sword"))
+	var wpn_d: Dictionary = RealmWorldSim.WEAPONS.get(wpn_id, RealmWorldSim.WEAPONS["sword"]) as Dictionary
+	if _insp_wpn_pill != null:
+		_insp_wpn_pill.visible = (role != "farm" and role != "wildlife")
+		if _insp_wpn_icon != null:
+			_insp_wpn_icon.texture = PixelTheme.get_weapon_icon(wpn_id)
+		if _insp_wpn_lbl != null:
+			_insp_wpn_lbl.text = "%s %s · %s" % [gear_s, str(wpn_d.get("name", "Blade")), str(wpn_d.get("desc", "Balanced"))]
+	var g_key: String = str(a.get("goal", "PATROL"))
+	var g_lbl: String = str(a.get("goal_label", RealmWorldSim.GOAL_LABELS.get(g_key, g_key.capitalize())))
+	if _insp_goal_pill != null and _insp_goal_lbl != null:
+		_insp_goal_pill.visible = true
+		_insp_goal_lbl.text = "%s · %s" % [str(RealmWorldSim.GOAL_LABELS.get(g_key, g_key)), g_lbl]
+	var mor_v: float = clampf(float(a.get("morale", 75.0)), 0.0, 100.0)
+	if _insp_mor_bar != null and _insp_mor_fill != null:
+		_insp_mor_bar.visible = true
+		_insp_mor_bar.value = mor_v
+		_insp_mor_fill.bg_color = PixelTheme.COL_GOLD if mor_v >= 65.0 else (PixelTheme.COL_SKY if mor_v >= 35.0 else PixelTheme.COL_CRIMSON)
+	if _insp_stats_row != null and _insp_stat_vals.size() == 5:
+		_insp_stats_row.visible = true
+		var sd: Dictionary = a.get("stats", {}) as Dictionary
+		_insp_stat_vals[0].text = str(int(sd.get("str", 10)))
+		_insp_stat_vals[1].text = str(int(sd.get("agi", 10)))
+		_insp_stat_vals[2].text = str(int(sd.get("int", 10)))
+		_insp_stat_vals[3].text = str(int(sd.get("vit", 10)))
+		_insp_stat_vals[4].text = str(int(round(mor_v)))
+	var amb_s: String = str(a.get("ambition", "Protect Home"))
+	var nem_s: String = str(a.get("nemesis_name", ""))
+	var nem_line: String = ("\nNemesis: %s" % nem_s) if not nem_s.is_empty() else ""
+	_insp_body.text = "%s · Age %d · %s · Lv.%d (%d kills)\nAmbition: %s%s\nTraits: %s%s" % [
+		origin_s, age, mood, lvl_v, kills_v,
+		amb_s, nem_line, trait_line, deeds_block,
 	]
 	_insp_follow_btn.text = "Following" if _renderer.follow_agent_id == aid else "Follow Unit"
 
@@ -1968,7 +2127,7 @@ func _refresh_diplo() -> void:
 			wb.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			wb.custom_minimum_size = Vector2(0, 44)
 			wb.icon = PixelTheme.get_hud_icon("war")
-			wb.add_theme_color_override("icon_normal_color", PixelTheme.COL_CRIMSON)
+			wb.add_theme_color_override("icon_normal_color", Color.WHITE)
 			wb.text = "%s (Y%d)\n%s vs %s · %d dead" % [
 				str(wd["name"]), int(wd["start_year"]),
 				str(ka.get("name", "?")), str(kb.get("name", "?")), int(wd["casualties"]),
@@ -1994,7 +2153,7 @@ func _refresh_diplo() -> void:
 		lbtn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		lbtn.custom_minimum_size = Vector2(0, 42)
 		lbtn.icon = PixelTheme.get_hud_icon("milestone")
-		lbtn.add_theme_color_override("icon_normal_color", PixelTheme.COL_GOLD)
+		lbtn.add_theme_color_override("icon_normal_color", Color.WHITE)
 		lbtn.text = "%s (+%s) — %s" % [str(lm["name"]), str(lm["bonus"]), str(ok["name"]) if not ok.is_empty() else "Unclaimed"]
 		var lt: Vector2i = lm["tile"]
 		lbtn.pressed.connect(func() -> void:

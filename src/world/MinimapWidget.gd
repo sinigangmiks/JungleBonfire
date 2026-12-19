@@ -10,13 +10,14 @@ signal jump_requested(world_pos: Vector2)
 
 const MINI_SZ: int = 80
 const PULSE_INTERVAL: float = 0.25
-const FRAME_SIZE: float = 164.0
-const FRAME_PAD: float = 6.0
+const FRAME_SIZE: float = 172.0
+const FRAME_PAD: float = 14.0
 
 var sim: RealmWorldSim = null
 var camera: Camera2D = null
 var _mini_img: Image = null
 var _mini_tex: ImageTexture = null
+var _bezel_tex: Texture2D = null
 var _frame_sb: StyleBoxFlat = null
 var _last_border_ver: int = -1
 var _last_seed: int = -1
@@ -35,7 +36,8 @@ var _last_war_sig: int = -1
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	custom_minimum_size = Vector2(FRAME_SIZE, FRAME_SIZE)
-	_frame_sb = PixelTheme.make_glass_panel(14, PixelTheme.COL_GLASS_DEEP, PixelTheme.COL_BORDER_GLASS, 10, 0.0, 0.0)
+	_bezel_tex = PixelTheme.get_v14_tex("bezel_minimap.png")
+	_frame_sb = PixelTheme.make_glass_panel(10, PixelTheme.COL_GLASS_DEEP, PixelTheme.COL_BORDER_GLASS, 10, 0.0, 0.0)
 	_mini_img = Image.create(MINI_SZ, MINI_SZ, false, Image.FORMAT_RGBA8)
 	_mini_img.fill(Color(0.05, 0.16, 0.26, 1.0))
 	_mini_tex = ImageTexture.create_from_image(_mini_img)
@@ -71,7 +73,7 @@ func invalidate() -> void:
 
 
 func refresh(delta: float) -> void:
-	if not is_instance_valid(sim) or sim.world == null or sim.world.chunk_images.is_empty():
+	if not is_instance_valid(sim) or sim.is_generating or sim.world == null or sim.world.chunk_images.is_empty():
 		return
 	if _mini_img == null or _mini_tex == null:
 		return
@@ -195,21 +197,15 @@ func _bake_mini() -> void:
 func _draw() -> void:
 	if size.x < 8.0 or size.y < 8.0:
 		return
-	var outer := Rect2(Vector2.ZERO, size)
-	if _frame_sb != null:
-		draw_style_box(_frame_sb, outer)
-	else:
-		draw_rect(outer, PixelTheme.COL_GLASS_DEEP)
-
 	var mr: Rect2 = _get_map_rect()
 	if mr.size.x < 2.0 or mr.size.y < 2.0:
 		return
 
-	draw_rect(mr, Color(0.03, 0.08, 0.13, 1.0))
+	draw_rect(mr, Color(0.03, 0.09, 0.16, 1.0))
 	if _mini_tex != null:
 		draw_texture_rect(_mini_tex, mr, false)
 
-	if is_instance_valid(sim) and sim.world != null:
+	if is_instance_valid(sim) and not sim.is_generating and sim.world != null and not sim.world.chunk_images.is_empty():
 		var inv_w: float = mr.size.x / float(RealmWorldGen.WORLD_PX)
 		var inv_h: float = mr.size.y / float(RealmWorldGen.WORLD_PX)
 		var inner_c: Rect2 = mr.grow(-3.0)
@@ -255,18 +251,16 @@ func _draw() -> void:
 				if r.size.x > 1.0 and r.size.y > 1.0:
 					draw_rect(r, Color(1.0, 0.96, 0.84, 0.94), false, 1.6)
 
-	# Clean 1px inner hairline border + subtle cardinal ticks
-	draw_rect(mr, Color(1.0, 1.0, 1.0, 0.14), false, 1.0)
-	var mid_x: float = mr.position.x + mr.size.x * 0.5
-	var mid_y: float = mr.position.y + mr.size.y * 0.5
-	var tick_col := Color(1.0, 1.0, 1.0, 0.28)
-	draw_line(Vector2(mid_x, mr.position.y), Vector2(mid_x, mr.position.y + 4.0), tick_col, 1.0)
-	draw_line(Vector2(mid_x, mr.end.y - 4.0), Vector2(mid_x, mr.end.y), tick_col, 1.0)
-	draw_line(Vector2(mr.position.x, mid_y), Vector2(mr.position.x + 4.0, mid_y), tick_col, 1.0)
-	draw_line(Vector2(mr.end.x - 4.0, mid_y), Vector2(mr.end.x, mid_y), tick_col, 1.0)
+	# Handcrafted antique-brass compass bezel drawn on top of map edges
+	if _bezel_tex != null:
+		draw_texture_rect(_bezel_tex, Rect2(Vector2.ZERO, size), false)
+	else:
+		draw_rect(mr, PixelTheme.COL_BORDER_GLASS, false, 2.0)
 
 
 func _gui_input(event: InputEvent) -> void:
+	if not is_instance_valid(sim) or sim.is_generating or sim.world == null:
+		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:

@@ -163,10 +163,10 @@ func _on_update_now_pressed() -> void:
 
 
 func _apply_styles() -> void:
-	var panel_sb: StyleBoxFlat = PixelTheme.make_glass_panel(16, PixelTheme.COL_BG_DARK, PixelTheme.COL_BORDER_GLASS, 14, 0.0, 0.0)
+	var panel_sb: StyleBox = PixelTheme.make_9p("frame_panel_9p.png", 20.0, 0.0, 0.0)
 	_panel.add_theme_stylebox_override("panel", panel_sb)
 
-	var card_sb: StyleBoxFlat = PixelTheme.make_subcard_box()
+	var card_sb: StyleBox = PixelTheme.make_subcard_box()
 	_current_box.add_theme_stylebox_override("panel", card_sb)
 	_latest_box.add_theme_stylebox_override("panel", card_sb)
 	_size_box.add_theme_stylebox_override("panel", card_sb)
@@ -187,14 +187,14 @@ func _apply_styles() -> void:
 	_status_label.add_theme_font_override("font", PixelTheme.get_body_font())
 	_status_label.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 
-	var gold_sb: StyleBoxFlat = PixelTheme.make_solid_gold_btn_box()
+	var gold_sb: StyleBox = PixelTheme.make_solid_gold_btn_box()
 	_update_now_button.add_theme_stylebox_override("normal", gold_sb)
 	_update_now_button.add_theme_stylebox_override("hover", gold_sb)
 	_update_now_button.add_theme_color_override("font_color", PixelTheme.COL_TEXT_DARK)
 	_update_now_button.add_theme_color_override("font_hover_color", PixelTheme.COL_TEXT_DARK)
 	_update_now_button.add_theme_font_override("font", PixelTheme.get_body_font_semi())
 
-	var ghost_sb: StyleBoxFlat = PixelTheme.make_ghost_btn_box()
+	var ghost_sb: StyleBox = PixelTheme.make_ghost_btn_box()
 	for btn: Button in [_retry_button, _later_button]:
 		btn.add_theme_stylebox_override("normal", ghost_sb)
 		btn.add_theme_stylebox_override("hover", PixelTheme.make_flat_btn(PixelTheme.COL_BTN_HOVER, Color(1.0, 1.0, 1.0, 0.22), 10, 14.0, 8.0))

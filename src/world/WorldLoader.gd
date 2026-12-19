@@ -1,10 +1,10 @@
 class_name WorldLoader
 extends Node
 
-## Living Realms v13.0.0 — Crash-Proof Time-Sliced Async World Loader.
-## Releases old GPU/CPU world memory before building the next world, prevents ANRs
-## by driving async coroutines across frames, quarantines/falls back on unreadable saves,
-## and records breadcrumbs in user://boot_trace.log for crash recovery diagnostics.
+## Living Realms v14.0.0 — Crash-Proof Time-Sliced Async World Loader.
+## Safely releases old GPU/CPU world memory (yielding 2 frames for GLES3 RID teardown),
+## runs pure main-thread sliced loads/generation (zero Thread.new() crashes on Android),
+## prevents ANRs, falls back gracefully on unreadable saves, and logs boot_trace.log.
 
 signal progress(frac: float, label: String)
 signal finished(ok: bool, msg: String, was_load: bool)
@@ -89,17 +89,23 @@ func _has_valid_slot(slot_id: String) -> bool:
 
 
 func _release_old_world() -> void:
-	if _renderer != null and _renderer.has_method("release_world_textures"):
+	if _renderer != null and is_instance_valid(_renderer) and _renderer.has_method("release_world_textures"):
 		_renderer.release_world_textures()
-	if _sim != null and _sim.has_method("release_world_memory"):
+	if _sim != null:
 		_sim.release_world_memory()
+	if _minimap != null and is_instance_valid(_minimap) and _minimap.has_method("invalidate"):
+		_minimap.invalidate()
 
 
 func _finalize_attach(msg: String, was_load: bool) -> void:
 	_trace("loader:attach_sim")
 	progress.emit(0.90, "Preparing view...")
-	await get_tree().process_frame
-	if _renderer != null and _sim != null:
+	var tree: SceneTree = get_tree()
+	if tree != null:
+		await tree.process_frame
+	if _sim != null:
+		_sim.is_generating = false
+	if _renderer != null and is_instance_valid(_renderer) and _sim != null:
 		_renderer.attach_sim(_sim)
 		if _renderer.has_method("preupload_center_chunks"):
 			var passes: int = 0
@@ -109,8 +115,9 @@ func _finalize_attach(msg: String, was_load: bool) -> void:
 				if up <= 0:
 					break
 				progress.emit(minf(0.98, 0.90 + float(passes) * 0.015), "Streaming map chunks...")
-				await get_tree().process_frame
-	if _minimap != null:
+				if tree != null:
+					await tree.process_frame
+	if _minimap != null and is_instance_valid(_minimap):
 		_minimap.sim = _sim
 		_minimap.camera = _camera
 		if _minimap.has_method("invalidate"):
@@ -148,22 +155,19 @@ func _exec_new_world(initial_label: String) -> void:
 		finished.emit(false, "Simulation unavailable.", false)
 		return
 	progress.emit(0.03, "Releasing old realm...")
+	_sim.is_generating = true
 	_release_old_world()
-	await get_tree().process_frame
+	var tree: SceneTree = get_tree()
+	if tree != null:
+		await tree.process_frame
+		await tree.process_frame
 
 	_trace("loader:new_world_async")
 	progress.emit(0.06, initial_label)
 	var on_prog := func(frac: float, lbl: String) -> void:
 		progress.emit(clampf(0.06 + frac * 0.82, 0.0, 0.88), lbl)
-	if _sim.has_method("new_world_async"):
-		await _sim.new_world_async(-1, on_prog)
-	else:
-		_sim.prepare_world_boot()
-		_sim.generate_terrain_step(-1)
-		await get_tree().process_frame
-		_sim.spawn_empires_step()
-		await get_tree().process_frame
-		_sim.finalize_world_step()
+	await _sim.new_world_async(-1, on_prog)
+	_sim.is_generating = false
 
 	await _finalize_attach("New realm forged!", false)
 
@@ -174,36 +178,37 @@ func _exec_load_slot(slot_id: String, fallback_to_new: bool) -> void:
 		finished.emit(false, "Save system unavailable.", false)
 		return
 	progress.emit(0.03, "Releasing old realm...")
+	_sim.is_generating = true
 	_release_old_world()
-	await get_tree().process_frame
+	var tree: SceneTree = get_tree()
+	if tree != null:
+		await tree.process_frame
+		await tree.process_frame
 
 	_trace("loader:load_realm_slot_async slot=%s" % slot_id)
 	progress.emit(0.06, "Reading save archive...")
 	var on_prog := func(frac: float, lbl: String) -> void:
 		progress.emit(clampf(0.06 + frac * 0.82, 0.0, 0.88), lbl)
 
-	var res: Dictionary = {}
-	if SaveManager.has_method("load_realm_slot_async"):
-		res = await SaveManager.load_realm_slot_async(slot_id, _sim, on_prog)
-	else:
-		res = SaveManager.load_realm_slot(slot_id, _sim)
-
+	var res: Dictionary = await SaveManager.load_realm_slot_async(slot_id, _sim, on_prog)
 	if bool(res.get("ok", false)):
 		var data_var: Variant = res.get("data", {})
 		if data_var is Dictionary:
 			var ldata: Dictionary = data_var as Dictionary
-			if ldata.has("cam_pos") and _camera != null:
+			if ldata.has("cam_pos") and _camera != null and is_instance_valid(_camera):
 				var cp_var: Variant = ldata["cam_pos"]
 				if cp_var is Vector2 and is_finite((cp_var as Vector2).x) and is_finite((cp_var as Vector2).y):
 					_camera.position = cp_var as Vector2
 				var cz: float = float(ldata.get("cam_zoom", 0.72))
 				if is_finite(cz) and cz > 0.05:
 					_camera.zoom = Vector2(cz, cz)
+		_sim.is_generating = false
 		await _finalize_attach(str(res.get("msg", "Realm restored!")), true)
 		return
 
 	var err_msg: String = str(res.get("msg", "Save unreadable"))
 	_trace("loader:load_failed msg=%s" % err_msg)
+	_sim.is_generating = false
 	if fallback_to_new:
 		await _exec_new_world("%s — forging a new realm..." % err_msg)
 		return

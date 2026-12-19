@@ -15,6 +15,8 @@ var _ruin_cache: Dictionary = {}       # key -> Texture2D
 var _extra_prop_cache: Dictionary = {} # key -> Texture2D
 var _glow_cache: Dictionary = {}       # kind -> Texture2D (128x128 smooth radial)
 var _biome_tex_imgs: Dictionary = {}   # key -> 32x32 RGBA8 Image
+var _power_tex_cache: Dictionary = {}  # key -> Texture2D (fx/powers/*.png)
+var _power_icon_cache: Dictionary = {} # power_id -> Texture2D (ui_frames/pwr_*.png)
 var _bridge_cache: Dictionary = {}     # "style_dir" -> Texture2D
 var _tile_imgs: Dictionary = {}       # key -> 8x8 Image
 var _tuft_imgs: Array[Image] = []     # tuft_0..5 micro-detail stamps
@@ -201,6 +203,21 @@ const GLOW_FILES := {
 	"crimson": "fx/glow_crimson.png",
 }
 
+const POWER_TEX_FILES := {
+	"fx_shockwave_ring": "fx/powers/fx_shockwave_ring.png",
+	"decal_crater": "fx/powers/decal_crater.png",
+	"decal_fissure": "fx/powers/decal_fissure.png",
+	"decal_blight_pool": "fx/powers/decal_blight_pool.png",
+	"decal_rune_gold": "fx/powers/decal_rune_gold.png",
+	"reticle_ring": "fx/powers/reticle_ring.png",
+}
+
+const POWER_IDS: Array[String] = [
+	"meteor_shower", "lightning", "quake", "storm",
+	"golden_age", "bloom", "spawn_champion", "raise_city",
+	"blight_seed", "apex_raid", "spark_war", "spawn_herd",
+]
+
 const BIOME_TEX_FILES := {
 	"grass_a": "tiles/biomes/grass_a.png",
 	"grass_b": "tiles/biomes/grass_b.png",
@@ -265,6 +282,7 @@ func bake_all() -> void:
 	_load_ruins()
 	_load_extra_props()
 	_load_glows()
+	_load_power_assets()
 	_load_ui_icons()
 	_load_rpg_npcs()
 	_load_animations()
@@ -330,6 +348,20 @@ func _load_glows() -> void:
 		var t: Texture2D = _load_tex(str(GLOW_FILES[key_var]))
 		if t != null:
 			_glow_cache[key] = t
+
+
+func _load_power_assets() -> void:
+	_power_tex_cache.clear()
+	for key_var in POWER_TEX_FILES.keys():
+		var key: String = str(key_var)
+		var t: Texture2D = _load_tex(str(POWER_TEX_FILES[key_var]))
+		if t != null:
+			_power_tex_cache[key] = t
+	_power_icon_cache.clear()
+	for pid: String in POWER_IDS:
+		var it: Texture2D = _load_tex("ui_frames/pwr_%s.png" % pid)
+		if it != null:
+			_power_icon_cache[pid] = it
 
 
 func _load_tufts() -> void:
@@ -527,6 +559,13 @@ func _load_fx_strips() -> void:
 		["throne_lord1", "wonders/throne_lord1_strip.png", 6, 80, 112],
 		["throne_lord2", "wonders/throne_lord2_strip.png", 6, 96, 112],
 		["throne_lord3", "wonders/throne_lord3_strip.png", 6, 48, 80],
+		["fx_meteor", "fx/powers/fx_meteor_strip.png", 6, 48, 48],
+		["fx_explosion", "fx/powers/fx_explosion_strip.png", 8, 64, 64],
+		["fx_lightning", "fx/powers/fx_lightning_strip.png", 5, 48, 144],
+		["fx_sunbeam", "fx/powers/fx_sunbeam_strip.png", 6, 64, 128],
+		["fx_bloom", "fx/powers/fx_bloom_strip.png", 6, 64, 64],
+		["fx_spore", "fx/powers/fx_spore_strip.png", 6, 64, 64],
+		["fx_portal", "fx/powers/fx_portal_strip.png", 6, 64, 64],
 	]:
 		_reg_fx_strip(str(spec[0]), str(spec[1]), int(spec[2]), int(spec[3]), int(spec[4]))
 
@@ -667,6 +706,18 @@ func get_glow_tex(kind: String) -> Texture2D:
 func get_biome_tex_image(key: String) -> Image:
 	if _biome_tex_imgs.has(key):
 		return _biome_tex_imgs[key] as Image
+	return null
+
+
+func get_power_tex(key: String) -> Texture2D:
+	if _power_tex_cache.has(key):
+		return _power_tex_cache[key] as Texture2D
+	return null
+
+
+func get_power_icon(power_id: String) -> Texture2D:
+	if _power_icon_cache.has(power_id):
+		return _power_icon_cache[power_id] as Texture2D
 	return null
 
 

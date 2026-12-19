@@ -128,9 +128,9 @@ layout_mode = 2
 text = "Empires"
 
 [node name="EventsBtn" type="Button" parent="HUDLayer/Root/TopRightPill/ActionRow"]
-custom_minimum_size = Vector2(78, 34)
+custom_minimum_size = Vector2(84, 34)
 layout_mode = 2
-text = "Events"
+text = "Powers"
 
 [node name="MenuBtn" type="Button" parent="HUDLayer/Root/TopRightPill/ActionRow"]
 custom_minimum_size = Vector2(70, 34)
@@ -216,7 +216,7 @@ anchors_preset = 2
 anchor_top = 1.0
 anchor_bottom = 1.0
 offset_left = 184.0
-offset_top = -246.0
+offset_top = -282.0
 offset_right = 514.0
 offset_bottom = -52.0
 grow_vertical = 0
@@ -253,6 +253,10 @@ size_flags_vertical = 3
 theme_override_font_sizes/font_size = 11
 autowrap_mode = 2
 
+[node name="QuickPowersRow" type="HBoxContainer" parent="HUDLayer/Root/InspectorPanel/Margin/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
 [node name="Actions" type="HBoxContainer" parent="HUDLayer/Root/InspectorPanel/Margin/VBox"]
 layout_mode = 2
 theme_override_constants/separation = 8
@@ -268,28 +272,82 @@ custom_minimum_size = Vector2(72, 36)
 layout_mode = 2
 text = "Close"
 
-[node name="EventsPanel" type="PanelContainer" parent="HUDLayer/Root"]
+[node name="ArmedPill" type="PanelContainer" parent="HUDLayer/Root"]
 visible = false
 layout_mode = 1
-anchors_preset = 1
-anchor_left = 1.0
-anchor_right = 1.0
-offset_left = -224.0
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -168.0
 offset_top = 60.0
-offset_right = -12.0
-offset_bottom = 304.0
-grow_horizontal = 0
+offset_right = 168.0
+offset_bottom = 94.0
+grow_horizontal = 2
 
-[node name="Margin" type="MarginContainer" parent="HUDLayer/Root/EventsPanel"]
+[node name="Row" type="HBoxContainer" parent="HUDLayer/Root/ArmedPill"]
 layout_mode = 2
-theme_override_constants/margin_left = 10
-theme_override_constants/margin_top = 10
-theme_override_constants/margin_right = 10
-theme_override_constants/margin_bottom = 10
+theme_override_constants/separation = 8
+alignment = 1
 
-[node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/EventsPanel/Margin"]
+[node name="Icon" type="TextureRect" parent="HUDLayer/Root/ArmedPill/Row"]
+custom_minimum_size = Vector2(22, 22)
+layout_mode = 2
+size_flags_vertical = 4
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Text" type="Label" parent="HUDLayer/Root/ArmedPill/Row"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 12
+text = "Power · Tap map to cast"
+horizontal_alignment = 1
+
+[node name="CancelBtn" type="Button" parent="HUDLayer/Root/ArmedPill/Row"]
+custom_minimum_size = Vector2(30, 26)
+layout_mode = 2
+text = "X"
+
+[node name="PowersDock" type="PanelContainer" parent="HUDLayer/Root"]
+visible = false
+layout_mode = 1
+anchors_preset = 7
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -228.0
+offset_top = -140.0
+offset_right = 228.0
+offset_bottom = -10.0
+grow_horizontal = 2
+grow_vertical = 0
+
+[node name="Margin" type="MarginContainer" parent="HUDLayer/Root/PowersDock"]
+layout_mode = 2
+theme_override_constants/margin_left = 8
+theme_override_constants/margin_top = 6
+theme_override_constants/margin_right = 8
+theme_override_constants/margin_bottom = 6
+
+[node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/PowersDock/Margin"]
 layout_mode = 2
 theme_override_constants/separation = 6
+
+[node name="TabRow" type="HBoxContainer" parent="HUDLayer/Root/PowersDock/Margin/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="CloseBtn" type="Button" parent="HUDLayer/Root/PowersDock/Margin/VBox/TabRow"]
+custom_minimum_size = Vector2(36, 30)
+layout_mode = 2
+text = "X"
+
+[node name="GridRow" type="HBoxContainer" parent="HUDLayer/Root/PowersDock/Margin/VBox"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 6
+alignment = 1
 
 [node name="DiploDrawer" type="PanelContainer" parent="HUDLayer/Root"]
 visible = false
@@ -374,7 +432,7 @@ theme_override_constants/separation = 7
 [node name="MenuTitle" type="Label" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 18
-text = "Living Realms v6.1.0"
+text = "Living Realms v7.0.0"
 horizontal_alignment = 1
 
 [node name="NewWorldBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
@@ -523,7 +581,7 @@ grow_horizontal = 0
 grow_vertical = 0
 theme_override_font_sizes/font_size = 11
 theme_override_colors/font_color = Color(0.84, 0.78, 0.64, 0.62)
-text = "v6.1.0"
+text = "v7.0.0"
 horizontal_alignment = 2
 
 [node name="UpdateModal" parent="HUDLayer" instance=ExtResource("3_upd")]

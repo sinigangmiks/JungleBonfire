@@ -18,11 +18,38 @@ const BORDER_REBUILD_INTERVAL: float = 1.5
 const DIPLO_REFRESH_CAP: float = 2.5
 const WORLD_CENTER: Vector2 = Vector2(2560.0, 2560.0)
 
+const POWER_TABS: Array[String] = ["Sky", "Bless", "Chaos"]
+const POWER_DEFS: Dictionary = {
+	"Sky": [
+		{"id": "meteor_shower", "label": "Meteor", "radius": 115.0, "color": Color(1.0, 0.48, 0.18, 1.0)},
+		{"id": "lightning", "label": "Bolt", "radius": 46.0, "color": Color(0.42, 0.88, 1.0, 1.0)},
+		{"id": "quake", "label": "Quake", "radius": 130.0, "color": Color(0.86, 0.66, 0.34, 1.0)},
+		{"id": "storm", "label": "Storm", "radius": 140.0, "color": Color(0.56, 0.72, 0.94, 1.0)},
+	],
+	"Bless": [
+		{"id": "golden_age", "label": "Golden Age", "radius": 120.0, "color": Color(1.0, 0.84, 0.30, 1.0)},
+		{"id": "bloom", "label": "Bloom", "radius": 176.0, "color": Color(0.36, 0.90, 0.48, 1.0)},
+		{"id": "spawn_champion", "label": "Hero", "radius": 52.0, "color": Color(0.98, 0.86, 0.44, 1.0)},
+		{"id": "raise_city", "label": "Outpost", "radius": 72.0, "color": Color(0.94, 0.76, 0.34, 1.0)},
+	],
+	"Chaos": [
+		{"id": "blight_seed", "label": "Blight", "radius": 112.0, "color": Color(0.66, 0.96, 0.28, 1.0)},
+		{"id": "apex_raid", "label": "Apex Raid", "radius": 64.0, "color": Color(0.96, 0.28, 0.36, 1.0)},
+		{"id": "spark_war", "label": "War/Peace", "radius": 96.0, "color": Color(0.96, 0.42, 0.30, 1.0)},
+		{"id": "spawn_herd", "label": "Wild Herd", "radius": 84.0, "color": Color(0.82, 0.68, 0.42, 1.0)},
+	],
+}
+
 var sim: RealmWorldSim = RealmWorldSim.new()
 var director: AutoDirector = AutoDirector.new()
 var audio: AudioSystem = null
 var _splash: SplashLoadingOverlay = null
 var _boot_loading: bool = true
+var _armed_power: String = ""
+var _armed_power_label: String = ""
+var _armed_power_color: Color = Color(1.0, 0.84, 0.34, 1.0)
+var _active_power_tab: String = "Sky"
+var _power_tab_btns: Dictionary = {}
 var speed_mult: float = 1.0
 var is_paused: bool = false
 var _accum: float = 0.0
@@ -77,11 +104,19 @@ var _ghost_btn_sb: StyleBox = null
 @onready var _insp_title: Label = $HUDLayer/Root/InspectorPanel/Margin/VBox/TitleRow/Title
 @onready var _insp_banner: TextureRect = $HUDLayer/Root/InspectorPanel/Margin/VBox/TitleRow/Banner
 @onready var _insp_body: Label = $HUDLayer/Root/InspectorPanel/Margin/VBox/Body
+@onready var _insp_quick_row: HBoxContainer = $HUDLayer/Root/InspectorPanel/Margin/VBox/QuickPowersRow
 @onready var _insp_follow_btn: Button = $HUDLayer/Root/InspectorPanel/Margin/VBox/Actions/FollowBtn
 @onready var _insp_close_btn: Button = $HUDLayer/Root/InspectorPanel/Margin/VBox/Actions/CloseBtn
 
-@onready var _events_panel: PanelContainer = $HUDLayer/Root/EventsPanel
-@onready var _ev_vbox: VBoxContainer = $HUDLayer/Root/EventsPanel/Margin/VBox
+@onready var _armed_pill: PanelContainer = $HUDLayer/Root/ArmedPill
+@onready var _armed_icon: TextureRect = $HUDLayer/Root/ArmedPill/Row/Icon
+@onready var _armed_lbl: Label = $HUDLayer/Root/ArmedPill/Row/Text
+@onready var _armed_cancel_btn: Button = $HUDLayer/Root/ArmedPill/Row/CancelBtn
+
+@onready var _powers_dock: PanelContainer = $HUDLayer/Root/PowersDock
+@onready var _powers_tab_row: HBoxContainer = $HUDLayer/Root/PowersDock/Margin/VBox/TabRow
+@onready var _powers_close_btn: Button = $HUDLayer/Root/PowersDock/Margin/VBox/TabRow/CloseBtn
+@onready var _powers_grid_row: HBoxContainer = $HUDLayer/Root/PowersDock/Margin/VBox/GridRow
 
 @onready var _diplo_drawer: PanelContainer = $HUDLayer/Root/DiploDrawer
 @onready var _diplo_tabs: TabContainer = $HUDLayer/Root/DiploDrawer/Margin/Tabs
@@ -151,7 +186,10 @@ func _ready() -> void:
 
 	_build_speed_buttons()
 	_build_lens_buttons()
-	_build_event_buttons()
+	_build_powers_dock()
+	_build_inspector_quick_powers()
+	_armed_cancel_btn.pressed.connect(func() -> void: _disarm_power())
+	_powers_close_btn.pressed.connect(func() -> void: _hide_panel_animated(_powers_dock))
 
 	_diplo_tabs.tab_changed.connect(func(_tab: int) -> void:
 		if _diplo_drawer.visible:
@@ -168,18 +206,19 @@ func _ready() -> void:
 		if _diplo_drawer.visible:
 			_hide_panel_animated(_diplo_drawer)
 		else:
-			_hide_panel_animated(_events_panel)
+			_hide_panel_animated(_powers_dock)
 			_refresh_diplo()
 			_show_panel_animated(_diplo_drawer, Vector2(24.0, 0.0))
 	)
 	_diplo_close_btn.pressed.connect(func() -> void: _hide_panel_animated(_diplo_drawer))
 	_events_btn.pressed.connect(func() -> void:
 		_bounce_btn(_events_btn)
-		if _events_panel.visible:
-			_hide_panel_animated(_events_panel)
+		if _powers_dock.visible:
+			_hide_panel_animated(_powers_dock)
 		else:
 			_hide_panel_animated(_diplo_drawer)
-			_show_panel_animated(_events_panel, Vector2(0.0, -14.0))
+			_refresh_powers_grid()
+			_show_panel_animated(_powers_dock, Vector2(0.0, 18.0))
 	)
 	_menu_btn.pressed.connect(func() -> void:
 		_bounce_btn(_menu_btn)
@@ -306,6 +345,8 @@ func _apply_v6_styling() -> void:
 	_top_center_pill.add_theme_stylebox_override("panel", pill_sb)
 	_top_right_pill.add_theme_stylebox_override("panel", pill_sb)
 	_lens_pill.add_theme_stylebox_override("panel", pill_sb)
+	_armed_pill.add_theme_stylebox_override("panel", _gold_btn_sb)
+	_armed_lbl.add_theme_color_override("font_color", Color(1.0, 0.96, 0.84))
 	_fps_chip.add_theme_stylebox_override("panel", PixelTheme.make_card_box(Color(0.75, 0.65, 0.35, 0.55)))
 
 	# Typography hierarchy
@@ -459,30 +500,133 @@ func _highlight_lens_btn(active_lens: int) -> void:
 			_style_toggle_btn(b, i == active_lens)
 
 
-func _build_event_buttons() -> void:
-	var evs: Array[Array] = [
-		["Golden Age", "golden_age", "gold"],
-		["Spawn Champion", "champion", "sword"],
-		["Apex Alpha Raid", "apex", "skull"],
-		["Meteor Strike", "meteor", "magic"],
-		["Toggle Storm", "rain", "leaf"],
-	]
-	for e: Array in evs:
+func _get_power_icon_safe(power_id: String) -> Texture2D:
+	if sim != null and sim.atlas != null and sim.atlas.has_method("get_power_icon"):
+		var t: Texture2D = sim.atlas.get_power_icon(power_id)
+		if t != null:
+			return t
+	return PixelTheme.get_ui_frame_tex("pwr_" + power_id + ".png")
+
+
+func _find_power_def(power_id: String) -> Dictionary:
+	for tab_key: String in POWER_TABS:
+		var arr: Array = POWER_DEFS.get(tab_key, [])
+		for pd_var in arr:
+			if pd_var is Dictionary and str(pd_var.get("id", "")) == power_id:
+				return pd_var
+	return {}
+
+
+func _arm_or_toggle_power(power_id: String) -> void:
+	if _armed_power == power_id:
+		_disarm_power()
+		return
+	var pd: Dictionary = _find_power_def(power_id)
+	if pd.is_empty():
+		return
+	_armed_power = power_id
+	_armed_power_label = str(pd.get("label", power_id))
+	_armed_power_color = pd.get("color", PixelTheme.COL_GOLD) as Color
+	var rad: float = float(pd.get("radius", 64.0))
+	_armed_icon.texture = _get_power_icon_safe(power_id)
+	_armed_lbl.text = "%s · Tap map to cast" % _armed_power_label
+	_armed_pill.visible = true
+	if _renderer.has_method("set_armed_power"):
+		_renderer.set_armed_power(power_id, rad, _armed_power_color)
+	_refresh_powers_grid()
+
+
+func _disarm_power() -> void:
+	_armed_power = ""
+	_armed_power_label = ""
+	_armed_pill.visible = false
+	if _renderer.has_method("set_armed_power"):
+		_renderer.set_armed_power("", 0.0, Color.WHITE)
+	if _powers_dock.visible:
+		_refresh_powers_grid()
+
+
+func _build_powers_dock() -> void:
+	_power_tab_btns.clear()
+	for tab_name: String in POWER_TABS:
+		var tb := Button.new()
+		tb.text = tab_name
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tb.custom_minimum_size = Vector2(0, 30)
+		tb.add_theme_font_override("font", PixelTheme.get_display_font())
+		var cap_tab: String = tab_name
+		tb.pressed.connect(func() -> void:
+			_bounce_btn(tb)
+			_active_power_tab = cap_tab
+			_refresh_powers_grid()
+		)
+		_powers_tab_row.add_child(tb)
+		_powers_tab_row.move_child(tb, _powers_close_btn.get_index())
+		_power_tab_btns[tab_name] = tb
+	_refresh_powers_grid()
+
+
+func _refresh_powers_grid() -> void:
+	for tab_name: String in POWER_TABS:
+		var tb: Button = _power_tab_btns.get(tab_name, null) as Button
+		if tb != null:
+			_style_toggle_btn(tb, tab_name == _active_power_tab)
+	for ch: Node in _powers_grid_row.get_children():
+		ch.queue_free()
+	var arr: Array = POWER_DEFS.get(_active_power_tab, [])
+	for pd_var in arr:
+		if not (pd_var is Dictionary):
+			continue
+		var pd: Dictionary = pd_var
+		var pid: String = str(pd["id"])
+		var label_txt: String = str(pd["label"])
+		var is_armed: bool = (_armed_power == pid)
 		var btn := Button.new()
-		btn.text = str(e[0])
-		btn.icon = PixelTheme.get_ui_frame_icon(str(e[2]))
-		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn.custom_minimum_size = Vector2(0, 38)
-		var kind: String = str(e[1])
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.custom_minimum_size = Vector2(96, 68)
+		btn.text = label_txt
+		btn.icon = _get_power_icon_safe(pid)
+		btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		btn.expand_icon = false
+		btn.add_theme_font_size_override("font_size", 11)
+		_style_toggle_btn(btn, is_armed)
 		btn.pressed.connect(func() -> void:
 			_bounce_btn(btn)
-			var center_p: Vector2 = _camera.get_screen_center_position() if _camera != null else WORLD_CENTER
-			sim.trigger_world_event(kind, center_p)
-			_renderer.push_world_banner(str(e[0]), PixelTheme.COL_GOLD, center_p)
-			_diplo_dirty = true
-			_hide_panel_animated(_events_panel)
+			_arm_or_toggle_power(pid)
 		)
-		_ev_vbox.add_child(btn)
+		_powers_grid_row.add_child(btn)
+
+
+func _build_inspector_quick_powers() -> void:
+	var quick_defs: Array[Array] = [
+		["golden_age", "Bless"],
+		["spawn_champion", "Hero"],
+		["spark_war", "War"],
+		["meteor_shower", "Meteor"],
+	]
+	for qd: Array in quick_defs:
+		var pid: String = str(qd[0])
+		var lbl: String = str(qd[1])
+		var btn := Button.new()
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.custom_minimum_size = Vector2(0, 32)
+		btn.text = lbl
+		btn.icon = _get_power_icon_safe(pid)
+		btn.add_theme_font_size_override("font_size", 10)
+		btn.pressed.connect(func() -> void:
+			_bounce_btn(btn)
+			if _inspected_kingdom_id < 0:
+				return
+			var target_p: Vector2 = sim.capital_pos_map.get(_inspected_kingdom_id, WORLD_CENTER) as Vector2
+			var res: Dictionary = sim.cast_power(pid, target_p)
+			if bool(res.get("ok", false)):
+				_diplo_dirty = true
+				_renderer.push_world_banner(str(res.get("msg", lbl)), res.get("color", PixelTheme.COL_GOLD) as Color, target_p)
+			else:
+				_renderer.push_world_banner(str(res.get("msg", "Blocked")), Color(0.85, 0.72, 0.62, 1.0), target_p)
+		)
+		_insp_quick_row.add_child(btn)
 
 
 func _generate_new_world() -> void:
@@ -659,8 +803,17 @@ func _on_chronicle_added(entry: Dictionary) -> void:
 		old.queue_free()
 
 
-func _on_world_tapped(_wp: Vector2, tile: Vector2i) -> void:
+func _on_world_tapped(wp: Vector2, tile: Vector2i) -> void:
 	if _title_overlay.visible or not sim.world.in_bounds(tile.x, tile.y):
+		return
+	if not _armed_power.is_empty():
+		var res: Dictionary = sim.cast_power(_armed_power, wp)
+		var msg: String = str(res.get("msg", _armed_power_label))
+		if bool(res.get("ok", false)):
+			_diplo_dirty = true
+			_renderer.push_world_banner(msg, res.get("color", _armed_power_color) as Color, wp)
+		else:
+			_renderer.push_world_banner(msg, Color(0.86, 0.72, 0.62, 1.0), wp)
 		return
 	var kid: int = sim.world.owner_grid[tile.y * RealmWorldGen.MAP_SIZE + tile.x]
 	var near_city: Dictionary = {}

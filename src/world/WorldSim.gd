@@ -9,6 +9,7 @@ extends RefCounted
 
 signal chronicle_added(entry: Dictionary)
 signal world_event_fx(kind: String, pos: Vector2, color: Color)
+signal power_fx_triggered(payload: Dictionary)
 signal sound_cue(sfx_name: String)
 
 enum Race { HUMANS, SYLVAN, ASHVEIL, IRONKIN, BLIGHT, ORCS }
@@ -1107,53 +1108,421 @@ func _get_war_name(a: int, b: int) -> String:
 
 
 func trigger_world_event(kind: String, world_pos: Vector2 = Vector2(-1, -1)) -> void:
-	var alive_k: Array[Dictionary] = []
-	for k: Dictionary in kingdoms:
-		if bool(k["alive"]):
-			alive_k.append(k)
-	if alive_k.is_empty():
-		return
-	var target_tile: Vector2i = world.world_to_tile(world_pos) if world_pos.x >= 0.0 else Vector2i(rng.randi_range(10, RealmWorldGen.MAP_SIZE - 11), rng.randi_range(10, RealmWorldGen.MAP_SIZE - 11))
-	match kind:
+	var wp: Vector2 = world_pos
+	if wp.x < 0.0:
+		var tx: int = rng.randi_range(12, RealmWorldGen.MAP_SIZE - 13)
+		var ty: int = rng.randi_range(12, RealmWorldGen.MAP_SIZE - 13)
+		var lt: Vector2i = _find_nearest_land_tile(Vector2i(tx, ty), 18)
+		if lt.x >= 0:
+			wp = world.tile_to_world(lt.x, lt.y)
+		else:
+			wp = WORLD_CENTER
+	var pid: String = kind
+	if kind == "meteor":
+		pid = "meteor_shower"
+	elif kind == "apex":
+		pid = "apex_raid"
+	elif kind == "champion":
+		pid = "spawn_champion"
+	elif kind == "rain":
+		pid = "storm"
+	cast_power(pid, wp, false)
+
+
+func apply_deferred_impact(kind: String, pos: Vector2, radius: float) -> void:
+	if kind == "meteor":
+		var t: Vector2i = world.world_to_tile(pos)
+		if world.in_bounds(t.x, t.y):
+			world.stamp_scorch(t.x, t.y)
+		_damage_units_aoe(pos, radius, 55.0, 64.0, 38.0, false, -1)
+		world_event_fx.emit("meteor", pos, Color(1.0, 0.56, 0.18))
+
+
+func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bool = false) -> Dictionary:
+	var clamped_wp := Vector2(
+		clampf(world_pos.x, 16.0, float(RealmWorldGen.WORLD_PX) - 16.0),
+		clampf(world_pos.y, 16.0, float(RealmWorldGen.WORLD_PX) - 16.0)
+	)
+	var base_tile: Vector2i = world.world_to_tile(clamped_wp)
+	var sz: int = RealmWorldGen.MAP_SIZE
+
+	match power_id:
+		"meteor_shower":
+			var shower_r: float = 115.0
+			var cnt: int = rng.randi_range(6, 8)
+			var subs: Array[Dictionary] = []
+			for i in range(cnt):
+				var ang: float = rng.randf() * TAU
+				var dist_r: float = sqrt(rng.randf()) * shower_r * 0.90
+				var ip := Vector2(
+					clampf(clamped_wp.x + cos(ang) * dist_r, 24.0, float(RealmWorldGen.WORLD_PX) - 24.0),
+					clampf(clamped_wp.y + sin(ang) * dist_r, 24.0, float(RealmWorldGen.WORLD_PX) - 24.0)
+				)
+				var dly: float = float(i) * rng.randf_range(0.11, 0.19)
+				subs.append({"pos": ip, "delay": dly, "radius": 52.0})
+			var pcol := Color(1.0, 0.48, 0.20)
+			_emit_power_fx("meteor_shower", clamped_wp, shower_r, pcol, cnt, Vector2(-1, -1), 0.0, subs)
+			if apply_instant_if_no_fx:
+				for si: Dictionary in subs:
+					apply_deferred_impact("meteor", si["pos"] as Vector2, float(si["radius"]))
+			_log("Y%d: Meteor shower tore across the sky!" % year, pcol, clamped_wp, "ember")
+			return {"ok": true, "msg": "Meteor Shower!", "color": pcol, "city_id": -1}
+
+		"lightning":
+			if world.in_bounds(base_tile.x, base_tile.y):
+				world.stamp_scorch(base_tile.x, base_tile.y)
+			_damage_units_aoe(clamped_wp, 46.0, 95.0, 52.0, 25.0, false, -1)
+			var lcol := Color(0.45, 0.88, 1.0)
+			_emit_power_fx("lightning", clamped_wp, 46.0, lcol, 1)
+			_log("Y%d: Sky-bolt smote the realm!" % year, lcol, clamped_wp, "storm")
+			return {"ok": true, "msg": "Lightning Strike!", "color": lcol, "city_id": -1}
+
+		"quake":
+			_damage_units_aoe(clamped_wp, 130.0, 24.0, 110.0, 45.0, false, -1)
+			var qcol := Color(0.78, 0.56, 0.34)
+			_emit_power_fx("quake", clamped_wp, 130.0, qcol, 1)
+			_log("Y%d: Great earthquake shook the continent!" % year, qcol, clamped_wp, "flame")
+			return {"ok": true, "msg": "Earthquake!", "color": qcol, "city_id": -1}
+
+		"storm":
+			weather = (weather + 1) % 3
+			var wlabel: String = "Clear Skies" if weather == 0 else ("Rainstorm" if weather == 1 else "Snow Blizzard")
+			var scol := Color(0.56, 0.78, 1.0)
+			_emit_power_fx("storm", clamped_wp, 160.0, scol, 1)
+			_log("Y%d: Weather shifted to %s." % [year, wlabel], scol, clamped_wp, "storm")
+			return {"ok": true, "msg": wlabel, "color": scol, "city_id": -1}
+
 		"golden_age":
-			var gk: Dictionary = alive_k[rng.randi() % alive_k.size()]
-			gk["food"] = float(gk["food"]) + 100.0
-			gk["gold"] = float(gk["gold"]) + 100.0
-			_log("Y%d: Golden Age over %s!" % [year, str(gk["name"])], Color(1.0, 0.88, 0.36), capital_pos_map.get(int(gk["id"]), WORLD_CENTER) as Vector2, "crown")
-			sound_cue.emit("dawn")
-		"apex":
-			if world.is_land(target_tile.x, target_tile.y):
-				var wp: Vector2 = world.tile_to_world(target_tile.x, target_tile.y)
-				var boss: Dictionary = _spawn_agent(_find_blight_kingdom_id(), -1, Race.BLIGHT, "hero", wp, true, false)
-				if not boss.is_empty():
-					boss["species"] = "apex_alpha"
-					boss["npc_idx"] = -1
-					boss["hp"] = 280.0
-					boss["max_hp"] = 280.0
-					boss["dmg"] = 26.0
-					_log("Y%d: APEX ALPHA emerged!" % year, Color(0.55, 1.0, 0.22), wp, "skull")
-					world_event_fx.emit("meteor", wp, Color(0.55, 1.0, 0.22))
-					sound_cue.emit("boss_roar")
-		"meteor":
-			if world.is_land(target_tile.x, target_tile.y):
-				world.stamp_scorch(target_tile.x, target_tile.y)
-				world.set_tile_road(target_tile.x, target_tile.y, 4)
-				var mp: Vector2 = world.tile_to_world(target_tile.x, target_tile.y)
-				world_event_fx.emit("meteor", mp, Color(1.0, 0.56, 0.18))
-				_log("Y%d: Meteor struck ancient stone!" % year, Color(1.0, 0.62, 0.22), mp, "ember")
-				sound_cue.emit("spore_burst")
-		"champion":
-			var hk: Dictionary = alive_k[rng.randi() % alive_k.size()]
-			var hc: Dictionary = _find_kingdom_capital(int(hk["id"]))
-			if not hc.is_empty():
-				var cp: Vector2i = hc["tile"]
-				var hwp: Vector2 = world.tile_to_world(cp.x, cp.y)
-				_spawn_agent(int(hk["id"]), int(hc["id"]), int(hk["race"]), "hero", hwp, true, false)
-				_log("Y%d: Champion rose in %s!" % [year, str(hk["name"])], Color(1.0, 0.92, 0.50), hwp, "crown")
-				sound_cue.emit("upgrade")
-		"rain":
-			weather = 1 if weather != 1 else 2
-			_log("Y%d: Storms sweep across the realm." % year, Color(0.52, 0.78, 1.0), WORLD_CENTER, "storm")
+			var gk: Dictionary = _find_kingdom_near(clamped_wp)
+			if gk.is_empty():
+				return {"ok": false, "msg": "No living kingdom found.", "color": Color(0.72, 0.70, 0.65), "city_id": -1}
+			gk["food"] = float(gk["food"]) + 120.0
+			gk["gold"] = float(gk["gold"]) + 120.0
+			gk["wood"] = float(gk["wood"]) + 60.0
+			var gwp: Vector2 = capital_pos_map.get(int(gk["id"]), clamped_wp) as Vector2
+			var heal_p: Vector2 = clamped_wp if gwp.distance_to(clamped_wp) > 200.0 else gwp
+			_heal_units_and_cities(heal_p, 120.0, 55.0, 75.0)
+			var gcol := Color(1.0, 0.86, 0.36)
+			_emit_power_fx("golden_age", clamped_wp, 120.0, gcol, 1)
+			_log("Y%d: Golden Age blessed %s!" % [year, str(gk["name"])], gcol, clamped_wp, "crown")
+			return {"ok": true, "msg": "Blessed %s!" % str(gk["name"]), "color": gcol, "city_id": int(gk["capital_id"])}
+
+		"bloom":
+			var rad_b: int = 11
+			var cleansed: int = 0
+			for dy in range(-rad_b, rad_b + 1):
+				for dx in range(-rad_b, rad_b + 1):
+					if dx * dx + dy * dy > rad_b * rad_b:
+						continue
+					var bx: int = base_tile.x + dx
+					var by: int = base_tile.y + dy
+					if not world.in_bounds(bx, by):
+						continue
+					var bi: int = by * sz + bx
+					if world.biomes[bi] == RealmWorldGen.Biome.BLIGHT:
+						world.biomes[bi] = RealmWorldGen.Biome.GRASSLAND
+						world._tile_colors[bi] = world._biome_color(RealmWorldGen.Biome.GRASSLAND, world.elevation[bi], bx, by, world.coast_dist[bi])
+						var ci_b: int = world.get_chunk_idx(bx, by)
+						if ci_b >= 0 and ci_b < world.chunk_images.size():
+							world._paint_single_tile_on_chunk(world.chunk_images[ci_b], bx, by)
+							world.dirty_chunks[ci_b] = true
+						cleansed += 1
+			var planted: int = 0
+			var target_trees: int = rng.randi_range(4, 7)
+			var tree_choices: Array[int] = [51, 52, 53, 54, 55, 1, 2, 3, 4, 5, 6]
+			for _p in range(42):
+				if planted >= target_trees:
+					break
+				var px_t: int = base_tile.x + rng.randi_range(-rad_b, rad_b)
+				var py_t: int = base_tile.y + rng.randi_range(-rad_b, rad_b)
+				if not world.in_bounds(px_t, py_t) or not world.is_land(px_t, py_t):
+					continue
+				var pi: int = py_t * sz + px_t
+				if world.road_grid[pi] == 0 and world.prop_grid[pi] == 0:
+					world.prop_grid[pi] = tree_choices[rng.randi() % tree_choices.size()]
+					planted += 1
+			_heal_units_and_cities(clamped_wp, 160.0, 60.0, 30.0)
+			var bcol := Color(0.42, 0.92, 0.50)
+			_emit_power_fx("bloom", clamped_wp, float(rad_b * RealmWorldGen.TILE_PX), bcol, 1)
+			_log("Y%d: Lush Bloom planted %d trees (%d cleansed)!" % [year, planted, cleansed], bcol, clamped_wp, "magic")
+			return {"ok": true, "msg": "Lush Bloom! +%d trees" % planted, "color": bcol, "city_id": -1}
+
+		"spawn_champion":
+			var ck: Dictionary = _find_kingdom_near(clamped_wp)
+			if ck.is_empty():
+				return {"ok": false, "msg": "No living kingdom found.", "color": Color(0.72, 0.70, 0.65), "city_id": -1}
+			var land_t: Vector2i = _find_nearest_land_tile(base_tile, 12)
+			if land_t.x < 0:
+				return {"ok": false, "msg": "Must cast on land.", "color": Color(0.75, 0.72, 0.65), "city_id": -1}
+			var hwp: Vector2 = world.tile_to_world(land_t.x, land_t.y)
+			var hero: Dictionary = _spawn_agent(int(ck["id"]), int(ck["capital_id"]), int(ck["race"]), "hero", hwp, true, false)
+			var ccol: Color = ck["color"] as Color
+			_emit_power_fx("spawn_champion", hwp, 56.0, ccol, 1)
+			if not hero.is_empty():
+				_log("Y%d: %s champion (%s) descended!" % [year, str(ck["name"]), str(hero["species"])], ccol, hwp, "crown")
+			return {"ok": true, "msg": "%s Hero rose!" % str(ck["name"]), "color": ccol, "city_id": int(ck["capital_id"])}
+
+		"raise_city":
+			if cities.size() >= MAX_CITIES:
+				return {"ok": false, "msg": "City limit reached (%d)." % MAX_CITIES, "color": Color(0.75, 0.72, 0.65), "city_id": -1}
+			var site_t: Vector2i = _find_clear_city_tile_near(base_tile, 12, 16.0)
+			if site_t.x < 0:
+				return {"ok": false, "msg": "Too crowded or water!", "color": Color(0.85, 0.68, 0.45), "city_id": -1}
+			var rk: Dictionary = _find_kingdom_near(clamped_wp)
+			if rk.is_empty():
+				return {"ok": false, "msg": "No living kingdom found.", "color": Color(0.72, 0.70, 0.65), "city_id": -1}
+			var rkid: int = int(rk["id"])
+			var rrace: int = int(rk["race"])
+			var nc: Dictionary = _create_city(rkid, site_t, false)
+			var ncid: int = int(nc["id"])
+			var nwp: Vector2 = world.tile_to_world(site_t.x, site_t.y)
+			for i in range(5):
+				var role_c: String = "soldier" if i == 0 else "citizen"
+				_spawn_agent(rkid, ncid, rrace, role_c, nwp + Vector2(rng.randf_range(-20.0, 20.0), rng.randf_range(-20.0, 20.0)), false, false)
+			if rrace != Race.BLIGHT:
+				_spawn_farm_cluster(rkid, ncid, site_t)
+			# Connect to nearest existing city of same kingdom if within 64 tiles
+			var best_peer: Vector2i = Vector2i(-1, -1)
+			var best_d2: float = 64.0 * 64.0
+			for oc: Dictionary in cities:
+				if int(oc["id"]) != ncid and int(oc["kingdom_id"]) == rkid:
+					var d2_c: float = Vector2(site_t).distance_squared_to(Vector2(oc["tile"] as Vector2i))
+					if d2_c < best_d2:
+						best_d2 = d2_c
+						best_peer = oc["tile"] as Vector2i
+			if best_peer.x >= 0:
+				_pave_road_line(best_peer, site_t, _race_road_kind(rrace), _race_bridge_style(rrace))
+			var rcol := Color(0.96, 0.80, 0.36)
+			_emit_power_fx("raise_city", nwp, 72.0, rcol, 1)
+			_log("Y%d: %s raised %s!" % [year, str(rk["name"]), str(nc["name"])], rcol, nwp, "gold")
+			return {"ok": true, "msg": "Founded %s!" % str(nc["name"]), "color": rcol, "city_id": ncid}
+
+		"blight_seed":
+			var brad: int = 7
+			for dy in range(-brad, brad + 1):
+				for dx in range(-brad, brad + 1):
+					if dx * dx + dy * dy <= brad * brad:
+						world.set_tile_blight(base_tile.x + dx, base_tile.y + dy)
+			var bkid: int = _find_blight_kingdom_id()
+			var r_cnt: int = rng.randi_range(2, 3)
+			for _ri in range(r_cnt):
+				var off_b := Vector2(rng.randf_range(-28.0, 28.0), rng.randf_range(-28.0, 28.0))
+				var ra: Dictionary = _spawn_agent(bkid, -1, Race.BLIGHT, "soldier", clamped_wp + off_b, false, false)
+				if not ra.is_empty():
+					ra["species"] = "slime3" if rng.randf() < 0.5 else "spore_boar"
+			_damage_units_aoe(clamped_wp, 110.0, 22.0, 24.0, 0.0, true, bkid)
+			var pcol_b := Color(0.58, 0.96, 0.24)
+			_emit_power_fx("blight_seed", clamped_wp, float(brad * RealmWorldGen.TILE_PX), pcol_b, r_cnt)
+			_log("Y%d: Blight spore cloud bloomed!" % year, pcol_b, clamped_wp, "skull")
+			return {"ok": true, "msg": "Blight Seeded!", "color": pcol_b, "city_id": -1}
+
+		"apex_raid":
+			var land_a: Vector2i = _find_nearest_land_tile(base_tile, 14)
+			if land_a.x < 0:
+				return {"ok": false, "msg": "No land nearby for portal.", "color": Color(0.75, 0.72, 0.65), "city_id": -1}
+			var awp: Vector2 = world.tile_to_world(land_a.x, land_a.y)
+			var bkid_a: int = _find_blight_kingdom_id()
+			var boss: Dictionary = _spawn_agent(bkid_a, -1, Race.BLIGHT, "hero", awp, true, false)
+			if not boss.is_empty():
+				boss["species"] = "apex_alpha"
+				boss["npc_idx"] = -1
+				boss["hp"] = 280.0
+				boss["max_hp"] = 280.0
+				boss["dmg"] = 26.0
+			for vi in range(2):
+				var voff := Vector2(-24.0 if vi == 0 else 24.0, 12.0)
+				var vg: Dictionary = _spawn_agent(bkid_a, -1, Race.BLIGHT, "soldier", awp + voff, false, false)
+				if not vg.is_empty():
+					vg["species"] = "slime3" if vi == 0 else "orc2"
+			var acol := Color(0.92, 0.24, 0.30)
+			_emit_power_fx("apex_raid", awp, 68.0, acol, 3)
+			_log("Y%d: APEX ALPHA tore through a rift!" % year, acol, awp, "skull")
+			return {"ok": true, "msg": "Apex Raid!", "color": acol, "city_id": -1}
+
+		"spark_war":
+			var ka: Dictionary = _find_kingdom_near(clamped_wp)
+			if ka.is_empty():
+				return {"ok": false, "msg": "No living kingdom found.", "color": Color(0.72, 0.70, 0.65), "city_id": -1}
+			var ida: int = int(ka["id"])
+			var cap_a: Vector2 = capital_pos_map.get(ida, clamped_wp) as Vector2
+			var kb: Dictionary = {}
+			var best_kd2: float = INF
+			for ok: Dictionary in kingdoms:
+				if not bool(ok["alive"]) or int(ok["id"]) == ida:
+					continue
+				var kp: Vector2 = capital_pos_map.get(int(ok["id"]), WORLD_CENTER) as Vector2
+				var kd2: float = cap_a.distance_squared_to(kp)
+				if kd2 < best_kd2:
+					best_kd2 = kd2
+					kb = ok
+			if kb.is_empty():
+				return {"ok": false, "msg": "Need 2 living kingdoms.", "color": Color(0.72, 0.70, 0.65), "city_id": -1}
+			var idb: int = int(kb["id"])
+			var cap_b: Vector2 = capital_pos_map.get(idb, WORLD_CENTER) as Vector2
+			var was_war: bool = (get_relation(ida, idb) == Relation.WAR)
+			if was_war:
+				set_relation(ida, idb, Relation.TRUCE)
+				var tcol := Color(0.38, 0.92, 0.62)
+				_emit_power_fx("spark_war", cap_a, 64.0, tcol, 0, cap_b)
+				_log("Y%d: Truce forged: %s & %s!" % [year, str(ka["name"]), str(kb["name"])], tcol, cap_a, "scroll")
+				return {"ok": true, "msg": "Truce: %s & %s" % [str(ka["name"]), str(kb["name"])], "color": tcol, "city_id": int(ka["capital_id"])}
+			set_relation(ida, idb, Relation.WAR)
+			var wcol := Color(0.96, 0.30, 0.28)
+			_emit_power_fx("spark_war", cap_a, 64.0, wcol, 1, cap_b)
+			_log("Y%d: %s vs %s erupted!" % [year, str(ka["name"]), str(kb["name"])], wcol, cap_a, "flame")
+			return {"ok": true, "msg": "War: %s vs %s!" % [str(ka["name"]), str(kb["name"])], "color": wcol, "city_id": int(ka["capital_id"])}
+
+		"spawn_herd":
+			var land_h: Vector2i = _find_nearest_land_tile(base_tile, 10)
+			if land_h.x < 0:
+				return {"ok": false, "msg": "Must cast on land.", "color": Color(0.75, 0.72, 0.65), "city_id": -1}
+			var h_bm: int = world.get_biome(land_h.x, land_h.y)
+			var h_wp: Vector2 = world.tile_to_world(land_h.x, land_h.y)
+			var h_cnt: int = rng.randi_range(4, 5)
+			for _hi in range(h_cnt):
+				var sp_h: String = "deer" if rng.randf() < 0.55 else "boar"
+				if h_bm == RealmWorldGen.Biome.ASH_SWAMP or h_bm == RealmWorldGen.Biome.RAINFOREST:
+					sp_h = "slime1" if rng.randf() < 0.6 else "boar"
+				elif h_bm == RealmWorldGen.Biome.SAND_BEACH:
+					sp_h = "slime2"
+				elif h_bm == RealmWorldGen.Biome.HIGHLAND or h_bm == RealmWorldGen.Biome.DESERT or h_bm == RealmWorldGen.Biome.BLIGHT:
+					sp_h = "slime3"
+				var ha: Dictionary = _spawn_agent(-1, -1, -1, "wildlife", h_wp + Vector2(rng.randf_range(-28.0, 28.0), rng.randf_range(-28.0, 28.0)), false, false)
+				if not ha.is_empty():
+					ha["species"] = sp_h
+					ha["npc_idx"] = -1
+					ha["hp"] = 30.0 if sp_h.begins_with("slime") else 24.0
+					ha["max_hp"] = ha["hp"]
+					ha["speed"] = 38.0 if sp_h == "deer" else 26.0
+			var hcol := Color(0.86, 0.76, 0.52)
+			_emit_power_fx("spawn_herd", h_wp, 56.0, hcol, h_cnt)
+			_log("Y%d: Wild herd gathered (%d creatures)." % [year, h_cnt], hcol, h_wp, "scroll")
+			return {"ok": true, "msg": "Spawned %d creatures" % h_cnt, "color": hcol, "city_id": -1}
+
+	return {"ok": false, "msg": "Unknown power.", "color": Color.GRAY, "city_id": -1}
+
+
+func _emit_power_fx(kind: String, pos: Vector2, radius: float, col: Color, count: int = 1, target_pos: Vector2 = Vector2(-1, -1), delay: float = 0.0, sub_impacts: Array[Dictionary] = []) -> void:
+	power_fx_triggered.emit({
+		"kind": kind,
+		"pos": pos,
+		"radius": radius,
+		"color": col,
+		"count": count,
+		"target_pos": target_pos,
+		"delay": delay,
+		"sub_impacts": sub_impacts,
+	})
+
+
+func _find_nearest_land_tile(origin: Vector2i, max_r: int = 14) -> Vector2i:
+	if world.in_bounds(origin.x, origin.y) and world.is_land(origin.x, origin.y):
+		return origin
+	for r in range(1, max_r + 1):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if absi(dx) != r and absi(dy) != r:
+					continue
+				var tx: int = origin.x + dx
+				var ty: int = origin.y + dy
+				if world.in_bounds(tx, ty) and world.is_land(tx, ty):
+					return Vector2i(tx, ty)
+	return Vector2i(-1, -1)
+
+
+func _find_clear_city_tile_near(origin: Vector2i, max_r: int, min_city_dist: float) -> Vector2i:
+	var min_d2: float = min_city_dist * min_city_dist
+	for r in range(0, max_r + 1):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if r > 0 and absi(dx) != r and absi(dy) != r:
+					continue
+				var tx: int = origin.x + dx
+				var ty: int = origin.y + dy
+				if not world.in_bounds(tx, ty) or not world.is_land(tx, ty):
+					continue
+				var bm: int = world.get_biome(tx, ty)
+				if bm == RealmWorldGen.Biome.MOUNTAIN or bm == RealmWorldGen.Biome.SNOW_PEAK:
+					continue
+				var clear: bool = true
+				for ec: Dictionary in cities:
+					if Vector2(ec["tile"] as Vector2i).distance_squared_to(Vector2(float(tx), float(ty))) < min_d2:
+						clear = false
+						break
+				if clear:
+					return Vector2i(tx, ty)
+	return Vector2i(-1, -1)
+
+
+func _find_kingdom_near(wp: Vector2) -> Dictionary:
+	var t: Vector2i = world.world_to_tile(wp)
+	if world.in_bounds(t.x, t.y):
+		var oid: int = world.owner_grid[t.y * RealmWorldGen.MAP_SIZE + t.x]
+		if oid >= 0:
+			var ok: Dictionary = get_kingdom(oid)
+			if not ok.is_empty() and bool(ok["alive"]):
+				return ok
+	var best: Dictionary = {}
+	var best_d2: float = INF
+	for k: Dictionary in kingdoms:
+		if not bool(k["alive"]):
+			continue
+		var kp: Vector2 = capital_pos_map.get(int(k["id"]), WORLD_CENTER) as Vector2
+		var d2: float = wp.distance_squared_to(kp)
+		if d2 < best_d2:
+			best_d2 = d2
+			best = k
+	return best
+
+
+func _damage_units_aoe(center: Vector2, radius: float, unit_dmg: float, knockback: float, city_dmg: float, exclude_blight: bool = false, attacker_kid: int = -1) -> int:
+	var r2: float = radius * radius
+	var hits: int = 0
+	var max_w: float = float(RealmWorldGen.WORLD_PX) - 8.0
+	for a: Dictionary in agents:
+		if float(a["hp"]) <= 0.0:
+			continue
+		if exclude_blight and int(a["race"]) == Race.BLIGHT:
+			continue
+		var p: Vector2 = a["pos"]
+		var d2: float = center.distance_squared_to(p)
+		if d2 <= r2:
+			var falloff: float = lerpf(1.0, 0.45, sqrt(d2) / maxf(radius, 1.0))
+			a["hp"] = float(a["hp"]) - unit_dmg * falloff
+			a["flash"] = 1.0
+			if knockback > 0.0:
+				var push: Vector2 = (p - center).normalized() if d2 > 1.0 else Vector2(rng.randf_range(-1.0, 1.0), rng.randf_range(-1.0, 1.0)).normalized()
+				var np: Vector2 = p + push * knockback * falloff
+				a["pos"] = Vector2(clampf(np.x, 8.0, max_w), clampf(np.y, 8.0, max_w))
+			if float(a["hp"]) <= 0.0:
+				total_deaths += 1
+				if ghosts.size() < MAX_GHOSTS and (bool(a["is_hero"]) or str(a["role"]) == "soldier"):
+					ghosts.append({"pos": a["pos"] as Vector2, "age": 0.0, "ttl": 2.4})
+			hits += 1
+	if city_dmg > 0.0:
+		for c: Dictionary in cities:
+			var ct: Vector2i = c["tile"]
+			var cwp: Vector2 = world.tile_to_world(ct.x, ct.y)
+			if center.distance_squared_to(cwp) <= (radius + 24.0) * (radius + 24.0):
+				c["under_siege"] = true
+				c["siege_timer"] = 3.5
+				c["siege_flash"] = 1.0
+				if attacker_kid >= 0 and int(c["kingdom_id"]) != attacker_kid:
+					_siege_city(c, attacker_kid, city_dmg)
+				else:
+					c["hp"] = maxf(18.0, float(c["hp"]) - city_dmg)
+	return hits
+
+
+func _heal_units_and_cities(center: Vector2, radius: float, unit_heal: float, city_heal: float) -> void:
+	var r2: float = radius * radius
+	for a: Dictionary in agents:
+		if float(a["hp"]) > 0.0 and center.distance_squared_to(a["pos"] as Vector2) <= r2:
+			a["hp"] = minf(float(a["max_hp"]), float(a["hp"]) + unit_heal)
+	for c: Dictionary in cities:
+		var ct: Vector2i = c["tile"]
+		if center.distance_squared_to(world.tile_to_world(ct.x, ct.y)) <= r2:
+			c["hp"] = minf(float(c["max_hp"]), float(c["hp"]) + city_heal)
 
 
 func _trigger_random_world_event() -> void:

@@ -123,6 +123,14 @@ func play(sfx_name: String, vol_db: float = -8.0) -> void:
 		_jitter_state = int((_jitter_state * 1103515245 + 12345) & 0x7FFFFFFF)
 		var r01: float = float(_jitter_state) / 2147483647.0
 		pitch = lerpf(0.94, 1.06, r01)
+	elif sfx_name == "meteor_whistle" or sfx_name == "explosion" or sfx_name == "thunder" or sfx_name == "quake" or sfx_name == "portal" or sfx_name == "plague":
+		_jitter_state = int((_jitter_state * 1103515245 + 12345) & 0x7FFFFFFF)
+		var r02: float = float(_jitter_state) / 2147483647.0
+		pitch = lerpf(0.93, 1.07, r02)
+	elif sfx_name == "bless" or sfx_name == "bloom":
+		_jitter_state = int((_jitter_state * 1103515245 + 12345) & 0x7FFFFFFF)
+		var r03: float = float(_jitter_state) / 2147483647.0
+		pitch = lerpf(0.97, 1.03, r03)
 	chosen.stream = stream
 	chosen.volume_db = vol_db
 	chosen.pitch_scale = pitch
@@ -148,6 +156,15 @@ func _build_all_clips() -> void:
 	_clips["victory"] = _make_horn_harp_swell([261.63, 329.63, 392.00, 523.25, 659.25], 0.12, 0.60, 0.34, false)
 	_clips["gameover"] = _make_horn_harp_swell([261.63, 233.08, 196.00, 146.83], 0.18, 0.55, 0.32, true)
 	_clips["alert"] = _make_brass_call([587.33, 880.00, 587.33], 0.085, 0.28)
+	# v7.0.0 Power VFX multi-harmonic sound cues
+	_clips["meteor_whistle"] = _make_meteor_whistle(0.62, 0.28)
+	_clips["explosion"] = _make_explosion_boom(0.58, 0.48)
+	_clips["thunder"] = _make_thunder_crack(0.88, 0.46)
+	_clips["quake"] = _make_quake_rumble(0.92, 0.44)
+	_clips["bless"] = _make_horn_harp_swell([293.66, 369.99, 440.00, 587.33, 739.99], 0.08, 0.56, 0.30, false)
+	_clips["bloom"] = _make_harp_arpeggio([329.63, 392.00, 493.88, 659.25, 783.99], 0.065, 0.26)
+	_clips["portal"] = _make_portal_rift(0.64, 0.38)
+	_clips["plague"] = _make_plague_cloud(0.46, 0.34)
 
 
 func _finish_wav(data: PackedByteArray) -> AudioStreamWAV:
@@ -375,4 +392,146 @@ func _make_brass_call(freqs: Array, note_dur: float, amp: float) -> AudioStreamW
 			var env: float = clampf(t / 0.08, 0.0, 1.0) * pow(1.0 - t, 1.15)
 			var sig: float = lp * env * amp
 			data.encode_s16((base_i + j) * 2, clampi(int(round(sig * 32767.0)), -32767, 32767))
+	return _finish_wav(data)
+
+
+func _make_meteor_whistle(duration: float, amp: float) -> AudioStreamWAV:
+	var count: int = maxi(64, int(round(duration * float(SAMPLE_RATE))))
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var ph: float = 0.0
+	var rng_s: int = 1122334
+	var lp: float = 0.0
+	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
+	var inv_c: float = 1.0 / float(count)
+	for i in range(count):
+		var t: float = float(i) * inv_c
+		var freq: float = lerpf(1420.0, 260.0, pow(t, 0.72))
+		ph += TAU * freq * inv_sr
+		rng_s = int((rng_s * 1103515245 + 12345) & 0x7FFFFFFF)
+		var nz: float = (float(rng_s) / 1073741824.0) - 1.0
+		lp = lerpf(lp, nz, lerpf(0.08, 0.30, t))
+		var env: float = clampf(t / 0.16, 0.0, 1.0) * pow(1.0 - maxf(0.0, (t - 0.65) / 0.35), 1.4)
+		var tone: float = (sin(ph) * 0.45 + sin(ph * 1.5) * 0.15 + lp * 0.55) * env * amp
+		data.encode_s16(i * 2, clampi(int(round(clampf(tone, -0.98, 0.98) * 32767.0)), -32767, 32767))
+	return _finish_wav(data)
+
+
+func _make_explosion_boom(duration: float, amp: float) -> AudioStreamWAV:
+	var count: int = maxi(64, int(round(duration * float(SAMPLE_RATE))))
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var ph: float = 0.0
+	var rng_s: int = 4455667
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
+	var inv_c: float = 1.0 / float(count)
+	for i in range(count):
+		var t: float = float(i) * inv_c
+		var freq: float = lerpf(135.0, 34.0, pow(t, 0.42))
+		ph += TAU * freq * inv_sr
+		rng_s = int((rng_s * 1103515245 + 12345) & 0x7FFFFFFF)
+		var nz: float = (float(rng_s) / 1073741824.0) - 1.0
+		lp1 = lerpf(lp1, nz, lerpf(0.45, 0.05, t))
+		lp2 = lerpf(lp2, lp1, 0.16)
+		var sub: float = sin(ph) * pow(1.0 - t, 1.8) * 0.72
+		var crack: float = lp1 * pow(1.0 - t, 3.6) * 0.55
+		var tail: float = lp2 * pow(1.0 - t, 1.3) * 0.48
+		var env_in: float = clampf(t / 0.012, 0.0, 1.0)
+		var sig: float = tanh((sub + crack + tail) * 1.35) * env_in * amp
+		data.encode_s16(i * 2, clampi(int(round(sig * 32767.0)), -32767, 32767))
+	return _finish_wav(data)
+
+
+func _make_thunder_crack(duration: float, amp: float) -> AudioStreamWAV:
+	var count: int = maxi(64, int(round(duration * float(SAMPLE_RATE))))
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var ph: float = 0.0
+	var rng_s: int = 9988771
+	var lp: float = 0.0
+	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
+	var inv_c: float = 1.0 / float(count)
+	for i in range(count):
+		var t: float = float(i) * inv_c
+		ph += TAU * lerpf(92.0, 30.0, t) * inv_sr
+		rng_s = int((rng_s * 1103515245 + 12345) & 0x7FFFFFFF)
+		var nz: float = (float(rng_s) / 1073741824.0) - 1.0
+		lp = lerpf(lp, nz, lerpf(0.75, 0.04, pow(t, 0.55)))
+		var snap: float = nz * pow(1.0 - minf(t * 9.0, 1.0), 2.5) * 0.65
+		var swell: float = (0.72 + 0.28 * sin(t * TAU * 4.5)) * lp * pow(1.0 - t, 1.35) * 0.78
+		var rumble: float = sin(ph) * pow(1.0 - t, 1.6) * 0.35
+		var sig: float = tanh((snap + swell + rumble) * 1.25) * clampf(t / 0.008, 0.0, 1.0) * amp
+		data.encode_s16(i * 2, clampi(int(round(sig * 32767.0)), -32767, 32767))
+	return _finish_wav(data)
+
+
+func _make_quake_rumble(duration: float, amp: float) -> AudioStreamWAV:
+	var count: int = maxi(64, int(round(duration * float(SAMPLE_RATE))))
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var ph: float = 0.0
+	var rng_s: int = 6611442
+	var lp: float = 0.0
+	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
+	var inv_c: float = 1.0 / float(count)
+	for i in range(count):
+		var t: float = float(i) * inv_c
+		var freq: float = lerpf(68.0, 28.0, t) + sin(t * TAU * 11.0) * 8.0
+		ph += TAU * freq * inv_sr
+		rng_s = int((rng_s * 1103515245 + 12345) & 0x7FFFFFFF)
+		var nz: float = (float(rng_s) / 1073741824.0) - 1.0
+		lp = lerpf(lp, nz, 0.09)
+		var trem: float = 0.75 + 0.25 * sin(t * TAU * 6.5)
+		var env: float = clampf(t / 0.08, 0.0, 1.0) * pow(1.0 - t, 1.2)
+		var sig: float = tanh((sin(ph) * 0.65 + lp * 0.70) * trem * 1.4) * env * amp
+		data.encode_s16(i * 2, clampi(int(round(sig * 32767.0)), -32767, 32767))
+	return _finish_wav(data)
+
+
+func _make_portal_rift(duration: float, amp: float) -> AudioStreamWAV:
+	var count: int = maxi(64, int(round(duration * float(SAMPLE_RATE))))
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var p1: float = 0.0
+	var p2: float = 0.0
+	var rng_s: int = 5152531
+	var lp: float = 0.0
+	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
+	var inv_c: float = 1.0 / float(count)
+	for i in range(count):
+		var t: float = float(i) * inv_c
+		var f: float = 98.0 + sin(t * PI) * 58.0 - t * 24.0
+		p1 += TAU * f * inv_sr
+		p2 += TAU * (f * 1.498) * inv_sr # eerie resonant fifth
+		rng_s = int((rng_s * 1103515245 + 12345) & 0x7FFFFFFF)
+		var nz: float = (float(rng_s) / 1073741824.0) - 1.0
+		lp = lerpf(lp, nz, 0.14)
+		var env: float = clampf(t / 0.12, 0.0, 1.0) * pow(1.0 - t, 1.35)
+		var drone: float = tanh((sin(p1) * 0.55 + sin(p2) * 0.38 + sin(p1 * 2.0) * 0.18) * 1.4)
+		var sig: float = (drone * 0.72 + lp * 0.28) * env * amp
+		data.encode_s16(i * 2, clampi(int(round(sig * 32767.0)), -32767, 32767))
+	return _finish_wav(data)
+
+
+func _make_plague_cloud(duration: float, amp: float) -> AudioStreamWAV:
+	var count: int = maxi(64, int(round(duration * float(SAMPLE_RATE))))
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var ph: float = 0.0
+	var rng_s: int = 3141592
+	var lp: float = 0.0
+	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
+	var inv_c: float = 1.0 / float(count)
+	for i in range(count):
+		var t: float = float(i) * inv_c
+		var bub: float = 110.0 + sin(t * TAU * 15.0) * 35.0
+		ph += TAU * bub * inv_sr
+		rng_s = int((rng_s * 1103515245 + 12345) & 0x7FFFFFFF)
+		var nz: float = (float(rng_s) / 1073741824.0) - 1.0
+		lp = lerpf(lp, nz, lerpf(0.24, 0.07, t))
+		var env: float = clampf(t / 0.06, 0.0, 1.0) * pow(1.0 - t, 1.35)
+		var sig: float = (sin(ph) * 0.38 + lp * 0.62) * env * amp
+		data.encode_s16(i * 2, clampi(int(round(sig * 32767.0)), -32767, 32767))
 	return _finish_wav(data)

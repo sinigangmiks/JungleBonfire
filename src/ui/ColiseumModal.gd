@@ -1,9 +1,11 @@
 class_name ColiseumModal
 extends Control
 
-## Living Realms v15.0.0 — Royal Cartographer Grand Coliseum Modal.
-## Owns instantiating/freeing res://src/world/ColiseumArena.tscn inside an isolated
-## 640x360 SubViewport so Coliseum camera zoom/shake never fights the main map camera.
+## Living Realms v15.1.0 — Royal Cartographer Grand Coliseum Modal.
+## Full-screen PRESET_FULL_RECT overlay displaying a detached 640x360 SubViewport
+## via a full-bleed TextureRect (STRETCH_KEEP_ASPECT_COVERED, NEAREST) with smart
+## per-edge cutout clearance, tap-to-aim hazard casting, hero cycling, and a
+## pooled 4-Empire / 8-Empire visual bracket ladder.
 
 signal coliseum_opened()
 signal coliseum_closed(last_results: Array)
@@ -12,6 +14,9 @@ signal fallout_applied(result: Dictionary)
 const ARENA_SCENE_PATH: String = "res://src/world/ColiseumArena.tscn"
 const STAGE_W: int = 640
 const STAGE_H: int = 360
+const MAX_LOBBY_W: float = 920.0
+const MAX_FALLOUT_W: float = 720.0
+const MAX_DOCK_W: float = 980.0
 
 var _sim: RealmWorldSim = null
 var _atlas: AssetAtlas = null
@@ -21,10 +26,13 @@ var _is_open: bool = false
 var _in_arena: bool = false
 var _speed_mult: float = 1.0
 var _target_side: int = 1 # Default god intervention targets Fighter B (rival)
+var _armed_tap_hazard: String = "lightning"
 var _selected_mode: String = "1v1"
 var _selected_stake: String = "relic_trophy"
 var _pick_idx_a: int = 0
 var _pick_idx_b: int = 1
+var _hero_offset_a: int = 0
+var _hero_offset_b: int = 0
 var _kingdom_choices: Array[int] = []
 var _bracket: Dictionary = {}
 var _active_match: Dictionary = {}
@@ -33,19 +41,32 @@ var _last_results: Array[Dictionary] = []
 var _arena_scene_res: PackedScene = null
 var _last_fallout_summary: Dictionary = {}
 var _last_fallout_result: Dictionary = {}
+var _last_tap_msec: int = 0
+var _last_tap_pos: Vector2 = Vector2.ZERO
 
-# UI chrome refs
-var _margin_wrap: MarginContainer = null
-var _main_panel: PanelContainer = null
-var _lobby_view: VBoxContainer = null
-var _arena_view: VBoxContainer = null
-var _fallout_view: VBoxContainer = null
+# Detached SubViewport & Full-Bleed Stage
+var _sub_vp: SubViewport = null
+var _stage_rect: TextureRect = null
+
+# Views & Margin Wrappers
+var _dimmer: ColorRect = null
+var _lobby_view: Control = null
+var _lobby_margin: MarginContainer = null
+var _lobby_panel: PanelContainer = null
+var _arena_view: Control = null
+var _arena_hud_margin: MarginContainer = null
+var _bottom_dock_wrap: HBoxContainer = null
+var _fallout_view: Control = null
+var _fallout_margin: MarginContainer = null
+var _fallout_panel: PanelContainer = null
 
 # Lobby widgets
 var _mode_btns: Dictionary = {}
 var _stake_btns: Dictionary = {}
 var _stake_desc_lbl: Label = null
 var _lobby_note_lbl: Label = null
+var _lobby_ladder_wrap: VBoxContainer = null
+var _lobby_ladder_pool: Dictionary = {}
 var _card_a_port: TextureRect = null
 var _card_a_bar: ColorRect = null
 var _card_a_name: Label = null
@@ -54,23 +75,29 @@ var _card_b_port: TextureRect = null
 var _card_b_bar: ColorRect = null
 var _card_b_name: Label = null
 var _card_b_meta: Label = null
+var _hero_prev_a: Button = null
+var _hero_next_a: Button = null
+var _hero_prev_b: Button = null
+var _hero_next_b: Button = null
 
-# Live Arena widgets
+# Live Arena floating HUD widgets
 var _hud_a_port: TextureRect = null
 var _hud_a_name: Label = null
+var _hud_a_empire: Label = null
 var _hud_a_hp: ProgressBar = null
 var _hud_a_hp_lbl: Label = null
 var _hud_b_port: TextureRect = null
 var _hud_b_name: Label = null
+var _hud_b_empire: Label = null
 var _hud_b_hp: ProgressBar = null
 var _hud_b_hp_lbl: Label = null
 var _round_lbl: Label = null
 var _timer_lbl: Label = null
 var _speed_btn: Button = null
 var _target_btn: Button = null
+var _bolt_btn: Button = null
+var _lava_btn: Button = null
 var _ticker_lbl: Label = null
-var _sub_vp: SubViewport = null
-var _sub_vpc: SubViewportContainer = null
 
 # Fallout widgets
 var _fallout_title: Label = null
@@ -80,11 +107,13 @@ var _fallout_winner_lbl: Label = null
 var _fallout_tag_lbl: Label = null
 var _fallout_details_lbl: Label = null
 var _fallout_bracket_lbl: Label = null
+var _fallout_ladder_wrap: VBoxContainer = null
+var _fallout_ladder_pool: Dictionary = {}
 var _next_bout_btn: Button = null
 
 
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	_enforce_full_rect()
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	visible = false
@@ -97,8 +126,16 @@ func _process(_delta: float) -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_RESIZED and _built:
-		_apply_safe_margins()
+	if what == NOTIFICATION_RESIZED:
+		_enforce_full_rect()
+		if _built:
+			_apply_safe_margins()
+
+
+func _enforce_full_rect() -> void:
+	if anchor_left != 0.0 or anchor_top != 0.0 or anchor_right != 1.0 or anchor_bottom != 1.0 \
+		or offset_left != 0.0 or offset_top != 0.0 or offset_right != 0.0 or offset_bottom != 0.0:
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
 func setup(sim: RealmWorldSim, atlas: AssetAtlas, audio: AudioSystem) -> void:
@@ -123,8 +160,36 @@ func get_active_arena() -> ColiseumArena:
 	return null
 
 
+## Maps a local point inside ArenaStageRect into clamped [0..640, 0..360] arena coords,
+## matching TextureRect.STRETCH_KEEP_ASPECT_COVERED exactly across 16:9 / 20:9 / 4:3 screens.
+func map_stage_touch_to_arena(local_pos: Vector2) -> Vector2:
+	var rs: Vector2 = Vector2.ZERO
+	if _stage_rect != null:
+		rs = _stage_rect.size
+	if rs.x <= 1.0 or rs.y <= 1.0:
+		rs = size
+	if rs.x <= 1.0 or rs.y <= 1.0:
+		var vp: Viewport = get_viewport()
+		if vp != null:
+			rs = vp.get_visible_rect().size
+	if rs.x <= 1.0 or rs.y <= 1.0:
+		return Vector2(float(STAGE_W) * 0.5, float(STAGE_H) * 0.5)
+
+	var scale_f: float = maxf(rs.x / float(STAGE_W), rs.y / float(STAGE_H))
+	if scale_f <= 0.0001:
+		return Vector2(float(STAGE_W) * 0.5, float(STAGE_H) * 0.5)
+	var drawn_sz := Vector2(float(STAGE_W) * scale_f, float(STAGE_H) * scale_f)
+	var crop_off: Vector2 = (drawn_sz - rs) * 0.5
+	var mapped: Vector2 = (local_pos + crop_off) / scale_f
+	return Vector2(
+		clampf(mapped.x, 0.0, float(STAGE_W)),
+		clampf(mapped.y, 0.0, float(STAGE_H))
+	)
+
+
 func open_lobby() -> void:
 	_ensure_built()
+	_enforce_full_rect()
 	_refresh_kingdom_choices()
 	_teardown_arena()
 	_apply_safe_margins()
@@ -142,6 +207,7 @@ func open_lobby() -> void:
 
 func close_coliseum() -> void:
 	_teardown_arena()
+	_arena_scene_res = null
 	if _atlas != null:
 		_atlas.release_arena_cache()
 	var results_copy: Array = _last_results.duplicate(true)
@@ -154,8 +220,9 @@ func close_coliseum() -> void:
 		coliseum_closed.emit(results_copy)
 
 
-func launch_bout(mode: String, kid_a: int, kid_b: int, stake_id: String) -> bool:
+func launch_bout(mode: String, kid_a: int, kid_b: int, stake_id: String, hero_off_a: int = 0, hero_off_b: int = 0) -> bool:
 	_ensure_built()
+	_enforce_full_rect()
 	_refresh_kingdom_choices()
 	_apply_safe_margins()
 
@@ -165,16 +232,8 @@ func launch_bout(mode: String, kid_a: int, kid_b: int, stake_id: String) -> bool
 	_selected_mode = norm_mode
 	_selected_stake = stake_id if ColiseumSystem.STAKES.has(stake_id) else "relic_trophy"
 
-	var seeds: Array[int] = []
-	if kid_a >= 0:
-		seeds.append(kid_a)
-	if kid_b >= 0 and not seeds.has(kid_b):
-		seeds.append(kid_b)
-	for kc: int in _kingdom_choices:
-		if not seeds.has(kc):
-			seeds.append(kc)
-
-	_bracket = ColiseumSystem.build_bracket(_sim, _selected_mode, seeds, _selected_stake, kid_a, kid_b)
+	var seeds: Array[int] = _build_seed_order(kid_a, kid_b)
+	_bracket = ColiseumSystem.build_bracket(_sim, _selected_mode, seeds, _selected_stake, kid_a, kid_b, hero_off_a, hero_off_b)
 	_last_results.clear()
 
 	var was_open: bool = _is_open
@@ -184,6 +243,18 @@ func launch_bout(mode: String, kid_a: int, kid_b: int, stake_id: String) -> bool
 		coliseum_opened.emit()
 
 	return _start_current_bracket_match()
+
+
+func _build_seed_order(kid_a: int, kid_b: int) -> Array[int]:
+	var seeds: Array[int] = []
+	if kid_a >= 0:
+		seeds.append(kid_a)
+	if kid_b >= 0 and not seeds.has(kid_b):
+		seeds.append(kid_b)
+	for kc: int in _kingdom_choices:
+		if not seeds.has(kc):
+			seeds.append(kc)
+	return seeds
 
 
 func _start_current_bracket_match() -> bool:
@@ -200,7 +271,7 @@ func _start_current_bracket_match() -> bool:
 	_teardown_arena()
 	if _arena_scene_res == null and ResourceLoader.exists(ARENA_SCENE_PATH):
 		_arena_scene_res = load(ARENA_SCENE_PATH) as PackedScene
-	if _arena_scene_res == null:
+	if _arena_scene_res == null or _sub_vp == null:
 		return false
 
 	var inst: Node = _arena_scene_res.instantiate()
@@ -211,6 +282,10 @@ func _start_current_bracket_match() -> bool:
 
 	_arena_node = inst as ColiseumArena
 	_sub_vp.add_child(_arena_node)
+	_sub_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	if _stage_rect != null:
+		_stage_rect.texture = _sub_vp.get_texture()
+
 	_arena_node.match_finished.connect(_on_arena_match_finished)
 	_arena_node.intervention_triggered.connect(_on_arena_intervention)
 	_arena_node.arena_log_event.connect(_on_arena_log_event)
@@ -221,12 +296,15 @@ func _start_current_bracket_match() -> bool:
 	_show_view("arena")
 	_prepare_arena_hud()
 	_refresh_arena_hud()
+	_apply_safe_margins()
 	_play_sfx("alert")
 	return true
 
 
 func _teardown_arena() -> void:
 	_in_arena = false
+	if _sub_vp != null:
+		_sub_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	if _arena_node != null and is_instance_valid(_arena_node):
 		if _arena_node.match_finished.is_connected(_on_arena_match_finished):
 			_arena_node.match_finished.disconnect(_on_arena_match_finished)
@@ -251,73 +329,130 @@ func _ensure_built() -> void:
 	_built = true
 	theme = PixelTheme.build_atlas_theme()
 
-	# Full-screen dark espresso dimmer blocking map touch input
-	var dimmer := ColorRect.new()
-	dimmer.set_anchors_preset(Control.PRESET_FULL_RECT)
-	dimmer.color = Color(0.035, 0.024, 0.016, 0.94)
-	dimmer.mouse_filter = Control.MOUSE_FILTER_STOP
-	add_child(dimmer)
+	# Detached ArenaSubViewport (live direct child of ColiseumModal, NOT inside SubViewportContainer)
+	_sub_vp = SubViewport.new()
+	_sub_vp.name = "ArenaSubViewport"
+	_sub_vp.size = Vector2i(STAGE_W, STAGE_H)
+	_sub_vp.disable_3d = true
+	_sub_vp.transparent_bg = false
+	_sub_vp.handle_input_locally = false
+	_sub_vp.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
+	_sub_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(_sub_vp)
 
-	_margin_wrap = MarginContainer.new()
-	_margin_wrap.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(_margin_wrap)
+	# Full-screen dark espresso dimmer for Lobby / Fallout backdrops
+	_dimmer = ColorRect.new()
+	_dimmer.name = "BackdropDimmer"
+	_dimmer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_dimmer.color = Color(0.035, 0.024, 0.016, 0.94)
+	_dimmer.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_dimmer)
+
+	_build_arena_view()
+	_build_lobby_view()
+	_build_fallout_view()
 	_apply_safe_margins()
-
-	_main_panel = PanelContainer.new()
-	_main_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_main_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_main_panel.add_theme_stylebox_override("panel", PixelTheme.make_9p("frame_panel_9p.png", 20.0, 14.0, 12.0))
-	_margin_wrap.add_child(_main_panel)
-
-	var root_stack := VBoxContainer.new()
-	root_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	root_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	root_stack.add_theme_constant_override("separation", 8)
-	_main_panel.add_child(root_stack)
-
-	_build_lobby_view(root_stack)
-	_build_arena_view(root_stack)
-	_build_fallout_view(root_stack)
 	_show_view("lobby")
 
 
 func _apply_safe_margins() -> void:
-	if _margin_wrap == null:
-		return
-	var pad_l: int = 16
-	var pad_r: int = 16
-	var pad_t: int = 12
-	var pad_b: int = 12
-	var win_sz: Vector2i = DisplayServer.window_get_size()
-	var safe: Rect2i = DisplayServer.get_display_safe_area()
 	var vp: Viewport = get_viewport()
-	if vp != null and win_sz.x > 0 and win_sz.y > 0 and safe.size.x > 0 and safe.size.y > 0:
-		var vp_sz: Vector2 = vp.get_visible_rect().size
-		var sx: float = vp_sz.x / float(win_sz.x)
-		var sy: float = vp_sz.y / float(win_sz.y)
-		pad_l = maxi(pad_l, int(ceilf(float(safe.position.x) * sx)) + 8)
-		pad_t = maxi(pad_t, int(ceilf(float(safe.position.y) * sy)) + 6)
-		pad_r = maxi(pad_r, int(ceilf(float(win_sz.x - safe.end.x) * sx)) + 8)
-		pad_b = maxi(pad_b, int(ceilf(float(win_sz.y - safe.end.y) * sy)) + 6)
-	_margin_wrap.add_theme_constant_override("margin_left", pad_l)
-	_margin_wrap.add_theme_constant_override("margin_right", pad_r)
-	_margin_wrap.add_theme_constant_override("margin_top", pad_t)
-	_margin_wrap.add_theme_constant_override("margin_bottom", pad_b)
+	var vp_sz: Vector2 = size
+	if (vp_sz.x <= 1.0 or vp_sz.y <= 1.0) and vp != null:
+		vp_sz = vp.get_visible_rect().size
+	if vp_sz.x <= 1.0 or vp_sz.y <= 1.0:
+		vp_sz = Vector2(1280.0, 720.0)
+
+	var win_sz: Vector2i = DisplayServer.window_get_size()
+	var sx: float = vp_sz.x / float(maxi(1, win_sz.x)) if win_sz.x > 0 else 1.0
+	var sy: float = vp_sz.y / float(maxi(1, win_sz.y)) if win_sz.y > 0 else 1.0
+
+	var cut_l: int = 0
+	var cut_r: int = 0
+	var cut_t: int = 0
+	var cut_b: int = 0
+	if win_sz.x > 0 and win_sz.y > 0:
+		var cutouts: Array[Rect2] = DisplayServer.get_display_cutouts()
+		for c_phys: Rect2 in cutouts:
+			var cv := Rect2(c_phys.position.x * sx, c_phys.position.y * sy, c_phys.size.x * sx, c_phys.size.y * sy)
+			if cv.size.x <= 0.0 or cv.size.y <= 0.0:
+				continue
+			if cv.position.x <= vp_sz.x * 0.20 and cv.end.x < vp_sz.x * 0.35:
+				cut_l = maxi(cut_l, int(ceilf(cv.end.x)) + 8)
+			elif cv.end.x >= vp_sz.x * 0.80 and cv.position.x > vp_sz.x * 0.65:
+				cut_r = maxi(cut_r, int(ceilf(vp_sz.x - cv.position.x)) + 8)
+			elif cv.position.y <= vp_sz.y * 0.20 and cv.end.y < vp_sz.y * 0.30:
+				cut_t = maxi(cut_t, int(ceilf(cv.end.y)) + 6)
+			elif cv.end.y >= vp_sz.y * 0.80 and cv.position.y > vp_sz.y * 0.70:
+				cut_b = maxi(cut_b, int(ceilf(vp_sz.y - cv.position.y)) + 6)
+
+		var safe: Rect2i = DisplayServer.get_display_safe_area()
+		if safe.size.x > 0 and safe.size.y > 0:
+			var safe_l: int = int(ceilf(float(safe.position.x) * sx))
+			var safe_t: int = int(ceilf(float(safe.position.y) * sy))
+			var safe_r: int = int(ceilf(float(win_sz.x - safe.end.x) * sx))
+			var safe_b: int = int(ceilf(float(win_sz.y - safe.end.y) * sy))
+			# Only fold in non-trivial inset edges so smart per-edge clearance stays tight
+			if safe_l > 8 and safe_l < int(vp_sz.x * 0.25):
+				cut_l = maxi(cut_l, safe_l + 6)
+			if safe_r > 8 and safe_r < int(vp_sz.x * 0.25):
+				cut_r = maxi(cut_r, safe_r + 6)
+			if safe_t > 6 and safe_t < int(vp_sz.y * 0.20):
+				cut_t = maxi(cut_t, safe_t + 4)
+			if safe_b > 6 and safe_b < int(vp_sz.y * 0.20):
+				cut_b = maxi(cut_b, safe_b + 4)
+
+	var a_l: int = maxi(12, cut_l)
+	var a_r: int = maxi(12, cut_r)
+	var a_t: int = maxi(8, cut_t)
+	var a_b: int = maxi(8, cut_b)
+	if _arena_hud_margin != null:
+		_arena_hud_margin.add_theme_constant_override("margin_left", a_l)
+		_arena_hud_margin.add_theme_constant_override("margin_right", a_r)
+		_arena_hud_margin.add_theme_constant_override("margin_top", a_t)
+		_arena_hud_margin.add_theme_constant_override("margin_bottom", a_b)
+
+	var m_l: int = maxi(16, cut_l)
+	var m_r: int = maxi(16, cut_r)
+	var m_t: int = maxi(10, cut_t)
+	var m_b: int = maxi(10, cut_b)
+	if _lobby_margin != null:
+		_lobby_margin.add_theme_constant_override("margin_left", m_l)
+		_lobby_margin.add_theme_constant_override("margin_right", m_r)
+		_lobby_margin.add_theme_constant_override("margin_top", m_t)
+		_lobby_margin.add_theme_constant_override("margin_bottom", m_b)
+	if _fallout_margin != null:
+		_fallout_margin.add_theme_constant_override("margin_left", m_l)
+		_fallout_margin.add_theme_constant_override("margin_right", m_r)
+		_fallout_margin.add_theme_constant_override("margin_top", m_t)
+		_fallout_margin.add_theme_constant_override("margin_bottom", m_b)
+
+	var usable_w: float = maxf(480.0, vp_sz.x - float(m_l + m_r) - 16.0)
+	if _lobby_panel != null:
+		_lobby_panel.custom_minimum_size = Vector2(minf(usable_w, MAX_LOBBY_W), 0.0)
+	if _fallout_panel != null:
+		_fallout_panel.custom_minimum_size = Vector2(minf(usable_w, MAX_FALLOUT_W), 0.0)
+	var arena_usable_w: float = maxf(480.0, vp_sz.x - float(a_l + a_r))
+	if _bottom_dock_wrap != null:
+		_bottom_dock_wrap.custom_minimum_size = Vector2(minf(arena_usable_w, MAX_DOCK_W), 48.0)
 
 
 func _show_view(which: String) -> void:
+	var show_arena: bool = (which == "arena")
+	if _dimmer != null:
+		_dimmer.visible = not show_arena
 	if _lobby_view != null:
 		_lobby_view.visible = (which == "lobby")
 	if _arena_view != null:
-		_arena_view.visible = (which == "arena")
+		_arena_view.visible = show_arena
 	if _fallout_view != null:
 		_fallout_view.visible = (which == "fallout")
 
 
-func _make_heading_label(text: String, font_sz: int, col: Color = PixelTheme.COL_GOLD_TEXT) -> Label:
+func _make_heading_label(text: String, font_sz: int, col: Color = PixelTheme.COL_GOLD_TEXT, bold: bool = true) -> Label:
 	var lbl := Label.new()
 	lbl.text = text
-	lbl.add_theme_font_override("font", PixelTheme.get_display_font_bold())
+	lbl.add_theme_font_override("font", PixelTheme.get_display_font_bold() if bold else PixelTheme.get_display_font())
 	lbl.add_theme_font_size_override("font_size", font_sz)
 	lbl.add_theme_color_override("font_color", col)
 	lbl.clip_text = true
@@ -325,13 +460,14 @@ func _make_heading_label(text: String, font_sz: int, col: Color = PixelTheme.COL
 	return lbl
 
 
-func _make_btn(text: String, min_w: float = 96.0, min_h: float = 48.0, gold: bool = false) -> Button:
+func _make_btn(text: String, min_w: float = 84.0, min_h: float = 48.0, gold: bool = false, font_sz: int = 12) -> Button:
 	var btn := Button.new()
 	btn.text = text
 	btn.custom_minimum_size = Vector2(min_w, min_h)
 	btn.focus_mode = Control.FOCUS_NONE
+	btn.mouse_filter = Control.MOUSE_FILTER_STOP
 	btn.add_theme_font_override("font", PixelTheme.get_body_font_semi())
-	btn.add_theme_font_size_override("font_size", 13)
+	btn.add_theme_font_size_override("font_size", font_sz)
 	if gold:
 		btn.add_theme_stylebox_override("normal", PixelTheme.make_solid_gold_btn_box())
 		btn.add_theme_stylebox_override("hover", PixelTheme.make_solid_gold_btn_box())
@@ -340,318 +476,215 @@ func _make_btn(text: String, min_w: float = 96.0, min_h: float = 48.0, gold: boo
 	return btn
 
 
-func _build_lobby_view(parent: VBoxContainer) -> void:
-	_lobby_view = VBoxContainer.new()
-	_lobby_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_lobby_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_lobby_view.add_theme_constant_override("separation", 10)
-	parent.add_child(_lobby_view)
+# ------------------------------------------------------------------------------
+# Arena View (Full-Bleed TextureRect + Floating Non-Blocking HUD Overlay)
+# ------------------------------------------------------------------------------
 
-	# Header row
-	var hdr := HBoxContainer.new()
-	hdr.add_theme_constant_override("separation", 10)
-	_lobby_view.add_child(hdr)
-	var title := _make_heading_label("THE GRAND COLISEUM", 20, PixelTheme.COL_GOLD)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hdr.add_child(title)
-	var close_top: Button = _make_btn("Close", 84.0, 48.0)
-	close_top.pressed.connect(close_coliseum)
-	hdr.add_child(close_top)
+func _build_arena_view() -> void:
+	_arena_view = Control.new()
+	_arena_view.name = "ArenaView"
+	_arena_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_arena_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_arena_view)
 
-	# Mode selector
-	var mode_row := HBoxContainer.new()
-	mode_row.add_theme_constant_override("separation", 8)
-	mode_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	_lobby_view.add_child(mode_row)
-	for pair in [["1v1", "1v1 Duel"], ["4emp", "4-Empire Cup"], ["8emp", "8-Empire Cup"]]:
-		var m_id: String = str(pair[0])
-		var btn: Button = _make_btn(str(pair[1]), 136.0, 48.0)
-		btn.pressed.connect(_on_select_mode.bind(m_id))
-		mode_row.add_child(btn)
-		_mode_btns[m_id] = btn
+	# Full-bleed edge-to-edge stage TextureRect (zero letterboxing, zero oak border void)
+	_stage_rect = TextureRect.new()
+	_stage_rect.name = "ArenaStageRect"
+	_stage_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_stage_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_stage_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_stage_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_stage_rect.mouse_filter = Control.MOUSE_FILTER_STOP
+	_stage_rect.texture = _sub_vp.get_texture()
+	_stage_rect.gui_input.connect(_on_stage_rect_gui_input)
+	_arena_view.add_child(_stage_rect)
 
-	# VS Fighter Cards
-	var vs_row := HBoxContainer.new()
-	vs_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vs_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	vs_row.add_theme_constant_override("separation", 12)
-	_lobby_view.add_child(vs_row)
+	# Floating HUD margin wrapper (smart per-edge cutout clearance; empty areas IGNORE input!)
+	_arena_hud_margin = MarginContainer.new()
+	_arena_hud_margin.name = "ArenaHudMargin"
+	_arena_hud_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_arena_hud_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_arena_view.add_child(_arena_hud_margin)
 
-	var card_a: Dictionary = _build_fighter_card(vs_row, 0)
-	_card_a_port = card_a["port"] as TextureRect
-	_card_a_bar = card_a["bar"] as ColorRect
-	_card_a_name = card_a["name"] as Label
-	_card_a_meta = card_a["meta"] as Label
+	var overlay := VBoxContainer.new()
+	overlay.name = "ArenaHudOverlay"
+	overlay.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	overlay.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay.add_theme_constant_override("separation", 6)
+	_arena_hud_margin.add_child(overlay)
 
-	var vs_lbl := _make_heading_label("VS", 24, PixelTheme.COL_AMBER)
-	vs_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vs_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	vs_lbl.custom_minimum_size = Vector2(46.0, 48.0)
-	vs_row.add_child(vs_lbl)
-
-	var card_b: Dictionary = _build_fighter_card(vs_row, 1)
-	_card_b_port = card_b["port"] as TextureRect
-	_card_b_bar = card_b["bar"] as ColorRect
-	_card_b_name = card_b["name"] as Label
-	_card_b_meta = card_b["meta"] as Label
-
-	_lobby_note_lbl = Label.new()
-	_lobby_note_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_lobby_note_lbl.add_theme_font_size_override("font_size", 12)
-	_lobby_note_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
-	_lobby_note_lbl.clip_text = true
-	_lobby_note_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_lobby_view.add_child(_lobby_note_lbl)
-
-	# 5 Divine Decree stake buttons
-	var stake_hdr := _make_heading_label("DIVINE DECREE STAKE", 13, PixelTheme.COL_GOLD_TEXT)
-	stake_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_lobby_view.add_child(stake_hdr)
-
-	var stake_row := HBoxContainer.new()
-	stake_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	stake_row.add_theme_constant_override("separation", 6)
-	_lobby_view.add_child(stake_row)
-	for sid: String in ColiseumSystem.get_stake_ids():
-		var sd: Dictionary = ColiseumSystem.get_stake_def(sid)
-		var sbtn: Button = _make_btn(str(sd["label"]), 116.0, 48.0)
-		sbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		sbtn.pressed.connect(_on_select_stake.bind(sid))
-		stake_row.add_child(sbtn)
-		_stake_btns[sid] = sbtn
-
-	_stake_desc_lbl = Label.new()
-	_stake_desc_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_stake_desc_lbl.add_theme_font_size_override("font_size", 12)
-	_stake_desc_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
-	_stake_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_stake_desc_lbl.custom_minimum_size = Vector2(0, 22)
-	_lobby_view.add_child(_stake_desc_lbl)
-
-	# Launch CTA row
-	var cta_row := HBoxContainer.new()
-	cta_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	cta_row.add_theme_constant_override("separation", 14)
-	_lobby_view.add_child(cta_row)
-
-	var enter_btn: Button = _make_btn("ENTER ARENA", 220.0, 52.0, true)
-	enter_btn.add_theme_font_override("font", PixelTheme.get_display_font_bold())
-	enter_btn.add_theme_font_size_override("font_size", 15)
-	enter_btn.pressed.connect(_on_enter_arena_pressed)
-	cta_row.add_child(enter_btn)
-
-	var close_bot: Button = _make_btn("Cancel", 120.0, 52.0)
-	close_bot.pressed.connect(close_coliseum)
-	cta_row.add_child(close_bot)
-
-
-func _build_fighter_card(parent: HBoxContainer, side: int) -> Dictionary:
-	var panel := PanelContainer.new()
-	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	panel.add_theme_stylebox_override("panel", PixelTheme.make_subcard_box())
-	parent.add_child(panel)
-
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 6)
-	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	panel.add_child(vbox)
-
-	var bar := ColorRect.new()
-	bar.custom_minimum_size = Vector2(0, 5)
-	bar.color = PixelTheme.COL_GOLD if side == 0 else PixelTheme.COL_SKY
-	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vbox.add_child(bar)
-
-	var top_row := HBoxContainer.new()
-	top_row.add_theme_constant_override("separation", 10)
-	vbox.add_child(top_row)
-
-	var port_frame := PanelContainer.new()
-	port_frame.custom_minimum_size = Vector2(76.0, 76.0)
-	port_frame.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(6, Color(0.06, 0.04, 0.03, 0.95), PixelTheme.COL_BORDER_SUBTLE, 0, 4.0, 4.0))
-	top_row.add_child(port_frame)
-
-	var port := TextureRect.new()
-	port.custom_minimum_size = Vector2(64.0, 64.0)
-	port.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	port.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	port.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	port_frame.add_child(port)
-
-	var info_box := VBoxContainer.new()
-	info_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	info_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	info_box.add_theme_constant_override("separation", 3)
-	top_row.add_child(info_box)
-
-	var name_lbl := _make_heading_label("Champion", 15, PixelTheme.COL_GOLD_TEXT)
-	info_box.add_child(name_lbl)
-
-	var meta_lbl := Label.new()
-	meta_lbl.add_theme_font_size_override("font_size", 12)
-	meta_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
-	meta_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	meta_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	info_box.add_child(meta_lbl)
-
-	var pick_row := HBoxContainer.new()
-	pick_row.add_theme_constant_override("separation", 8)
-	vbox.add_child(pick_row)
-
-	var prev_btn: Button = _make_btn("< Prev Empire", 104.0, 48.0)
-	prev_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	prev_btn.pressed.connect(_on_cycle_kingdom.bind(side, -1))
-	pick_row.add_child(prev_btn)
-
-	var next_btn: Button = _make_btn("Next Empire >", 104.0, 48.0)
-	next_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	next_btn.pressed.connect(_on_cycle_kingdom.bind(side, 1))
-	pick_row.add_child(next_btn)
-
-	return {"port": port, "bar": bar, "name": name_lbl, "meta": meta_lbl}
-
-
-func _build_arena_view(parent: VBoxContainer) -> void:
-	_arena_view = VBoxContainer.new()
-	_arena_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_arena_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_arena_view.add_theme_constant_override("separation", 6)
-	parent.add_child(_arena_view)
-
-	# Top fighter HP overlay bar
+	# Floating Top HP / Round HUD bar
 	var top_bar := HBoxContainer.new()
+	top_bar.name = "TopHudRow"
+	top_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_bar.add_theme_constant_override("separation", 8)
-	_arena_view.add_child(top_bar)
+	overlay.add_child(top_bar)
 
 	var hud_a: Dictionary = _build_fighter_hud(top_bar, true)
 	_hud_a_port = hud_a["port"] as TextureRect
 	_hud_a_name = hud_a["name"] as Label
+	_hud_a_empire = hud_a["empire"] as Label
 	_hud_a_hp = hud_a["bar"] as ProgressBar
 	_hud_a_hp_lbl = hud_a["hp_lbl"] as Label
 
-	# Center round/timer/speed/skip block
+	# Generous center Round / Timer pill (zero "ROU" truncation)
 	var mid_box := PanelContainer.new()
-	mid_box.add_theme_stylebox_override("panel", PixelTheme.make_subcard_box())
+	mid_box.name = "CenterRoundPanel"
+	mid_box.custom_minimum_size = Vector2(154.0, 56.0)
+	mid_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mid_box.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(8, Color(0.08, 0.055, 0.038, 0.84), PixelTheme.COL_BORDER_GLASS, 4, 10.0, 5.0))
 	top_bar.add_child(mid_box)
+
 	var mid_v := VBoxContainer.new()
 	mid_v.alignment = BoxContainer.ALIGNMENT_CENTER
-	mid_v.add_theme_constant_override("separation", 2)
+	mid_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mid_v.add_theme_constant_override("separation", 1)
 	mid_box.add_child(mid_v)
-	_round_lbl = _make_heading_label("1v1 DUEL", 11, PixelTheme.COL_GOLD)
+
+	_round_lbl = _make_heading_label("1v1 DUEL", 11, PixelTheme.COL_GOLD, false)
 	_round_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_round_lbl.clip_text = false
+	_round_lbl.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	_round_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mid_v.add_child(_round_lbl)
+
 	_timer_lbl = Label.new()
 	_timer_lbl.text = "00:00"
 	_timer_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_timer_lbl.add_theme_font_size_override("font_size", 14)
+	_timer_lbl.add_theme_font_override("font", PixelTheme.get_body_font_semi())
+	_timer_lbl.add_theme_font_size_override("font_size", 15)
+	_timer_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
+	_timer_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mid_v.add_child(_timer_lbl)
 
 	var hud_b: Dictionary = _build_fighter_hud(top_bar, false)
 	_hud_b_port = hud_b["port"] as TextureRect
 	_hud_b_name = hud_b["name"] as Label
+	_hud_b_empire = hud_b["empire"] as Label
 	_hud_b_hp = hud_b["bar"] as ProgressBar
 	_hud_b_hp_lbl = hud_b["hp_lbl"] as Label
 
-	# Isolated SubViewport stage framed cleanly for 16:9 / 20:9 / 16:10 screens
-	var aspect := AspectRatioContainer.new()
-	aspect.ratio = float(STAGE_W) / float(STAGE_H)
-	aspect.stretch_mode = AspectRatioContainer.STRETCH_FIT
-	aspect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	aspect.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_arena_view.add_child(aspect)
+	# Open middle spacer (MOUSE_FILTER_IGNORE so tap-to-aim goes straight to ArenaStageRect!)
+	var mid_spacer := Control.new()
+	mid_spacer.name = "MiddleTapSpacer"
+	mid_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mid_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	mid_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay.add_child(mid_spacer)
 
-	var stage_frame := PanelContainer.new()
-	stage_frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	stage_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	stage_frame.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(6, Color(0.05, 0.035, 0.025, 1.0), PixelTheme.COL_BORDER_GOLD, 0, 3.0, 3.0))
-	aspect.add_child(stage_frame)
+	# Compact translucent live event ticker pill
+	var ticker_center := CenterContainer.new()
+	ticker_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay.add_child(ticker_center)
 
-	_sub_vpc = SubViewportContainer.new()
-	_sub_vpc.stretch = true
-	_sub_vpc.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	_sub_vpc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_sub_vpc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	stage_frame.add_child(_sub_vpc)
+	var ticker_panel := PanelContainer.new()
+	ticker_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ticker_panel.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(6, Color(0.06, 0.04, 0.028, 0.72), PixelTheme.COL_BORDER_SUBTLE, 0, 10.0, 2.0))
+	ticker_center.add_child(ticker_panel)
 
-	_sub_vp = SubViewport.new()
-	_sub_vp.size = Vector2i(STAGE_W, STAGE_H)
-	_sub_vp.disable_3d = true
-	_sub_vp.handle_input_locally = false
-	_sub_vp.transparent_bg = false
-	_sub_vp.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
-	_sub_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	_sub_vpc.add_child(_sub_vp)
-
-	# Compact live bout ticker
 	_ticker_lbl = Label.new()
-	_ticker_lbl.text = "Champions enter the sand pit..."
+	_ticker_lbl.text = "Tap the sand pit to strike · Choose hazard below"
 	_ticker_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_ticker_lbl.add_theme_font_size_override("font_size", 12)
+	_ticker_lbl.add_theme_font_override("font", PixelTheme.get_body_font_semi())
+	_ticker_lbl.add_theme_font_size_override("font_size", 11)
 	_ticker_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT)
 	_ticker_lbl.clip_text = true
 	_ticker_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_arena_view.add_child(_ticker_lbl)
+	_ticker_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ticker_panel.add_child(_ticker_lbl)
 
-	# Bottom God Intervention + Controls bar (>=48px touch targets)
-	var ctrl_row := HBoxContainer.new()
-	ctrl_row.add_theme_constant_override("separation", 6)
-	ctrl_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	_arena_view.add_child(ctrl_row)
+	# Floating Bottom Intervention Dock (centered readable bar, >= 48px touch targets)
+	var dock_center := CenterContainer.new()
+	dock_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay.add_child(dock_center)
 
-	_target_btn = _make_btn("Target: B", 96.0, 48.0)
+	_bottom_dock_wrap = HBoxContainer.new()
+	_bottom_dock_wrap.name = "BottomDockRow"
+	_bottom_dock_wrap.alignment = BoxContainer.ALIGNMENT_CENTER
+	_bottom_dock_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bottom_dock_wrap.add_theme_constant_override("separation", 6)
+	dock_center.add_child(_bottom_dock_wrap)
+
+	_target_btn = _make_btn("Target: B", 88.0, 48.0)
 	_target_btn.pressed.connect(_on_toggle_target)
-	ctrl_row.add_child(_target_btn)
+	_bottom_dock_wrap.add_child(_target_btn)
 
-	var bless_btn: Button = _make_btn("Bless", 92.0, 48.0)
+	var bless_btn: Button = _make_btn("Bless", 76.0, 48.0)
 	bless_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bless_btn.pressed.connect(_on_intervention_pressed.bind("bless"))
-	ctrl_row.add_child(bless_btn)
+	_bottom_dock_wrap.add_child(bless_btn)
 
-	var bolt_btn: Button = _make_btn("Lightning", 104.0, 48.0)
-	bolt_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bolt_btn.pressed.connect(_on_intervention_pressed.bind("lightning"))
-	ctrl_row.add_child(bolt_btn)
+	_bolt_btn = _make_btn("Lightning", 92.0, 48.0)
+	_bolt_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bolt_btn.pressed.connect(_on_intervention_pressed.bind("lightning"))
+	_bottom_dock_wrap.add_child(_bolt_btn)
 
-	var lava_btn: Button = _make_btn("Lava Vent", 104.0, 48.0)
-	lava_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lava_btn.pressed.connect(_on_intervention_pressed.bind("lava_vent"))
-	ctrl_row.add_child(lava_btn)
+	_lava_btn = _make_btn("Lava Vent", 92.0, 48.0)
+	_lava_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lava_btn.pressed.connect(_on_intervention_pressed.bind("lava_vent"))
+	_bottom_dock_wrap.add_child(_lava_btn)
 
-	var beast_btn: Button = _make_btn("Unleash Beast", 126.0, 48.0)
+	var beast_btn: Button = _make_btn("Beast", 78.0, 48.0)
 	beast_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	beast_btn.pressed.connect(_on_intervention_pressed.bind("unleash_beast"))
-	ctrl_row.add_child(beast_btn)
+	_bottom_dock_wrap.add_child(beast_btn)
 
-	_speed_btn = _make_btn("1x", 64.0, 48.0)
+	_speed_btn = _make_btn("1x", 56.0, 48.0)
 	_speed_btn.pressed.connect(_on_toggle_speed)
-	ctrl_row.add_child(_speed_btn)
+	_bottom_dock_wrap.add_child(_speed_btn)
 
-	var skip_btn: Button = _make_btn("Skip", 72.0, 48.0)
+	var skip_btn: Button = _make_btn("Skip", 62.0, 48.0)
 	skip_btn.pressed.connect(_on_skip_bout)
-	ctrl_row.add_child(skip_btn)
+	_bottom_dock_wrap.add_child(skip_btn)
+
+	var exit_btn: Button = _make_btn("Exit", 60.0, 48.0)
+	exit_btn.pressed.connect(close_coliseum)
+	_bottom_dock_wrap.add_child(exit_btn)
+
+	_refresh_hazard_highlights()
 
 
 func _build_fighter_hud(parent: HBoxContainer, is_left: bool) -> Dictionary:
+	var panel := PanelContainer.new()
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(8, Color(0.08, 0.055, 0.038, 0.80), PixelTheme.COL_BORDER_SUBTLE, 3, 8.0, 4.0))
+	parent.add_child(panel)
+
 	var row := HBoxContainer.new()
 	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_theme_constant_override("separation", 6)
-	parent.add_child(row)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 7)
+	panel.add_child(row)
 
 	var port := TextureRect.new()
-	port.custom_minimum_size = Vector2(46.0, 46.0)
+	port.custom_minimum_size = Vector2(44.0, 44.0)
 	port.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	port.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	port.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	port.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	var vb := VBoxContainer.new()
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb.alignment = BoxContainer.ALIGNMENT_CENTER
-	vb.add_theme_constant_override("separation", 3)
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_theme_constant_override("separation", 1)
 
-	var name_lbl := _make_heading_label("Fighter", 13, PixelTheme.COL_TEXT)
+	var name_lbl := _make_heading_label("Fighter", 12, PixelTheme.COL_GOLD_TEXT, false)
 	name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if is_left else HORIZONTAL_ALIGNMENT_RIGHT
+	name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(name_lbl)
+
+	var empire_lbl := Label.new()
+	empire_lbl.text = "Empire"
+	empire_lbl.add_theme_font_size_override("font_size", 10)
+	empire_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
+	empire_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if is_left else HORIZONTAL_ALIGNMENT_RIGHT
+	empire_lbl.clip_text = true
+	empire_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	empire_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(empire_lbl)
 
 	var hp_bar := ProgressBar.new()
 	hp_bar.custom_minimum_size = Vector2(0, 16.0)
@@ -659,16 +692,23 @@ func _build_fighter_hud(parent: HBoxContainer, is_left: bool) -> Dictionary:
 	hp_bar.min_value = 0.0
 	hp_bar.max_value = 100.0
 	hp_bar.value = 100.0
+	hp_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hp_bar.add_theme_stylebox_override("background", PixelTheme.make_bar_bg())
 	hp_bar.add_theme_stylebox_override("fill", PixelTheme.make_bar_fill(PixelTheme.COL_EMERALD))
 	vb.add_child(hp_bar)
 
 	var hp_lbl := Label.new()
 	hp_lbl.text = "100 / 100"
-	hp_lbl.add_theme_font_size_override("font_size", 11)
-	hp_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
-	hp_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if is_left else HORIZONTAL_ALIGNMENT_RIGHT
-	vb.add_child(hp_lbl)
+	hp_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	hp_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hp_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	hp_lbl.add_theme_font_override("font", PixelTheme.get_body_font_semi())
+	hp_lbl.add_theme_font_size_override("font_size", 10)
+	hp_lbl.add_theme_color_override("font_color", Color.WHITE)
+	hp_lbl.add_theme_color_override("font_outline_color", Color(0.04, 0.02, 0.01, 1.0))
+	hp_lbl.add_theme_constant_override("outline_size", 2)
+	hp_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hp_bar.add_child(hp_lbl)
 
 	if is_left:
 		row.add_child(port)
@@ -677,32 +717,447 @@ func _build_fighter_hud(parent: HBoxContainer, is_left: bool) -> Dictionary:
 		row.add_child(vb)
 		row.add_child(port)
 
-	return {"port": port, "name": name_lbl, "bar": hp_bar, "hp_lbl": hp_lbl}
+	return {"port": port, "name": name_lbl, "empire": empire_lbl, "bar": hp_bar, "hp_lbl": hp_lbl}
 
 
-func _build_fallout_view(parent: VBoxContainer) -> void:
-	_fallout_view = VBoxContainer.new()
-	_fallout_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_fallout_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_fallout_view.alignment = BoxContainer.ALIGNMENT_CENTER
-	_fallout_view.add_theme_constant_override("separation", 12)
-	parent.add_child(_fallout_view)
+# ------------------------------------------------------------------------------
+# Lobby View (Centered Readable Card + Hero Cycling + Bracket Ladder Preview)
+# ------------------------------------------------------------------------------
 
-	_fallout_title = _make_heading_label("BOUT CONCLUDED", 22, PixelTheme.COL_GOLD)
+func _build_lobby_view() -> void:
+	_lobby_view = Control.new()
+	_lobby_view.name = "LobbyView"
+	_lobby_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_lobby_view.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_lobby_view)
+
+	_lobby_margin = MarginContainer.new()
+	_lobby_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_lobby_view.add_child(_lobby_margin)
+
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.scroll_deadzone = 12
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_lobby_margin.add_child(scroll)
+
+	var center := CenterContainer.new()
+	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.add_child(center)
+
+	_lobby_panel = PanelContainer.new()
+	_lobby_panel.name = "LobbyPanel"
+	_lobby_panel.add_theme_stylebox_override("panel", PixelTheme.make_9p("frame_panel_9p.png", 20.0, 14.0, 10.0))
+	center.add_child(_lobby_panel)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 7)
+	_lobby_panel.add_child(vb)
+
+	# Header row
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 10)
+	vb.add_child(hdr)
+	var title := _make_heading_label("THE GRAND COLISEUM", 19, PixelTheme.COL_GOLD, true)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(title)
+	var close_top: Button = _make_btn("Close", 80.0, 44.0)
+	close_top.pressed.connect(close_coliseum)
+	hdr.add_child(close_top)
+
+	# Mode selector
+	var mode_row := HBoxContainer.new()
+	mode_row.add_theme_constant_override("separation", 8)
+	mode_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_child(mode_row)
+	for pair in [["1v1", "1v1 Duel"], ["4emp", "4-Empire Cup"], ["8emp", "8-Empire Cup"]]:
+		var m_id: String = str(pair[0])
+		var btn: Button = _make_btn(str(pair[1]), 130.0, 42.0)
+		btn.pressed.connect(_on_select_mode.bind(m_id))
+		mode_row.add_child(btn)
+		_mode_btns[m_id] = btn
+
+	# VS Fighter Cards
+	var vs_row := HBoxContainer.new()
+	vs_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vs_row.add_theme_constant_override("separation", 10)
+	vb.add_child(vs_row)
+
+	var card_a: Dictionary = _build_fighter_card(vs_row, 0)
+	_card_a_port = card_a["port"] as TextureRect
+	_card_a_bar = card_a["bar"] as ColorRect
+	_card_a_name = card_a["name"] as Label
+	_card_a_meta = card_a["meta"] as Label
+	_hero_prev_a = card_a["hero_prev"] as Button
+	_hero_next_a = card_a["hero_next"] as Button
+
+	var vs_lbl := _make_heading_label("VS", 22, PixelTheme.COL_AMBER, true)
+	vs_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vs_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	vs_lbl.custom_minimum_size = Vector2(40.0, 44.0)
+	vs_lbl.clip_text = false
+	vs_row.add_child(vs_lbl)
+
+	var card_b: Dictionary = _build_fighter_card(vs_row, 1)
+	_card_b_port = card_b["port"] as TextureRect
+	_card_b_bar = card_b["bar"] as ColorRect
+	_card_b_name = card_b["name"] as Label
+	_card_b_meta = card_b["meta"] as Label
+	_hero_prev_b = card_b["hero_prev"] as Button
+	_hero_next_b = card_b["hero_next"] as Button
+
+	_lobby_note_lbl = Label.new()
+	_lobby_note_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lobby_note_lbl.add_theme_font_size_override("font_size", 11)
+	_lobby_note_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
+	_lobby_note_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(_lobby_note_lbl)
+
+	# Compact bracket ladder preview (visible for 4emp / 8emp)
+	var lobby_ladder: Dictionary = _build_ladder_widget(vb)
+	_lobby_ladder_wrap = lobby_ladder["wrap"] as VBoxContainer
+	_lobby_ladder_pool = lobby_ladder
+
+	# 5 Divine Decree stake buttons
+	var stake_hdr := _make_heading_label("DIVINE DECREE STAKE", 12, PixelTheme.COL_GOLD_TEXT, false)
+	stake_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stake_hdr.clip_text = false
+	vb.add_child(stake_hdr)
+
+	var stake_row := HBoxContainer.new()
+	stake_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	stake_row.add_theme_constant_override("separation", 6)
+	vb.add_child(stake_row)
+	for sid: String in ColiseumSystem.get_stake_ids():
+		var sd: Dictionary = ColiseumSystem.get_stake_def(sid)
+		var sbtn: Button = _make_btn(str(sd["label"]), 96.0, 42.0, false, 11)
+		sbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sbtn.pressed.connect(_on_select_stake.bind(sid))
+		stake_row.add_child(sbtn)
+		_stake_btns[sid] = sbtn
+
+	_stake_desc_lbl = Label.new()
+	_stake_desc_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_stake_desc_lbl.add_theme_font_size_override("font_size", 11)
+	_stake_desc_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
+	_stake_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(_stake_desc_lbl)
+
+	# Launch CTA row
+	var cta_row := HBoxContainer.new()
+	cta_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	cta_row.add_theme_constant_override("separation", 12)
+	vb.add_child(cta_row)
+
+	var enter_btn: Button = _make_btn("ENTER ARENA", 200.0, 48.0, true, 14)
+	enter_btn.add_theme_font_override("font", PixelTheme.get_display_font_bold())
+	enter_btn.pressed.connect(_on_enter_arena_pressed)
+	cta_row.add_child(enter_btn)
+
+	var close_bot: Button = _make_btn("Cancel", 110.0, 48.0)
+	close_bot.pressed.connect(close_coliseum)
+	cta_row.add_child(close_bot)
+
+
+func _build_fighter_card(parent: HBoxContainer, side: int) -> Dictionary:
+	var panel := PanelContainer.new()
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.add_theme_stylebox_override("panel", PixelTheme.make_subcard_box())
+	parent.add_child(panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 5)
+	panel.add_child(vbox)
+
+	var bar := ColorRect.new()
+	bar.custom_minimum_size = Vector2(0, 4)
+	bar.color = PixelTheme.COL_GOLD if side == 0 else PixelTheme.COL_SKY
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_child(bar)
+
+	var top_row := HBoxContainer.new()
+	top_row.add_theme_constant_override("separation", 8)
+	vbox.add_child(top_row)
+
+	var port_frame := PanelContainer.new()
+	port_frame.custom_minimum_size = Vector2(68.0, 68.0)
+	port_frame.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(6, Color(0.06, 0.04, 0.03, 0.95), PixelTheme.COL_BORDER_SUBTLE, 0, 3.0, 3.0))
+	top_row.add_child(port_frame)
+
+	var port := TextureRect.new()
+	port.custom_minimum_size = Vector2(60.0, 60.0)
+	port.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	port.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	port.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	port_frame.add_child(port)
+
+	var info_box := VBoxContainer.new()
+	info_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	info_box.add_theme_constant_override("separation", 2)
+	top_row.add_child(info_box)
+
+	var name_lbl := _make_heading_label("Champion", 14, PixelTheme.COL_GOLD_TEXT, false)
+	info_box.add_child(name_lbl)
+
+	var meta_lbl := Label.new()
+	meta_lbl.add_theme_font_size_override("font_size", 11)
+	meta_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
+	meta_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	meta_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_box.add_child(meta_lbl)
+
+	var emp_row := HBoxContainer.new()
+	emp_row.add_theme_constant_override("separation", 6)
+	vbox.add_child(emp_row)
+
+	var prev_emp: Button = _make_btn("< Prev Empire", 90.0, 38.0, false, 11)
+	prev_emp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	prev_emp.pressed.connect(_on_cycle_kingdom.bind(side, -1))
+	emp_row.add_child(prev_emp)
+
+	var next_emp: Button = _make_btn("Next Empire >", 90.0, 38.0, false, 11)
+	next_emp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	next_emp.pressed.connect(_on_cycle_kingdom.bind(side, 1))
+	emp_row.add_child(next_emp)
+
+	var hero_row := HBoxContainer.new()
+	hero_row.add_theme_constant_override("separation", 6)
+	vbox.add_child(hero_row)
+
+	var prev_hero: Button = _make_btn("< Prev Hero", 90.0, 36.0, false, 11)
+	prev_hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	prev_hero.pressed.connect(_on_cycle_hero.bind(side, -1))
+	hero_row.add_child(prev_hero)
+
+	var next_hero: Button = _make_btn("Next Hero >", 90.0, 36.0, false, 11)
+	next_hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	next_hero.pressed.connect(_on_cycle_hero.bind(side, 1))
+	hero_row.add_child(next_hero)
+
+	return {
+		"port": port,
+		"bar": bar,
+		"name": name_lbl,
+		"meta": meta_lbl,
+		"hero_prev": prev_hero,
+		"hero_next": next_hero,
+	}
+
+
+# ------------------------------------------------------------------------------
+# Pooled Compact Visual Bracket Ladder (Max 8emp = 3 cols: 4 + 2 + 1 = 7 slots)
+# ------------------------------------------------------------------------------
+
+func _build_ladder_widget(parent: VBoxContainer) -> Dictionary:
+	var wrap := VBoxContainer.new()
+	wrap.add_theme_constant_override("separation", 3)
+	wrap.visible = false
+	parent.add_child(wrap)
+
+	var hdr := Label.new()
+	hdr.text = "TOURNAMENT BRACKET"
+	hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hdr.add_theme_font_override("font", PixelTheme.get_body_font_semi())
+	hdr.add_theme_font_size_override("font_size", 10)
+	hdr.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
+	wrap.add_child(hdr)
+
+	var cols_row := HBoxContainer.new()
+	cols_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	cols_row.add_theme_constant_override("separation", 8)
+	wrap.add_child(cols_row)
+
+	var slot_counts: Array[int] = [4, 2, 1]
+	var cols: Array[Dictionary] = []
+	for ci in range(slot_counts.size()):
+		var col_v := VBoxContainer.new()
+		col_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col_v.alignment = BoxContainer.ALIGNMENT_CENTER
+		col_v.add_theme_constant_override("separation", 4)
+		cols_row.add_child(col_v)
+
+		var col_hdr := Label.new()
+		col_hdr.text = "R%d" % (ci + 1)
+		col_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		col_hdr.add_theme_font_override("font", PixelTheme.get_body_font_semi())
+		col_hdr.add_theme_font_size_override("font_size", 10)
+		col_hdr.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
+		col_v.add_child(col_hdr)
+
+		var slots: Array[Dictionary] = []
+		for _si in range(slot_counts[ci]):
+			var box := PanelContainer.new()
+			box.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(4, Color(0.07, 0.05, 0.036, 0.90), PixelTheme.COL_BORDER_SUBTLE, 0, 6.0, 2.0))
+			col_v.add_child(box)
+
+			var sv := VBoxContainer.new()
+			sv.add_theme_constant_override("separation", 0)
+			box.add_child(sv)
+
+			var la := Label.new()
+			la.add_theme_font_size_override("font_size", 10)
+			la.clip_text = true
+			la.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			sv.add_child(la)
+
+			var lb := Label.new()
+			lb.add_theme_font_size_override("font_size", 10)
+			lb.clip_text = true
+			lb.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			sv.add_child(lb)
+
+			slots.append({"panel": box, "a": la, "b": lb})
+
+		cols.append({"root": col_v, "header": col_hdr, "slots": slots})
+
+	return {"wrap": wrap, "cols": cols}
+
+
+func _populate_ladder_widget(pool: Dictionary, bracket: Dictionary) -> void:
+	if pool.is_empty():
+		return
+	var wrap: VBoxContainer = pool["wrap"] as VBoxContainer
+	var cols: Array = pool["cols"] as Array
+	var tot_rounds: int = int(bracket.get("rounds", 1))
+	if bracket.is_empty() or tot_rounds <= 1:
+		wrap.visible = false
+		return
+
+	wrap.visible = true
+	var rows: Array[Dictionary] = ColiseumSystem.get_bracket_ladder_rows(bracket)
+	var by_round: Array = []
+	for r_i in range(tot_rounds):
+		by_round.append([])
+	for rd: Dictionary in rows:
+		var r_idx: int = int(rd.get("round", 0))
+		if r_idx >= 0 and r_idx < tot_rounds:
+			(by_round[r_idx] as Array).append(rd)
+
+	var expected_per_round: int = int(pow(2.0, float(tot_rounds - 1)))
+	for ci in range(cols.size()):
+		var cd: Dictionary = cols[ci] as Dictionary
+		var col_root: VBoxContainer = cd["root"] as VBoxContainer
+		if ci >= tot_rounds:
+			col_root.visible = false
+			continue
+		col_root.visible = true
+		var col_hdr: Label = cd["header"] as Label
+		if tot_rounds == 2:
+			col_hdr.text = "SEMIS" if ci == 0 else "FINAL"
+		else:
+			if ci == 0:
+				col_hdr.text = "QUARTERS"
+			elif ci == 1:
+				col_hdr.text = "SEMIS"
+			else:
+				col_hdr.text = "FINAL"
+
+		var slots: Array = cd["slots"] as Array
+		var r_matches: Array = by_round[ci] as Array
+		var need_slots: int = maxi(1, expected_per_round >> ci)
+		for si in range(slots.size()):
+			var sl: Dictionary = slots[si] as Dictionary
+			var box: PanelContainer = sl["panel"] as PanelContainer
+			var la: Label = sl["a"] as Label
+			var lb: Label = sl["b"] as Label
+			if si >= need_slots:
+				box.visible = false
+				continue
+			box.visible = true
+			if si < r_matches.size():
+				var md: Dictionary = r_matches[si] as Dictionary
+				var ws: int = int(md.get("winner_side", -1))
+				var is_act: bool = bool(md.get("active", false))
+				var na: String = str(md.get("name_a", "TBD"))
+				var nb: String = str(md.get("name_b", "TBD"))
+				la.text = ("★ " if ws == 0 else "") + na
+				lb.text = ("★ " if ws == 1 else "") + nb
+				if ws == 0:
+					la.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
+					lb.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
+				elif ws == 1:
+					la.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
+					lb.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
+				else:
+					la.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT if is_act else PixelTheme.COL_TEXT)
+					lb.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT if is_act else PixelTheme.COL_TEXT)
+				box.add_theme_stylebox_override(
+					"panel",
+					PixelTheme.make_glass_panel(
+						4,
+						Color(0.14, 0.095, 0.05, 0.94) if is_act else Color(0.07, 0.05, 0.036, 0.90),
+						PixelTheme.COL_BORDER_GOLD if is_act else PixelTheme.COL_BORDER_SUBTLE,
+						0,
+						6.0,
+						2.0
+					)
+				)
+			else:
+				la.text = "Winner M%d" % (si * 2 + 1)
+				lb.text = "Winner M%d" % (si * 2 + 2)
+				la.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
+				lb.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
+				box.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(4, Color(0.06, 0.045, 0.032, 0.72), PixelTheme.COL_BORDER_SUBTLE, 0, 6.0, 2.0))
+
+
+# ------------------------------------------------------------------------------
+# Fallout / Round Complete View (Centered Readable Card + Bracket Ladder)
+# ------------------------------------------------------------------------------
+
+func _build_fallout_view() -> void:
+	_fallout_view = Control.new()
+	_fallout_view.name = "FalloutView"
+	_fallout_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_fallout_view.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_fallout_view)
+
+	_fallout_margin = MarginContainer.new()
+	_fallout_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_fallout_view.add_child(_fallout_margin)
+
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.scroll_deadzone = 12
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_fallout_margin.add_child(scroll)
+
+	var center := CenterContainer.new()
+	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.add_child(center)
+
+	_fallout_panel = PanelContainer.new()
+	_fallout_panel.name = "FalloutPanel"
+	_fallout_panel.add_theme_stylebox_override("panel", PixelTheme.make_9p("frame_panel_9p.png", 20.0, 16.0, 14.0))
+	center.add_child(_fallout_panel)
+
+	var fv := VBoxContainer.new()
+	fv.add_theme_constant_override("separation", 10)
+	_fallout_panel.add_child(fv)
+
+	_fallout_title = _make_heading_label("BOUT CONCLUDED", 20, PixelTheme.COL_GOLD, true)
 	_fallout_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_fallout_view.add_child(_fallout_title)
+	_fallout_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_fallout_title.clip_text = false
+	fv.add_child(_fallout_title)
 
 	var card := PanelContainer.new()
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.add_theme_stylebox_override("panel", PixelTheme.make_subcard_box())
-	_fallout_view.add_child(card)
+	fv.add_child(card)
 
 	var cv := VBoxContainer.new()
 	cv.add_theme_constant_override("separation", 8)
 	card.add_child(cv)
 
 	_fallout_bar = ColorRect.new()
-	_fallout_bar.custom_minimum_size = Vector2(0, 6)
+	_fallout_bar.custom_minimum_size = Vector2(0, 5)
 	_fallout_bar.color = PixelTheme.COL_GOLD
 	cv.add_child(_fallout_bar)
 
@@ -712,27 +1167,33 @@ func _build_fallout_view(parent: VBoxContainer) -> void:
 	cv.add_child(win_row)
 
 	_fallout_port = TextureRect.new()
-	_fallout_port.custom_minimum_size = Vector2(72.0, 72.0)
+	_fallout_port.custom_minimum_size = Vector2(68.0, 68.0)
 	_fallout_port.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_fallout_port.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_fallout_port.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	win_row.add_child(_fallout_port)
 
 	var w_info := VBoxContainer.new()
+	w_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	w_info.alignment = BoxContainer.ALIGNMENT_CENTER
-	w_info.add_theme_constant_override("separation", 4)
+	w_info.add_theme_constant_override("separation", 3)
 	win_row.add_child(w_info)
-	_fallout_winner_lbl = _make_heading_label("VICTOR", 18, PixelTheme.COL_GOLD_TEXT)
+
+	_fallout_winner_lbl = _make_heading_label("VICTOR", 16, PixelTheme.COL_GOLD_TEXT, false)
+	_fallout_winner_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_fallout_winner_lbl.clip_text = false
 	w_info.add_child(_fallout_winner_lbl)
+
 	_fallout_tag_lbl = Label.new()
 	_fallout_tag_lbl.add_theme_font_size_override("font_size", 12)
 	_fallout_tag_lbl.add_theme_color_override("font_color", PixelTheme.COL_AMBER)
+	_fallout_tag_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	w_info.add_child(_fallout_tag_lbl)
 
 	_fallout_details_lbl = Label.new()
 	_fallout_details_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_fallout_details_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_fallout_details_lbl.add_theme_font_size_override("font_size", 13)
+	_fallout_details_lbl.add_theme_font_size_override("font_size", 12)
 	_fallout_details_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
 	cv.add_child(_fallout_details_lbl)
 
@@ -743,23 +1204,31 @@ func _build_fallout_view(parent: VBoxContainer) -> void:
 	_fallout_bracket_lbl.add_theme_color_override("font_color", PixelTheme.COL_SKY)
 	cv.add_child(_fallout_bracket_lbl)
 
+	var fallout_ladder: Dictionary = _build_ladder_widget(cv)
+	_fallout_ladder_wrap = fallout_ladder["wrap"] as VBoxContainer
+	_fallout_ladder_pool = fallout_ladder
+
 	var btn_row := HBoxContainer.new()
 	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	btn_row.add_theme_constant_override("separation", 12)
-	_fallout_view.add_child(btn_row)
+	btn_row.add_theme_constant_override("separation", 10)
+	fv.add_child(btn_row)
 
-	_next_bout_btn = _make_btn("NEXT BOUT", 160.0, 50.0, true)
+	_next_bout_btn = _make_btn("NEXT BOUT", 152.0, 48.0, true, 13)
 	_next_bout_btn.pressed.connect(_on_next_bout_pressed)
 	btn_row.add_child(_next_bout_btn)
 
-	var lobby_btn: Button = _make_btn("New Match", 136.0, 50.0)
+	var lobby_btn: Button = _make_btn("New Match", 128.0, 48.0)
 	lobby_btn.pressed.connect(open_lobby)
 	btn_row.add_child(lobby_btn)
 
-	var ret_btn: Button = _make_btn("Return to Realm", 168.0, 50.0)
+	var ret_btn: Button = _make_btn("Return to Realm", 156.0, 48.0)
 	ret_btn.pressed.connect(close_coliseum)
 	btn_row.add_child(ret_btn)
 
+
+# ------------------------------------------------------------------------------
+# State Refresh & Interactions
+# ------------------------------------------------------------------------------
 
 func _refresh_kingdom_choices() -> void:
 	_kingdom_choices.clear()
@@ -806,31 +1275,60 @@ func _refresh_lobby() -> void:
 
 	var kid_a: int = _kingdom_choices[posmod(_pick_idx_a, _kingdom_choices.size())]
 	var kid_b: int = _kingdom_choices[posmod(_pick_idx_b, _kingdom_choices.size())]
-	var ca: Dictionary = ColiseumSystem.nominate_champion(_sim, kid_a)
-	var cb: Dictionary = ColiseumSystem.nominate_champion(_sim, kid_b)
-	_populate_fighter_card(ca, _card_a_port, _card_a_bar, _card_a_name, _card_a_meta)
-	_populate_fighter_card(cb, _card_b_port, _card_b_bar, _card_b_name, _card_b_meta)
+	var roster_a: Array[Dictionary] = ColiseumSystem.get_empire_fighters(_sim, kid_a)
+	var roster_b: Array[Dictionary] = ColiseumSystem.get_empire_fighters(_sim, kid_b)
+	_hero_offset_a = posmod(_hero_offset_a, maxi(1, roster_a.size()))
+	_hero_offset_b = posmod(_hero_offset_b, maxi(1, roster_b.size()))
+	var ca: Dictionary = roster_a[_hero_offset_a]
+	var cb: Dictionary = roster_b[_hero_offset_b]
+	_populate_fighter_card(ca, _card_a_port, _card_a_bar, _card_a_name, _card_a_meta, _hero_offset_a, roster_a.size())
+	_populate_fighter_card(cb, _card_b_port, _card_b_bar, _card_b_name, _card_b_meta, _hero_offset_b, roster_b.size())
+
+	if _hero_prev_a != null:
+		_hero_prev_a.disabled = (roster_a.size() <= 1)
+	if _hero_next_a != null:
+		_hero_next_a.disabled = (roster_a.size() <= 1)
+	if _hero_prev_b != null:
+		_hero_prev_b.disabled = (roster_b.size() <= 1)
+	if _hero_next_b != null:
+		_hero_next_b.disabled = (roster_b.size() <= 1)
 
 	if _selected_mode == "1v1":
 		_lobby_note_lbl.text = "Single duel between your two chosen empire champions."
-	elif _selected_mode == "4emp":
-		_lobby_note_lbl.text = "4-Empire knockout cup: additional empires join automatically."
+		if _lobby_ladder_wrap != null:
+			_lobby_ladder_wrap.visible = false
 	else:
-		_lobby_note_lbl.text = "8-Empire grand tournament: 3 rounds to crown the realm's supreme champion."
+		if _selected_mode == "4emp":
+			_lobby_note_lbl.text = "4-Empire knockout cup: additional empires join automatically."
+		else:
+			_lobby_note_lbl.text = "8-Empire grand tournament: 3 rounds to crown the realm's supreme champion."
+		var seeds: Array[int] = _build_seed_order(kid_a, kid_b)
+		var preview: Dictionary = ColiseumSystem.build_bracket(_sim, _selected_mode, seeds, _selected_stake, kid_a, kid_b, _hero_offset_a, _hero_offset_b)
+		_populate_ladder_widget(_lobby_ladder_pool, preview)
 
 
-func _populate_fighter_card(ch: Dictionary, port: TextureRect, bar: ColorRect, name_l: Label, meta_l: Label) -> void:
+func _populate_fighter_card(
+	ch: Dictionary,
+	port: TextureRect,
+	bar: ColorRect,
+	name_l: Label,
+	meta_l: Label,
+	hero_idx: int,
+	roster_sz: int
+) -> void:
 	var fid: String = str(ch.get("fighter_id", "hero_knight_1"))
 	if _atlas != null:
 		port.texture = _atlas.get_arena_portrait_tex(fid)
 	var col: Color = ch.get("color", PixelTheme.COL_GOLD) as Color
 	bar.color = col
 	name_l.text = str(ch.get("name", "Champion"))
-	var relic_tag: String = " | Relic Carrier" if int(ch.get("relic_id", -1)) >= 0 else ""
+	var relic_tag: String = " | Relic" if int(ch.get("relic_id", -1)) >= 0 else ""
 	var syn_tag: String = " (Stand-in)" if bool(ch.get("is_synthetic", false)) else ""
-	meta_l.text = "%s%s\nLv.%d %s | %s\nHP %.0f | DMG %.0f | %dW-%dL%s" % [
+	var hero_tag: String = (" · Hero %d/%d" % [hero_idx + 1, roster_sz]) if roster_sz > 1 else ""
+	meta_l.text = "%s%s%s\nLv.%d %s · %s\nHP %.0f · DMG %.0f · %dW-%dL%s" % [
 		str(ch.get("kingdom_name", "Empire")),
 		syn_tag,
+		hero_tag,
 		int(ch.get("level", 1)),
 		str(ch.get("title", "Fighter")),
 		str(ch.get("weapon_id", "sword")).capitalize(),
@@ -848,8 +1346,11 @@ func _prepare_arena_hud() -> void:
 	if _atlas != null:
 		_hud_a_port.texture = _atlas.get_arena_portrait_tex(str(fa.get("fighter_id", "hero_knight_1")))
 		_hud_b_port.texture = _atlas.get_arena_portrait_tex(str(fb.get("fighter_id", "hero_knight_1")))
-	_hud_a_name.text = "%s (%s)" % [str(fa.get("name", "A")), str(fa.get("kingdom_name", "Empire"))]
-	_hud_b_name.text = "%s (%s)" % [str(fb.get("name", "B")), str(fb.get("kingdom_name", "Empire"))]
+	_hud_a_name.text = str(fa.get("name", "Champion A"))
+	_hud_a_empire.text = str(fa.get("kingdom_name", "Empire"))
+	_hud_b_name.text = str(fb.get("name", "Champion B"))
+	_hud_b_empire.text = str(fb.get("kingdom_name", "Empire"))
+
 	var cur_r: int = int(_bracket.get("current_round", 0)) + 1
 	var tot_r: int = maxi(1, int(_bracket.get("rounds", 1)))
 	if tot_r == 1:
@@ -860,6 +1361,18 @@ func _prepare_arena_hud() -> void:
 		_round_lbl.text = "ROUND %d/%d" % [cur_r, tot_r]
 	_speed_btn.text = "%.0fx" % _speed_mult
 	_target_btn.text = "Target: A" if _target_side == 0 else "Target: B"
+	_refresh_hazard_highlights()
+
+
+func _refresh_hazard_highlights() -> void:
+	if _bolt_btn != null:
+		var is_bolt: bool = (_armed_tap_hazard == "lightning")
+		_bolt_btn.add_theme_stylebox_override("normal", PixelTheme.make_active_gold_btn_box() if is_bolt else PixelTheme.make_normal_btn_box())
+		_bolt_btn.add_theme_color_override("font_color", PixelTheme.COL_GOLD if is_bolt else PixelTheme.COL_TEXT)
+	if _lava_btn != null:
+		var is_lava: bool = (_armed_tap_hazard == "lava_vent")
+		_lava_btn.add_theme_stylebox_override("normal", PixelTheme.make_active_gold_btn_box() if is_lava else PixelTheme.make_normal_btn_box())
+		_lava_btn.add_theme_color_override("font_color", PixelTheme.COL_GOLD if is_lava else PixelTheme.COL_TEXT)
 
 
 func _refresh_arena_hud() -> void:
@@ -908,8 +1421,25 @@ func _on_cycle_kingdom(side: int, delta: int) -> void:
 		return
 	if side == 0:
 		_pick_idx_a = posmod(_pick_idx_a + delta, _kingdom_choices.size())
+		_hero_offset_a = 0
 	else:
 		_pick_idx_b = posmod(_pick_idx_b + delta, _kingdom_choices.size())
+		_hero_offset_b = 0
+	_play_sfx("tap")
+	_refresh_lobby()
+
+
+func _on_cycle_hero(side: int, delta: int) -> void:
+	if _kingdom_choices.is_empty():
+		return
+	var kid: int = _kingdom_choices[posmod(_pick_idx_a if side == 0 else _pick_idx_b, _kingdom_choices.size())]
+	var roster: Array[Dictionary] = ColiseumSystem.get_empire_fighters(_sim, kid)
+	if roster.size() <= 1:
+		return
+	if side == 0:
+		_hero_offset_a = posmod(_hero_offset_a + delta, roster.size())
+	else:
+		_hero_offset_b = posmod(_hero_offset_b + delta, roster.size())
 	_play_sfx("tap")
 	_refresh_lobby()
 
@@ -919,7 +1449,7 @@ func _on_enter_arena_pressed() -> void:
 		_refresh_kingdom_choices()
 	var kid_a: int = _kingdom_choices[posmod(_pick_idx_a, _kingdom_choices.size())]
 	var kid_b: int = _kingdom_choices[posmod(_pick_idx_b, _kingdom_choices.size())]
-	launch_bout(_selected_mode, kid_a, kid_b, _selected_stake)
+	launch_bout(_selected_mode, kid_a, kid_b, _selected_stake, _hero_offset_a, _hero_offset_b)
 
 
 func _on_toggle_target() -> void:
@@ -937,17 +1467,55 @@ func _on_toggle_speed() -> void:
 
 
 func _on_intervention_pressed(kind: String) -> void:
+	if kind == "lightning" or kind == "lava_vent":
+		_armed_tap_hazard = kind
+		_refresh_hazard_highlights()
 	if _arena_node == null or not is_instance_valid(_arena_node):
 		return
 	if _arena_node.trigger_intervention(kind, _target_side):
-		if kind == "bless":
-			_play_sfx("bless")
-		elif kind == "lightning":
-			_play_sfx("thunder")
-		elif kind == "lava_vent":
-			_play_sfx("explosion")
-		elif kind == "unleash_beast":
-			_play_sfx("boss_roar")
+		_play_intervention_sfx(kind)
+
+
+func _on_stage_rect_gui_input(event: InputEvent) -> void:
+	if not _in_arena or _arena_node == null or not is_instance_valid(_arena_node):
+		return
+	var tap_pos := Vector2(-1.0, -1.0)
+	var is_tap: bool = false
+	if event is InputEventScreenTouch:
+		var te := event as InputEventScreenTouch
+		if te.pressed:
+			tap_pos = te.position
+			is_tap = true
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			tap_pos = mb.position
+			is_tap = true
+	if not is_tap:
+		return
+
+	var now_ms: int = Time.get_ticks_msec()
+	if now_ms - _last_tap_msec < 60 and (tap_pos - _last_tap_pos).length() < 12.0:
+		return
+	_last_tap_msec = now_ms
+	_last_tap_pos = tap_pos
+
+	var arena_pos: Vector2 = map_stage_touch_to_arena(tap_pos)
+	if _arena_node.trigger_intervention(_armed_tap_hazard, _target_side, arena_pos):
+		_play_intervention_sfx(_armed_tap_hazard)
+	if _stage_rect != null:
+		_stage_rect.accept_event()
+
+
+func _play_intervention_sfx(kind: String) -> void:
+	if kind == "bless":
+		_play_sfx("bless")
+	elif kind == "lightning":
+		_play_sfx("thunder")
+	elif kind == "lava_vent":
+		_play_sfx("explosion")
+	elif kind == "unleash_beast":
+		_play_sfx("boss_roar")
 
 
 func _on_skip_bout() -> void:
@@ -981,6 +1549,9 @@ func _on_arena_match_finished(summary: Dictionary) -> void:
 	_last_fallout_result = result.duplicate(true)
 
 	_in_arena = false
+	if _sub_vp != null:
+		_sub_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_apply_safe_margins()
 	_populate_fallout_view(summary, payload, result)
 	_show_view("fallout")
 	_play_sfx("victory")
@@ -998,7 +1569,7 @@ func _populate_fallout_view(summary: Dictionary, payload: Dictionary, result: Di
 
 	var ko_tag: String = "LETHAL K.O." if bool(payload.get("lethal", false)) else "PIT VICTORY"
 	var dur: float = float(summary.get("duration_sec", 0.0))
-	_fallout_tag_lbl.text = "%s  |  %.1fs  |  %d God Interventions" % [ko_tag, dur, int(summary.get("interventions_used", 0))]
+	_fallout_tag_lbl.text = "%s  ·  %.1fs  ·  %d God Interventions" % [ko_tag, dur, int(summary.get("interventions_used", 0))]
 
 	var diplo: String = str(result.get("diplomacy_outcome", ""))
 	var diplo_txt: String = "Honored Duel"
@@ -1012,7 +1583,7 @@ func _populate_fallout_view(summary: Dictionary, payload: Dictionary, result: Di
 		"war":
 			diplo_txt = "War Declared"
 	var relic_txt: String = "Relic Claimed!" if int(payload.get("relic_stake_id", -1)) >= 0 else "None"
-	_fallout_details_lbl.text = "Defeated: %s (%s)\nGold Wager: %dg   |   Morale Swing: %.0f   |   Devotion: %+.0f   |   Dread: %+.0f\nRelic Trophy: %s   |   Diplomacy: %s" % [
+	_fallout_details_lbl.text = "Defeated: %s (%s)\nGold Wager: %dg  ·  Morale Swing: %.0f  ·  Devotion: %+.0f  ·  Dread: %+.0f\nRelic Trophy: %s  ·  Diplomacy: %s" % [
 		str(loser.get("name", "Rival")),
 		str(loser.get("kingdom_name", "Empire")),
 		int(payload.get("wager_gold", 0)),
@@ -1048,6 +1619,8 @@ func _populate_fallout_view(summary: Dictionary, payload: Dictionary, result: Di
 			_fallout_bracket_lbl.text = "Next Match: %s vs %s" % [str(nfa.get("name", "A")), str(nfb.get("name", "B"))]
 		else:
 			_fallout_bracket_lbl.text = "Ready for the next bout."
+
+	_populate_ladder_widget(_fallout_ladder_pool, _bracket)
 
 
 func _on_next_bout_pressed() -> void:

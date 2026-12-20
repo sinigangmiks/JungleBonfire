@@ -225,7 +225,84 @@ static func _pick_from_archetype(race: int, role: String, title_lc: String, weap
 	return "hero_knight_1"
 
 
-static func nominate_champion(sim: RealmWorldSim, kid: int) -> Dictionary:
+static func _score_candidate(a: Dictionary) -> float:
+	var sc: float = 0.0
+	if bool(a.get("is_hero", false)):
+		sc += 500.0
+	var title_lc: String = str(a.get("title", "")).to_lower()
+	if title_lc.contains("legend") or title_lc.contains("immortal"):
+		sc += 260.0
+	elif title_lc.contains("champion") or title_lc.contains("king"):
+		sc += 180.0
+	var role: String = str(a.get("role", "citizen"))
+	if bool(a.get("is_captain", false)) or role == "leader":
+		sc += 140.0
+	elif role == "soldier":
+		sc += 90.0
+	var traits_var: Variant = a.get("traits", null)
+	if traits_var is Array:
+		for tv in (traits_var as Array):
+			var ts: String = str(tv)
+			if ts == "BLESSED" or ts == "BERSERKER" or ts == "GIANT" or ts == "VETERAN":
+				sc += 45.0
+	sc += float(a.get("level", 1)) * 35.0
+	sc += float(a.get("kills", 0)) * 24.0
+	sc += float(a.get("dmg", 6.0)) * 4.0
+	sc += float(a.get("max_hp", 30.0)) * 0.45
+	if int(a.get("relic_id", -1)) >= 0:
+		sc += 55.0
+	return sc
+
+
+static func _build_fighter_entry(
+	sim: RealmWorldSim,
+	agent: Dictionary,
+	kid: int,
+	k_name: String,
+	k_race: int,
+	k_col: Color
+) -> Dictionary:
+	var aid: int = int(agent.get("id", -1))
+	var relic_id: int = int(agent.get("relic_id", -1))
+	if relic_id < 0 and sim != null and sim.weather_creed != null:
+		for r: Dictionary in sim.weather_creed.relics:
+			if int(r.get("carrier_id", -1)) == aid:
+				relic_id = int(r.get("id", -1))
+				break
+
+	var stats_dict: Dictionary = {}
+	var stats_var: Variant = agent.get("stats", null)
+	if stats_var is Dictionary:
+		stats_dict = (stats_var as Dictionary).duplicate(true)
+	else:
+		stats_dict = {"str": 10, "agi": 10, "int": 10, "vit": 10, "mor": 75}
+
+	var fid: String = pick_fighter_id(agent)
+	return {
+		"id": aid,
+		"kingdom_id": kid,
+		"kingdom_name": k_name,
+		"name": str(agent.get("name", "Champion")),
+		"title": str(agent.get("title", "Champion")),
+		"race": posmod(int(agent.get("race", k_race)), 6),
+		"role": str(agent.get("role", "soldier")),
+		"level": maxi(1, int(agent.get("level", 1))),
+		"kills": maxi(0, int(agent.get("kills", 0))),
+		"hp": maxf(1.0, float(agent.get("hp", 60.0))),
+		"max_hp": maxf(25.0, float(agent.get("max_hp", 60.0))),
+		"dmg": maxf(4.0, float(agent.get("dmg", 8.0))),
+		"weapon_id": str(agent.get("weapon_id", "sword")),
+		"relic_id": relic_id,
+		"fighter_id": fid,
+		"stats": stats_dict,
+		"color": k_col,
+		"arena_wins": maxi(0, int(agent.get("arena_wins", 0))),
+		"arena_losses": maxi(0, int(agent.get("arena_losses", 0))),
+		"is_synthetic": false,
+	}
+
+
+static func get_empire_fighters(sim: RealmWorldSim, kid: int) -> Array[Dictionary]:
 	var k_dict: Dictionary = {}
 	var k_name: String = "Independent"
 	var k_race: int = 0
@@ -238,11 +315,12 @@ static func nominate_champion(sim: RealmWorldSim, kid: int) -> Dictionary:
 			if k_dict.has("color") and k_dict["color"] is Color:
 				k_col = k_dict["color"] as Color
 
+	var out: Array[Dictionary] = []
 	if sim == null or kid < 0:
-		return _make_synthetic_champion(kid, k_name, k_race, k_col, abs(kid))
+		out.append(_make_synthetic_champion(kid, k_name, k_race, k_col, abs(kid)))
+		return out
 
-	var best_agent: Dictionary = {}
-	var best_score: float = -1.0
+	var ranked: Array[Dictionary] = []
 	for a: Dictionary in sim.agents:
 		if int(a.get("kingdom_id", -1)) != kid:
 			continue
@@ -251,75 +329,36 @@ static func nominate_champion(sim: RealmWorldSim, kid: int) -> Dictionary:
 		var role: String = str(a.get("role", "citizen"))
 		if role == "farm" or role == "wildlife":
 			continue
-		var sc: float = 0.0
-		if bool(a.get("is_hero", false)):
-			sc += 500.0
-		var title_lc: String = str(a.get("title", "")).to_lower()
-		if title_lc.contains("legend") or title_lc.contains("immortal"):
-			sc += 260.0
-		elif title_lc.contains("champion") or title_lc.contains("king"):
-			sc += 180.0
-		if bool(a.get("is_captain", false)) or role == "leader":
-			sc += 140.0
-		elif role == "soldier":
-			sc += 90.0
-		var traits_var: Variant = a.get("traits", null)
-		if traits_var is Array:
-			for tv in (traits_var as Array):
-				var ts: String = str(tv)
-				if ts == "BLESSED" or ts == "BERSERKER" or ts == "GIANT" or ts == "VETERAN":
-					sc += 45.0
-		sc += float(a.get("level", 1)) * 35.0
-		sc += float(a.get("kills", 0)) * 24.0
-		sc += float(a.get("dmg", 6.0)) * 4.0
-		sc += float(a.get("max_hp", 30.0)) * 0.45
-		if int(a.get("relic_id", -1)) >= 0:
-			sc += 55.0
-		if sc > best_score:
-			best_score = sc
-			best_agent = a
+		ranked.append({
+			"score": _score_candidate(a),
+			"id": int(a.get("id", 0)),
+			"agent": a,
+		})
 
-	if best_agent.is_empty():
-		return _make_synthetic_champion(kid, k_name, k_race, k_col, abs(kid))
+	if ranked.is_empty():
+		out.append(_make_synthetic_champion(kid, k_name, k_race, k_col, abs(kid)))
+		return out
 
-	var aid: int = int(best_agent.get("id", -1))
-	var relic_id: int = int(best_agent.get("relic_id", -1))
-	if relic_id < 0 and sim.weather_creed != null:
-		for r: Dictionary in sim.weather_creed.relics:
-			if int(r.get("carrier_id", -1)) == aid:
-				relic_id = int(r.get("id", -1))
-				break
+	ranked.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
+		var sx: float = float(x["score"])
+		var sy: float = float(y["score"])
+		if is_equal_approx(sx, sy):
+			return int(x["id"]) < int(y["id"])
+		return sx > sy
+	)
 
-	var stats_dict: Dictionary = {}
-	var stats_var: Variant = best_agent.get("stats", null)
-	if stats_var is Dictionary:
-		stats_dict = (stats_var as Dictionary).duplicate(true)
-	else:
-		stats_dict = {"str": 10, "agi": 10, "int": 10, "vit": 10, "mor": 75}
+	var limit: int = mini(ranked.size(), 24)
+	for i in range(limit):
+		var ag: Dictionary = ranked[i]["agent"] as Dictionary
+		out.append(_build_fighter_entry(sim, ag, kid, k_name, k_race, k_col))
+	return out
 
-	var fid: String = pick_fighter_id(best_agent)
-	return {
-		"id": aid,
-		"kingdom_id": kid,
-		"kingdom_name": k_name,
-		"name": str(best_agent.get("name", "Champion")),
-		"title": str(best_agent.get("title", "Champion")),
-		"race": posmod(int(best_agent.get("race", k_race)), 6),
-		"role": str(best_agent.get("role", "soldier")),
-		"level": maxi(1, int(best_agent.get("level", 1))),
-		"kills": maxi(0, int(best_agent.get("kills", 0))),
-		"hp": maxf(1.0, float(best_agent.get("hp", 60.0))),
-		"max_hp": maxf(25.0, float(best_agent.get("max_hp", 60.0))),
-		"dmg": maxf(4.0, float(best_agent.get("dmg", 8.0))),
-		"weapon_id": str(best_agent.get("weapon_id", "sword")),
-		"relic_id": relic_id,
-		"fighter_id": fid,
-		"stats": stats_dict,
-		"color": k_col,
-		"arena_wins": maxi(0, int(best_agent.get("arena_wins", 0))),
-		"arena_losses": maxi(0, int(best_agent.get("arena_losses", 0))),
-		"is_synthetic": false,
-	}
+
+static func nominate_champion(sim: RealmWorldSim, kid: int, pick_offset: int = 0) -> Dictionary:
+	var roster: Array[Dictionary] = get_empire_fighters(sim, kid)
+	if roster.is_empty():
+		return _make_synthetic_champion(kid, "Independent", 0, Color(0.86, 0.70, 0.34), abs(kid))
+	return roster[posmod(pick_offset, roster.size())]
 
 
 static func _make_synthetic_champion(kid: int, k_name: String, race: int, col: Color, slot_idx: int) -> Dictionary:
@@ -370,7 +409,9 @@ static func build_bracket(
 	kingdom_ids: Array[int],
 	stake_id: String,
 	explicit_a: int = -1,
-	explicit_b: int = -1
+	explicit_b: int = -1,
+	pick_offset_a: int = 0,
+	pick_offset_b: int = 0
 ) -> Dictionary:
 	var norm_mode: String = mode.strip_edges().to_lower()
 	var slots: int = 2
@@ -412,8 +453,14 @@ static func build_bracket(
 					chosen_kids.append(lk_id)
 
 	var entrants: Array[Dictionary] = []
-	for kid: int in chosen_kids:
-		entrants.append(nominate_champion(sim, kid))
+	for ci in range(chosen_kids.size()):
+		var kid: int = chosen_kids[ci]
+		var p_off: int = 0
+		if ci == 0:
+			p_off = pick_offset_a
+		elif ci == 1:
+			p_off = pick_offset_b
+		entrants.append(nominate_champion(sim, kid, p_off))
 
 	var pad_idx: int = 0
 	while entrants.size() < slots:
@@ -583,3 +630,42 @@ static func apply_match_fallout(sim: RealmWorldSim, payload: Dictionary) -> Dict
 		if not l_agent.is_empty():
 			l_agent["arena_losses"] = int(l_agent.get("arena_losses", 0)) + 1
 	return result
+
+
+static func get_bracket_ladder_rows(bracket: Dictionary) -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	if bracket.is_empty():
+		return rows
+	var matches: Array = bracket.get("matches", []) as Array
+	var cur_idx: int = int(bracket.get("current_match_idx", 0))
+	var tot_rounds: int = maxi(1, int(bracket.get("rounds", 1)))
+	var completed: bool = bool(bracket.get("completed", false))
+	for i in range(matches.size()):
+		var md: Dictionary = matches[i] as Dictionary
+		var r_idx: int = int(md.get("round", 0))
+		var fa: Dictionary = md.get("fighter_a", {}) as Dictionary
+		var fb: Dictionary = md.get("fighter_b", {}) as Dictionary
+		var r_label: String = "DUEL"
+		if tot_rounds == 2:
+			r_label = "SF" if r_idx == 0 else "FINAL"
+		elif tot_rounds >= 3:
+			if r_idx == tot_rounds - 1:
+				r_label = "FINAL"
+			elif r_idx == tot_rounds - 2:
+				r_label = "SF"
+			elif r_idx == tot_rounds - 3:
+				r_label = "QF"
+			else:
+				r_label = "R%d" % (r_idx + 1)
+		rows.append({
+			"round": r_idx,
+			"match_index": i,
+			"round_label": r_label,
+			"name_a": str(fa.get("name", "TBD")),
+			"name_b": str(fb.get("name", "TBD")),
+			"kingdom_a": str(fa.get("kingdom_name", "")),
+			"kingdom_b": str(fb.get("kingdom_name", "")),
+			"winner_side": int(md.get("winner_side", -1)),
+			"active": (not completed and i == cur_idx),
+		})
+	return rows

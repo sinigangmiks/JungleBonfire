@@ -369,10 +369,8 @@ const V15_ARENA_DIR: String = "res://assets/v15_arena/"
 const V15_ARENA_MANIFEST_PATH: String = "res://assets/v15_arena/manifest.json"
 
 const V15_MACRO_FILES := {
-	"water_tiles_6f": "water_tiles_6f.png",
 	"tree_autumn_strip": "tree_autumn_strip.png",
 	"decor_free": "decor_free.png",
-	"plants_sheet": "plants_sheet.png",
 	"props_sheet": "props_sheet.png",
 	"wall_sheet": "wall_sheet.png",
 	"portal_strip": "portal_strip.png",

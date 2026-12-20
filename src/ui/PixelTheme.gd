@@ -363,16 +363,22 @@ static func build_atlas_theme() -> Theme:
 	t.set_color("font_selected_color", "TabContainer", COL_GOLD_TEXT)
 	t.set_color("font_unselected_color", "TabContainer", COL_MUTED)
 
-	# ScrollBars (antique brass thumb)
+	# ScrollBars (slim antique brass thumb, clearly visible on mobile)
 	var sc_track := StyleBoxFlat.new()
-	sc_track.bg_color = Color(0.06, 0.04, 0.03, 0.55)
-	sc_track.set_corner_radius_all(4)
+	sc_track.bg_color = Color(0.05, 0.035, 0.025, 0.70)
+	sc_track.set_corner_radius_all(3)
+	sc_track.content_margin_left = 3.0
+	sc_track.content_margin_right = 3.0
+	sc_track.content_margin_top = 2.0
+	sc_track.content_margin_bottom = 2.0
 	var sc_grab := StyleBoxFlat.new()
-	sc_grab.bg_color = Color(0.62, 0.46, 0.22, 0.72)
-	sc_grab.set_corner_radius_all(4)
+	sc_grab.bg_color = Color(0.76, 0.57, 0.27, 0.88)
+	sc_grab.border_color = Color(0.973, 0.831, 0.478, 0.45)
+	sc_grab.set_border_width_all(1)
+	sc_grab.set_corner_radius_all(3)
 	var sc_grab_h := StyleBoxFlat.new()
 	sc_grab_h.bg_color = COL_GOLD
-	sc_grab_h.set_corner_radius_all(4)
+	sc_grab_h.set_corner_radius_all(3)
 	t.set_stylebox("scroll", "VScrollBar", sc_track)
 	t.set_stylebox("grabber", "VScrollBar", sc_grab)
 	t.set_stylebox("grabber_highlight", "VScrollBar", sc_grab_h)

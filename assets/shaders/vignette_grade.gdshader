@@ -6,6 +6,9 @@ uniform vec4 grade_tint = vec4(1.0, 1.0, 1.0, 0.0);
 uniform float era_warmth = 0.0;
 
 void fragment() {
+	if (vignette_strength <= 0.01 && grade_tint.a <= 0.005) {
+		discard;
+	}
 	vec2 centered = UV - vec2(0.5, 0.5);
 	float aspect_dist = length(centered * vec2(1.18, 1.0));
 	float vig = smoothstep(0.36, 0.88, aspect_dist) * clamp(vignette_strength, 0.0, 0.65);

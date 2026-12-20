@@ -9,6 +9,8 @@ extends Node
 signal progress(frac: float, label: String)
 signal finished(ok: bool, msg: String, was_load: bool)
 
+const BOOT_LOCK_PATH: String = "user://boot.lock"
+
 var busy: bool = false
 var recovered_from_crash: bool = false
 
@@ -34,18 +36,27 @@ func setup(
 		_detect_previous_crash()
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if not busy:
+			clear_boot_lock()
+
+
 func _detect_previous_crash() -> void:
-	if SaveManager == null or not SaveManager.has_method("read_boot_trace"):
-		return
-	var trace: String = str(SaveManager.call("read_boot_trace")).strip_edges()
-	if trace.is_empty():
-		return
-	var lines: PackedStringArray = trace.split("\n", false)
-	if lines.is_empty():
-		return
-	var last_line: String = lines[lines.size() - 1].strip_edges()
-	if not last_line.contains("boot_ok"):
-		recovered_from_crash = true
+	recovered_from_crash = FileAccess.file_exists(BOOT_LOCK_PATH)
+
+
+func _write_boot_lock() -> void:
+	var f: FileAccess = FileAccess.open(BOOT_LOCK_PATH, FileAccess.WRITE)
+	if f != null:
+		f.store_string("booting:%d" % Time.get_ticks_msec())
+		f.flush()
+		f.close()
+
+
+func clear_boot_lock() -> void:
+	if FileAccess.file_exists(BOOT_LOCK_PATH):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(BOOT_LOCK_PATH))
 
 
 func _trace(line: String) -> void:
@@ -123,6 +134,7 @@ func _finalize_attach(msg: String, was_load: bool) -> void:
 		if _minimap.has_method("invalidate"):
 			_minimap.invalidate()
 	_trace("boot_ok")
+	clear_boot_lock()
 	progress.emit(1.0, "Ready")
 	busy = false
 	finished.emit(true, msg, was_load)
@@ -130,6 +142,7 @@ func _finalize_attach(msg: String, was_load: bool) -> void:
 
 func _run_boot(prefer_save: bool) -> void:
 	busy = true
+	_write_boot_lock()
 	_trace("boot_start prefer_save=%s" % str(prefer_save))
 	if prefer_save and _has_valid_slot("auto"):
 		await _exec_load_slot("auto", true)
@@ -139,18 +152,21 @@ func _run_boot(prefer_save: bool) -> void:
 
 func _run_new_world(initial_label: String) -> void:
 	busy = true
+	_write_boot_lock()
 	_trace("new_world_start")
 	await _exec_new_world(initial_label)
 
 
 func _run_load_slot(slot_id: String, fallback_to_new: bool) -> void:
 	busy = true
+	_write_boot_lock()
 	_trace("load_start slot=%s" % slot_id)
 	await _exec_load_slot(slot_id, fallback_to_new)
 
 
 func _exec_new_world(initial_label: String) -> void:
 	if _sim == null:
+		clear_boot_lock()
 		busy = false
 		finished.emit(false, "Simulation unavailable.", false)
 		return
@@ -174,6 +190,7 @@ func _exec_new_world(initial_label: String) -> void:
 
 func _exec_load_slot(slot_id: String, fallback_to_new: bool) -> void:
 	if _sim == null or SaveManager == null:
+		clear_boot_lock()
 		busy = false
 		finished.emit(false, "Save system unavailable.", false)
 		return
@@ -212,5 +229,6 @@ func _exec_load_slot(slot_id: String, fallback_to_new: bool) -> void:
 	if fallback_to_new:
 		await _exec_new_world("%s — forging a new realm..." % err_msg)
 		return
+	clear_boot_lock()
 	busy = false
 	finished.emit(false, err_msg, true)

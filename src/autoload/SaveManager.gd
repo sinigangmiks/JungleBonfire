@@ -351,7 +351,12 @@ func load_realm_slot_async(slot_id: String, sim_override: RefCounted = null, pro
 		return {"ok": false, "msg": "Corrupt save payload.", "data": {}}
 	var sim_data: Dictionary = data_var as Dictionary
 	var og_var: Variant = sim_data.get("owner_grid", null)
-	if not (og_var is PackedInt32Array) or (og_var as PackedInt32Array).size() < 64 or not (sim_data.get("kingdoms", null) is Array):
+	var ou8_var: Variant = sim_data.get("owner_u8", null)
+	var has_valid_owners: bool = (
+		(og_var is PackedInt32Array and (og_var as PackedInt32Array).size() >= 64)
+		or (ou8_var is PackedByteArray and (ou8_var as PackedByteArray).size() >= 64)
+	)
+	if not has_valid_owners or not (sim_data.get("kingdoms", null) is Array):
 		_quarantine_corrupt_slot(slot_id)
 		_loading_in_progress = false
 		load_completed.emit(false, {})

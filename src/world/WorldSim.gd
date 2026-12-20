@@ -165,6 +165,32 @@ const MAX_CARAVANS: int = 24
 const MAX_BIRDS: int = 16
 const MAX_GHOSTS: int = 16
 const MAX_CATS: int = 18
+const MAX_DOGS: int = 24
+const DOG_BREEDS: Array[String] = [
+	"dog_golden",
+	"dog_akita",
+	"dog_dane",
+	"dog_schnauzer",
+	"dog_bernard",
+	"dog_husky",
+]
+const V15_MACRO_AUTUMN_TREE_KEY: String = "tree_autumn_strip"
+const V15_MACRO_TREE_KEYS: Array[String] = [
+	"tree_sep_0",
+	"tree_sep_1",
+	"tree_sep_2",
+	"tree_sep_3",
+	"tree_sep_4",
+	"tree_sep_5",
+	"tree_sep_6",
+	"tree_sep_7",
+	"tree_sep_8",
+	"tree_sep_9",
+]
+const ELEV_Q_MIN: float = -0.2
+const ELEV_Q_STEP: float = 0.002
+const ELEV_Q_MAX_U16: int = 800
+
 const MAX_PROJECTILES: int = 90
 const MAX_TORNADOES: int = 3
 const MAX_ROAD_PATHS: int = 480
@@ -210,6 +236,9 @@ var caravans: Array[Dictionary] = []
 var ghosts: Array[Dictionary] = []
 var birds: Array[Dictionary] = []
 var cats: Array[Dictionary] = []
+var dogs: Array[Dictionary] = [] # {id, breed, pos, target, facing, city_id, state, anim_t}
+var tree_accents: Array[Dictionary] = [] # {pos, key, is_autumn, biome}
+var _next_dog_id: int = 0
 var projectiles: Array[Dictionary] = []
 var tornadoes: Array[Dictionary] = [] # {"pos", "vel", "age", "ttl", "radius", "phase"}
 var relations: Dictionary = {}
@@ -362,6 +391,9 @@ func release_world_memory() -> void:
 	ghosts.clear()
 	birds.clear()
 	cats.clear()
+	dogs.clear()
+	tree_accents.clear()
+	_next_dog_id = 0
 	projectiles.clear()
 	tornadoes.clear()
 	relations.clear()
@@ -478,6 +510,9 @@ func _reset_sim_state() -> void:
 	ghosts.clear()
 	birds.clear()
 	cats.clear()
+	dogs.clear()
+	tree_accents.clear()
+	_next_dog_id = 0
 	projectiles.clear()
 	tornadoes.clear()
 	relations.clear()
@@ -537,6 +572,8 @@ func finalize_world_step() -> void:
 	for _w in range(76):
 		_spawn_wildlife()
 	_init_birds()
+	_init_dogs()
+	_rebuild_tree_accents()
 
 	# Connect starter allied/trade empires within highway range cleanly via A*
 	for c_init: Dictionary in cities:
@@ -595,6 +632,8 @@ func finalize_world_async(progress: Callable = Callable(), p_lo: float = 0.85, p
 		if (w % 8) == 7:
 			await _slice_yield()
 	_init_birds()
+	_init_dogs()
+	_rebuild_tree_accents()
 
 	var total_c: int = maxi(1, cities.size())
 	var ci: int = 0
@@ -786,11 +825,11 @@ func _create_city(kingdom_id: int, tile: Vector2i, is_capital: bool) -> Dictiona
 	for off: Vector2i in [Vector2i(-10, -4), Vector2i(10, -4)]:
 		var bt: Vector2i = tile + off
 		if _is_passable_land(bt.x, bt.y):
-			_place_city_building(c, bt, false)
-			var anchor_t: Vector2i = _find_nearest_road_tile(bt, 18)
-			if anchor_t.x < 0 or anchor_t == bt:
-				anchor_t = tile
-			_pave_road_line(anchor_t, bt, rk, bstyle)
+			if _place_city_building(c, bt, false):
+				var anchor_t: Vector2i = _find_nearest_road_tile(bt, 18)
+				if anchor_t.x < 0 or anchor_t == bt:
+					anchor_t = tile
+				_pave_road_line(anchor_t, bt, rk, bstyle)
 	if is_capital:
 		capital_pos_map[kingdom_id] = world.tile_to_world(tile.x, tile.y)
 	return c
@@ -811,12 +850,12 @@ func _claim_disk(kingdom_id: int, cx: int, cy: int, rad: int) -> void:
 				border_dirty = true
 
 
-func _place_city_building(c: Dictionary, tile: Vector2i, is_center: bool) -> void:
-	if buildings.size() >= MAX_BUILDINGS:
-		return
+func _place_city_building(c: Dictionary, tile: Vector2i, is_center: bool) -> bool:
+	if buildings.size() >= MAX_BUILDINGS or not world.in_bounds(tile.x, tile.y):
+		return false
 	var k: Dictionary = get_kingdom(int(c["kingdom_id"]))
 	if k.is_empty():
-		return
+		return false
 	var race: int = int(k["race"])
 	var pool: Array = BUILDING_POOL_BY_RACE.get(race, BUILDING_POOL_BY_RACE[Race.HUMANS])
 	var sprite_name: String = str(pool[rng.randi() % pool.size()])
@@ -861,6 +900,7 @@ func _place_city_building(c: Dictionary, tile: Vector2i, is_center: bool) -> voi
 	_next_bld_id += 1
 	if world.in_bounds(tile.x, tile.y):
 		world.prop_grid[tile.y * RealmWorldGen.MAP_SIZE + tile.x] = 0
+	return true
 
 
 func _is_tile_clear_of_buildings(tx: int, ty: int, min_dist: float) -> bool:
@@ -1548,6 +1588,7 @@ func step_fast(dt: float, is_fast: bool) -> void:
 	_tick_ghosts(dt)
 	_tick_birds(dt)
 	_tick_cats(dt)
+	_tick_dogs(dt)
 	_tick_projectiles(dt)
 	_tick_tornadoes(dt)
 
@@ -1774,6 +1815,8 @@ func _tick_cities_and_expansion() -> void:
 					if new_tier >= 2 and cats.size() < MAX_CATS and race != Race.BLIGHT:
 						var cwp: Vector2 = world.tile_to_world(cp.x, cp.y)
 						cats.append({"pos": cwp + Vector2(18, 14), "city_id": int(c["id"]), "target": cwp, "id": cats.size()})
+					if new_tier >= 1 and dogs.size() < MAX_DOGS and race != Race.BLIGHT:
+						_spawn_city_dog(c)
 					if new_tier >= 2:
 						if new_tier >= 3 and int(k["tech"]) < 3:
 							k["tech"] = mini(3, int(k["tech"]) + 1)
@@ -1797,15 +1840,15 @@ func _tick_cities_and_expansion() -> void:
 						border_dirty = true
 					# Proportionate spacing: >= 10.0 tiles between buildings on 768x768 @ 8px!
 					if float(k["wood"]) >= 16.0 and rng.randf() < 0.46 and _is_passable_land(tx, ty) and _is_tile_clear_of_buildings(tx, ty, 10.0):
-						k["wood"] = float(k["wood"]) - 14.0
 						var bt_new := Vector2i(tx, ty)
-						_place_city_building(c, bt_new, false)
-						if _road_astar_budget_tick > 0:
-							_road_astar_budget_tick -= 1
-							var r_anchor: Vector2i = _find_nearest_road_tile(bt_new, 18)
-							if r_anchor.x < 0 or r_anchor == bt_new:
-								r_anchor = cp
-							_pave_road_line(r_anchor, bt_new, _race_road_kind(race), _race_bridge_style(race))
+						if _place_city_building(c, bt_new, false):
+							k["wood"] = float(k["wood"]) - 14.0
+							if _road_astar_budget_tick > 0:
+								_road_astar_budget_tick -= 1
+								var r_anchor: Vector2i = _find_nearest_road_tile(bt_new, 18)
+								if r_anchor.x < 0 or r_anchor == bt_new:
+									r_anchor = cp
+								_pave_road_line(r_anchor, bt_new, _race_road_kind(race), _race_bridge_style(race))
 				elif world.get_biome(tx, ty) == RealmWorldGen.Biome.RIVER and rng.randf() < 0.42:
 					world.try_build_bridge(tx, ty, _race_bridge_style(race))
 
@@ -1825,6 +1868,8 @@ func _tick_cities_and_expansion() -> void:
 		var st_tile: Vector2i = req["tile"] as Vector2i
 		var r_race: int = int(rk["race"])
 		var nc: Dictionary = _create_city(rkid, st_tile, false)
+		if nc.is_empty():
+			continue
 		if _road_astar_budget_tick > 0:
 			_road_astar_budget_tick -= 1
 			_pave_road_line(req["origin"] as Vector2i, st_tile, _race_road_kind(r_race), _race_bridge_style(r_race))
@@ -1833,6 +1878,8 @@ func _tick_cities_and_expansion() -> void:
 			_connect_city_highways(nc, 1)
 		if r_race != Race.BLIGHT:
 			_spawn_farm_cluster(rkid, int(nc["id"]), st_tile)
+			if dogs.size() < MAX_DOGS:
+				_spawn_city_dog(nc)
 		_log("Y%d: %s founded %s!" % [year, str(rk["name"]), str(nc["name"])], rk["color"] as Color, world.tile_to_world(st_tile.x, st_tile.y), "gold")
 		sound_cue.emit("build")
 
@@ -2091,19 +2138,11 @@ func _pave_road_line(a: Vector2i, b: Vector2i, road_kind: int = 5, bridge_style:
 	if path_tiles.size() < 2:
 		return false
 
-	# Stamp road_grid underneath for walkability & river bridges
+	# Validate simplified curved polyline BEFORE mutating road_grid or bridges
 	var raw_pts: Array[Vector2] = []
 	for pt_t: Vector2i in path_tiles:
-		if not world.in_bounds(pt_t.x, pt_t.y):
-			continue
-		if world.is_water(pt_t.x, pt_t.y):
-			if world.get_biome(pt_t.x, pt_t.y) == RealmWorldGen.Biome.RIVER:
-				world.try_build_bridge(pt_t.x, pt_t.y, bridge_style)
-		elif _is_passable_land(pt_t.x, pt_t.y) and world.road_grid[pt_t.y * sz + pt_t.x] == 0:
-			world.set_tile_road(pt_t.x, pt_t.y, road_kind)
-		raw_pts.append(world.tile_to_world(pt_t.x, pt_t.y))
-
-	# Douglas-Peucker simplification + centripetal Catmull-Rom (alpha=0.5, zero overshoot loops!)
+		if world.in_bounds(pt_t.x, pt_t.y):
+			raw_pts.append(world.tile_to_world(pt_t.x, pt_t.y))
 	if raw_pts.size() < 2:
 		return false
 	var simplified: Array[Vector2] = _simplify_path_dp(raw_pts, 4.5)
@@ -2112,7 +2151,23 @@ func _pave_road_line(a: Vector2i, b: Vector2i, road_kind: int = 5, bridge_style:
 	var smooth_pts: PackedVector2Array = _subdivide_centripetal_catmull_rom(simplified, 3)
 	if smooth_pts.size() < 2 or smooth_pts[0].distance_squared_to(smooth_pts[smooth_pts.size() - 1]) < 16.0:
 		return false
-	road_paths.append({"points": smooth_pts, "race_kind": road_kind})
+
+	# Commit road_grid underneath for walkability & river bridges
+	for pt_t2: Vector2i in path_tiles:
+		if not world.in_bounds(pt_t2.x, pt_t2.y):
+			continue
+		if world.is_water(pt_t2.x, pt_t2.y):
+			if world.get_biome(pt_t2.x, pt_t2.y) == RealmWorldGen.Biome.RIVER:
+				world.try_build_bridge(pt_t2.x, pt_t2.y, bridge_style)
+		elif _is_passable_land(pt_t2.x, pt_t2.y) and world.road_grid[pt_t2.y * sz + pt_t2.x] == 0:
+			world.set_tile_road(pt_t2.x, pt_t2.y, road_kind)
+
+	road_paths.append({
+		"points": smooth_pts,
+		"race_kind": road_kind,
+		"a_tile": a,
+		"b_tile": b,
+	})
 	_road_keys[rkey] = true
 	road_version += 1
 	return true
@@ -2567,6 +2622,154 @@ func _tick_cats(dt: float) -> void:
 			var move_d: float = minf(14.0 * maxf(0.0, dt), dist)
 			var np: Vector2 = p + (diff / dist) * move_d
 			ct["pos"] = Vector2(clampf(np.x, 8.0, max_w), clampf(np.y, 8.0, max_w))
+
+
+func _pick_dog_breed(city_tile: Vector2i, seed_idx: int) -> String:
+	var bm: int = world.get_biome(city_tile.x, city_tile.y)
+	if bm == RealmWorldGen.Biome.TUNDRA or bm == RealmWorldGen.Biome.SNOW_PEAK:
+		return "dog_husky" if (seed_idx & 1) == 0 else "dog_bernard"
+	if bm == RealmWorldGen.Biome.HIGHLAND:
+		return "dog_bernard" if (seed_idx & 1) == 0 else "dog_schnauzer"
+	if bm == RealmWorldGen.Biome.BLOSSOM_GROVE:
+		return "dog_akita"
+	return DOG_BREEDS[posmod(seed_idx, DOG_BREEDS.size())]
+
+
+func _spawn_city_dog(c: Dictionary) -> void:
+	if c.is_empty() or dogs.size() >= MAX_DOGS:
+		return
+	var cid: int = int(c["id"])
+	var kid: int = int(c["kingdom_id"])
+	var k: Dictionary = get_kingdom(kid)
+	if not k.is_empty() and int(k.get("race", Race.HUMANS)) == Race.BLIGHT:
+		return
+	var ct: Vector2i = c["tile"] as Vector2i
+	var cwp: Vector2 = world.tile_to_world(ct.x, ct.y)
+	var off := Vector2(rng.randf_range(-28.0, 28.0), rng.randf_range(-24.0, 24.0))
+	var start_pos := Vector2(clampf(cwp.x + off.x, 8.0, float(RealmWorldGen.WORLD_PX) - 8.0), clampf(cwp.y + off.y, 8.0, float(RealmWorldGen.WORLD_PX) - 8.0))
+	var did: int = _next_dog_id
+	_next_dog_id += 1
+	var breed: String = _pick_dog_breed(ct, did)
+	dogs.append({
+		"id": did,
+		"breed": breed,
+		"pos": start_pos,
+		"target": cwp,
+		"facing": Vector2.RIGHT,
+		"city_id": cid,
+		"state": "idle",
+		"anim_t": rng.randf() * 4.0,
+	})
+
+
+func _init_dogs() -> void:
+	dogs.clear()
+	_next_dog_id = 0
+	var breed_i: int = 0
+	for c: Dictionary in cities:
+		if dogs.size() >= MAX_DOGS:
+			break
+		var k: Dictionary = get_kingdom(int(c["kingdom_id"]))
+		if not k.is_empty() and int(k.get("race", Race.HUMANS)) == Race.BLIGHT:
+			continue
+		var ct: Vector2i = c["tile"] as Vector2i
+		var cwp: Vector2 = world.tile_to_world(ct.x, ct.y)
+		var off := Vector2(rng.randf_range(-26.0, 26.0), rng.randf_range(-22.0, 22.0))
+		var start_pos := Vector2(clampf(cwp.x + off.x, 8.0, float(RealmWorldGen.WORLD_PX) - 8.0), clampf(cwp.y + off.y, 8.0, float(RealmWorldGen.WORLD_PX) - 8.0))
+		var did: int = _next_dog_id
+		_next_dog_id += 1
+		var breed: String = DOG_BREEDS[breed_i] if breed_i < DOG_BREEDS.size() else _pick_dog_breed(ct, did)
+		breed_i += 1
+		dogs.append({
+			"id": did,
+			"breed": breed,
+			"pos": start_pos,
+			"target": cwp,
+			"facing": Vector2.RIGHT,
+			"city_id": int(c["id"]),
+			"state": "walk",
+			"anim_t": rng.randf() * 4.0,
+		})
+
+
+func _tick_dogs(dt: float) -> void:
+	if dogs.is_empty() or dt <= 0.0:
+		return
+	var step_dt: float = minf(dt, 0.25)
+	var max_w: float = float(RealmWorldGen.WORLD_PX) - 8.0
+	for dg: Dictionary in dogs:
+		dg["anim_t"] = float(dg["anim_t"]) + step_dt
+		var p: Vector2 = dg["pos"] as Vector2
+		var tgt: Vector2 = dg["target"] as Vector2
+		var diff: Vector2 = tgt - p
+		var d2: float = diff.length_squared()
+		if d2 < 25.0:
+			dg["state"] = "idle"
+			if float(dg["anim_t"]) > 1.8 and rng.randf() < step_dt * 1.4:
+				var hc: Dictionary = get_city(int(dg["city_id"]))
+				if hc.is_empty() and not cities.is_empty():
+					var fallback_c: Dictionary = cities[posmod(int(dg["id"]), cities.size())]
+					dg["city_id"] = int(fallback_c["id"])
+					hc = fallback_c
+				if not hc.is_empty():
+					var ct: Vector2i = hc["tile"] as Vector2i
+					var cwp: Vector2 = world.tile_to_world(ct.x, ct.y)
+					var raw_t: Vector2 = cwp + Vector2(rng.randf_range(-44.0, 44.0), rng.randf_range(-40.0, 40.0))
+					var clamped_t := Vector2(clampf(raw_t.x, 8.0, max_w), clampf(raw_t.y, 8.0, max_w))
+					var tt: Vector2i = world.world_to_tile(clamped_t)
+					if world.is_walkable(tt.x, tt.y):
+						dg["target"] = clamped_t
+						dg["state"] = "walk"
+		else:
+			var dist: float = sqrt(d2)
+			var dir: Vector2 = diff / dist
+			var move_d: float = minf(16.0 * step_dt, dist)
+			var np: Vector2 = p + dir * move_d
+			var nt: Vector2i = world.world_to_tile(np)
+			if world.is_walkable(nt.x, nt.y):
+				dg["pos"] = Vector2(clampf(np.x, 8.0, max_w), clampf(np.y, 8.0, max_w))
+				dg["facing"] = dir
+				dg["state"] = "walk"
+			else:
+				dg["target"] = p
+				dg["state"] = "idle"
+
+
+func get_v15_autumn_tree_tex() -> Texture2D:
+	return atlas.get_v15_macro_tex(V15_MACRO_AUTUMN_TREE_KEY)
+
+
+func get_v15_macro_tree_tex(idx: int) -> Texture2D:
+	return atlas.get_v15_macro_tex(V15_MACRO_TREE_KEYS[posmod(idx, V15_MACRO_TREE_KEYS.size())])
+
+
+func _rebuild_tree_accents() -> void:
+	tree_accents.clear()
+	if world.biomes.size() < RealmWorldGen.MAP_SIZE * RealmWorldGen.MAP_SIZE:
+		return
+	var arng := RandomNumberGenerator.new()
+	arng.seed = world.world_seed + 15101
+	var max_accents: int = 44
+	var sz: int = RealmWorldGen.MAP_SIZE
+	for att in range(600):
+		if tree_accents.size() >= max_accents:
+			break
+		var tx: int = arng.randi_range(20, sz - 21)
+		var ty: int = arng.randi_range(20, sz - 21)
+		var idx: int = ty * sz + tx
+		var bm: int = world.biomes[idx]
+		if bm != RealmWorldGen.Biome.GRASSLAND and bm != RealmWorldGen.Biome.HIGHLAND and bm != RealmWorldGen.Biome.SAVANNA and bm != RealmWorldGen.Biome.RAINFOREST:
+			continue
+		if world.road_grid[idx] > 0 or not _is_tile_clear_of_buildings(tx, ty, 6.0):
+			continue
+		var is_autumn: bool = (bm == RealmWorldGen.Biome.SAVANNA or bm == RealmWorldGen.Biome.HIGHLAND or (bm == RealmWorldGen.Biome.GRASSLAND and (att % 3 == 0)))
+		var tkey: String = V15_MACRO_AUTUMN_TREE_KEY if is_autumn else V15_MACRO_TREE_KEYS[att % V15_MACRO_TREE_KEYS.size()]
+		tree_accents.append({
+			"pos": world.tile_to_world(tx, ty),
+			"key": tkey,
+			"is_autumn": is_autumn,
+			"biome": bm,
+		})
 
 
 func _tick_diplomacy() -> void:
@@ -3954,6 +4157,227 @@ func _siege_city(c: Dictionary, attacker_kid: int, dmg: float) -> void:
 			old_k["capital_id"] = int(best_rem["id"])
 			var bt: Vector2i = best_rem["tile"]
 			capital_pos_map[old_kid] = world.tile_to_world(bt.x, bt.y)
+		prune_orphan_roads()
+
+
+func raze_city(city_id: int, attacker_kid: int = -1) -> bool:
+	var c_idx: int = -1
+	for i in range(cities.size()):
+		if int(cities[i]["id"]) == city_id:
+			c_idx = i
+			break
+	if c_idx < 0:
+		return false
+	var c: Dictionary = cities[c_idx]
+	var old_kid: int = int(c["kingdom_id"])
+	var old_k: Dictionary = get_kingdom(old_kid)
+	var was_capital: bool = bool(c["is_capital"])
+	var c_tile: Vector2i = c["tile"] as Vector2i
+	var c_wp: Vector2 = world.tile_to_world(c_tile.x, c_tile.y)
+	var c_name: String = str(c.get("name", "City"))
+
+	cities.remove_at(c_idx)
+	city_map.erase(city_id)
+	farm_meta.erase(city_id)
+
+	for bi in range(buildings.size() - 1, -1, -1):
+		if int(buildings[bi].get("city_id", -1)) == city_id:
+			buildings.remove_at(bi)
+	for ci in range(chunk_buildings.size()):
+		var cb: Array = chunk_buildings[ci] as Array
+		for j in range(cb.size() - 1, -1, -1):
+			if int((cb[j] as Dictionary).get("city_id", -1)) == city_id:
+				cb.remove_at(j)
+
+	for a: Dictionary in agents:
+		if int(a.get("city_id", -1)) == city_id:
+			a["city_id"] = -1
+	for cti in range(cats.size() - 1, -1, -1):
+		if int(cats[cti].get("city_id", -1)) == city_id:
+			cats.remove_at(cti)
+	for dg: Dictionary in dogs:
+		if int(dg.get("city_id", -1)) == city_id:
+			dg["city_id"] = -1
+
+	world.stamp_scorch(c_tile.x, c_tile.y)
+	weather_creed.on_city_razed(self, c, attacker_kid, old_kid)
+	border_dirty = true
+
+	var best_rem: Dictionary = {}
+	var best_pop: int = -1
+	for oc: Dictionary in cities:
+		if int(oc["kingdom_id"]) == old_kid and int(oc["pop"]) > best_pop:
+			best_pop = int(oc["pop"])
+			best_rem = oc
+	if best_rem.is_empty():
+		if not old_k.is_empty():
+			old_k["alive"] = false
+			old_k["capital_id"] = -1
+		capital_pos_map.erase(old_kid)
+		for cvi in range(caravans.size() - 1, -1, -1):
+			var cv_d: Dictionary = caravans[cvi]
+			if int(cv_d.get("kid", -1)) == old_kid or int(cv_d.get("dest_kid", -1)) == old_kid:
+				caravans.remove_at(cvi)
+		_recount_wars()
+	elif was_capital and not old_k.is_empty():
+		best_rem["is_capital"] = true
+		old_k["capital_id"] = int(best_rem["id"])
+		var bt: Vector2i = best_rem["tile"] as Vector2i
+		capital_pos_map[old_kid] = world.tile_to_world(bt.x, bt.y)
+
+	prune_orphan_roads()
+	_log("Y%d: %s was razed to ruins!" % [year, c_name], Color(0.95, 0.36, 0.24), c_wp, "skull")
+	world_event_fx.emit("siege", c_wp, Color(0.95, 0.36, 0.24))
+	sound_cue.emit("hit")
+	return true
+
+
+func _is_tile_near_anchors(tile: Vector2i, anchors: Array[Vector2i], tol_sq: float = 9.0) -> bool:
+	var tx: float = float(tile.x)
+	var ty: float = float(tile.y)
+	for an: Vector2i in anchors:
+		var dx: float = tx - float(an.x)
+		var dy: float = ty - float(an.y)
+		if dx * dx + dy * dy <= tol_sq:
+			return true
+	return false
+
+
+func _is_tile_near_road_polyline(tile: Vector2i, pts: PackedVector2Array, tol_sq_px: float = 576.0) -> bool:
+	var wp := Vector2((float(tile.x) + 0.5) * float(RealmWorldGen.TILE_PX), (float(tile.y) + 0.5) * float(RealmWorldGen.TILE_PX))
+	var n: int = pts.size()
+	for k in range(n):
+		if wp.distance_squared_to(pts[k]) <= tol_sq_px:
+			return true
+		if k > 0 and _point_to_seg_dist_sq(wp, pts[k - 1], pts[k]) <= tol_sq_px:
+			return true
+	return false
+
+
+func prune_orphan_roads() -> int:
+	if road_paths.is_empty():
+		return 0
+	var anchors: Array[Vector2i] = []
+	for c: Dictionary in cities:
+		anchors.append(c["tile"] as Vector2i)
+	for b: Dictionary in buildings:
+		if city_map.has(int(b.get("city_id", -1))):
+			anchors.append(b["tile"] as Vector2i)
+
+	var n: int = road_paths.size()
+	var ep_a: Array[Vector2i] = []
+	var ep_b: Array[Vector2i] = []
+	var anc_a := PackedByteArray()
+	var anc_b := PackedByteArray()
+	var alive := PackedByteArray()
+	ep_a.resize(n)
+	ep_b.resize(n)
+	anc_a.resize(n)
+	anc_b.resize(n)
+	alive.resize(n)
+	alive.fill(1)
+
+	for i in range(n):
+		var rpd: Dictionary = road_paths[i]
+		var pts: PackedVector2Array = rpd.get("points", PackedVector2Array()) as PackedVector2Array
+		if pts.size() < 2:
+			alive[i] = 0
+			continue
+		var ta: Vector2i = rpd["a_tile"] as Vector2i if (rpd.has("a_tile") and rpd["a_tile"] is Vector2i) else world.world_to_tile(pts[0])
+		var tb: Vector2i = rpd["b_tile"] as Vector2i if (rpd.has("b_tile") and rpd["b_tile"] is Vector2i) else world.world_to_tile(pts[pts.size() - 1])
+		ep_a[i] = ta
+		ep_b[i] = tb
+		anc_a[i] = 1 if _is_tile_near_anchors(ta, anchors, 9.0) else 0
+		anc_b[i] = 1 if _is_tile_near_anchors(tb, anchors, 9.0) else 0
+
+	var tol_px_sq: float = float(3 * RealmWorldGen.TILE_PX) * float(3 * RealmWorldGen.TILE_PX)
+	var changed: bool = true
+	while changed:
+		changed = false
+		for i in range(n):
+			if alive[i] == 0:
+				continue
+			var ok_a: bool = (anc_a[i] == 1)
+			var ok_b: bool = (anc_b[i] == 1)
+			if not ok_a:
+				var ta_i: Vector2i = ep_a[i]
+				for j in range(n):
+					if j != i and alive[j] == 1:
+						var pts_j: PackedVector2Array = road_paths[j].get("points", PackedVector2Array()) as PackedVector2Array
+						if _is_tile_near_road_polyline(ta_i, pts_j, tol_px_sq):
+							ok_a = true
+							break
+			if not ok_b:
+				var tb_i: Vector2i = ep_b[i]
+				for j in range(n):
+					if j != i and alive[j] == 1:
+						var pts_j2: PackedVector2Array = road_paths[j].get("points", PackedVector2Array()) as PackedVector2Array
+						if _is_tile_near_road_polyline(tb_i, pts_j2, tol_px_sq):
+							ok_b = true
+							break
+			if not ok_a or not ok_b:
+				alive[i] = 0
+				changed = true
+
+	var reached := PackedByteArray()
+	reached.resize(n)
+	var queue: Array[int] = []
+	for i in range(n):
+		if alive[i] == 1 and (anc_a[i] == 1 or anc_b[i] == 1):
+			reached[i] = 1
+			queue.append(i)
+	var q_head: int = 0
+	while q_head < queue.size():
+		var cur: int = queue[q_head]
+		q_head += 1
+		var pts_c: PackedVector2Array = road_paths[cur].get("points", PackedVector2Array()) as PackedVector2Array
+		var ta_c: Vector2i = ep_a[cur]
+		var tb_c: Vector2i = ep_b[cur]
+		for j in range(n):
+			if alive[j] == 0 or reached[j] == 1:
+				continue
+			var pts_j3: PackedVector2Array = road_paths[j].get("points", PackedVector2Array()) as PackedVector2Array
+			if _is_tile_near_road_polyline(ep_a[j], pts_c, tol_px_sq) or _is_tile_near_road_polyline(ep_b[j], pts_c, tol_px_sq) or _is_tile_near_road_polyline(ta_c, pts_j3, tol_px_sq) or _is_tile_near_road_polyline(tb_c, pts_j3, tol_px_sq):
+				reached[j] = 1
+				queue.append(j)
+
+	var kept: Array[Dictionary] = []
+	var pruned: int = 0
+	for i in range(n):
+		if alive[i] == 1 and reached[i] == 1:
+			kept.append(road_paths[i])
+		else:
+			pruned += 1
+
+	if pruned == 0:
+		return 0
+
+	road_paths = kept
+	_road_keys.clear()
+	for r_idx in range(world.road_grid.size()):
+		var rk_old: int = world.road_grid[r_idx]
+		if rk_old >= 1 and rk_old <= 5:
+			world.road_grid[r_idx] = 0
+	var sz: int = RealmWorldGen.MAP_SIZE
+	for rpd2: Dictionary in road_paths:
+		var pts2: PackedVector2Array = rpd2.get("points", PackedVector2Array()) as PackedVector2Array
+		var rk_val: int = int(rpd2.get("race_kind", 5))
+		var ta2: Vector2i = rpd2["a_tile"] as Vector2i if (rpd2.has("a_tile") and rpd2["a_tile"] is Vector2i) else world.world_to_tile(pts2[0])
+		var tb2: Vector2i = rpd2["b_tile"] as Vector2i if (rpd2.has("b_tile") and rpd2["b_tile"] is Vector2i) else world.world_to_tile(pts2[pts2.size() - 1])
+		_road_keys[_road_pair_key(ta2, tb2)] = true
+		for p_i in range(1, pts2.size()):
+			var p0: Vector2 = pts2[p_i - 1]
+			var p1: Vector2 = pts2[p_i]
+			var steps: int = maxi(1, int(ceil(p0.distance_to(p1) / 4.0)))
+			for s in range(steps + 1):
+				var t_s: float = float(s) / float(steps)
+				var wt: Vector2i = world.world_to_tile(p0.lerp(p1, t_s))
+				if world.in_bounds(wt.x, wt.y) and _is_passable_land(wt.x, wt.y):
+					var idx_r: int = wt.y * sz + wt.x
+					if world.road_grid[idx_r] == 0:
+						world.road_grid[idx_r] = rk_val
+	road_version += 1
+	return pruned
 
 
 func _tick_tornadoes(dt: float) -> void:
@@ -4790,6 +5214,123 @@ func _rebuild_road_paths_from_cities() -> void:
 	road_version += 1
 
 
+func _pack_elevation_u16(src: PackedFloat32Array) -> PackedByteArray:
+	var n: int = src.size()
+	var buf := PackedByteArray()
+	buf.resize(n * 2)
+	for i in range(n):
+		var ev: float = src[i]
+		if is_nan(ev) or is_inf(ev):
+			ev = 0.0
+		var q: int = clampi(int(round((ev - ELEV_Q_MIN) / ELEV_Q_STEP)), 0, ELEV_Q_MAX_U16)
+		buf.encode_u16(i * 2, q)
+	return buf
+
+
+func _unpack_elevation_u16(buf: PackedByteArray, count: int) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(count)
+	var usable: int = mini(count, buf.size() / 2)
+	for i in range(usable):
+		out[i] = float(buf.decode_u16(i * 2)) * ELEV_Q_STEP + ELEV_Q_MIN
+	return out
+
+
+func _can_pack_owner_u8(owners: PackedInt32Array) -> bool:
+	for oid: int in owners:
+		if oid < -1 or oid >= 254:
+			return false
+	for kd: Dictionary in kingdoms:
+		var kid_c: int = int(kd.get("id", -1))
+		if kid_c < 0 or kid_c >= 254:
+			return false
+	return true
+
+
+func _pack_owner_u8(owners: PackedInt32Array) -> PackedByteArray:
+	var n: int = owners.size()
+	var buf := PackedByteArray()
+	buf.resize(n)
+	for i in range(n):
+		var oid: int = owners[i]
+		buf[i] = 0 if oid < 0 else (oid + 1)
+	return buf
+
+
+func _unpack_owner_u8(buf: PackedByteArray) -> PackedInt32Array:
+	var n: int = buf.size()
+	var out := PackedInt32Array()
+	out.resize(n)
+	for i in range(n):
+		var b: int = buf[i]
+		out[i] = -1 if (b == 0 or b == 255) else (b - 1)
+	return out
+
+
+func _pack_road_paths_q16(paths: Array[Dictionary]) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for rpd: Dictionary in paths:
+		var pts: PackedVector2Array = rpd.get("points", PackedVector2Array()) as PackedVector2Array
+		if pts.size() < 2:
+			continue
+		var q_buf := PackedByteArray()
+		q_buf.resize(pts.size() * 4)
+		for i in range(pts.size()):
+			var p: Vector2 = pts[i]
+			q_buf.encode_s16(i * 4, clampi(int(round(p.x)), -32768, 32767))
+			q_buf.encode_s16(i * 4 + 2, clampi(int(round(p.y)), -32768, 32767))
+		var entry: Dictionary = {
+			"pts_q16": q_buf,
+			"race_kind": int(rpd.get("race_kind", 5)),
+		}
+		if rpd.has("a_tile") and rpd["a_tile"] is Vector2i:
+			entry["a_tile"] = rpd["a_tile"] as Vector2i
+		if rpd.has("b_tile") and rpd["b_tile"] is Vector2i:
+			entry["b_tile"] = rpd["b_tile"] as Vector2i
+		out.append(entry)
+	return out
+
+
+func _unpack_road_paths_q16(arr: Array) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for rpv in arr:
+		if not (rpv is Dictionary):
+			continue
+		var rpd: Dictionary = rpv as Dictionary
+		var pts_raw: Variant = rpd.get("pts_q16", null)
+		var pts := PackedVector2Array()
+		if pts_raw is PackedByteArray:
+			var pb: PackedByteArray = pts_raw as PackedByteArray
+			var cnt: int = pb.size() / 4
+			if cnt >= 2:
+				pts.resize(cnt)
+				for i in range(cnt):
+					pts[i] = Vector2(float(pb.decode_s16(i * 4)), float(pb.decode_s16(i * 4 + 2)))
+		elif pts_raw is PackedInt32Array:
+			var pi: PackedInt32Array = pts_raw as PackedInt32Array
+			var cnt_i: int = pi.size() / 2
+			if cnt_i >= 2:
+				pts.resize(cnt_i)
+				for i in range(cnt_i):
+					pts[i] = Vector2(float(pi[i * 2]), float(pi[i * 2 + 1]))
+		if pts.size() < 2:
+			continue
+		var rec: Dictionary = {
+			"points": pts,
+			"race_kind": int(rpd.get("race_kind", 5)),
+		}
+		if rpd.has("a_tile") and rpd["a_tile"] is Vector2i:
+			rec["a_tile"] = rpd["a_tile"] as Vector2i
+		else:
+			rec["a_tile"] = world.world_to_tile(pts[0])
+		if rpd.has("b_tile") and rpd["b_tile"] is Vector2i:
+			rec["b_tile"] = rpd["b_tile"] as Vector2i
+		else:
+			rec["b_tile"] = world.world_to_tile(pts[pts.size() - 1])
+		out.append(rec)
+	return out
+
+
 func get_save_data() -> Dictionary:
 	var bld_saved: Array[Dictionary] = []
 	for b: Dictionary in buildings:
@@ -4800,8 +5341,10 @@ func get_save_data() -> Dictionary:
 	for c: Dictionary in cities:
 		total_pop_m += int(c["pop"])
 	var v7_data: Dictionary = weather_creed.to_save_dict()
+	var can_u8: bool = _can_pack_owner_u8(world.owner_grid)
 	var save_dict: Dictionary = {
 		"save_schema": 7,
+		"compact_grids": true,
 		"map_size": RealmWorldGen.MAP_SIZE,
 		"world_seed": world.world_seed,
 		"year": year,
@@ -4817,15 +5360,14 @@ func get_save_data() -> Dictionary:
 		"next_agent_id": _next_agent_id,
 		"next_bld_id": _next_bld_id,
 		"biomes": world.biomes.duplicate(),
-		"elevation": world.elevation.duplicate(),
+		"elevation_u16": _pack_elevation_u16(world.elevation),
 		"coast_dist": world.coast_dist.duplicate(),
-		"owner_grid": world.owner_grid.duplicate(),
 		"road_grid": world.road_grid.duplicate(),
 		"prop_grid": world.prop_grid.duplicate(),
 		"bridges": world.bridges.duplicate(true),
 		"landmarks": world.landmarks.duplicate(true),
 		"volcanoes": _get_volcanoes_copy(),
-		"road_paths": road_paths.duplicate(true),
+		"road_paths_q16": _pack_road_paths_q16(road_paths),
 		"milestones_unlocked": milestones_unlocked.duplicate(true),
 		"fertility_years": fertility_years.duplicate(true),
 		"farm_meta": farm_meta.duplicate(true),
@@ -4836,6 +5378,7 @@ func get_save_data() -> Dictionary:
 		"caravans": caravans.duplicate(true),
 		"birds": birds.duplicate(true),
 		"cats": cats.duplicate(true),
+		"dogs": dogs.duplicate(true),
 		"relations": relations.duplicate(true),
 		"active_wars": active_wars.duplicate(true),
 		"truce_years": truce_years.duplicate(true),
@@ -4844,13 +5387,21 @@ func get_save_data() -> Dictionary:
 		"meta_cities": cities.size(),
 		"meta_pop": total_pop_m,
 	}
+	if can_u8:
+		save_dict["owner_u8"] = _pack_owner_u8(world.owner_grid)
+	else:
+		save_dict["owner_grid"] = world.owner_grid.duplicate()
 	for k7 in v7_data.keys():
 		save_dict[k7] = v7_data[k7]
 	return save_dict
 
 
 func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
-	if d.is_empty() or not d.has("owner_grid") or not (d["owner_grid"] is PackedInt32Array) or not d.has("kingdoms") or not (d["kingdoms"] is Array):
+	var has_owners_a: bool = (
+		(d.has("owner_grid") and d["owner_grid"] is PackedInt32Array)
+		or (d.has("owner_u8") and d["owner_u8"] is PackedByteArray)
+	)
+	if d.is_empty() or not has_owners_a or not d.has("kingdoms") or not (d["kingdoms"] is Array):
 		return false
 	is_generating = true
 	_slice_begin()
@@ -4876,13 +5427,23 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 
 	var target_sz: int = RealmWorldGen.MAP_SIZE
 	var target_total: int = target_sz * target_sz
-	var src_owners: PackedInt32Array = d["owner_grid"] as PackedInt32Array
+	var src_owners: PackedInt32Array = (
+		_unpack_owner_u8(d["owner_u8"] as PackedByteArray)
+		if (d.has("owner_u8") and d["owner_u8"] is PackedByteArray)
+		else (d["owner_grid"] as PackedInt32Array)
+	)
 	var src_sz: int = int(d.get("map_size", 0))
 	if src_sz <= 0:
 		src_sz = int(round(sqrt(float(src_owners.size()))))
 	if src_sz <= 0:
 		src_sz = target_sz
 	var need_rescale: bool = (src_sz != target_sz)
+	var src_total: int = src_sz * src_sz
+	var src_elev: PackedFloat32Array = (
+		_unpack_elevation_u16(d["elevation_u16"] as PackedByteArray, src_total)
+		if (d.has("elevation_u16") and d["elevation_u16"] is PackedByteArray)
+		else ((d["elevation"] as PackedFloat32Array) if (d.has("elevation") and d["elevation"] is PackedFloat32Array) else PackedFloat32Array())
+	)
 	var tile_scale: float = float(target_sz) / float(src_sz)
 	var src_world_px: float = float(src_sz * (16 if src_sz == 320 else RealmWorldGen.TILE_PX))
 	var world_scale: float = float(RealmWorldGen.WORLD_PX) / maxf(src_world_px, 1.0)
@@ -4891,7 +5452,7 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 	if need_rescale:
 		world.owner_grid = await _resample_int32_grid_async(src_owners, src_sz, target_sz)
 		world.biomes = await _resample_byte_grid_async(d["biomes"] as PackedByteArray, src_sz, target_sz) if (d.has("biomes") and d["biomes"] is PackedByteArray) else PackedByteArray()
-		world.elevation = await _resample_float32_grid_async(d["elevation"] as PackedFloat32Array, src_sz, target_sz) if (d.has("elevation") and d["elevation"] is PackedFloat32Array) else PackedFloat32Array()
+		world.elevation = await _resample_float32_grid_async(src_elev, src_sz, target_sz) if not src_elev.is_empty() else PackedFloat32Array()
 		world.coast_dist = await _resample_byte_grid_async(d["coast_dist"] as PackedByteArray, src_sz, target_sz) if (d.has("coast_dist") and d["coast_dist"] is PackedByteArray) else PackedByteArray()
 		world.road_grid = await _resample_byte_grid_async(d["road_grid"] as PackedByteArray, src_sz, target_sz) if (d.has("road_grid") and d["road_grid"] is PackedByteArray) else PackedByteArray()
 		world.prop_grid = await _resample_byte_grid_async(d["prop_grid"] as PackedByteArray, src_sz, target_sz) if (d.has("prop_grid") and d["prop_grid"] is PackedByteArray) else PackedByteArray()
@@ -4900,7 +5461,7 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 		await _slice_yield()
 		world.biomes = (d["biomes"] as PackedByteArray).duplicate() if (d.has("biomes") and d["biomes"] is PackedByteArray) else world.biomes
 		await _slice_yield()
-		world.elevation = (d["elevation"] as PackedFloat32Array).duplicate() if (d.has("elevation") and d["elevation"] is PackedFloat32Array) else world.elevation
+		world.elevation = src_elev.duplicate() if not src_elev.is_empty() else world.elevation
 		await _slice_yield()
 		world.coast_dist = (d["coast_dist"] as PackedByteArray).duplicate() if (d.has("coast_dist") and d["coast_dist"] is PackedByteArray) else world.coast_dist
 		await _slice_yield()
@@ -5146,6 +5707,27 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 					var ctp: Vector2 = (ctd[k_ct] as Vector2) * (world_scale if need_rescale else 1.0)
 					ctd[k_ct] = Vector2(clampf(ctp.x, 8.0, max_w), clampf(ctp.y, 8.0, max_w))
 			cats.append(ctd)
+	dogs.clear()
+	_next_dog_id = 0
+	if d.has("dogs") and d["dogs"] is Array:
+		for dgv in (d["dogs"] as Array):
+			if not (dgv is Dictionary):
+				continue
+			var dgd: Dictionary = (dgv as Dictionary).duplicate(true)
+			if not (dgd.get("pos", null) is Vector2):
+				continue
+			var br_s: String = str(dgd.get("breed", "dog_golden"))
+			if not DOG_BREEDS.has(br_s):
+				br_s = "dog_golden"
+			dgd["breed"] = br_s
+			for k_dg: String in ["pos", "target"]:
+				if dgd.has(k_dg) and dgd[k_dg] is Vector2:
+					var dgp: Vector2 = (dgd[k_dg] as Vector2) * (world_scale if need_rescale else 1.0)
+					dgd[k_dg] = Vector2(clampf(dgp.x, 8.0, max_w), clampf(dgp.y, 8.0, max_w))
+			_next_dog_id = maxi(_next_dog_id, int(dgd.get("id", 0)) + 1)
+			dogs.append(dgd)
+	else:
+		_init_dogs()
 
 	projectiles.clear()
 	tornadoes.clear()
@@ -5237,21 +5819,35 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 	road_paths.clear()
 	_road_keys.clear()
 	var saved_schema: int = int(d.get("save_schema", 0))
-	if (not need_rescale) and saved_schema >= 5 and d.has("road_paths") and d["road_paths"] is Array:
+	if (not need_rescale) and saved_schema >= 5 and d.has("road_paths_q16") and d["road_paths_q16"] is Array:
+		road_paths = _unpack_road_paths_q16(d["road_paths_q16"] as Array)
+		for rpd_q: Dictionary in road_paths:
+			var ta_q: Vector2i = rpd_q["a_tile"] as Vector2i
+			var tb_q: Vector2i = rpd_q["b_tile"] as Vector2i
+			_road_keys[_road_pair_key(ta_q, tb_q)] = true
+		if _are_road_paths_valid():
+			road_version += 1
+		else:
+			await _rebuild_road_paths_from_cities_async(progress, 0.50, 0.62)
+	elif (not need_rescale) and saved_schema >= 5 and d.has("road_paths") and d["road_paths"] is Array:
 		for rpv in (d["road_paths"] as Array):
 			if rpv is Dictionary:
 				var rpd: Dictionary = rpv as Dictionary
 				var pts_var: Variant = rpd.get("points", PackedVector2Array())
 				if pts_var is PackedVector2Array and (pts_var as PackedVector2Array).size() >= 2:
 					var dup_pts: PackedVector2Array = (pts_var as PackedVector2Array).duplicate()
-					road_paths.append({"points": dup_pts, "race_kind": int(rpd.get("race_kind", 5))})
-					_road_keys[_road_pair_key(world.world_to_tile(dup_pts[0]), world.world_to_tile(dup_pts[dup_pts.size() - 1]))] = true
+					var ta_l: Vector2i = rpd["a_tile"] as Vector2i if (rpd.has("a_tile") and rpd["a_tile"] is Vector2i) else world.world_to_tile(dup_pts[0])
+					var tb_l: Vector2i = rpd["b_tile"] as Vector2i if (rpd.has("b_tile") and rpd["b_tile"] is Vector2i) else world.world_to_tile(dup_pts[dup_pts.size() - 1])
+					road_paths.append({"points": dup_pts, "race_kind": int(rpd.get("race_kind", 5)), "a_tile": ta_l, "b_tile": tb_l})
+					_road_keys[_road_pair_key(ta_l, tb_l)] = true
 		if _are_road_paths_valid():
 			road_version += 1
 		else:
 			await _rebuild_road_paths_from_cities_async(progress, 0.50, 0.62)
 	else:
 		await _rebuild_road_paths_from_cities_async(progress, 0.50, 0.62)
+	prune_orphan_roads()
+	_rebuild_tree_accents()
 
 	var bake_cb_prep: Callable = func(f: float, lbl: String) -> void:
 		_report_progress(progress, lerpf(0.62, 0.74, clampf(f, 0.0, 1.0)), lbl)
@@ -5278,7 +5874,11 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 
 
 func load_save_data(d: Dictionary) -> bool:
-	if d.is_empty() or not d.has("owner_grid") or not d.has("kingdoms"):
+	var has_owners_s: bool = (
+		(d.has("owner_grid") and d["owner_grid"] is PackedInt32Array)
+		or (d.has("owner_u8") and d["owner_u8"] is PackedByteArray)
+	)
+	if d.is_empty() or not has_owners_s or not d.has("kingdoms"):
 		return false
 	prepare_world_boot()
 	world.world_seed = int(d.get("world_seed", 42))
@@ -5298,13 +5898,23 @@ func load_save_data(d: Dictionary) -> bool:
 
 	var target_sz: int = RealmWorldGen.MAP_SIZE
 	var target_total: int = target_sz * target_sz
-	var src_owners: PackedInt32Array = d["owner_grid"] as PackedInt32Array
+	var src_owners: PackedInt32Array = (
+		_unpack_owner_u8(d["owner_u8"] as PackedByteArray)
+		if (d.has("owner_u8") and d["owner_u8"] is PackedByteArray)
+		else (d["owner_grid"] as PackedInt32Array)
+	)
 	var src_sz: int = int(d.get("map_size", 0))
 	if src_sz <= 0:
 		src_sz = int(round(sqrt(float(src_owners.size()))))
 	if src_sz <= 0:
 		src_sz = target_sz
 	var need_rescale: bool = (src_sz != target_sz)
+	var src_total: int = src_sz * src_sz
+	var src_elev: PackedFloat32Array = (
+		_unpack_elevation_u16(d["elevation_u16"] as PackedByteArray, src_total)
+		if (d.has("elevation_u16") and d["elevation_u16"] is PackedByteArray)
+		else ((d["elevation"] as PackedFloat32Array) if (d.has("elevation") and d["elevation"] is PackedFloat32Array) else PackedFloat32Array())
+	)
 	var tile_scale: float = float(target_sz) / float(src_sz)
 	var src_world_px: float = float(src_sz * (16 if src_sz == 320 else RealmWorldGen.TILE_PX))
 	var world_scale: float = float(RealmWorldGen.WORLD_PX) / maxf(src_world_px, 1.0)
@@ -5313,14 +5923,14 @@ func load_save_data(d: Dictionary) -> bool:
 	if need_rescale:
 		world.owner_grid = _resample_int32_grid(src_owners, src_sz, target_sz)
 		world.biomes = _resample_byte_grid(d["biomes"] as PackedByteArray, src_sz, target_sz) if d.has("biomes") else PackedByteArray()
-		world.elevation = _resample_float32_grid(d["elevation"] as PackedFloat32Array, src_sz, target_sz) if d.has("elevation") else PackedFloat32Array()
+		world.elevation = _resample_float32_grid(src_elev, src_sz, target_sz) if not src_elev.is_empty() else PackedFloat32Array()
 		world.coast_dist = _resample_byte_grid(d["coast_dist"] as PackedByteArray, src_sz, target_sz) if d.has("coast_dist") else PackedByteArray()
 		world.road_grid = _resample_byte_grid(d["road_grid"] as PackedByteArray, src_sz, target_sz) if d.has("road_grid") else PackedByteArray()
 		world.prop_grid = _resample_byte_grid(d["prop_grid"] as PackedByteArray, src_sz, target_sz) if d.has("prop_grid") else PackedByteArray()
 	else:
 		world.owner_grid = src_owners.duplicate()
 		world.biomes = (d["biomes"] as PackedByteArray).duplicate() if d.has("biomes") else world.biomes
-		world.elevation = (d["elevation"] as PackedFloat32Array).duplicate() if d.has("elevation") else world.elevation
+		world.elevation = src_elev.duplicate() if not src_elev.is_empty() else world.elevation
 		world.coast_dist = (d["coast_dist"] as PackedByteArray).duplicate() if d.has("coast_dist") else world.coast_dist
 		world.road_grid = (d["road_grid"] as PackedByteArray).duplicate() if d.has("road_grid") else world.road_grid
 		world.prop_grid = (d["prop_grid"] as PackedByteArray).duplicate() if d.has("prop_grid") else world.prop_grid
@@ -5552,6 +6162,27 @@ func load_save_data(d: Dictionary) -> bool:
 					var ctp: Vector2 = (ctd[k_ct] as Vector2) * (world_scale if need_rescale else 1.0)
 					ctd[k_ct] = Vector2(clampf(ctp.x, 8.0, max_w), clampf(ctp.y, 8.0, max_w))
 			cats.append(ctd)
+	dogs.clear()
+	_next_dog_id = 0
+	if d.has("dogs") and d["dogs"] is Array:
+		for dgv in (d["dogs"] as Array):
+			if not (dgv is Dictionary):
+				continue
+			var dgd: Dictionary = (dgv as Dictionary).duplicate(true)
+			if not (dgd.get("pos", null) is Vector2):
+				continue
+			var br_s2: String = str(dgd.get("breed", "dog_golden"))
+			if not DOG_BREEDS.has(br_s2):
+				br_s2 = "dog_golden"
+			dgd["breed"] = br_s2
+			for k_dg2: String in ["pos", "target"]:
+				if dgd.has(k_dg2) and dgd[k_dg2] is Vector2:
+					var dgp2: Vector2 = (dgd[k_dg2] as Vector2) * (world_scale if need_rescale else 1.0)
+					dgd[k_dg2] = Vector2(clampf(dgp2.x, 8.0, max_w), clampf(dgp2.y, 8.0, max_w))
+			_next_dog_id = maxi(_next_dog_id, int(dgd.get("id", 0)) + 1)
+			dogs.append(dgd)
+	else:
+		_init_dogs()
 	projectiles.clear()
 	tornadoes.clear()
 	ghosts.clear()
@@ -5637,21 +6268,35 @@ func load_save_data(d: Dictionary) -> bool:
 	road_paths.clear()
 	_road_keys.clear()
 	var saved_schema: int = int(d.get("save_schema", 0))
-	if (not need_rescale) and saved_schema >= 5 and d.has("road_paths") and d["road_paths"] is Array:
+	if (not need_rescale) and saved_schema >= 5 and d.has("road_paths_q16") and d["road_paths_q16"] is Array:
+		road_paths = _unpack_road_paths_q16(d["road_paths_q16"] as Array)
+		for rpd_q2: Dictionary in road_paths:
+			var ta_q2: Vector2i = rpd_q2["a_tile"] as Vector2i
+			var tb_q2: Vector2i = rpd_q2["b_tile"] as Vector2i
+			_road_keys[_road_pair_key(ta_q2, tb_q2)] = true
+		if _are_road_paths_valid():
+			road_version += 1
+		else:
+			_rebuild_road_paths_from_cities()
+	elif (not need_rescale) and saved_schema >= 5 and d.has("road_paths") and d["road_paths"] is Array:
 		for rpv in (d["road_paths"] as Array):
 			if rpv is Dictionary:
 				var rpd: Dictionary = rpv as Dictionary
 				var pts_var: Variant = rpd.get("points", PackedVector2Array())
 				if pts_var is PackedVector2Array and (pts_var as PackedVector2Array).size() >= 2:
 					var dup_pts: PackedVector2Array = (pts_var as PackedVector2Array).duplicate()
-					road_paths.append({"points": dup_pts, "race_kind": int(rpd.get("race_kind", 5))})
-					_road_keys[_road_pair_key(world.world_to_tile(dup_pts[0]), world.world_to_tile(dup_pts[dup_pts.size() - 1]))] = true
+					var ta_l2: Vector2i = rpd["a_tile"] as Vector2i if (rpd.has("a_tile") and rpd["a_tile"] is Vector2i) else world.world_to_tile(dup_pts[0])
+					var tb_l2: Vector2i = rpd["b_tile"] as Vector2i if (rpd.has("b_tile") and rpd["b_tile"] is Vector2i) else world.world_to_tile(dup_pts[dup_pts.size() - 1])
+					road_paths.append({"points": dup_pts, "race_kind": int(rpd.get("race_kind", 5)), "a_tile": ta_l2, "b_tile": tb_l2})
+					_road_keys[_road_pair_key(ta_l2, tb_l2)] = true
 		if _are_road_paths_valid():
 			road_version += 1
 		else:
 			_rebuild_road_paths_from_cities()
 	else:
 		_rebuild_road_paths_from_cities()
+	prune_orphan_roads()
+	_rebuild_tree_accents()
 
 	world._build_water_mask()
 	world._bake_all_chunks()

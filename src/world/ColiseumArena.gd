@@ -1,9 +1,9 @@
 class_name ColiseumArena
 extends Node2D
 
-## Living Realms v15.0.0 — Pixel-Locked 640x360 Side-View 2.5D Grand Coliseum.
-## Zero .instantiate() / .queue_free() / GPUParticles2D. All FX, decals, sparks,
-## projectiles, spectators and floating combat text are pre-pooled and recycled.
+## Living Realms v15.1.0 — Pixel-Locked 640x360 Side-View 2.5D Grand Coliseum.
+## Zero node spawning, freeing, or GPU particles. All FX, decals, sparks,
+## projectiles, spectators, reticle and floating combat text are pre-pooled and recycled.
 
 signal match_finished(summary: Dictionary)
 signal intervention_triggered(kind: String, info: Dictionary)
@@ -11,11 +11,11 @@ signal arena_log_event(text: String, color: Color)
 
 const STAGE_W: float = 640.0
 const STAGE_H: float = 360.0
-const FLOOR_Y: float = 294.0
+const FLOOR_Y: float = 274.0
 const ARENA_MIN_X: float = 72.0
 const ARENA_MAX_X: float = 568.0
 const PORTAL_X: float = 320.0
-const PORTAL_Y: float = 198.0
+const PORTAL_Y: float = 186.0
 const PORTAL_FRAMES: int = 17
 const PORTAL_FW: int = 96
 const PORTAL_FH: int = 56
@@ -70,6 +70,7 @@ var _phase: int = 0 # 0=idle, 1=intro, 2=fighting, 3=outro, 4=done
 var _phase_t: float = 0.0
 var _elapsed: float = 0.0
 var _hitstop_t: float = 0.0
+var _slowmo_t: float = 0.0
 var _shake_mag: float = 0.0
 var _flash_alpha: float = 0.0
 var _flash_color: Color = Color.WHITE
@@ -96,6 +97,9 @@ var _spectators: Array[Dictionary] = []
 var _flash_rect: ColorRect = null
 var _bolt_line: Line2D = null
 var _bolt_t: float = 0.0
+var _reticle_root: Node2D = null
+var _reticle_ring: Line2D = null
+var _reticle_t: float = 0.0
 var _vents: Array[Dictionary] = []
 
 # Pooled FX
@@ -185,50 +189,50 @@ func _make_ellipse_pts(rx: float, ry: float, segs: int = 16) -> PackedVector2Arr
 func _build_backdrop() -> void:
 	if _backdrop_layer == null:
 		return
-	# Sunset royal coliseum sky bands
-	_add_rect(_backdrop_layer, Vector2(0, 0), Vector2(STAGE_W, 40), Color(0.11, 0.08, 0.14))
-	_add_rect(_backdrop_layer, Vector2(0, 40), Vector2(STAGE_W, 34), Color(0.20, 0.12, 0.14))
-	_add_rect(_backdrop_layer, Vector2(0, 74), Vector2(STAGE_W, 28), Color(0.36, 0.19, 0.14))
-	_add_rect(_backdrop_layer, Vector2(0, 102), Vector2(STAGE_W, 26), Color(0.54, 0.28, 0.16))
-	_add_rect(_backdrop_layer, Vector2(0, 128), Vector2(STAGE_W, 28), Color(0.68, 0.39, 0.19))
+	# Sunset royal coliseum sky bands (padded past stage bounds so shake never reveals void)
+	_add_rect(_backdrop_layer, Vector2(-28, -28), Vector2(STAGE_W + 56, 62), Color(0.11, 0.08, 0.14))
+	_add_rect(_backdrop_layer, Vector2(-28, 34), Vector2(STAGE_W + 56, 32), Color(0.20, 0.12, 0.14))
+	_add_rect(_backdrop_layer, Vector2(-28, 66), Vector2(STAGE_W + 56, 26), Color(0.36, 0.19, 0.14))
+	_add_rect(_backdrop_layer, Vector2(-28, 92), Vector2(STAGE_W + 56, 24), Color(0.54, 0.28, 0.16))
+	_add_rect(_backdrop_layer, Vector2(-28, 116), Vector2(STAGE_W + 56, 26), Color(0.68, 0.39, 0.19))
 
 	# Distant warm sun disc behind upper arches
 	var sun := Polygon2D.new()
 	sun.polygon = _make_ellipse_pts(42.0, 42.0, 20)
-	sun.position = Vector2(320.0, 118.0)
-	sun.color = Color(0.98, 0.78, 0.42, 0.42)
+	sun.position = Vector2(320.0, 108.0)
+	sun.color = Color(0.98, 0.78, 0.42, 0.46)
 	_backdrop_layer.add_child(sun)
 
 	# Distant silhouetted dome/ridge
 	var ridge := Polygon2D.new()
 	ridge.polygon = PackedVector2Array([
-		Vector2(0, 132), Vector2(60, 116), Vector2(130, 122), Vector2(210, 108),
-		Vector2(275, 118), Vector2(320, 96), Vector2(365, 118), Vector2(430, 108),
-		Vector2(510, 122), Vector2(580, 116), Vector2(640, 132),
-		Vector2(640, 160), Vector2(0, 160),
+		Vector2(-28, 122), Vector2(60, 106), Vector2(130, 112), Vector2(210, 98),
+		Vector2(275, 108), Vector2(320, 88), Vector2(365, 108), Vector2(430, 98),
+		Vector2(510, 112), Vector2(580, 106), Vector2(668, 122),
+		Vector2(668, 148), Vector2(-28, 148),
 	])
 	ridge.color = Color(0.16, 0.10, 0.09, 0.90)
 	_backdrop_layer.add_child(ridge)
 
 	# Upper stone seating tiers (dark oak-umber stone steps)
-	_add_rect(_backdrop_layer, Vector2(0, 130), Vector2(STAGE_W, 18), Color(0.24, 0.18, 0.14))
-	_add_rect(_backdrop_layer, Vector2(0, 148), Vector2(STAGE_W, 18), Color(0.20, 0.14, 0.11))
-	_add_rect(_backdrop_layer, Vector2(0, 166), Vector2(STAGE_W, 20), Color(0.17, 0.12, 0.09))
-	_add_rect(_backdrop_layer, Vector2(0, 186), Vector2(STAGE_W, 44), Color(0.13, 0.095, 0.075))
+	_add_rect(_backdrop_layer, Vector2(-28, 120), Vector2(STAGE_W + 56, 16), Color(0.24, 0.18, 0.14))
+	_add_rect(_backdrop_layer, Vector2(-28, 136), Vector2(STAGE_W + 56, 16), Color(0.20, 0.14, 0.11))
+	_add_rect(_backdrop_layer, Vector2(-28, 152), Vector2(STAGE_W + 56, 18), Color(0.17, 0.12, 0.09))
+	_add_rect(_backdrop_layer, Vector2(-28, 170), Vector2(STAGE_W + 56, 40), Color(0.13, 0.095, 0.075))
 	# Crisp horizontal tier lips
-	_add_rect(_backdrop_layer, Vector2(0, 130), Vector2(STAGE_W, 2), Color(0.45, 0.34, 0.24))
-	_add_rect(_backdrop_layer, Vector2(0, 148), Vector2(STAGE_W, 2), Color(0.38, 0.29, 0.20))
-	_add_rect(_backdrop_layer, Vector2(0, 166), Vector2(STAGE_W, 2), Color(0.34, 0.25, 0.18))
-	_add_rect(_backdrop_layer, Vector2(0, 184), Vector2(STAGE_W, 3), Color(0.56, 0.44, 0.30))
+	_add_rect(_backdrop_layer, Vector2(-28, 120), Vector2(STAGE_W + 56, 2), Color(0.45, 0.34, 0.24))
+	_add_rect(_backdrop_layer, Vector2(-28, 136), Vector2(STAGE_W + 56, 2), Color(0.38, 0.29, 0.20))
+	_add_rect(_backdrop_layer, Vector2(-28, 152), Vector2(STAGE_W + 56, 2), Color(0.34, 0.25, 0.18))
+	_add_rect(_backdrop_layer, Vector2(-28, 169), Vector2(STAGE_W + 56, 3), Color(0.56, 0.44, 0.30))
 
 	# Empire banners (2 left for A, 2 right for B)
 	_banner_polys_a.clear()
 	_banner_polys_b.clear()
 	for bx in [62.0, 164.0]:
-		var bp_a: Polygon2D = _make_banner(Vector2(bx, 186.0), Color(0.90, 0.68, 0.22))
+		var bp_a: Polygon2D = _make_banner(Vector2(bx, 172.0), Color(0.90, 0.68, 0.22))
 		_banner_polys_a.append(bp_a)
 	for bx in [476.0, 578.0]:
-		var bp_b: Polygon2D = _make_banner(Vector2(bx, 186.0), Color(0.36, 0.62, 0.92))
+		var bp_b: Polygon2D = _make_banner(Vector2(bx, 172.0), Color(0.36, 0.62, 0.92))
 		_banner_polys_b.append(bp_b)
 
 	# Portal additive aura glow + portal sprite (populated from v15_macro)
@@ -250,7 +254,7 @@ func _build_backdrop() -> void:
 	# 4 wall torch sconces / braziers
 	_torches.clear()
 	for tx in [40.0, 214.0, 426.0, 600.0]:
-		var ty: float = 200.0 if (tx > 100.0 and tx < 500.0) else 192.0
+		var ty: float = 186.0 if (tx > 100.0 and tx < 500.0) else 178.0
 		var pole: ColorRect = _add_rect(_backdrop_layer, Vector2(tx - 2.0, ty), Vector2(4.0, 28.0), Color(0.18, 0.13, 0.10))
 		pole.z_index = 1
 		_add_rect(_backdrop_layer, Vector2(tx - 6.0, ty - 2.0), Vector2(12.0, 5.0), Color(0.32, 0.24, 0.16)).z_index = 2
@@ -332,32 +336,32 @@ func _apply_macro_props() -> void:
 	# 1) Upper colonnade arches spanning the stadium rim (4 segments x 192px)
 	if wall_tex != null:
 		for cx in [96.0, 288.0, 480.0, 620.0]:
-			idx = _bind_macro_slot(idx, wall_tex, Rect2(112, 320, 192, 32), Vector2(cx, 114.0), Vector2(1.0, 1.0), Color(0.76, 0.64, 0.56))
+			idx = _bind_macro_slot(idx, wall_tex, Rect2(112, 320, 192, 32), Vector2(cx, 106.0), Vector2(1.0, 1.0), Color(0.76, 0.64, 0.56))
 		# 2) Lower arena parapet arches
 		for cx in [96.0, 288.0, 480.0, 620.0]:
-			idx = _bind_macro_slot(idx, wall_tex, Rect2(320, 320, 192, 32), Vector2(cx, 212.0), Vector2(1.0, 1.05), Color(0.88, 0.78, 0.68))
+			idx = _bind_macro_slot(idx, wall_tex, Rect2(320, 320, 192, 32), Vector2(cx, 198.0), Vector2(1.0, 1.05), Color(0.88, 0.78, 0.68))
 		# 3) Side gate archways behind champion spawns
-		idx = _bind_macro_slot(idx, wall_tex, Rect2(224, 448, 32, 32), Vector2(114.0, 214.0), Vector2(1.25, 1.25), Color(0.92, 0.84, 0.74))
-		idx = _bind_macro_slot(idx, wall_tex, Rect2(224, 448, 32, 32), Vector2(526.0, 214.0), Vector2(1.25, 1.25), Color(0.92, 0.84, 0.74))
+		idx = _bind_macro_slot(idx, wall_tex, Rect2(224, 448, 32, 32), Vector2(114.0, 198.0), Vector2(1.25, 1.25), Color(0.92, 0.84, 0.74))
+		idx = _bind_macro_slot(idx, wall_tex, Rect2(224, 448, 32, 32), Vector2(526.0, 198.0), Vector2(1.25, 1.25), Color(0.92, 0.84, 0.74))
 
 	# 4) Winged guardian statues + center stone floor medallion
 	if props_tex != null:
-		idx = _bind_macro_slot(idx, props_tex, Rect2(102, 8, 26, 80), Vector2(246.0, 196.0), Vector2(0.88, 0.88), Color(0.94, 0.85, 0.74))
-		idx = _bind_macro_slot(idx, props_tex, Rect2(152, 8, 25, 80), Vector2(394.0, 196.0), Vector2(0.88, 0.88), Color(0.94, 0.85, 0.74))
-		idx = _bind_macro_slot(idx, props_tex, Rect2(200, 32, 16, 56), Vector2(20.0, 196.0), Vector2(1.0, 1.0), Color(0.82, 0.74, 0.66))
-		idx = _bind_macro_slot(idx, props_tex, Rect2(200, 32, 16, 56), Vector2(620.0, 196.0), Vector2(1.0, 1.0), Color(0.82, 0.74, 0.66))
-		# Center pit stone medallion disc (drawn on pit layer via z_index=-1)
+		idx = _bind_macro_slot(idx, props_tex, Rect2(102, 8, 26, 80), Vector2(246.0, 184.0), Vector2(0.88, 0.88), Color(0.94, 0.85, 0.74))
+		idx = _bind_macro_slot(idx, props_tex, Rect2(152, 8, 25, 80), Vector2(394.0, 184.0), Vector2(0.88, 0.88), Color(0.94, 0.85, 0.74))
+		idx = _bind_macro_slot(idx, props_tex, Rect2(200, 32, 16, 56), Vector2(20.0, 184.0), Vector2(1.0, 1.0), Color(0.82, 0.74, 0.66))
+		idx = _bind_macro_slot(idx, props_tex, Rect2(200, 32, 16, 56), Vector2(620.0, 184.0), Vector2(1.0, 1.0), Color(0.82, 0.74, 0.66))
+		# Center pit stone medallion disc (drawn on pit layer)
 		idx = _bind_macro_slot(idx, props_tex, Rect2(117, 130, 41, 18), Vector2(320.0, FLOOR_Y - 2.0), Vector2(2.6, 1.8), Color(0.90, 0.78, 0.60, 0.55), _pit_layer)
 
 	# 5) Outer lantern posts + mossy corner rocks
 	if decor_tex != null:
-		idx = _bind_macro_slot(idx, decor_tex, Rect2(98, 20, 25, 73), Vector2(30.0, 224.0), Vector2(0.75, 0.75), Color(0.92, 0.84, 0.72))
-		idx = _bind_macro_slot(idx, decor_tex, Rect2(98, 20, 25, 73), Vector2(610.0, 224.0), Vector2(0.75, 0.75), Color(0.92, 0.84, 0.72))
+		idx = _bind_macro_slot(idx, decor_tex, Rect2(98, 20, 25, 73), Vector2(30.0, 208.0), Vector2(0.75, 0.75), Color(0.92, 0.84, 0.72))
+		idx = _bind_macro_slot(idx, decor_tex, Rect2(98, 20, 25, 73), Vector2(610.0, 208.0), Vector2(0.75, 0.75), Color(0.92, 0.84, 0.72))
 
 	# 6) Flanking cypress/oak perimeter trees framing the upper ridge
 	if tree_tex != null:
-		idx = _bind_macro_slot(idx, tree_tex, Rect2(0, 0, tree_tex.get_width(), tree_tex.get_height()), Vector2(38.0, 108.0), Vector2(1.25, 1.25), Color(0.68, 0.58, 0.52))
-		idx = _bind_macro_slot(idx, tree_tex, Rect2(0, 0, tree_tex.get_width(), tree_tex.get_height()), Vector2(602.0, 108.0), Vector2(1.25, 1.25), Color(0.68, 0.58, 0.52))
+		idx = _bind_macro_slot(idx, tree_tex, Rect2(0, 0, tree_tex.get_width(), tree_tex.get_height()), Vector2(38.0, 100.0), Vector2(1.25, 1.25), Color(0.68, 0.58, 0.52))
+		idx = _bind_macro_slot(idx, tree_tex, Rect2(0, 0, tree_tex.get_width(), tree_tex.get_height()), Vector2(602.0, 100.0), Vector2(1.25, 1.25), Color(0.68, 0.58, 0.52))
 
 	# 7) Awakened beast center portal strip
 	if _portal_sprite != null and portal_tex != null:
@@ -417,7 +421,7 @@ func _build_crowd_pool() -> void:
 		# Leave tiny aisle gap right behind center portal
 		if absf(base_x - 320.0) < 42.0:
 			base_x += -46.0 if (i % 2 == 0) else 46.0
-		var base_y: float = 142.0 + float(row) * 18.0
+		var base_y: float = 132.0 + float(row) * 16.0
 		rng_c = int((rng_c * 1103515245 + 12345) & 0x7FFFFFFF)
 		var jitter_x: float = (float(rng_c % 11) - 5.0) * 1.4
 		base_x = clampf(base_x + jitter_x, 10.0, STAGE_W - 10.0)
@@ -464,20 +468,21 @@ func _build_crowd_pool() -> void:
 func _build_pit_floor() -> void:
 	if _pit_layer == null:
 		return
-	# Beveled carved stone rim lip separating arena wall from sand
-	_add_rect(_pit_layer, Vector2(0, 224), Vector2(STAGE_W, 4), Color(0.10, 0.075, 0.06))
-	_add_rect(_pit_layer, Vector2(0, 228), Vector2(STAGE_W, 5), Color(0.52, 0.41, 0.29))
-	_add_rect(_pit_layer, Vector2(0, 233), Vector2(STAGE_W, 4), Color(0.28, 0.20, 0.14))
+	# Beveled carved stone rim lip separating arena wall from sand (padded past stage bounds)
+	_add_rect(_pit_layer, Vector2(-28, 208), Vector2(STAGE_W + 56, 4), Color(0.10, 0.075, 0.06))
+	_add_rect(_pit_layer, Vector2(-28, 212), Vector2(STAGE_W + 56, 5), Color(0.52, 0.41, 0.29))
+	_add_rect(_pit_layer, Vector2(-28, 217), Vector2(STAGE_W + 56, 4), Color(0.28, 0.20, 0.14))
 
-	# Warm sun-baked sand floor stepped gradient (2.5D depth)
-	_add_rect(_pit_layer, Vector2(0, 237), Vector2(STAGE_W, 24), Color(0.56, 0.41, 0.24))
-	_add_rect(_pit_layer, Vector2(0, 261), Vector2(STAGE_W, 28), Color(0.66, 0.49, 0.29))
-	_add_rect(_pit_layer, Vector2(0, 289), Vector2(STAGE_W, 30), Color(0.70, 0.52, 0.31))
-	_add_rect(_pit_layer, Vector2(0, 319), Vector2(STAGE_W, 25), Color(0.58, 0.42, 0.24))
+	# Warm sun-baked sand floor stepped gradient (2.5D depth, generous sunlit focal lane)
+	_add_rect(_pit_layer, Vector2(-28, 221), Vector2(STAGE_W + 56, 23), Color(0.58, 0.42, 0.25))
+	_add_rect(_pit_layer, Vector2(-28, 244), Vector2(STAGE_W + 56, 25), Color(0.69, 0.51, 0.30))
+	_add_rect(_pit_layer, Vector2(-28, 269), Vector2(STAGE_W + 56, 29), Color(0.73, 0.55, 0.33))
+	_add_rect(_pit_layer, Vector2(-28, 298), Vector2(STAGE_W + 56, 26), Color(0.61, 0.44, 0.25))
+	_add_rect(_pit_layer, Vector2(-28, 324), Vector2(STAGE_W + 56, 22), Color(0.50, 0.35, 0.20))
 
 	# Subtle sand rake horizontal bands
-	for ry in [248.0, 272.0, 304.0, 330.0]:
-		_add_rect(_pit_layer, Vector2(18.0, ry), Vector2(STAGE_W - 36.0, 2.0), Color(0.46, 0.32, 0.18, 0.32))
+	for ry in [232.0, 256.0, 286.0, 312.0]:
+		_add_rect(_pit_layer, Vector2(0.0, ry), Vector2(STAGE_W, 2.0), Color(0.46, 0.32, 0.18, 0.30))
 
 	# Painted grand crimson/gold center duel ring
 	var outer_ring := Polygon2D.new()
@@ -489,7 +494,7 @@ func _build_pit_floor() -> void:
 	var inner_ring := Polygon2D.new()
 	inner_ring.polygon = _make_ellipse_pts(96.0, 21.0, 28)
 	inner_ring.position = Vector2(320.0, FLOOR_Y - 2.0)
-	inner_ring.color = Color(0.68, 0.50, 0.30, 0.90)
+	inner_ring.color = Color(0.70, 0.52, 0.31, 0.90)
 	_pit_layer.add_child(inner_ring)
 
 	var gold_line := Line2D.new()
@@ -498,12 +503,12 @@ func _build_pit_floor() -> void:
 	gold_line.points = gpts
 	gold_line.position = Vector2(320.0, FLOOR_Y - 2.0)
 	gold_line.width = 2.0
-	gold_line.default_color = Color(0.94, 0.78, 0.38, 0.52)
+	gold_line.default_color = Color(0.94, 0.78, 0.38, 0.56)
 	_pit_layer.add_child(gold_line)
 
-	# Front dark stone framing lip at bottom of stage
-	_add_rect(_pit_layer, Vector2(0, 344), Vector2(STAGE_W, 4), Color(0.36, 0.27, 0.18))
-	_add_rect(_pit_layer, Vector2(0, 348), Vector2(STAGE_W, 12), Color(0.11, 0.08, 0.06))
+	# Front dark stone framing lip at bottom of stage (visible on 16:9, cropped cleanly on 20:9)
+	_add_rect(_pit_layer, Vector2(-28, 344), Vector2(STAGE_W + 56, 4), Color(0.36, 0.27, 0.18))
+	_add_rect(_pit_layer, Vector2(-28, 348), Vector2(STAGE_W + 56, 40), Color(0.11, 0.08, 0.06))
 
 
 func _build_decal_pool() -> void:
@@ -524,7 +529,7 @@ func _spawn_decal(wx: float, wy: float, rx: float, ry: float, col: Color) -> voi
 	var d: Dictionary = _decals[_decal_cursor]
 	_decal_cursor = (_decal_cursor + 1) % _decals.size()
 	var p: Polygon2D = d["poly"] as Polygon2D
-	p.position = Vector2(clampf(wx, 40.0, STAGE_W - 40.0), clampf(wy, 240.0, 336.0))
+	p.position = Vector2(clampf(wx, 40.0, STAGE_W - 40.0), clampf(wy, 224.0, 326.0))
 	p.scale = Vector2(rx / 12.0, ry / 4.5)
 	p.color = col
 	p.visible = true
@@ -677,6 +682,30 @@ func _build_fx_pools() -> void:
 	_bolt_line.visible = false
 	_fx_layer.add_child(_bolt_line)
 
+	# Tap-to-aim target reticle flash (pooled)
+	_reticle_root = Node2D.new()
+	_reticle_root.visible = false
+	_overlay_layer.add_child(_reticle_root)
+	_reticle_ring = Line2D.new()
+	var rpts := _make_ellipse_pts(22.0, 8.5, 24)
+	rpts.append(rpts[0])
+	_reticle_ring.points = rpts
+	_reticle_ring.width = 2.5
+	_reticle_ring.default_color = Color(0.68, 0.94, 1.0, 0.95)
+	_reticle_root.add_child(_reticle_ring)
+	var rh := ColorRect.new()
+	rh.position = Vector2(-12.0, -1.0)
+	rh.size = Vector2(24.0, 2.0)
+	rh.color = Color(1.0, 0.98, 0.85, 0.92)
+	rh.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_reticle_root.add_child(rh)
+	var rv := ColorRect.new()
+	rv.position = Vector2(-1.0, -6.0)
+	rv.size = Vector2(2.0, 12.0)
+	rv.color = Color(1.0, 0.98, 0.85, 0.92)
+	rv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_reticle_root.add_child(rv)
+
 	# Floating combat popups
 	_popups.clear()
 	for i in range(POPUP_POOL_SIZE):
@@ -685,9 +714,9 @@ func _build_fx_pools() -> void:
 		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		lbl.add_theme_font_override("font", _display_font)
-		lbl.add_theme_font_size_override("font_size", 14)
-		lbl.add_theme_color_override("font_outline_color", Color(0.06, 0.04, 0.02, 1.0))
-		lbl.add_theme_constant_override("outline_size", 3)
+		lbl.add_theme_font_size_override("font_size", 15)
+		lbl.add_theme_color_override("font_outline_color", Color(0.05, 0.03, 0.02, 1.0))
+		lbl.add_theme_constant_override("outline_size", 4)
 		_overlay_layer.add_child(lbl)
 		_popups.append({
 			"label": lbl,
@@ -768,6 +797,7 @@ func setup_match(match_data: Dictionary, atlas: AssetAtlas, stake_id: String) ->
 	_phase = 1 # INTRO
 	_phase_t = 0.50
 	_hitstop_t = 0.0
+	_slowmo_t = 0.0
 	_shake_mag = 0.0
 	_flash_alpha = 0.0
 	_crowd_hype = 0.35
@@ -775,10 +805,12 @@ func setup_match(match_data: Dictionary, atlas: AssetAtlas, stake_id: String) ->
 
 	if _camera != null:
 		_camera.position = Vector2(320.0, 180.0)
-		_camera.zoom = Vector2(1.06, 1.06)
+		_camera.zoom = Vector2(1.0, 1.0)
+		_camera.offset = Vector2.ZERO
 		_camera.enabled = true
+		_camera.make_current()
 
-	_spawn_popup(320.0, 174.0, "FIGHT!", Color(1.0, 0.88, 0.36))
+	_spawn_popup(320.0, 162.0, "FIGHT!", Color(1.0, 0.88, 0.36))
 	arena_log_event.emit("%s vs %s — %s!" % [str(_units[0]["name"]), str(_units[1]["name"]), str(stake.get("label", "Duel"))], Color(0.98, 0.86, 0.48))
 	_sync_unit_visual(0)
 	_sync_unit_visual(1)
@@ -797,7 +829,7 @@ func _setup_unit(side: int, data: Dictionary, start_x: float, facing: float) -> 
 	var target_h: float = float(metrics[3])
 	var hover_y: float = float(metrics[4])
 	var is_ranged: bool = bool(metrics[5])
-	var sc: float = clampf(target_h / vis_h, 0.85, 2.25)
+	var sc: float = clampf((target_h * 1.06) / vis_h, 0.90, 2.35)
 
 	var stats: Dictionary = data.get("stats", {}) as Dictionary
 	var s_str: float = float(stats.get("str", 10))
@@ -960,24 +992,38 @@ func get_hud_state() -> Dictionary:
 	}
 
 
-func trigger_intervention(kind: String, target_side: int = 0) -> bool:
+func trigger_intervention(kind: String, target_side: int = 0, target_pos: Vector2 = Vector2(-1, -1)) -> bool:
 	if not _active or _phase == 4 or _phase == 3:
 		return false
 	var norm_k: String = kind.strip_edges().to_lower()
+	var use_custom_pos: bool = (target_pos.x >= 0.0)
 	var side: int = 0 if target_side <= 0 else 1
+	if use_custom_pos:
+		var best_s: int = -1
+		var best_dx: float = 99999.0
+		for si in range(2):
+			if not bool(_units[si]["dead"]):
+				var dxs: float = absf(float(_units[si]["x"]) - target_pos.x)
+				if dxs < best_dx:
+					best_dx = dxs
+					best_s = si
+		if best_s >= 0:
+			side = best_s
 	var tgt: Dictionary = _units[side]
 	if bool(tgt["dead"]):
 		side = 1 - side
 		tgt = _units[side]
-	var tx: float = float(tgt["x"])
+	var tx: float = clampf(target_pos.x, 48.0, STAGE_W - 48.0) if use_custom_pos else float(tgt["x"])
+	var ty: float = (clampf(target_pos.y, 224.0, 318.0) if target_pos.y >= 0.0 else FLOOR_Y) if use_custom_pos else FLOOR_Y
 
 	match norm_k:
 		"bless":
+			var btx: float = float(tgt["x"])
 			var heal: float = roundf(float(tgt["max_hp"]) * 0.30)
 			tgt["hp"] = minf(float(tgt["max_hp"]), float(tgt["hp"]) + heal)
 			tgt["bless_t"] = 6.5
-			_spawn_spark_burst(tx, FLOOR_Y - 36.0, 14, Color(1.0, 0.90, 0.42), -140.0, 60.0)
-			_spawn_popup(tx, FLOOR_Y - 92.0, "+%d BLESS" % int(heal), Color(0.55, 0.98, 0.66))
+			_spawn_spark_burst(btx, FLOOR_Y - 36.0, 14, Color(1.0, 0.90, 0.42), -140.0, 60.0)
+			_spawn_popup(btx, FLOOR_Y - 92.0, "+%d BLESS" % int(heal), Color(0.55, 0.98, 0.66))
 			_flash_alpha = 0.24
 			_flash_color = Color(1.0, 0.92, 0.56)
 			_crowd_hype = minf(1.0, _crowd_hype + 0.45)
@@ -989,37 +1035,84 @@ func trigger_intervention(kind: String, target_side: int = 0) -> bool:
 
 		"lightning":
 			var dmg: float = maxf(24.0, roundf(float(tgt["max_hp"]) * 0.28))
-			_trigger_bolt(tx)
-			_spawn_decal(tx, FLOOR_Y + 2.0, 22.0, 7.0, Color(0.08, 0.06, 0.05, 0.72))
-			_apply_damage(side, dmg, "ZAP! -%d" % int(dmg), Color(0.68, 0.90, 1.0), 1.0, 0.08)
-			_flash_alpha = 0.58
+			_trigger_bolt(tx, ty)
+			if use_custom_pos:
+				_trigger_reticle(tx, ty, Color(0.60, 0.94, 1.0, 0.96))
+			_spawn_decal(tx, ty + 2.0, 22.0, 7.0, Color(0.08, 0.06, 0.05, 0.72))
+			_spawn_spark_burst(tx, ty - 14.0, 14, Color(0.72, 0.94, 1.0), -180.0, 220.0)
+			var bolt_hit_any: bool = false
+			var total_bolt_dmg: float = 0.0
+			if use_custom_pos:
+				for si in range(2):
+					if bool(_units[si]["dead"]):
+						continue
+					var dx_b: float = absf(float(_units[si]["x"]) - tx)
+					if dx_b <= 84.0:
+						var bd: float = dmg if dx_b <= 58.0 else roundf(dmg * 0.55)
+						_apply_damage(si, bd, "ZAP! -%d" % int(bd), Color(0.62, 0.94, 1.0), 1.0 if float(_units[si]["x"]) >= tx else -1.0, 0.08)
+						bolt_hit_any = true
+						total_bolt_dmg += bd
+				if not bolt_hit_any:
+					_spawn_popup(tx, ty - 48.0, "ZAP!", Color(0.68, 0.94, 1.0))
+			else:
+				_apply_damage(side, dmg, "ZAP! -%d" % int(dmg), Color(0.62, 0.94, 1.0), 1.0, 0.08)
+				bolt_hit_any = true
+				total_bolt_dmg = dmg
+			_flash_alpha = 0.54
 			_flash_color = Color(0.84, 0.94, 1.0)
 			_shake_mag = maxf(_shake_mag, 7.5)
 			_crowd_hype = minf(1.0, _crowd_hype + 0.65)
 			_interventions_used += 1
-			var l_info: Dictionary = {"kind": "lightning", "side": side, "damage": dmg}
+			var l_info: Dictionary = {"kind": "lightning", "side": side, "damage": total_bolt_dmg, "pos": Vector2(tx, ty)}
 			intervention_triggered.emit("lightning", l_info)
-			arena_log_event.emit("Lightning strikes %s for %d!" % [str(tgt["name"]), int(dmg)], Color(0.62, 0.86, 1.0))
+			if bolt_hit_any:
+				arena_log_event.emit("Lightning strikes %s for %d!" % [str(tgt["name"]), int(total_bolt_dmg)], Color(0.62, 0.92, 1.0))
+			else:
+				arena_log_event.emit("Lightning scorches the arena sand!", Color(0.62, 0.92, 1.0))
 			return true
 
 		"lava_vent":
 			var dmg_v: float = maxf(20.0, roundf(float(tgt["max_hp"]) * 0.24))
-			_trigger_vent(tx)
-			_spawn_decal(tx, FLOOR_Y + 3.0, 28.0, 8.5, Color(0.14, 0.05, 0.03, 0.80))
-			_spawn_spark_burst(tx, FLOOR_Y - 12.0, 18, Color(1.0, 0.45, 0.14), -210.0, 260.0)
-			_apply_damage(side, dmg_v, "ERUPT! -%d" % int(dmg_v), Color(1.0, 0.56, 0.20), 0.7, 0.07)
-			# Splash nearby opponent if close to the vent
-			var other_s: int = 1 - side
-			if not bool(_units[other_s]["dead"]) and absf(float(_units[other_s]["x"]) - tx) < 88.0:
-				_apply_damage(other_s, roundf(dmg_v * 0.45), "-%d" % int(roundf(dmg_v * 0.45)), Color(1.0, 0.62, 0.28), 0.3, 0.02)
-			_flash_alpha = 0.34
+			_trigger_vent(tx, ty)
+			if use_custom_pos:
+				_trigger_reticle(tx, ty, Color(1.0, 0.56, 0.20, 0.96))
+			_spawn_decal(tx, ty + 3.0, 28.0, 8.5, Color(0.14, 0.05, 0.03, 0.80))
+			_spawn_spark_burst(tx, ty - 12.0, 18, Color(1.0, 0.45, 0.14), -210.0, 260.0)
+			var vent_hit_any: bool = false
+			var total_vent_dmg: float = 0.0
+			if use_custom_pos:
+				for si in range(2):
+					if bool(_units[si]["dead"]):
+						continue
+					var dx_v: float = absf(float(_units[si]["x"]) - tx)
+					if dx_v <= 92.0:
+						var vd: float = dmg_v if dx_v <= 58.0 else roundf(dmg_v * 0.55)
+						var tag_v: String = "ERUPT! -%d" % int(vd) if dx_v <= 58.0 else "-%d" % int(vd)
+						_apply_damage(si, vd, tag_v, Color(1.0, 0.58, 0.20), 0.7 if float(_units[si]["x"]) >= tx else -0.7, 0.07)
+						vent_hit_any = true
+						total_vent_dmg += vd
+				if not vent_hit_any:
+					_spawn_popup(tx, ty - 48.0, "ERUPT!", Color(1.0, 0.58, 0.20))
+			else:
+				_apply_damage(side, dmg_v, "ERUPT! -%d" % int(dmg_v), Color(1.0, 0.58, 0.20), 0.7, 0.07)
+				vent_hit_any = true
+				total_vent_dmg = dmg_v
+				var other_s: int = 1 - side
+				if not bool(_units[other_s]["dead"]) and absf(float(_units[other_s]["x"]) - tx) < 88.0:
+					var sp_d: float = roundf(dmg_v * 0.45)
+					_apply_damage(other_s, sp_d, "-%d" % int(sp_d), Color(1.0, 0.62, 0.28), 0.3, 0.02)
+					total_vent_dmg += sp_d
+			_flash_alpha = 0.32
 			_flash_color = Color(1.0, 0.48, 0.14)
 			_shake_mag = maxf(_shake_mag, 8.5)
 			_crowd_hype = minf(1.0, _crowd_hype + 0.70)
 			_interventions_used += 1
-			var v_info: Dictionary = {"kind": "lava_vent", "side": side, "damage": dmg_v}
+			var v_info: Dictionary = {"kind": "lava_vent", "side": side, "damage": total_vent_dmg, "pos": Vector2(tx, ty)}
 			intervention_triggered.emit("lava_vent", v_info)
-			arena_log_event.emit("Lava Vent erupts beneath %s!" % str(tgt["name"]), Color(1.0, 0.52, 0.22))
+			if vent_hit_any:
+				arena_log_event.emit("Lava Vent erupts beneath %s!" % str(tgt["name"]), Color(1.0, 0.52, 0.22))
+			else:
+				arena_log_event.emit("Lava Vent bursts from the sand!", Color(1.0, 0.52, 0.22))
 			return true
 
 		"unleash_beast":
@@ -1056,28 +1149,39 @@ func trigger_intervention(kind: String, target_side: int = 0) -> bool:
 	return false
 
 
-func _trigger_bolt(tx: float) -> void:
+func _trigger_reticle(tx: float, ty: float, col: Color) -> void:
+	if _reticle_root == null or _reticle_ring == null:
+		return
+	_reticle_root.position = Vector2(tx, ty)
+	_reticle_root.scale = Vector2(1.25, 1.25)
+	_reticle_root.modulate = col
+	_reticle_ring.default_color = col
+	_reticle_root.visible = true
+	_reticle_t = 0.32
+
+
+func _trigger_bolt(tx: float, ty: float = FLOOR_Y) -> void:
 	if _bolt_line == null:
 		return
 	var pts := PackedVector2Array()
 	pts.append(Vector2(tx + _rand_range(-12.0, 12.0), 0.0))
 	for i in range(1, 8):
-		var y: float = float(i) * (FLOOR_Y / 8.0)
+		var y: float = float(i) * (ty / 8.0)
 		var x: float = tx + _rand_range(-18.0, 18.0)
 		pts.append(Vector2(x, y))
-	pts.append(Vector2(tx, FLOOR_Y))
+	pts.append(Vector2(tx, ty))
 	_bolt_line.points = pts
 	_bolt_line.visible = true
 	_bolt_t = 0.22
 
 
-func _trigger_vent(tx: float) -> void:
+func _trigger_vent(tx: float, ty: float = FLOOR_Y) -> void:
 	for vd: Dictionary in _vents:
 		if float(vd["life"]) <= 0.0:
 			var outer: Polygon2D = vd["outer"] as Polygon2D
 			var core: Polygon2D = vd["core"] as Polygon2D
-			outer.position = Vector2(tx, FLOOR_Y + 4.0)
-			core.position = Vector2(tx, FLOOR_Y + 4.0)
+			outer.position = Vector2(tx, ty + 4.0)
+			core.position = Vector2(tx, ty + 4.0)
 			outer.scale = Vector2(1.0, 0.2)
 			core.scale = Vector2(1.0, 0.2)
 			outer.visible = true
@@ -1091,9 +1195,13 @@ func step_sim(dt: float) -> void:
 	_ensure_built()
 	if not _active or _phase == 4:
 		return
-	var s_dt: float = maxf(0.0, dt) * _speed_mult
-	if s_dt <= 0.0:
+	var base_dt: float = maxf(0.0, dt) * _speed_mult
+	if base_dt <= 0.0:
 		return
+	var s_dt: float = base_dt
+	if _slowmo_t > 0.0:
+		_slowmo_t = maxf(0.0, _slowmo_t - base_dt)
+		s_dt = base_dt * 0.30
 	_elapsed += s_dt
 
 	# Update visual atmosphere always (even during brief hitstop)
@@ -1269,23 +1377,23 @@ func _execute_strike(attacker_side: int, target_side: int) -> void:
 	var tx: float = float(tgt["x"])
 	if roll < parry_ch and target_side < 2:
 		var p_dmg: float = maxf(3.0, roundf(dmg * 0.25))
-		_spawn_spark_burst(tx - float(att["facing"]) * 12.0, FLOOR_Y - 44.0, 10, Color(1.0, 0.96, 0.78), -120.0, 210.0)
+		_spawn_spark_burst(tx - float(att["facing"]) * 12.0, FLOOR_Y - 44.0, 10, Color(0.58, 0.96, 1.0), -120.0, 210.0)
 		_spawn_decal(tx, FLOOR_Y + 3.0, 9.0, 3.0, Color(0.75, 0.72, 0.68, 0.42))
-		_apply_damage(target_side, p_dmg, "PARRY!", Color(0.95, 0.90, 0.68), float(att["facing"]) * 0.65, 0.055)
+		_apply_damage(target_side, p_dmg, "PARRY!", Color(0.42, 0.94, 1.0), float(att["facing"]) * 0.65, 0.055)
 		_crowd_hype = minf(1.0, _crowd_hype + 0.30)
-		arena_log_event.emit("%s parries %s!" % [str(tgt["name"]), str(att["name"])], Color(0.92, 0.86, 0.56))
+		arena_log_event.emit("%s parries %s!" % [str(tgt["name"]), str(att["name"])], Color(0.56, 0.92, 1.0))
 	elif roll > (1.0 - crit_ch):
 		var c_dmg: float = roundf(dmg * 1.72)
-		_spawn_spark_burst(tx, FLOOR_Y - 42.0, 16, Color(1.0, 0.38, 0.24), -170.0, 240.0)
+		_spawn_spark_burst(tx, FLOOR_Y - 42.0, 16, Color(1.0, 0.80, 0.22), -170.0, 240.0)
 		_spawn_decal(tx, FLOOR_Y + 2.0, 18.0, 5.5, Color(0.42, 0.10, 0.08, 0.50))
-		_apply_damage(target_side, c_dmg, "CRIT! -%d" % int(c_dmg), Color(1.0, 0.36, 0.28), float(att["facing"]) * 1.35, 0.085)
+		_apply_damage(target_side, c_dmg, "CRIT! -%d" % int(c_dmg), Color(1.0, 0.84, 0.24), float(att["facing"]) * 1.35, 0.085)
 		_shake_mag = maxf(_shake_mag, 6.0)
 		_crowd_hype = minf(1.0, _crowd_hype + 0.55)
-		arena_log_event.emit("%s lands a crushing CRIT (-%d) on %s!" % [str(att["name"]), int(c_dmg), str(tgt["name"])], Color(1.0, 0.46, 0.34))
+		arena_log_event.emit("%s lands a crushing CRIT (-%d) on %s!" % [str(att["name"]), int(c_dmg), str(tgt["name"])], Color(1.0, 0.82, 0.28))
 	else:
 		var r_dmg: float = maxf(6.0, roundf(dmg))
 		_spawn_spark_burst(tx, FLOOR_Y - 38.0, 8, Color(1.0, 0.82, 0.42), -100.0, 220.0)
-		_apply_damage(target_side, r_dmg, "-%d" % int(r_dmg), Color(0.98, 0.90, 0.72), float(att["facing"]) * 0.85, 0.05)
+		_apply_damage(target_side, r_dmg, "-%d" % int(r_dmg), Color(1.0, 1.0, 1.0), float(att["facing"]) * 0.85, 0.05)
 
 
 func _apply_damage(target_side: int, amount: float, label_text: String, label_col: Color, knock_dir: float, hitstop: float) -> void:
@@ -1315,8 +1423,9 @@ func _apply_damage(target_side: int, amount: float, label_text: String, label_co
 func _end_bout(winner_side: int) -> void:
 	_winner_side = 0 if winner_side == 0 else 1
 	_phase = 3 # OUTRO
-	_phase_t = 1.35
-	_hitstop_t = 0.09
+	_phase_t = 1.45
+	_hitstop_t = 0.08
+	_slowmo_t = 0.35
 	_shake_mag = 9.0
 	_flash_alpha = 0.38
 	_flash_color = Color(1.0, 0.88, 0.48)
@@ -1326,7 +1435,7 @@ func _end_bout(winner_side: int) -> void:
 	w["vz"] = 185.0
 	w["bless_t"] = 2.0
 	_play_clip(_winner_side, "idle", true)
-	_spawn_popup(float(w["x"]), FLOOR_Y - 102.0, "K.O.!", Color(1.0, 0.86, 0.28))
+	_spawn_popup(float(w["x"]), FLOOR_Y - 98.0, "K.O.!", Color(1.0, 0.88, 0.30))
 	arena_log_event.emit("%s triumphs in the Grand Coliseum!" % str(w["name"]), Color(1.0, 0.88, 0.42))
 
 
@@ -1546,6 +1655,18 @@ func _step_fx(dt: float) -> void:
 		else:
 			_bolt_line.default_color = Color(0.95, 0.98, 1.0, clampf(_bolt_t / 0.22, 0.0, 1.0))
 
+	if _reticle_t > 0.0 and _reticle_root != null:
+		_reticle_t -= dt
+		if _reticle_t <= 0.0:
+			_reticle_root.visible = false
+		else:
+			var rn: float = clampf(_reticle_t / 0.32, 0.0, 1.0)
+			var rs: float = lerpf(1.65, 0.82, rn)
+			_reticle_root.scale = Vector2(rs, rs)
+			var rc: Color = _reticle_root.modulate
+			rc.a = rn
+			_reticle_root.modulate = rc
+
 	for vd: Dictionary in _vents:
 		var vl: float = float(vd["life"])
 		if vl <= 0.0:
@@ -1575,8 +1696,8 @@ func _update_camera(dt: float) -> void:
 		return
 	var mid_x: float = (float(_units[0]["x"]) + float(_units[1]["x"])) * 0.5
 	var sep: float = absf(float(_units[0]["x"]) - float(_units[1]["x"]))
-	var target_zoom: float = 1.16 if _phase == 3 else clampf(1.16 - (sep / 360.0) * 0.16, 1.0, 1.15)
-	var cam_x: float = clampf(mid_x, 290.0, 350.0)
+	var target_zoom: float = 1.07 if _phase == 3 else clampf(1.06 - (sep / 420.0) * 0.06, 1.0, 1.06)
+	var cam_x: float = clampf(mid_x, 300.0, 340.0)
 	var cam_y: float = 180.0
 	var lerp_a: float = clampf(dt * 7.5, 0.0, 1.0)
 	var cur_pos: Vector2 = _camera.position.lerp(Vector2(cam_x, cam_y), lerp_a)
@@ -1609,6 +1730,9 @@ func _reset_pools() -> void:
 		(vd["core"] as Polygon2D).visible = false
 	if _bolt_line != null:
 		_bolt_line.visible = false
+	if _reticle_root != null:
+		_reticle_root.visible = false
+	_reticle_t = 0.0
 	if _flash_rect != null:
 		_flash_rect.color = Color(1.0, 1.0, 1.0, 0.0)
 
@@ -1616,6 +1740,8 @@ func _reset_pools() -> void:
 func cleanup_arena() -> void:
 	_active = false
 	_phase = 0
+	_slowmo_t = 0.0
+	_hitstop_t = 0.0
 	_reset_pools()
 	for u: Dictionary in _units:
 		var sp: Sprite2D = u["sprite"] as Sprite2D
@@ -1631,4 +1757,5 @@ func cleanup_arena() -> void:
 	_summary = {}
 	if _camera != null:
 		_camera.offset = Vector2.ZERO
+		_camera.zoom = Vector2.ONE
 		_camera.enabled = false

@@ -28,3 +28,4 @@ Never touch any other directory under `MyApps`.
   3. `Godot_v4.8-stable_win64_console.exe --headless --path . --script res://tools/smoke_test.gd` (must exit `0`)
   4. `python tools/audit_project.py` (must exit `0`)
 - Commit locally once all checks pass; tag/push only when explicitly releasing.
+- After pushing any release tag, always wait for the GitHub Actions APK workflow to finish and report the final status, APK size, and download URL before ending the turn.

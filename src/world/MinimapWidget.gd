@@ -284,6 +284,20 @@ func _gui_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and _dragging:
 		_emit_pos((event as InputEventMouseMotion).position)
 		accept_event()
+	elif event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if st.pressed and not _dragging:
+			var mr_t: Rect2 = _get_map_rect()
+			if mr_t.size.x >= 48.0 and mr_t.size.y >= 48.0 and Rect2(Vector2.ZERO, size).has_point(st.position):
+				_dragging = true
+				_emit_pos(st.position)
+				accept_event()
+		elif not st.pressed and _dragging:
+			_dragging = false
+			accept_event()
+	elif event is InputEventScreenDrag and _dragging:
+		_emit_pos((event as InputEventScreenDrag).position)
+		accept_event()
 
 
 func _emit_pos(local_p: Vector2) -> void:

@@ -38,6 +38,8 @@ const MAX_FX_PARTICLES: int = 64
 const MAX_GHOST_SPRITES: int = 16
 const MAX_BIRD_SPRITES: int = 16
 const MAX_CAT_SPRITES: int = 16
+const MAX_DOG_SPRITES: int = 24
+const MAX_TREE_ACCENT_SPRITES: int = 44
 const MAX_BADGE_SPRITES: int = 40
 const MAX_CITY_LABELS: int = 60
 const MAX_AGENT_LABELS: int = 14
@@ -61,7 +63,7 @@ const CULL_PAD_PX: float = 96.0
 const ZOOM_MIN: float = 0.25
 const ZOOM_MAX: float = 4.0
 const DEFAULT_START_ZOOM: float = 0.65
-const TAP_DRAG_THRESHOLD: float = 14.0
+const TAP_DRAG_THRESHOLD: float = 16.0
 const PROP_ZOOM_THRESHOLD: float = 0.72
 const DISTRICT_ZOOM_THRESHOLD: float = 0.45
 const AGENT_SPRITE_ZOOM: float = 0.55
@@ -91,6 +93,8 @@ var follow_kingdom_id: int = -1
 var follow_agent_id: int = -1
 var selected_city_id: int = -1
 var selected_agent_id: int = -1
+var hud_block_check: Callable = Callable()
+var _on_title: bool = false
 
 var _atlas: AssetAtlas = null
 var _chunk_root: Node2D = null
@@ -107,6 +111,7 @@ var _water_mask_tex: ImageTexture = null
 var _cloud_sprite: Sprite2D = null
 var _cloud_mat: ShaderMaterial = null
 var _vignette_layer: CanvasLayer = null
+var _vignette_rect: ColorRect = null
 var _vig_mat: ShaderMaterial = null
 var _vig_last: float = 0.30
 
@@ -114,6 +119,8 @@ var _border_sprite: Sprite2D = null
 var _border_tex: ImageTexture = null
 var _border_mat: ShaderMaterial = null
 var _last_border_ver: int = -1
+var _last_show_borders: int = -1
+var _last_cloud_strength: float = -1.0
 var _road_mesh_inst: MeshInstance2D = null
 var _road_mat: ShaderMaterial = null
 var _road_atlas_tex: Texture2D = null
@@ -176,9 +183,17 @@ var _bridge_pool: Array[Sprite2D] = []
 var _bld_pool: Array[Sprite2D] = []
 var _landmark_pool: Array[Sprite2D] = []
 var _prop_pool: Array[Sprite2D] = []
+var _tree_accent_pool: Array[Sprite2D] = []
 var _agent_pool: Array[Sprite2D] = []
 var _caravan_pool: Array[Sprite2D] = []
 var _cat_pool: Array[Sprite2D] = []
+var _dog_pool: Array[Sprite2D] = []
+var _dog_frame_cache: Dictionary = {}
+var _autumn_tree_frames: Array[AtlasTexture] = []
+var _macro_tree_tex_cache: Dictionary = {}
+var _tree_accent_tick_t: float = 99.0
+var _last_tree_vp: Rect2 = Rect2()
+var _last_tree_z: float = -1.0
 var _fire_pool: Array[Sprite2D] = []
 var _smoke_pool: Array[Sprite2D] = []
 var _volcano_cone_pool: Array[Sprite2D] = []
@@ -500,10 +515,12 @@ func _build_layers() -> void:
 
 	_fill_pool(objs, _landmark_pool, MAX_LANDMARK_SPRITES)
 	_fill_pool(objs, _prop_pool, MAX_PROP_SPRITES)
+	_fill_pool(objs, _tree_accent_pool, MAX_TREE_ACCENT_SPRITES)
 	_fill_pool(objs, _farm_prop_pool, MAX_FARM_PROPS)
 	_fill_pool(objs, _bld_pool, MAX_BLD_SPRITES)
 	_fill_pool(objs, _caravan_pool, MAX_CARAVAN_SPRITES)
 	_fill_pool(objs, _cat_pool, MAX_CAT_SPRITES)
+	_fill_pool(objs, _dog_pool, MAX_DOG_SPRITES)
 	_fill_pool(objs, _agent_pool, MAX_AGENT_SPRITES)
 
 	# Layer 6: Animated chimney smoke, fires, ghosts, banners, crowns, siege swords & additive glows
@@ -679,8 +696,26 @@ func _build_layers() -> void:
 			vmat.set_shader_parameter("era_warmth", _era_warmth_cur)
 			_vig_mat = vmat
 			vrect.material = vmat
+			_vignette_rect = vrect
 			_vignette_layer.add_child(vrect)
 			add_child(_vignette_layer)
+			_sync_vignette_visibility()
+
+
+func _exit_tree() -> void:
+	_dog_frame_cache.clear()
+	_autumn_tree_frames.clear()
+	_macro_tree_tex_cache.clear()
+	_farm_prop_texs.clear()
+	_volcano_cone_texs.clear()
+	_farm_cache.clear()
+	_border_tex = null
+	_water_mask_tex = null
+	_meteor_shadow_tex = null
+	_road_atlas_tex = null
+	if _road_mesh_inst != null:
+		_road_mesh_inst.mesh = null
+	_vignette_rect = null
 
 
 func _fill_pool(parent: Node, arr: Array[Sprite2D], count: int) -> void:
@@ -812,15 +847,84 @@ func suspend_for_coliseum() -> void:
 		_weather_mm.multimesh.visible_instance_count = 0
 
 
+func _sync_vignette_visibility() -> void:
+	if _vignette_rect == null:
+		return
+	var need_vig: bool = (_vig_last > 0.01) or (_grade_tint_cur.a > 0.005)
+	if _vignette_rect.visible != need_vig:
+		_vignette_rect.visible = need_vig
+
+
+func set_title_mode(on_title: bool) -> void:
+	if _on_title == on_title:
+		return
+	_on_title = on_title
+	if _war_overlay != null:
+		_war_overlay.visible = not on_title
+		if not on_title:
+			_war_redraw_t = 99.0
+			_last_war_lens = -1
+		_war_overlay.queue_redraw()
+
+
+func screen_to_world(screen_pos: Vector2) -> Vector2:
+	var sp: Vector2 = _sanitize_vec2(screen_pos, get_viewport_rect().size * 0.5)
+	return _sanitize_world_pos(_to_world(sp))
+
+
+func apply_grasp_edge_pan(screen_pos: Vector2, dt: float) -> void:
+	if camera == null or not is_instance_valid(camera):
+		return
+	if dt <= 0.0 or not is_finite(dt) or not is_finite(screen_pos.x) or not is_finite(screen_pos.y):
+		return
+	var vs: Vector2 = get_viewport_rect().size
+	if vs.x <= 96.0 or vs.y <= 96.0:
+		return
+	var edge_margin: float = 48.0
+	var pan_dir := Vector2.ZERO
+	if screen_pos.x >= 0.0 and screen_pos.x < edge_margin:
+		pan_dir.x = -clampf((edge_margin - screen_pos.x) / edge_margin, 0.0, 1.0)
+	elif screen_pos.x <= vs.x and screen_pos.x > vs.x - edge_margin:
+		pan_dir.x = clampf((screen_pos.x - (vs.x - edge_margin)) / edge_margin, 0.0, 1.0)
+	if screen_pos.y >= 0.0 and screen_pos.y < edge_margin:
+		pan_dir.y = -clampf((edge_margin - screen_pos.y) / edge_margin, 0.0, 1.0)
+	elif screen_pos.y <= vs.y and screen_pos.y > vs.y - edge_margin:
+		pan_dir.y = clampf((screen_pos.y - (vs.y - edge_margin)) / edge_margin, 0.0, 1.0)
+	if pan_dir == Vector2.ZERO:
+		return
+	var eff_dt: float = minf(dt, 0.1)
+	var pan_speed: float = 340.0 / maxf(camera.zoom.x, 0.25)
+	camera.position += pan_dir * pan_speed * eff_dt
+	clamp_camera()
+
+
+func _is_grasp_locked() -> bool:
+	return _grasp_active or (sim != null and sim.is_divine_grasp_active())
+
+
+func _cancel_camera_motion_for_grasp() -> void:
+	_pan_vel = Vector2.ZERO
+	_glide_active = false
+	_zoom_target = -1.0
+	_mouse_dragging = false
+	_drag_moved = false
+	_pinch_dist = 0.0
+	_touches.clear()
+
+
 func resume_from_coliseum() -> void:
 	_suspended_for_coliseum = false
 	self.visible = true
 	if _vignette_layer != null:
 		_vignette_layer.visible = true
+		_sync_vignette_visibility()
 	set_process(true)
 	if sim != null and not sim.is_generating:
 		_refresh_weather_and_grade_targets(true)
 		_last_border_ver = -1
+		_last_show_borders = -1
+		_last_cloud_strength = -1.0
+		_tree_accent_tick_t = 99.0
 		_last_war_lens = -1
 		_last_diplo_ver = -1
 		_last_scan_z = -1.0
@@ -862,6 +966,10 @@ func attach_sim(world_sim: RealmWorldSim) -> void:
 		if sim.atlas == null:
 			sim.atlas = AssetAtlas.new()
 		sim.atlas.bake_all()
+		if _atlas != sim.atlas:
+			_dog_frame_cache.clear()
+			_autumn_tree_frames.clear()
+			_macro_tree_tex_cache.clear()
 		_atlas = sim.atlas
 		if _fx_mm != null and _atlas.white_tex != null:
 			_fx_mm.texture = _atlas.white_tex
@@ -957,6 +1065,10 @@ func release_world_textures() -> void:
 	_farm_prop_texs.clear()
 	_last_road_ver = -1
 	_last_border_ver = -1
+	_last_show_borders = -1
+	_last_cloud_strength = -1.0
+	_tree_accent_tick_t = 99.0
+	_last_tree_z = -1.0
 	_last_scan_z = -1.0
 	_last_prop_z = -1.0
 	_last_prop_dirty = -1
@@ -967,6 +1079,7 @@ func release_world_textures() -> void:
 	_hide_from(_bridge_pool, 0)
 	_hide_from(_landmark_pool, 0)
 	_hide_from(_prop_pool, 0)
+	_hide_from(_tree_accent_pool, 0)
 	_hide_from(_agent_pool, 0)
 	_hide_from(_caravan_pool, 0)
 	_hide_from(_farm_prop_pool, 0)
@@ -984,6 +1097,7 @@ func release_world_textures() -> void:
 	_hide_from(_ghost_pool, 0)
 	_hide_from(_bird_pool, 0)
 	_hide_from(_cat_pool, 0)
+	_hide_from(_dog_pool, 0)
 	_hide_from(_banner_pool, 0)
 	_hide_from(_crown_pool, 0)
 	_hide_from(_siege_pool, 0)
@@ -1240,6 +1354,10 @@ func _on_event_fx(kind: String, pos: Vector2, col: Color) -> void:
 		push_world_banner("Golden Age!", col, pos)
 	elif kind == "apex":
 		push_world_banner("Apex Alpha!", col, pos)
+	elif kind == "grasp_drop":
+		if is_finite(pos.x) and is_finite(pos.y) and _get_view_rect().grow(CULL_PAD_PX).has_point(pos):
+			_spawn_ring(pos, 34.0, Color(col.r, col.g, col.b, 0.72), 0.30)
+			_burst_particles(pos, 6 if cool_mode else 10, 42.0, Color(col.r, col.g, col.b, 0.82), 2.8, 0.44, -18.0)
 
 
 func _on_weather_changed(new_state: int, wind: Vector2) -> void:
@@ -1285,6 +1403,7 @@ func _on_grasp_changed(active: bool, kind: String, id: int, world_pos: Vector2) 
 	_grasp_id = id
 	_grasp_hold_pos = sp
 	if active:
+		_cancel_camera_motion_for_grasp()
 		_grasp_origin_pos = sp
 		_grasp_charge_sec = 0.0
 		if sim != null and sim.world != null:
@@ -1678,7 +1797,10 @@ func set_cool_mode(enabled: bool) -> void:
 	if _water_mat != null:
 		_water_mat.set_shader_parameter("shimmer_strength", 0.72 if enabled else 1.0)
 	if enabled and _weather_mm != null and _weather_mm.multimesh != null:
-		_weather_mm.multimesh.visible_instance_count = mini(_weather_mm.multimesh.visible_instance_count, int(MAX_WEATHER_INSTANCES / 2))
+		_weather_mm.multimesh.visible_instance_count = mini(_weather_mm.multimesh.visible_instance_count, 64)
+	_last_cloud_strength = -1.0
+	_tree_accent_tick_t = 99.0
+	_last_tree_z = -1.0
 	_last_prop_z = -1.0
 
 
@@ -1787,8 +1909,10 @@ func render_frame(delta: float, alpha: float) -> void:
 	_update_day_night_tint(delta)
 	_tick_quake_and_sky_flash(delta)
 
-	# Smooth camera glide (cancelled on user touch/drag/pinch/wheel!)
-	if _glide_active and camera != null:
+	# Smooth camera glide (cancelled on user touch/drag/pinch/wheel or Divine Grasp!)
+	if _is_grasp_locked():
+		_cancel_camera_motion_for_grasp()
+	elif _glide_active and camera != null:
 		_pan_vel = Vector2.ZERO
 		_zoom_target = -1.0
 		_glide_t += delta
@@ -1850,6 +1974,7 @@ func render_frame(delta: float, alpha: float) -> void:
 		if _vig_mat != null and absf(target_vig - _vig_last) > 0.003:
 			_vig_last = target_vig
 			_vig_mat.set_shader_parameter("vignette_strength", target_vig)
+			_sync_vignette_visibility()
 		clamp_camera()
 		_cam_center_cache = camera.get_screen_center_position()
 		if _cloud_mat != null:
@@ -1868,8 +1993,10 @@ func render_frame(delta: float, alpha: float) -> void:
 	var show_b: bool = user_borders_enabled and show_borders and lens != Lens.BIOMES and _border_tex != null
 	if _border_sprite.visible != show_b:
 		_border_sprite.visible = show_b
-	if _border_mat != null:
-		_border_mat.set_shader_parameter("show_borders", 1.0 if show_b else 0.0)
+	var show_b_i: int = 1 if show_b else 0
+	if _border_mat != null and _last_show_borders != show_b_i:
+		_last_show_borders = show_b_i
+		_border_mat.set_shader_parameter("show_borders", float(show_b_i))
 	if show_b and _border_tex != null and sim.border_image != null and not sim.border_image.is_empty() and _last_border_ver != sim.border_version:
 		if _border_tex.get_width() == sim.border_image.get_width() and _border_tex.get_height() == sim.border_image.get_height():
 			_border_tex.update(sim.border_image)
@@ -1897,8 +2024,10 @@ func render_frame(delta: float, alpha: float) -> void:
 	_update_farm_props(cull_vp, z)
 	sh_idx = _update_buildings_and_smoke(cull_vp, z, sh_idx)
 	_update_props(vp, z)
+	_update_tree_accents(cull_vp, z, delta)
 	sh_idx = _update_caravans(cull_vp, alpha, z, sh_idx)
 	_update_cats(cull_vp, z)
+	sh_idx = _update_dogs(cull_vp, z, sh_idx)
 	var ag_res: Vector2i = _update_agents(cull_vp, alpha, z, sh_idx, gl_idx)
 	sh_idx = ag_res.x
 	gl_idx = ag_res.y
@@ -1914,7 +2043,8 @@ func render_frame(delta: float, alpha: float) -> void:
 	if _shadow_mm != null:
 		_shadow_mm.multimesh.visible_instance_count = sh_idx
 	_label_tick_t += delta
-	if _label_tick_t >= 0.10:
+	var lbl_interval: float = 0.20 if cool_mode else 0.10
+	if _label_tick_t >= lbl_interval:
 		_label_tick_t = 0.0
 		_update_city_labels(cull_vp, z)
 	_banner_tick_t += delta
@@ -1930,14 +2060,21 @@ func render_frame(delta: float, alpha: float) -> void:
 			_sel_overlay.queue_redraw()
 
 	if _war_overlay != null:
-		_war_redraw_t += delta
-		var d_ver: int = sim.diplomacy_version
-		if lens != _last_war_lens or show_war_lines != _last_war_show or d_ver != _last_diplo_ver or _war_redraw_t >= 0.12:
-			_last_war_lens = lens
-			_last_war_show = show_war_lines
-			_last_diplo_ver = d_ver
-			_war_redraw_t = 0.0
-			_war_overlay.queue_redraw()
+		if _on_title:
+			if _war_overlay.visible:
+				_war_overlay.visible = false
+		else:
+			if not _war_overlay.visible:
+				_war_overlay.visible = true
+				_war_redraw_t = 99.0
+			_war_redraw_t += delta
+			var d_ver: int = sim.diplomacy_version
+			if lens != _last_war_lens or show_war_lines != _last_war_show or d_ver != _last_diplo_ver or _war_redraw_t >= 0.12:
+				_last_war_lens = lens
+				_last_war_show = show_war_lines
+				_last_diplo_ver = d_ver
+				_war_redraw_t = 0.0
+				_war_overlay.queue_redraw()
 
 
 func _refresh_weather_and_grade_targets(snap: bool) -> void:
@@ -2036,6 +2173,7 @@ func _push_weather_shader_uniforms() -> void:
 		if gt_diff > 0.004:
 			_last_grade_tint = _grade_tint_cur
 			_vig_mat.set_shader_parameter("grade_tint", _grade_tint_cur)
+			_sync_vignette_visibility()
 		if absf(_era_warmth_cur - _last_era_warmth) > 0.004:
 			_last_era_warmth = _era_warmth_cur
 			_vig_mat.set_shader_parameter("era_warmth", _era_warmth_cur)
@@ -2066,12 +2204,11 @@ func _update_weather_particles(vp: Rect2, z: float) -> void:
 	var vh: float = maxf(vp.size.y, 1.0)
 	var wv: Vector2 = _sanitize_wind(_wind_vec_cur)
 	var w_spd: float = maxf(wv.length(), 0.05)
-	var half_cap: int = int(MAX_WEATHER_INSTANCES / 2)
 	var ws: int = _weather_state_cur
 	var idx: int = 0
 
 	if ws == 1: # RAIN_STORM
-		var count: int = half_cap if cool_mode else MAX_WEATHER_INSTANCES
+		var count: int = mini(64 if cool_mode else MAX_WEATHER_INSTANCES, MAX_WEATHER_INSTANCES)
 		var rain_vel := Vector2(wv.x * 165.0, 260.0 + absf(wv.y) * 90.0)
 		var rain_ang: float = rain_vel.angle()
 		var rain_len: float = clampf(11.0 + w_spd * 4.5, 10.0, 20.0)
@@ -2084,7 +2221,7 @@ func _update_weather_particles(vp: Rect2, z: float) -> void:
 			mm.set_instance_color(idx, rcol)
 			idx += 1
 	elif ws == 2: # SNOW_ASHFALL
-		var count_s: int = mini(75 if cool_mode else 150, MAX_WEATHER_INSTANCES)
+		var count_s: int = mini(48 if cool_mode else 150, MAX_WEATHER_INSTANCES)
 		var snow_vel := Vector2(wv.x * 46.0, 28.0 + absf(wv.y) * 20.0)
 		var is_ashy_era: bool = (sim.era_name == "Age of Cataclysm" or sim.era_name == "Age of Blood & Iron")
 		var snow_col := Color(0.94, 0.97, 1.0, 0.64 * z_fade)
@@ -2105,7 +2242,7 @@ func _update_weather_particles(vp: Rect2, z: float) -> void:
 			mm.set_instance_color(idx, fcol)
 			idx += 1
 	elif ws == 5: # DROUGHT
-		var count_d: int = mini(36 if cool_mode else 72, MAX_WEATHER_INSTANCES)
+		var count_d: int = mini(24 if cool_mode else 72, MAX_WEATHER_INSTANCES)
 		var dust_vel := Vector2(wv.x * 84.0 + 16.0, wv.y * 30.0 - 6.0)
 		var dust_ang: float = dust_vel.angle()
 		for i in range(count_d):
@@ -2282,7 +2419,10 @@ func _update_day_night_tint(delta: float) -> void:
 
 	mod_tint.color = mod_tint.color.lerp(target_tint, clampf(delta * 1.4, 0.0, 1.0))
 	if _cloud_mat != null:
-		_cloud_mat.set_shader_parameter("cloud_strength", cloud_s * (0.70 if cool_mode else 1.0))
+		var eff_cs: float = cloud_s * (0.45 if cool_mode else 1.0)
+		if absf(eff_cs - _last_cloud_strength) > 0.005:
+			_last_cloud_strength = eff_cs
+			_cloud_mat.set_shader_parameter("cloud_strength", eff_cs)
 
 
 func _tick_quake_and_sky_flash(delta: float) -> void:
@@ -2927,7 +3067,8 @@ func _update_volcanoes(vp: Rect2, sh_idx: int, gl_idx: int) -> Vector2i:
 			gl_idx = _emit_glow(gl_idx, "amber", crater_wp + Vector2(0.0, -4.0), 152.0, g_alpha)
 			var stex: Texture2D = _atlas.get_fx_frame("smoke", _anim_time, 5.0, i * 3)
 			if stex != null:
-				for p_i in range(2):
+				var puff_n: int = 1 if cool_mode else 2
+				for p_i in range(puff_n):
 					if smoke_idx >= _volcano_smoke_pool.size():
 						break
 					var ph: float = fposmod(_anim_time * 0.24 + float(i) * 0.37 + float(p_i) * 0.5, 1.0)
@@ -3269,9 +3410,154 @@ func _update_caravans(vp: Rect2, alpha: float, z: float, sh_idx: int) -> int:
 	return sh_idx
 
 
+func _get_dog_frames(breed: String) -> Array[AtlasTexture]:
+	if _dog_frame_cache.has(breed):
+		return _dog_frame_cache[breed] as Array[AtlasTexture]
+	var frames: Array[AtlasTexture] = []
+	var raw: Texture2D = _atlas.get_v15_macro_tex(breed) if _atlas != null else null
+	if raw != null:
+		var tw: int = raw.get_width()
+		var th: int = raw.get_height()
+		if tw > 0 and th > 0:
+			var n_frames: int = maxi(1, tw / maxi(th, 1))
+			var fw: float = float(tw) / float(n_frames)
+			var fh: float = float(th)
+			for fi in range(n_frames):
+				var at := AtlasTexture.new()
+				at.atlas = raw
+				at.region = Rect2(float(fi) * fw, 0.0, fw, fh)
+				at.filter_clip = true
+				frames.append(at)
+	_dog_frame_cache[breed] = frames
+	return frames
+
+
+func _update_dogs(vp: Rect2, z: float, sh_idx: int) -> int:
+	var idx: int = 0
+	if z >= 0.58 and not sim.dogs.is_empty():
+		var sh_mm: MultiMesh = _shadow_mm.multimesh if (_shadow_mm != null and not cool_mode) else null
+		var walk_fps: float = 4.0 if cool_mode else 7.0
+		var idle_fps: float = 1.2 if cool_mode else 2.2
+		for dg: Dictionary in sim.dogs:
+			if idx >= _dog_pool.size():
+				break
+			var p: Vector2 = dg.get("pos", Vector2.ZERO) as Vector2
+			if not is_finite(p.x) or not is_finite(p.y) or not vp.has_point(p):
+				continue
+			var breed: String = str(dg.get("breed", "dog_golden"))
+			var frames: Array[AtlasTexture] = _get_dog_frames(breed)
+			if frames.is_empty():
+				continue
+			var state: String = str(dg.get("state", "idle"))
+			var anim_t: float = float(dg.get("anim_t", 0.0))
+			var f_idx: int = 0
+			if state == "walk":
+				f_idx = int(floor(anim_t * walk_fps)) % frames.size()
+			else:
+				f_idx = int(floor(anim_t * idle_fps)) % mini(2, frames.size())
+			var facing: Vector2 = dg.get("facing", Vector2.RIGHT) as Vector2
+			var flp: bool = facing.x < -0.05
+			var tex: Texture2D = frames[f_idx]
+			if tex == null:
+				continue
+			_apply_sp(_dog_pool[idx], tex, p, Vector2(0.76, 0.76), Vector2(0.0, -10.0), Color.WHITE, flp, 0.0)
+			idx += 1
+			if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES:
+				sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(p, 6.0, 2.4))
+				sh_mm.set_instance_color(sh_idx, _shadow_col)
+				sh_idx += 1
+	_hide_from(_dog_pool, idx)
+	return sh_idx
+
+
+func _get_autumn_tree_frames() -> Array[AtlasTexture]:
+	if not _autumn_tree_frames.is_empty():
+		return _autumn_tree_frames
+	if sim == null or not sim.has_method("get_v15_autumn_tree_tex"):
+		return _autumn_tree_frames
+	var raw: Texture2D = sim.get_v15_autumn_tree_tex()
+	if raw != null:
+		var tw: int = raw.get_width()
+		var th: int = raw.get_height()
+		if tw > 0 and th > 0:
+			var n_frames: int = maxi(1, tw / maxi(th, 1))
+			var fw: float = float(tw) / float(n_frames)
+			var fh: float = float(th)
+			for fi in range(n_frames):
+				var at := AtlasTexture.new()
+				at.atlas = raw
+				at.region = Rect2(float(fi) * fw, 0.0, fw, fh)
+				at.filter_clip = true
+				_autumn_tree_frames.append(at)
+	return _autumn_tree_frames
+
+
+func _get_macro_tree_tex(tkey: String) -> Texture2D:
+	if _macro_tree_tex_cache.has(tkey):
+		return _macro_tree_tex_cache[tkey] as Texture2D
+	var tex: Texture2D = null
+	if tkey.begins_with("tree_sep_") and sim != null and sim.has_method("get_v15_macro_tree_tex"):
+		var idx: int = int(tkey.trim_prefix("tree_sep_"))
+		tex = sim.get_v15_macro_tree_tex(idx)
+	elif _atlas != null:
+		tex = _atlas.get_v15_macro_tex(tkey)
+	_macro_tree_tex_cache[tkey] = tex
+	return tex
+
+
+func _update_tree_accents(vp: Rect2, z: float, delta: float) -> void:
+	if sim == null or sim.tree_accents.is_empty() or z < 0.48:
+		_hide_from(_tree_accent_pool, 0)
+		return
+	if cool_mode:
+		_tree_accent_tick_t += delta
+		var vp_same: bool = (_last_tree_z == z and _last_tree_vp.position.distance_squared_to(vp.position) < 0.25 and _last_tree_vp.size.distance_squared_to(vp.size) < 0.25)
+		if vp_same and _tree_accent_tick_t < 0.25:
+			return
+		_tree_accent_tick_t = 0.0
+		_last_tree_vp = vp
+		_last_tree_z = z
+	var idx: int = 0
+	var a_frames: Array[AtlasTexture] = _get_autumn_tree_frames()
+	var a_n: int = a_frames.size()
+	var a_fps: float = 2.5 if cool_mode else 5.0
+	for i in range(sim.tree_accents.size()):
+		if idx >= _tree_accent_pool.size():
+			break
+		var ta: Dictionary = sim.tree_accents[i]
+		var p: Vector2 = ta.get("pos", Vector2.ZERO) as Vector2
+		if not is_finite(p.x) or not is_finite(p.y) or not vp.has_point(p):
+			continue
+		var is_autumn: bool = bool(ta.get("is_autumn", false))
+		var tex: Texture2D = null
+		var sc_f: float = 1.0
+		var off_y: float = -12.0
+		var rot_v: float = 0.0
+		if is_autumn and a_n > 0:
+			var fi: int = int(floor(_anim_time * a_fps + float(i) * 1.3)) % a_n
+			tex = a_frames[fi]
+			sc_f = 1.06
+			off_y = -12.0
+		else:
+			var tkey: String = str(ta.get("key", "tree_sep_0"))
+			tex = _get_macro_tree_tex(tkey)
+			if tex == null:
+				continue
+			var th: float = maxf(float(tex.get_height()), 1.0)
+			sc_f = clampf(30.0 / th, 0.72, 1.35)
+			off_y = -th * 0.36
+		if tex == null:
+			continue
+		if not cool_mode:
+			rot_v = sin(_anim_time * 1.35 + float(i) * 0.77) * (0.022 if _weather_state_cur == 1 else 0.012)
+		_apply_sp(_tree_accent_pool[idx], tex, p, Vector2(sc_f, sc_f), Vector2(0.0, off_y), Color.WHITE, false, rot_v)
+		idx += 1
+	_hide_from(_tree_accent_pool, idx)
+
+
 func _update_cats(vp: Rect2, z: float) -> void:
 	var idx: int = 0
-	if z >= 1.15:
+	if z >= 1.15 and not sim.cats.is_empty():
 		for ct: Dictionary in sim.cats:
 			if idx >= _cat_pool.size():
 				break
@@ -3325,7 +3611,7 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int, gl_idx: int)
 		if is_sel and gl_idx < MAX_GLOW_SPRITES:
 			var sel_pulse: float = 0.44 + 0.14 * sin(_anim_time * 5.2)
 			gl_idx = _emit_glow(gl_idx, "amber", pos + Vector2(0.0, -7.0), 46.0, sel_pulse)
-		elif gl_idx < aura_cap and (is_hero or kills_a >= 3 or (not aura_kind.is_empty() and z >= 0.78)):
+		elif gl_idx < aura_cap and (is_hero or ((not cool_mode) and (kills_a >= 3 or (not aura_kind.is_empty() and z >= 0.78)))):
 			var gk: String = aura_kind if not aura_kind.is_empty() else "amber"
 			var ga: float = (0.30 if is_hero else 0.20) + 0.06 * sin(_anim_time * 4.2 + float(aid))
 			var gsz: float = 36.0 if is_hero else 26.0
@@ -3759,7 +4045,8 @@ func _update_fx(vp: Rect2, sh_idx: int) -> int:
 		if not vp.has_point(cwp):
 			continue
 		var cid: int = int(c["id"])
-		for e in range(5):
+		var ember_n: int = 2 if cool_mode else 5
+		for e in range(ember_n):
 			var phase: float = fmod(_anim_time * 0.9 + float(e) * 0.37 + float(cid) * 0.19, 1.0)
 			var ex: float = cwp.x + sin(_anim_time * 2.2 + float(e) * 2.1) * 14.0 + (phase - 0.5) * 10.0
 			var ey: float = cwp.y - 6.0 - phase * 42.0
@@ -3771,20 +4058,21 @@ func _update_fx(vp: Rect2, sh_idx: int) -> int:
 	var vw: float = maxf(vp.size.x, 1.0)
 	var vh: float = maxf(vp.size.y, 1.0)
 
-	# Eerie emerald fireflies near Blight / Ash Swamp tiles
-	var fireflies: int = mini(18, MAX_FX_INSTANCES - idx)
-	for ff in range(fireflies):
-		var fx_p: float = vp.position.x + fmod(float(ff * 263 + 57), vw) + sin(_anim_time * 1.4 + float(ff)) * 14.0
-		var fy_p: float = vp.position.y + fmod(float(ff * 199 + 91), vh) + cos(_anim_time * 1.1 + float(ff) * 1.7) * 10.0
-		var ft: Vector2i = sim.world.world_to_tile(Vector2(fx_p, fy_p))
-		if sim.world.in_bounds(ft.x, ft.y):
-			var bm: int = sim.world.get_biome(ft.x, ft.y)
-			if bm == RealmWorldGen.Biome.BLIGHT or bm == RealmWorldGen.Biome.ASH_SWAMP:
-				var pulse_f: float = 0.5 + 0.5 * sin(_anim_time * 3.8 + float(ff) * 2.3)
-				var fsz: float = 1.8 + 1.4 * pulse_f
-				mm.set_instance_transform_2d(idx, Transform2D(0.0, Vector2(fsz, fsz), 0.0, Vector2(fx_p, fy_p)))
-				mm.set_instance_color(idx, Color(0.45, 1.0, 0.58, 0.32 + 0.42 * pulse_f))
-				idx += 1
+	# Eerie emerald fireflies near Blight / Ash Swamp tiles (skip in cool mode)
+	if not cool_mode:
+		var fireflies: int = mini(18, MAX_FX_INSTANCES - idx)
+		for ff in range(fireflies):
+			var fx_p: float = vp.position.x + fmod(float(ff * 263 + 57), vw) + sin(_anim_time * 1.4 + float(ff)) * 14.0
+			var fy_p: float = vp.position.y + fmod(float(ff * 199 + 91), vh) + cos(_anim_time * 1.1 + float(ff) * 1.7) * 10.0
+			var ft: Vector2i = sim.world.world_to_tile(Vector2(fx_p, fy_p))
+			if sim.world.in_bounds(ft.x, ft.y):
+				var bm: int = sim.world.get_biome(ft.x, ft.y)
+				if bm == RealmWorldGen.Biome.BLIGHT or bm == RealmWorldGen.Biome.ASH_SWAMP:
+					var pulse_f: float = 0.5 + 0.5 * sin(_anim_time * 3.8 + float(ff) * 2.3)
+					var fsz: float = 1.8 + 1.4 * pulse_f
+					mm.set_instance_transform_2d(idx, Transform2D(0.0, Vector2(fsz, fsz), 0.0, Vector2(fx_p, fy_p)))
+					mm.set_instance_color(idx, Color(0.45, 1.0, 0.58, 0.32 + 0.42 * pulse_f))
+					idx += 1
 
 	# Rain splash ripples on water + autumn leaves (main rain/snow/dust handled by _weather_mm!)
 	var cur_z_fx: float = camera.zoom.x if camera != null else DEFAULT_START_ZOOM
@@ -3800,7 +4088,7 @@ func _update_fx(vp: Rect2, sh_idx: int) -> int:
 				mm.set_instance_transform_2d(idx, Transform2D(0.0, Vector2(rw, rw * 0.48), 0.0, Vector2(rpx, rpy)))
 				mm.set_instance_color(idx, Color(0.84, 0.96, 1.0, (1.0 - rp_ph) * 0.42))
 				idx += 1
-	elif _weather_state_cur != 2 and sim.month >= 7 and sim.month <= 9 and cur_z_fx >= WEATHER_ZOOM_FADE_MIN:
+	elif (not cool_mode) and _weather_state_cur != 2 and sim.month >= 7 and sim.month <= 9 and cur_z_fx >= WEATHER_ZOOM_FADE_MIN:
 		# Warm tumbling autumn leaves!
 		var leaves: int = mini(22, MAX_FX_INSTANCES - idx)
 		for lv in range(leaves):
@@ -3890,8 +4178,18 @@ func _update_world_banners(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if _suspended_for_coliseum or sim == null or sim.is_generating:
 		return
+	if _is_grasp_locked():
+		_cancel_camera_motion_for_grasp()
+		if event is InputEventMouseButton or event is InputEventMouseMotion or event is InputEventScreenTouch or event is InputEventScreenDrag:
+			get_viewport().set_input_as_handled()
+		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if mb.pressed and hud_block_check.is_valid() and bool(hud_block_check.call(mb.position)):
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				_mouse_dragging = false
+				_drag_moved = false
+			return
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
 			_glide_active = false
 			_pan_vel = Vector2.ZERO
@@ -3923,7 +4221,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_drag_moved = false
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
-		if not _armed_power_id.is_empty():
+		if not _armed_power_id.is_empty() and not (hud_block_check.is_valid() and bool(hud_block_check.call(mm.position))):
 			_reticle_world_pos = _to_world(mm.position)
 			_reticle_has_pos = true
 		if _mouse_dragging and _touches.size() < 2:
@@ -3943,6 +4241,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
 		if st.pressed:
+			if hud_block_check.is_valid() and bool(hud_block_check.call(st.position)):
+				return
 			_pan_vel = Vector2.ZERO
 			_last_move_usec = Time.get_ticks_usec()
 			_touches[st.index] = {"pos": st.position, "start": st.position, "moved": false}
@@ -4160,7 +4460,7 @@ class _DiplomacyOverlay extends Node2D:
 	var renderer: WorldObserverRenderer = null
 
 	func _draw() -> void:
-		if renderer == null or renderer.sim == null or renderer.sim.is_generating:
+		if renderer == null or renderer._on_title or renderer.sim == null or renderer.sim.is_generating:
 			return
 		var show_all_lines: bool = (renderer.lens == Lens.WARS_TRADE) or renderer.show_war_lines
 		if not show_all_lines or renderer.lens == Lens.BIOMES:

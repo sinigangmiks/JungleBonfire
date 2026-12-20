@@ -731,24 +731,47 @@ func move_divine_grasp(sim: RefCounted, world_pos: Vector2) -> void:
 
 func release_divine_grasp(sim: RefCounted, world_pos: Vector2) -> Dictionary:
 	if not bool(grasp_state["active"]):
-		return {"ok": false, "active": false, "kind": "", "id": -1, "pos": _sanitize_pos(world_pos)}
+		return {"ok": false, "active": false, "kind": "", "id": -1, "pos": _sanitize_pos(world_pos), "reaction": "drop"}
 	var drop_pos: Vector2 = _sanitize_pos(world_pos)
 	var world_ref: RealmWorldGen = sim.get("world") as RealmWorldGen if sim != null else null
+	var dtile := Vector2i.ZERO
 	if sim != null and world_ref != null:
-		var dtile: Vector2i = world_ref.world_to_tile(drop_pos)
+		dtile = world_ref.world_to_tile(drop_pos)
 		if not world_ref.is_walkable(dtile.x, dtile.y):
 			var land_t: Vector2i = sim.call("_find_nearest_land_tile", dtile, 24) as Vector2i
 			if land_t.x >= 0:
+				dtile = land_t
 				drop_pos = _sanitize_pos(world_ref.tile_to_world(land_t.x, land_t.y))
 
 	var prev_kind: String = str(grasp_state["kind"])
 	var prev_id: int = int(grasp_state["id"])
+	var reaction: String = "drop"
 	if prev_kind == "relic":
 		for r: Dictionary in relics:
 			if int(r["id"]) == prev_id:
 				r["pos"] = drop_pos
 				if world_ref != null:
-					r["tile"] = world_ref.world_to_tile(drop_pos)
+					r["tile"] = dtile
+				# Immediate relic pickup if dropped within 28px of a living non-farm/non-wildlife agent
+				if sim != null:
+					var agents_rel: Array = sim.get("agents") as Array
+					if agents_rel != null:
+						var best_a: Dictionary = {}
+						var best_d2: float = 28.0 * 28.0
+						for av in agents_rel:
+							var ag: Dictionary = av as Dictionary
+							if float(ag.get("hp", 0.0)) <= 0.0:
+								continue
+							var ag_role: String = str(ag.get("role", "citizen"))
+							if ag_role == "farm" or ag_role == "wildlife":
+								continue
+							var d2_r: float = drop_pos.distance_squared_to(ag["pos"] as Vector2)
+							if d2_r <= best_d2:
+								best_d2 = d2_r
+								best_a = ag
+						if not best_a.is_empty():
+							_assign_relic_to_agent(sim, world_ref, r, best_a)
+							reaction = "relic_pickup"
 				break
 	elif sim != null:
 		var a: Dictionary = sim.call("get_agent_by_id", prev_id) as Dictionary
@@ -758,6 +781,44 @@ func release_divine_grasp(sim: RefCounted, world_pos: Vector2) -> Dictionary:
 			a["target"] = drop_pos
 			a["vel"] = Vector2.ZERO
 			a["flash"] = 0.45
+			if prev_kind == "agent" and world_ref != null:
+				var sz: int = RealmWorldGen.MAP_SIZE
+				var owners: PackedInt32Array = world_ref.owner_grid
+				if owners.size() >= sz * sz and world_ref.in_bounds(dtile.x, dtile.y):
+					var tile_owner: int = owners[dtile.y * sz + dtile.x]
+					var my_kid: int = int(a.get("kingdom_id", -1))
+					if tile_owner >= 0 and tile_owner != my_kid:
+						var rival_k: Dictionary = sim.call("get_kingdom", tile_owner) as Dictionary
+						if not rival_k.is_empty() and bool(rival_k.get("alive", false)):
+							reaction = "rival_duel"
+							var agents_rv: Array = sim.get("agents") as Array
+							var first_guard_id: int = -1
+							var rallied: int = 0
+							if agents_rv != null:
+								for rv_v in agents_rv:
+									var g: Dictionary = rv_v as Dictionary
+									if float(g.get("hp", 0.0)) <= 0.0 or int(g.get("id", -1)) == prev_id:
+										continue
+									if int(g.get("kingdom_id", -1)) != tile_owner:
+										continue
+									var gr: String = str(g.get("role", "citizen"))
+									if gr != "soldier" and gr != "hero" and gr != "captain":
+										continue
+									if drop_pos.distance_squared_to(g["pos"] as Vector2) <= 120.0 * 120.0:
+										g["combat_target_id"] = prev_id
+										g["goal"] = "FIGHT"
+										g["goal_label"] = "Rally vs %s" % str(a.get("name", "Intruder"))
+										g["target"] = drop_pos
+										if first_guard_id < 0:
+											first_guard_id = int(g["id"])
+										rallied += 1
+										if rallied >= 4:
+											break
+							a["combat_target_id"] = first_guard_id
+							a["goal"] = "FIGHT" if first_guard_id >= 0 else "RALLY"
+							a["goal_label"] = "Rival Duel!" if first_guard_id >= 0 else "Behind Enemy Lines"
+							a["mood"] = "Alert"
+							sim.call("_log", "Y%d: %s dropped into %s lands — guards rally!" % [int(sim.get("year")), str(a.get("name", "Unit")), str(rival_k.get("name", "rival"))], Color(1.0, 0.72, 0.34), drop_pos, "flame")
 
 	grasp_state["active"] = false
 	grasp_state["kind"] = ""
@@ -766,7 +827,8 @@ func release_divine_grasp(sim: RefCounted, world_pos: Vector2) -> Dictionary:
 	grasp_state["charge_sec"] = 0.0
 	if sim != null:
 		sim.emit_signal("grasp_changed", false, prev_kind, prev_id, drop_pos)
-	return {"ok": true, "active": false, "kind": prev_kind, "id": prev_id, "pos": drop_pos}
+		sim.emit_signal("world_event_fx", "grasp_drop", drop_pos, Color(0.92, 0.84, 0.66))
+	return {"ok": true, "active": false, "kind": prev_kind, "id": prev_id, "pos": drop_pos, "reaction": reaction}
 
 
 func update_power_charge(_power_id: String, charge_sec: float) -> float:

@@ -11,6 +11,7 @@ signal dismissed()
 const SPLASH_PATH: String = "res://assets/branding/splash_bg.png"
 const CREST_PATH: String = "res://assets/ui_frames/emblem_crest.png"
 const SLOW_HINT_DELAY: float = 6.0
+const KB_HOLD_SEC: float = 0.45
 
 const GAMEPLAY_TIPS: Array[String] = [
 	"Tip: Tap Action to jump straight into live sieges & battles",
@@ -51,19 +52,22 @@ func _ready() -> void:
 	_root.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(_root)
 
-	# Dark obsidian base matching project.godot boot_splash
+	# Dark espresso base matching project.godot boot_splash/bg_color
 	var base := ColorRect.new()
 	base.set_anchors_preset(Control.PRESET_FULL_RECT)
-	base.color = Color(0.035, 0.040, 0.052, 1.0)
+	base.color = Color(0.05, 0.04, 0.04, 1.0)
 	base.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(base)
 
-	# Full-bleed painted splash art (LINEAR filter for silky Ken Burns motion)
+	# Full-bleed painted splash art matching native Android boot_splash/stretch_mode=4 (COVER)
 	_bg_rect = TextureRect.new()
 	_bg_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_bg_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_bg_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	_bg_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_bg_rect.scale = Vector2.ONE
+	_bg_rect.position = Vector2.ZERO
+	_bg_rect.pivot_offset = Vector2.ZERO
 	_bg_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if ResourceLoader.exists(SPLASH_PATH):
 		_bg_rect.texture = load(SPLASH_PATH) as Texture2D
@@ -276,6 +280,9 @@ func snap_visible(status: String = "Forging a New World...") -> void:
 		_tip_lbl.text = GAMEPLAY_TIPS[_tip_idx]
 	if _slow_hint_lbl != null:
 		_slow_hint_lbl.modulate.a = 0.0
+	if _bg_rect != null:
+		_bg_rect.scale = Vector2.ONE
+		_bg_rect.position = Vector2.ZERO
 	_apply_bar()
 
 
@@ -305,14 +312,19 @@ func _process(delta: float) -> void:
 		return
 	var dt: float = minf(delta, 0.05)
 	_elapsed += dt
-	# Ken Burns zoom (1.0 -> 1.09) + gentle diagonal drift from frame 1
+	# Hold exact native boot-splash crop for first beat, then ease gently into Ken Burns
 	if _bg_rect != null and _bg_rect.size.x > 1.0:
-		_bg_rect.pivot_offset = _bg_rect.size * 0.5
-		var kb_t: float = clampf(_elapsed / 3.4, 0.0, 1.0)
-		var kb_ease: float = 1.0 - pow(1.0 - kb_t, 2.2)
-		var kb: float = 1.0 + kb_ease * 0.09
-		_bg_rect.scale = Vector2(kb, kb)
-		_bg_rect.position = Vector2(sin(_elapsed * 0.35) * 10.0 * kb_ease, -6.0 * kb_ease)
+		if _elapsed <= KB_HOLD_SEC:
+			_bg_rect.scale = Vector2.ONE
+			_bg_rect.position = Vector2.ZERO
+		else:
+			_bg_rect.pivot_offset = _bg_rect.size * 0.5
+			var kb_t: float = clampf((_elapsed - KB_HOLD_SEC) / 3.6, 0.0, 1.0)
+			var kb_ease: float = kb_t * kb_t * (3.0 - 2.0 * kb_t)
+			var kb: float = 1.0 + kb_ease * 0.08
+			_bg_rect.scale = Vector2(kb, kb)
+			var kb_e: float = _elapsed - KB_HOLD_SEC
+			_bg_rect.position = Vector2(sin(kb_e * 0.35) * 8.0 * kb_ease, -5.0 * kb_ease)
 	# Pulsing compass crest
 	if _crest != null:
 		var pulse_sc: float = 1.0 + 0.045 * sin(_elapsed * 3.0)

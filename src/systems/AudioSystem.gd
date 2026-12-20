@@ -57,6 +57,25 @@ func attach(parent: Node) -> void:
 	_amb_rain = _create_amb_player(parent, "AmbRain", PATH_AMB_RAIN, -40.0)
 
 
+func shutdown() -> void:
+	for p: AudioStreamPlayer in _players:
+		if p != null and is_instance_valid(p):
+			p.stop()
+			p.stream = null
+	_players.clear()
+	for ap: AudioStreamPlayer in [_amb_day, _amb_night, _amb_rain]:
+		if ap != null and is_instance_valid(ap):
+			ap.stop()
+			ap.stream = null
+	_amb_day = null
+	_amb_night = null
+	_amb_rain = null
+	_clips.clear()
+	_last_play_ms.clear()
+	_configured_wavs.clear()
+	_attached = false
+
+
 func _create_amb_player(parent: Node, n: String, path: String, vol_db: float) -> AudioStreamPlayer:
 	var p := AudioStreamPlayer.new()
 	p.name = n

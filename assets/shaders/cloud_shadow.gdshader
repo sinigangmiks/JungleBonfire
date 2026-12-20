@@ -25,15 +25,21 @@ float vnoise(vec2 p) {
 }
 
 void fragment() {
+	float cs = clamp(cloud_strength, 0.0, 1.0);
+	if (cs <= 0.005) {
+		discard;
+	}
 	vec2 drift = TIME * wind_vec;
 	vec2 p = (UV + drift + parallax_off) * 6.5;
-	float n = vnoise(p) * 0.58;
-	n += vnoise(p * 2.15 + vec2(13.7, -8.3) + drift * 0.8) * 0.28;
-	n += vnoise(p * 4.30 + vec2(-5.2, 21.1)) * 0.14;
+	// Single cheap value-noise pass for mobile fill-rate budgets + subtle crisp rim
+	float n = vnoise(p);
 	float cd = clamp(cloud_density, 0.15, 0.90);
-	float cloud = smoothstep(cd, cd + 0.30, n);
-	float rim = smoothstep(cd - 0.04, cd + 0.04, n) * (1.0 - smoothstep(cd + 0.04, cd + 0.14, n));
-	float alpha = (cloud * 0.145 + rim * 0.035) * clamp(cloud_strength, 0.0, 1.0);
-	vec3 col = mix(vec3(0.05, 0.09, 0.19), vec3(0.95, 0.90, 0.78), clamp(rim * 0.8, 0.0, 1.0));
+	float cloud = smoothstep(cd, cd + 0.28, n);
+	float rim = smoothstep(cd - 0.04, cd + 0.03, n) * (1.0 - smoothstep(cd + 0.03, cd + 0.12, n));
+	float alpha = (cloud * 0.145 + rim * 0.038) * cs;
+	if (alpha <= 0.002) {
+		discard;
+	}
+	vec3 col = mix(vec3(0.05, 0.09, 0.19), vec3(0.95, 0.90, 0.78), clamp(rim * 0.85, 0.0, 1.0));
 	COLOR = vec4(col, alpha);
 }

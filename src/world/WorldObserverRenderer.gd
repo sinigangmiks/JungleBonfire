@@ -51,6 +51,12 @@ const MAX_IMPACT_FX: int = 20
 const MAX_RING_FX: int = 16
 const MAX_DECAL_FX: int = 28
 const MAX_METEOR_SHADOWS: int = 12
+const MAX_WEATHER_INSTANCES: int = 180
+const MAX_TELEGRAPHS: int = 16
+const MAX_RELIC_SPRITES: int = 24
+const WEATHER_ZOOM_FADE_MIN: float = 0.42
+const WEATHER_ZOOM_FADE_SPAN: float = 0.16
+const CULL_PAD_PX: float = 96.0
 
 const ZOOM_MIN: float = 0.25
 const ZOOM_MAX: float = 4.0
@@ -130,8 +136,41 @@ var _banner_tick_t: float = 0.0
 var _shadow_mm: MultiMeshInstance2D = null
 var _dots_mm: MultiMeshInstance2D = null
 var _fx_mm: MultiMeshInstance2D = null
+var _weather_mm: MultiMeshInstance2D = null
 var _sel_overlay: _SelectionOverlay = null
 var _war_overlay: _DiplomacyOverlay = null
+var _telegraph_overlay: _TelegraphOverlay = null
+var _relic_pool: Array[Sprite2D] = []
+
+# Living Realms v15.0.0 — Unified weather, era color grading, telegraphs, grasp & coliseum hooks
+var _weather_state_cur: int = 0
+var _wind_vec_cur: Vector2 = Vector2(0.55, 0.25)
+var _wind_target_cur: Vector2 = Vector2(0.55, 0.25)
+var _cloud_wind_cur: Vector2 = Vector2(0.013, 0.0075)
+var _cloud_wind_target: Vector2 = Vector2(0.013, 0.0075)
+var _cloud_density_cur: float = 0.64
+var _cloud_density_target: float = 0.64
+var _last_cloud_density: float = -1.0
+var _last_cloud_wind: Vector2 = Vector2(-99.0, -99.0)
+var _grade_tint_cur: Color = Color(1.0, 1.0, 1.0, 0.0)
+var _grade_tint_target: Color = Color(1.0, 1.0, 1.0, 0.0)
+var _last_grade_tint: Color = Color(-1.0, -1.0, -1.0, -1.0)
+var _era_warmth_cur: float = 0.0
+var _era_warmth_target: float = 0.0
+var _last_era_warmth: float = -99.0
+var _last_grade_weather: int = -1
+var _last_grade_era: String = ""
+var _telegraphs: Array[Dictionary] = []
+var _telegraph_write_idx: int = 0
+var _telegraph_active_count: int = 0
+var _grasp_active: bool = false
+var _grasp_kind: String = ""
+var _grasp_id: int = -1
+var _grasp_hold_pos: Vector2 = Vector2.ZERO
+var _grasp_origin_pos: Vector2 = Vector2.ZERO
+var _grasp_charge_sec: float = 0.0
+var _grasp_on_water: bool = false
+var _suspended_for_coliseum: bool = false
 
 var _bridge_pool: Array[Sprite2D] = []
 var _bld_pool: Array[Sprite2D] = []
@@ -251,8 +290,25 @@ func _ready() -> void:
 	_rng.randomize()
 	_fx_rng.randomize()
 	_bake_meteor_shadow_tex()
+	_init_telegraph_pool()
 	_init_label_styles()
 	_build_layers()
+
+
+func _init_telegraph_pool() -> void:
+	_telegraphs.clear()
+	for _ti in range(MAX_TELEGRAPHS):
+		_telegraphs.append({
+			"active": false,
+			"kind": "",
+			"pos": Vector2.ZERO,
+			"radius": 48.0,
+			"age": 0.0,
+			"dur": 0.3,
+			"color": Color(1.0, 0.82, 0.32),
+		})
+	_telegraph_write_idx = 0
+	_telegraph_active_count = 0
 
 
 func _bake_meteor_shadow_tex() -> void:
@@ -463,6 +519,7 @@ func _build_layers() -> void:
 	_fill_pool(fx_sp, _banner_pool, MAX_BADGE_SPRITES)
 	_fill_pool(fx_sp, _crown_pool, MAX_BADGE_SPRITES)
 	_fill_pool(fx_sp, _siege_pool, MAX_BADGE_SPRITES)
+	_fill_pool(fx_sp, _relic_pool, MAX_RELIC_SPRITES)
 
 	_glow_mat = CanvasItemMaterial.new()
 	_glow_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
@@ -509,6 +566,16 @@ func _build_layers() -> void:
 	_reticle_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	add_child(_reticle_sprite)
 
+	# Layer 8: Pre-impact 0.3s power telegraphs & Divine Grasp preview (zero-alloc _draw)
+	_telegraph_overlay = _TelegraphOverlay.new()
+	_telegraph_overlay.name = "TelegraphAndGraspOverlay"
+	_telegraph_overlay.renderer = self
+	_telegraph_overlay.z_index = 8
+	add_child(_telegraph_overlay)
+
+	# Layer 8: Dedicated wind-oriented weather MultiMesh (rain, snow/ash, dust/pollen)
+	_weather_mm = _make_mm("WeatherParticles", MAX_WEATHER_INSTANCES, 8, true)
+
 	# Layer 7: Subtle drifting NW->SE cloud shadows across land & sea
 	_cloud_sprite = Sprite2D.new()
 	_cloud_sprite.name = "CloudShadows"
@@ -523,6 +590,8 @@ func _build_layers() -> void:
 			_cloud_mat = ShaderMaterial.new()
 			_cloud_mat.shader = cs
 			_cloud_mat.set_shader_parameter("cloud_strength", 1.0)
+			_cloud_mat.set_shader_parameter("wind_vec", _cloud_wind_cur)
+			_cloud_mat.set_shader_parameter("cloud_density", _cloud_density_cur)
 			_cloud_sprite.material = _cloud_mat
 	add_child(_cloud_sprite)
 
@@ -606,6 +675,8 @@ func _build_layers() -> void:
 			var vmat := ShaderMaterial.new()
 			vmat.shader = vs
 			vmat.set_shader_parameter("vignette_strength", 0.30)
+			vmat.set_shader_parameter("grade_tint", _grade_tint_cur)
+			vmat.set_shader_parameter("era_warmth", _era_warmth_cur)
 			_vig_mat = vmat
 			vrect.material = vmat
 			_vignette_layer.add_child(vrect)
@@ -686,7 +757,106 @@ func _parallax_off(wp: Vector2, height: float) -> Vector2:
 	return Vector2(clampf(d.x, -18.0, 18.0), clampf(d.y, -14.0, 14.0))
 
 
+func _sanitize_vec2(v: Vector2, fallback: Vector2 = Vector2.ZERO) -> Vector2:
+	var sx: float = fallback.x if not is_finite(v.x) else v.x
+	var sy: float = fallback.y if not is_finite(v.y) else v.y
+	return Vector2(sx, sy)
+
+
+func _sanitize_wind(v: Vector2) -> Vector2:
+	var sv: Vector2 = _sanitize_vec2(v, Vector2(0.55, 0.25))
+	var len_v: float = sv.length()
+	if not is_finite(len_v) or len_v < 0.001:
+		return Vector2(0.55, 0.25)
+	if len_v > 2.5:
+		return (sv / len_v) * 2.5
+	return sv
+
+
+func _sanitize_world_pos(p: Vector2) -> Vector2:
+	var max_w: float = float(RealmWorldGen.WORLD_PX)
+	var sp: Vector2 = _sanitize_vec2(p, Vector2(max_w * 0.5, max_w * 0.5))
+	return Vector2(clampf(sp.x, 0.0, max_w), clampf(sp.y, 0.0, max_w))
+
+
+func _reset_telegraphs_and_grasp() -> void:
+	for i in range(_telegraphs.size()):
+		var t: Dictionary = _telegraphs[i]
+		t["active"] = false
+	_telegraph_write_idx = 0
+	_telegraph_active_count = 0
+	_grasp_active = false
+	_grasp_kind = ""
+	_grasp_id = -1
+	_grasp_charge_sec = 0.0
+	_grasp_on_water = false
+	if _telegraph_overlay != null:
+		_telegraph_overlay.queue_redraw()
+
+
+func suspend_for_coliseum() -> void:
+	if _suspended_for_coliseum:
+		return
+	_suspended_for_coliseum = true
+	set_process(false)
+	self.visible = false
+	if _vignette_layer != null:
+		_vignette_layer.visible = false
+	_mouse_dragging = false
+	_drag_moved = false
+	_touches.clear()
+	_pinch_dist = 0.0
+	_pan_vel = Vector2.ZERO
+	_zoom_target = -1.0
+	if _weather_mm != null and _weather_mm.multimesh != null:
+		_weather_mm.multimesh.visible_instance_count = 0
+
+
+func resume_from_coliseum() -> void:
+	_suspended_for_coliseum = false
+	self.visible = true
+	if _vignette_layer != null:
+		_vignette_layer.visible = true
+	set_process(true)
+	if sim != null and not sim.is_generating:
+		_refresh_weather_and_grade_targets(true)
+		_last_border_ver = -1
+		_last_war_lens = -1
+		_last_diplo_ver = -1
+		_last_scan_z = -1.0
+		_last_prop_z = -1.0
+		if _border_sprite != null and sim.border_image != null and not sim.border_image.is_empty():
+			if _border_tex != null and _border_tex.get_width() == sim.border_image.get_width() and _border_tex.get_height() == sim.border_image.get_height():
+				_border_tex.update(sim.border_image)
+			else:
+				_border_tex = ImageTexture.create_from_image(sim.border_image)
+			if _border_sprite.texture != _border_tex:
+				_border_sprite.texture = _border_tex
+			_last_border_ver = sim.border_version
+		if _sel_overlay != null:
+			_sel_overlay.queue_redraw()
+		if _war_overlay != null:
+			_war_overlay.queue_redraw()
+		if _telegraph_overlay != null:
+			_telegraph_overlay.queue_redraw()
+
+
 func attach_sim(world_sim: RealmWorldSim) -> void:
+	if sim != null and sim != world_sim:
+		if sim.world_event_fx.is_connected(_on_event_fx):
+			sim.world_event_fx.disconnect(_on_event_fx)
+		if sim.power_fx_triggered.is_connected(_on_power_fx):
+			sim.power_fx_triggered.disconnect(_on_power_fx)
+		if sim.visual_fx_cue.is_connected(_on_visual_fx_cue):
+			sim.visual_fx_cue.disconnect(_on_visual_fx_cue)
+		if sim.weather_changed.is_connected(_on_weather_changed):
+			sim.weather_changed.disconnect(_on_weather_changed)
+		if sim.pre_impact_cue.is_connected(_on_pre_impact_cue):
+			sim.pre_impact_cue.disconnect(_on_pre_impact_cue)
+		if sim.grasp_changed.is_connected(_on_grasp_changed):
+			sim.grasp_changed.disconnect(_on_grasp_changed)
+		if sim.relic_event.is_connected(_on_relic_event):
+			sim.relic_event.disconnect(_on_relic_event)
 	sim = world_sim
 	if sim != null:
 		if sim.atlas == null:
@@ -697,6 +867,8 @@ func attach_sim(world_sim: RealmWorldSim) -> void:
 			_fx_mm.texture = _atlas.white_tex
 			_dots_mm.texture = _atlas.white_tex
 			_shadow_mm.texture = _atlas.white_tex
+		if _weather_mm != null and _atlas.white_tex != null:
+			_weather_mm.texture = _atlas.white_tex
 		if _water_sprite != null and _atlas.white_tex != null:
 			_water_sprite.texture = _atlas.white_tex
 		if _water_mat != null and _atlas.white_tex != null:
@@ -709,12 +881,32 @@ func attach_sim(world_sim: RealmWorldSim) -> void:
 			sim.power_fx_triggered.connect(_on_power_fx)
 		if not sim.visual_fx_cue.is_connected(_on_visual_fx_cue):
 			sim.visual_fx_cue.connect(_on_visual_fx_cue)
+		if not sim.weather_changed.is_connected(_on_weather_changed):
+			sim.weather_changed.connect(_on_weather_changed)
+		if not sim.pre_impact_cue.is_connected(_on_pre_impact_cue):
+			sim.pre_impact_cue.connect(_on_pre_impact_cue)
+		if not sim.grasp_changed.is_connected(_on_grasp_changed):
+			sim.grasp_changed.connect(_on_grasp_changed)
+		if not sim.relic_event.is_connected(_on_relic_event):
+			sim.relic_event.connect(_on_relic_event)
 		_active_sky_fx.clear()
 		_active_impacts.clear()
 		_active_rings.clear()
 		_active_decals.clear()
 		_active_fx_glows.clear()
 		_active_fx_particles.clear()
+		_reset_telegraphs_and_grasp()
+		_last_grade_weather = -1
+		_last_grade_era = ""
+		_refresh_weather_and_grade_targets(true)
+		_grasp_active = sim.is_divine_grasp_active()
+		if _grasp_active:
+			var gs: Dictionary = sim.get_divine_grasp_state()
+			_grasp_kind = str(gs.get("kind", ""))
+			_grasp_id = int(gs.get("id", -1))
+			_grasp_hold_pos = _sanitize_world_pos(gs.get("hold_pos", Vector2.ZERO) as Vector2)
+			_grasp_origin_pos = _grasp_hold_pos
+			_grasp_charge_sec = clampf(float(gs.get("charge_sec", 0.0)), 0.0, 2.0)
 		selected_city_id = -1
 		selected_agent_id = -1
 		follow_kingdom_id = -1
@@ -795,6 +987,10 @@ func release_world_textures() -> void:
 	_hide_from(_banner_pool, 0)
 	_hide_from(_crown_pool, 0)
 	_hide_from(_siege_pool, 0)
+	_hide_from(_relic_pool, 0)
+	if _weather_mm != null and _weather_mm.multimesh != null:
+		_weather_mm.multimesh.visible_instance_count = 0
+	_reset_telegraphs_and_grasp()
 	selected_city_id = -1
 	selected_agent_id = -1
 	follow_kingdom_id = -1
@@ -1044,6 +1240,77 @@ func _on_event_fx(kind: String, pos: Vector2, col: Color) -> void:
 		push_world_banner("Golden Age!", col, pos)
 	elif kind == "apex":
 		push_world_banner("Apex Alpha!", col, pos)
+
+
+func _on_weather_changed(new_state: int, wind: Vector2) -> void:
+	_weather_state_cur = clampi(new_state, 0, 5)
+	_wind_target_cur = _sanitize_wind(wind)
+	_refresh_weather_and_grade_targets(false)
+
+
+func _on_pre_impact_cue(kind: String, pos: Vector2, radius: float, lead_sec: float) -> void:
+	if sim == null or _telegraphs.is_empty():
+		return
+	if not is_finite(pos.x) or not is_finite(pos.y):
+		return
+	var slot: Dictionary = _telegraphs[_telegraph_write_idx]
+	_telegraph_write_idx = (_telegraph_write_idx + 1) % _telegraphs.size()
+	var t_col := Color(1.0, 0.84, 0.34)
+	if kind == "meteor_shower" or kind == "meteor":
+		t_col = Color(1.0, 0.52, 0.16)
+	elif kind == "lightning":
+		t_col = Color(0.56, 0.90, 1.0)
+	elif kind == "quake":
+		t_col = Color(0.95, 0.72, 0.36)
+	elif kind == "erupt":
+		t_col = Color(1.0, 0.32, 0.16)
+	var was_active: bool = bool(slot["active"])
+	slot["active"] = true
+	slot["kind"] = kind
+	slot["pos"] = _sanitize_world_pos(pos)
+	slot["radius"] = clampf(radius if is_finite(radius) else 48.0, 12.0, 420.0)
+	slot["age"] = 0.0
+	slot["dur"] = clampf(lead_sec if is_finite(lead_sec) else 0.3, 0.08, 3.0)
+	slot["color"] = t_col
+	if not was_active:
+		_telegraph_active_count = mini(_telegraph_active_count + 1, _telegraphs.size())
+	if _telegraph_overlay != null:
+		_telegraph_overlay.queue_redraw()
+
+
+func _on_grasp_changed(active: bool, kind: String, id: int, world_pos: Vector2) -> void:
+	var sp: Vector2 = _sanitize_world_pos(world_pos)
+	_grasp_active = active
+	_grasp_kind = kind
+	_grasp_id = id
+	_grasp_hold_pos = sp
+	if active:
+		_grasp_origin_pos = sp
+		_grasp_charge_sec = 0.0
+		if sim != null and sim.world != null:
+			var gt: Vector2i = sim.world.world_to_tile(sp)
+			_grasp_on_water = not sim.world.is_walkable(gt.x, gt.y)
+	else:
+		_grasp_charge_sec = 0.0
+		_grasp_on_water = false
+	if _telegraph_overlay != null:
+		_telegraph_overlay.queue_redraw()
+
+
+func _on_relic_event(kind: String, relic: Dictionary) -> void:
+	if sim == null or camera == null or relic.is_empty() or not relic.has("pos"):
+		return
+	var rpos: Vector2 = relic.get("pos", Vector2.ZERO) as Vector2
+	if not is_finite(rpos.x) or not is_finite(rpos.y):
+		return
+	if not _get_view_rect().grow(CULL_PAD_PX).has_point(rpos):
+		return
+	if kind == "dropped":
+		_spawn_ring(rpos, 64.0, Color(1.0, 0.88, 0.36, 0.90), 0.48)
+		_spawn_fx_glow("amber", rpos, 58.0, 0.65, 0.50)
+	elif kind == "picked_up":
+		_spawn_ring(rpos, 48.0, Color(0.98, 0.92, 0.54, 0.85), 0.36)
+		_burst_particles(rpos, 6, 38.0, Color(1.0, 0.90, 0.42, 0.92), 2.5, 0.50, -28.0)
 
 
 func _on_visual_fx_cue(kind: String, pos: Vector2, col: Color) -> void:
@@ -1387,6 +1654,8 @@ func has_active_fx() -> bool:
 		or not _active_rings.is_empty()
 		or not _active_fx_glows.is_empty()
 		or not _active_fx_particles.is_empty()
+		or _telegraph_active_count > 0
+		or _grasp_active
 		or _quake_t > 0.0
 		or _sky_flash_t > 0.0
 		or _has_sim_tornadoes()
@@ -1408,6 +1677,8 @@ func set_cool_mode(enabled: bool) -> void:
 	cool_mode = enabled
 	if _water_mat != null:
 		_water_mat.set_shader_parameter("shimmer_strength", 0.72 if enabled else 1.0)
+	if enabled and _weather_mm != null and _weather_mm.multimesh != null:
+		_weather_mm.multimesh.visible_instance_count = mini(_weather_mm.multimesh.visible_instance_count, int(MAX_WEATHER_INSTANCES / 2))
 	_last_prop_z = -1.0
 
 
@@ -1428,7 +1699,7 @@ func _update_farm_props(vp: Rect2, z: float) -> void:
 	var p_idx: int = 0
 	var t_idx: int = 0
 	if z >= 0.45:
-		var padded: Rect2 = vp.grow(80.0)
+		var padded: Rect2 = vp
 		var season_tint: Color
 		if sim.month >= 10 or sim.month <= 2:
 			season_tint = Color(0.84, 0.92, 1.0, 0.17)
@@ -1500,7 +1771,7 @@ func _update_farm_props(vp: Rect2, z: float) -> void:
 
 
 func render_frame(delta: float, alpha: float) -> void:
-	if sim == null or _atlas == null:
+	if _suspended_for_coliseum or sim == null or _atlas == null:
 		return
 	var gen_var: Variant = sim.get("is_generating")
 	if gen_var is bool and bool(gen_var):
@@ -1508,6 +1779,9 @@ func render_frame(delta: float, alpha: float) -> void:
 	_anim_time += delta
 	_interact_grace_t = maxf(0.0, _interact_grace_t - delta)
 	_cue_budget = 6
+
+	# Unified v15 weather + era color grade & wind interpolation
+	_update_weather_grade_and_clouds(delta)
 
 	# Smooth day/dusk/night ambient tint (never pitch black!) + power sky flash
 	_update_day_night_tint(delta)
@@ -1586,6 +1860,7 @@ func render_frame(delta: float, alpha: float) -> void:
 				_cloud_mat.set_shader_parameter("parallax_off", npar)
 
 	var vp: Rect2 = _get_view_rect()
+	var cull_vp: Rect2 = vp.grow(CULL_PAD_PX)
 	var z: float = camera.zoom.x if camera != null else DEFAULT_START_ZOOM
 
 	_update_terrain_chunks(vp, delta)
@@ -1616,29 +1891,32 @@ func render_frame(delta: float, alpha: float) -> void:
 		_last_scan_z = z
 		_last_bridge_cnt = sim.world.bridges.size()
 		_update_bridges(vp)
-	var lm_res: Vector2i = _update_landmarks(vp, z, sh_idx, gl_idx)
+	var lm_res: Vector2i = _update_landmarks(cull_vp, z, sh_idx, gl_idx)
 	sh_idx = lm_res.x
 	gl_idx = lm_res.y
-	_update_farm_props(vp, z)
-	sh_idx = _update_buildings_and_smoke(vp, z, sh_idx)
+	_update_farm_props(cull_vp, z)
+	sh_idx = _update_buildings_and_smoke(cull_vp, z, sh_idx)
 	_update_props(vp, z)
-	sh_idx = _update_caravans(vp, alpha, z, sh_idx)
-	_update_cats(vp, z)
-	var ag_res: Vector2i = _update_agents(vp, alpha, z, sh_idx, gl_idx)
+	sh_idx = _update_caravans(cull_vp, alpha, z, sh_idx)
+	_update_cats(cull_vp, z)
+	var ag_res: Vector2i = _update_agents(cull_vp, alpha, z, sh_idx, gl_idx)
 	sh_idx = ag_res.x
 	gl_idx = ag_res.y
-	gl_idx = _update_badges_fires_and_glows(vp, z, gl_idx)
+	gl_idx = _update_badges_fires_and_glows(cull_vp, z, gl_idx)
+	gl_idx = _update_relics(cull_vp, gl_idx)
 	gl_idx = _update_power_fx(delta, gl_idx)
 	_hide_from(_glow_pool, gl_idx)
-	_update_ghosts(vp)
-	sh_idx = _update_birds(vp, sh_idx)
+	_update_ghosts(cull_vp)
+	sh_idx = _update_birds(cull_vp, sh_idx)
 	sh_idx = _update_fx(vp, sh_idx)
+	_update_weather_particles(vp, z)
+	_update_telegraphs_and_grasp(delta)
 	if _shadow_mm != null:
 		_shadow_mm.multimesh.visible_instance_count = sh_idx
 	_label_tick_t += delta
 	if _label_tick_t >= 0.10:
 		_label_tick_t = 0.0
-		_update_city_labels(vp, z)
+		_update_city_labels(cull_vp, z)
 	_banner_tick_t += delta
 	if _banner_tick_t >= 0.10:
 		var b_dt: float = _banner_tick_t
@@ -1660,6 +1938,269 @@ func render_frame(delta: float, alpha: float) -> void:
 			_last_diplo_ver = d_ver
 			_war_redraw_t = 0.0
 			_war_overlay.queue_redraw()
+
+
+func _refresh_weather_and_grade_targets(snap: bool) -> void:
+	if sim == null:
+		return
+	var ws: int = clampi(sim.get_weather_state(), 0, 5)
+	_weather_state_cur = ws
+	_wind_target_cur = _sanitize_wind(sim.get_wind_vec())
+	var era: String = sim.era_name
+	if ws != _last_grade_weather or era != _last_grade_era or snap:
+		_last_grade_weather = ws
+		_last_grade_era = era
+		var w_col := Color(1.0, 0.98, 0.92, 0.015)
+		match ws:
+			1: # RAIN_STORM
+				_cloud_density_target = 0.36
+				w_col = Color(0.32, 0.48, 0.72, 0.14)
+			2: # SNOW_ASHFALL
+				_cloud_density_target = 0.42
+				w_col = Color(0.76, 0.84, 0.96, 0.13)
+			3: # PARTLY_CLOUDY
+				_cloud_density_target = 0.52
+				w_col = Color(0.92, 0.94, 0.98, 0.03)
+			4: # OVERCAST
+				_cloud_density_target = 0.40
+				w_col = Color(0.48, 0.54, 0.64, 0.11)
+			5: # DROUGHT
+				_cloud_density_target = 0.72
+				w_col = Color(0.98, 0.66, 0.28, 0.12)
+			_: # CLEAR
+				_cloud_density_target = 0.64
+				w_col = Color(1.0, 0.98, 0.92, 0.015)
+
+		var era_col := Color(w_col.r, w_col.g, w_col.b, 0.0)
+		var era_a_boost: float = 0.0
+		var warmth: float = 0.0
+		match era:
+			"Age of Dawn":
+				warmth = 0.25
+				era_col = Color(1.0, 0.90, 0.72)
+				era_a_boost = 0.02
+			"Age of Expansion":
+				warmth = 0.18
+				era_col = Color(0.96, 0.94, 0.76)
+				era_a_boost = 0.015
+			"Age of Empires":
+				warmth = 0.08
+				era_col = Color(0.98, 0.84, 0.58)
+				era_a_boost = 0.02
+			"Age of Blood & Iron":
+				warmth = -0.22
+				era_col = Color(0.78, 0.34, 0.26)
+				era_a_boost = 0.05
+			"Age of Legends":
+				warmth = 0.38
+				era_col = Color(1.0, 0.86, 0.48)
+				era_a_boost = 0.035
+			"Age of Cataclysm":
+				warmth = -0.55
+				era_col = Color(0.68, 0.28, 0.24)
+				era_a_boost = 0.08
+
+		var blended_rgb: Color = w_col.lerp(era_col, 0.32 if era_a_boost > 0.0 else 0.0)
+		_grade_tint_target = Color(
+			clampf(blended_rgb.r, 0.0, 1.0),
+			clampf(blended_rgb.g, 0.0, 1.0),
+			clampf(blended_rgb.b, 0.0, 1.0),
+			clampf(w_col.a + era_a_boost, 0.0, 0.28)
+		)
+		_era_warmth_target = clampf(warmth, -1.0, 1.0)
+
+	_cloud_wind_target = (_wind_target_cur * 0.018).limit_length(0.045)
+	if snap:
+		_wind_vec_cur = _wind_target_cur
+		_cloud_wind_cur = _cloud_wind_target
+		_cloud_density_cur = _cloud_density_target
+		_grade_tint_cur = _grade_tint_target
+		_era_warmth_cur = _era_warmth_target
+		_last_cloud_density = -1.0
+		_last_cloud_wind = Vector2(-99.0, -99.0)
+		_last_grade_tint = Color(-1.0, -1.0, -1.0, -1.0)
+		_last_era_warmth = -99.0
+		_push_weather_shader_uniforms()
+
+
+func _push_weather_shader_uniforms() -> void:
+	if _cloud_mat != null:
+		if absf(_cloud_density_cur - _last_cloud_density) > 0.002:
+			_last_cloud_density = _cloud_density_cur
+			_cloud_mat.set_shader_parameter("cloud_density", _cloud_density_cur)
+		if _cloud_wind_cur.distance_squared_to(_last_cloud_wind) > 0.00000025:
+			_last_cloud_wind = _cloud_wind_cur
+			_cloud_mat.set_shader_parameter("wind_vec", _cloud_wind_cur)
+	if _vig_mat != null:
+		var gt_diff: float = absf(_grade_tint_cur.r - _last_grade_tint.r) + absf(_grade_tint_cur.g - _last_grade_tint.g) + absf(_grade_tint_cur.b - _last_grade_tint.b) + absf(_grade_tint_cur.a - _last_grade_tint.a)
+		if gt_diff > 0.004:
+			_last_grade_tint = _grade_tint_cur
+			_vig_mat.set_shader_parameter("grade_tint", _grade_tint_cur)
+		if absf(_era_warmth_cur - _last_era_warmth) > 0.004:
+			_last_era_warmth = _era_warmth_cur
+			_vig_mat.set_shader_parameter("era_warmth", _era_warmth_cur)
+
+
+func _update_weather_grade_and_clouds(delta: float) -> void:
+	_refresh_weather_and_grade_targets(false)
+	var wind_t: float = clampf(delta * 0.85, 0.0, 1.0)
+	var cloud_t: float = clampf(delta * 1.15, 0.0, 1.0)
+	var grade_t: float = clampf(delta * 1.10, 0.0, 1.0)
+	_wind_vec_cur = _sanitize_wind(_wind_vec_cur.lerp(_wind_target_cur, wind_t))
+	_cloud_wind_cur = _sanitize_vec2(_cloud_wind_cur.lerp(_cloud_wind_target, clampf(delta * 0.55, 0.0, 1.0)), Vector2(0.013, 0.0075))
+	_cloud_density_cur = clampf(lerpf(_cloud_density_cur, _cloud_density_target, cloud_t), 0.15, 0.90)
+	_grade_tint_cur = _grade_tint_cur.lerp(_grade_tint_target, grade_t)
+	_era_warmth_cur = clampf(lerpf(_era_warmth_cur, _era_warmth_target, grade_t), -1.0, 1.0)
+	_push_weather_shader_uniforms()
+
+
+func _update_weather_particles(vp: Rect2, z: float) -> void:
+	if _weather_mm == null or _weather_mm.multimesh == null:
+		return
+	var mm: MultiMesh = _weather_mm.multimesh
+	if z < WEATHER_ZOOM_FADE_MIN or not visible:
+		mm.visible_instance_count = 0
+		return
+	var z_fade: float = clampf((z - WEATHER_ZOOM_FADE_MIN) / WEATHER_ZOOM_FADE_SPAN, 0.0, 1.0)
+	var vw: float = maxf(vp.size.x, 1.0)
+	var vh: float = maxf(vp.size.y, 1.0)
+	var wv: Vector2 = _sanitize_wind(_wind_vec_cur)
+	var w_spd: float = maxf(wv.length(), 0.05)
+	var half_cap: int = int(MAX_WEATHER_INSTANCES / 2)
+	var ws: int = _weather_state_cur
+	var idx: int = 0
+
+	if ws == 1: # RAIN_STORM
+		var count: int = half_cap if cool_mode else MAX_WEATHER_INSTANCES
+		var rain_vel := Vector2(wv.x * 165.0, 260.0 + absf(wv.y) * 90.0)
+		var rain_ang: float = rain_vel.angle()
+		var rain_len: float = clampf(11.0 + w_spd * 4.5, 10.0, 20.0)
+		var rcol := Color(0.76, 0.89, 1.0, 0.46 * z_fade)
+		for i in range(count):
+			var spd_var: float = 0.84 + float(i & 7) * 0.045
+			var px: float = vp.position.x + fposmod(float(i * 179 + 29) + _anim_time * rain_vel.x * spd_var, vw)
+			var py: float = vp.position.y + fposmod(float(i * 137 + 43) + _anim_time * rain_vel.y * spd_var, vh)
+			mm.set_instance_transform_2d(idx, Transform2D(rain_ang, Vector2(rain_len, 1.35), 0.0, Vector2(px, py)))
+			mm.set_instance_color(idx, rcol)
+			idx += 1
+	elif ws == 2: # SNOW_ASHFALL
+		var count_s: int = mini(75 if cool_mode else 150, MAX_WEATHER_INSTANCES)
+		var snow_vel := Vector2(wv.x * 46.0, 28.0 + absf(wv.y) * 20.0)
+		var is_ashy_era: bool = (sim.era_name == "Age of Cataclysm" or sim.era_name == "Age of Blood & Iron")
+		var snow_col := Color(0.94, 0.97, 1.0, 0.64 * z_fade)
+		var ash_col := Color(0.68, 0.60, 0.56, 0.56 * z_fade)
+		var cinder_col := Color(0.96, 0.54, 0.24, 0.60 * z_fade)
+		for i in range(count_s):
+			var spd_s: float = 0.72 + float(i & 7) * 0.08
+			var sway: float = sin(_anim_time * (1.2 + float(i & 3) * 0.35) + float(i) * 1.13) * 16.0
+			var px: float = vp.position.x + fposmod(float(i * 193 + 17) + _anim_time * snow_vel.x * spd_s + sway, vw)
+			var py: float = vp.position.y + fposmod(float(i * 149 + 61) + _anim_time * snow_vel.y * spd_s, vh)
+			var sz_f: float = 2.2 + float(i % 3) * 0.9
+			var fcol: Color = snow_col
+			if is_ashy_era and (i % 4 == 0):
+				fcol = cinder_col if (i % 12 == 0) else ash_col
+			elif i % 9 == 0:
+				fcol = ash_col
+			mm.set_instance_transform_2d(idx, Transform2D(_anim_time * 0.9 + float(i), Vector2(sz_f, sz_f), 0.0, Vector2(px, py)))
+			mm.set_instance_color(idx, fcol)
+			idx += 1
+	elif ws == 5: # DROUGHT
+		var count_d: int = mini(36 if cool_mode else 72, MAX_WEATHER_INSTANCES)
+		var dust_vel := Vector2(wv.x * 84.0 + 16.0, wv.y * 30.0 - 6.0)
+		var dust_ang: float = dust_vel.angle()
+		for i in range(count_d):
+			var spd_d: float = 0.76 + float(i & 7) * 0.07
+			var bob_d: float = sin(_anim_time * 1.4 + float(i) * 0.91) * 9.0
+			var px: float = vp.position.x + fposmod(float(i * 223 + 13) + _anim_time * dust_vel.x * spd_d, vw)
+			var py: float = vp.position.y + fposmod(float(i * 163 + 53) + _anim_time * dust_vel.y * spd_d + bob_d, vh)
+			var d_a: float = (0.20 + 0.16 * (0.5 + 0.5 * sin(_anim_time * 2.1 + float(i)))) * z_fade
+			var d_len: float = 2.8 + float(i % 3) * 0.85
+			mm.set_instance_transform_2d(idx, Transform2D(dust_ang, Vector2(d_len, 1.8), 0.0, Vector2(px, py)))
+			mm.set_instance_color(idx, Color(0.96, 0.78, 0.44, d_a))
+			idx += 1
+	elif not cool_mode:
+		# CLEAR (0), PARTLY_CLOUDY (3), OVERCAST (4): gentle wind-borne pollen/dust/mist motes
+		var count_m: int = 48 if ws == 3 else (36 if ws == 4 else 40)
+		var mote_vel := wv * (34.0 if ws == 4 else 22.0)
+		var base_c := Color(0.84, 0.88, 0.96, 0.24 * z_fade) if ws == 4 else Color(1.0, 0.94, 0.62, 0.34 * z_fade)
+		for i in range(count_m):
+			var sway_m: float = sin(_anim_time * 1.05 + float(i) * 1.37) * 12.0
+			var bob_m: float = cos(_anim_time * 0.88 + float(i) * 1.71) * 10.0
+			var px: float = vp.position.x + fposmod(float(i * 197 + 31) + _anim_time * mote_vel.x + sway_m, vw)
+			var py: float = vp.position.y + fposmod(float(i * 131 + 73) + _anim_time * mote_vel.y + bob_m, vh)
+			var sz_m: float = 1.9 + 1.0 * sin(_anim_time * 2.4 + float(i) * 2.1)
+			mm.set_instance_transform_2d(idx, Transform2D(0.0, Vector2(sz_m, sz_m), 0.0, Vector2(px, py)))
+			mm.set_instance_color(idx, Color(base_c.r, base_c.g, base_c.b, base_c.a * (0.65 + 0.35 * sin(_anim_time * 1.9 + float(i)))))
+			idx += 1
+
+	mm.visible_instance_count = idx
+
+
+func _update_telegraphs_and_grasp(delta: float) -> void:
+	var need_redraw: bool = false
+	var active_n: int = 0
+	for i in range(_telegraphs.size()):
+		var t: Dictionary = _telegraphs[i]
+		if not bool(t["active"]):
+			continue
+		var age: float = float(t["age"]) + delta
+		var dur: float = maxf(float(t["dur"]), 0.05)
+		if age >= dur:
+			t["active"] = false
+			need_redraw = true
+			continue
+		t["age"] = age
+		active_n += 1
+		need_redraw = true
+	_telegraph_active_count = active_n
+
+	var sim_grasp: bool = sim.is_divine_grasp_active()
+	if sim_grasp:
+		var gs: Dictionary = sim.get_divine_grasp_state()
+		_grasp_active = true
+		_grasp_kind = str(gs.get("kind", _grasp_kind))
+		_grasp_id = int(gs.get("id", _grasp_id))
+		_grasp_hold_pos = _sanitize_world_pos(gs.get("hold_pos", _grasp_hold_pos) as Vector2)
+		_grasp_charge_sec = clampf(float(gs.get("charge_sec", 0.0)), 0.0, 2.0)
+		if sim.world != null:
+			var gt: Vector2i = sim.world.world_to_tile(_grasp_hold_pos)
+			_grasp_on_water = not sim.world.is_walkable(gt.x, gt.y)
+		need_redraw = true
+	elif _grasp_active:
+		_grasp_active = false
+		_grasp_charge_sec = 0.0
+		_grasp_on_water = false
+		need_redraw = true
+
+	if need_redraw and _telegraph_overlay != null:
+		_telegraph_overlay.queue_redraw()
+
+
+func _update_relics(cull_vp: Rect2, gl_idx: int) -> int:
+	var r_idx: int = 0
+	if sim.weather_creed != null and not sim.weather_creed.relics.is_empty():
+		var rtex: Texture2D = _atlas.crown_tex
+		for r: Dictionary in sim.weather_creed.relics:
+			if r_idx >= _relic_pool.size():
+				break
+			if int(r.get("carrier_id", -1)) != -1:
+				continue
+			var rpos: Vector2 = r.get("pos", Vector2.ZERO) as Vector2
+			if not is_finite(rpos.x) or not is_finite(rpos.y):
+				continue
+			if not cull_vp.has_point(rpos):
+				continue
+			var is_mythic: bool = (str(r.get("tier", "")) == "Mythic")
+			var rid: int = int(r.get("id", r_idx))
+			var bob_r: float = sin(_anim_time * 3.4 + float(rid) * 1.3) * 2.4
+			var pulse_r: float = 0.34 + 0.14 * sin(_anim_time * 4.5 + float(rid))
+			gl_idx = _emit_glow(gl_idx, "amber" if not is_mythic else "violet", rpos + Vector2(0.0, -8.0), 34.0 if is_mythic else 26.0, pulse_r)
+			if rtex != null:
+				var rcol: Color = Color(1.0, 0.94, 0.62) if is_mythic else Color(0.86, 0.94, 1.0)
+				_apply_sp(_relic_pool[r_idx], rtex, rpos + Vector2(0.0, -10.0 + bob_r), Vector2(0.76, 0.76) if is_mythic else Vector2(0.64, 0.64), Vector2.ZERO, rcol)
+				r_idx += 1
+	_hide_from(_relic_pool, r_idx)
+	return gl_idx
 
 
 func _update_day_night_tint(delta: float) -> void:
@@ -1717,13 +2258,24 @@ func _update_day_night_tint(delta: float) -> void:
 		_sun_len_y = 1.0
 		_shadow_col = Color(0.05, 0.07, 0.14, 0.28)
 
-	if sim.weather == 1:
-		target_tint = target_tint * Color(0.82, 0.87, 0.95)
-		cloud_s = 0.95
-	elif sim.weather == 2:
+	var ws: int = _weather_state_cur
+	if ws == 1:
+		target_tint = target_tint * Color(0.80, 0.85, 0.94)
+		cloud_s = 1.0
+	elif ws == 2:
 		target_tint = target_tint * Color(0.86, 0.92, 1.0)
-		cloud_s = 0.70
-	elif sim.month >= 7 and sim.month <= 9:
+		cloud_s = 0.85
+	elif ws == 4:
+		target_tint = target_tint * Color(0.88, 0.91, 0.95)
+		cloud_s = 1.0
+	elif ws == 5:
+		target_tint = target_tint * Color(1.04, 0.96, 0.84)
+		cloud_s = 0.55
+	elif ws == 3:
+		cloud_s = minf(cloud_s, 0.95)
+	else:
+		cloud_s = minf(cloud_s, 0.72)
+	if sim.month >= 7 and sim.month <= 9:
 		target_tint = target_tint * Color(1.0, 0.95, 0.87)
 	elif sim.month >= 10 or sim.month <= 2:
 		target_tint = target_tint * Color(0.93, 0.96, 1.0)
@@ -2424,7 +2976,7 @@ func _update_bridges(vp: Rect2) -> void:
 
 func _update_landmarks(vp: Rect2, _z: float, sh_idx: int, gl_idx: int) -> Vector2i:
 	var idx: int = 0
-	var padded: Rect2 = vp.grow(64.0)
+	var padded: Rect2 = vp
 	var sh_mm: MultiMesh = _shadow_mm.multimesh if _shadow_mm != null else null
 	for lm: Dictionary in sim.world.landmarks:
 		if idx >= _landmark_pool.size():
@@ -2565,7 +3117,7 @@ func _update_buildings_and_smoke(vp: Rect2, z: float, sh_idx: int) -> int:
 	var sm_idx: int = 0
 	var show_all_districts: bool = z >= DISTRICT_ZOOM_THRESHOLD
 	var show_smoke: bool = z >= SMOKE_ZOOM_THRESHOLD
-	var padded: Rect2 = vp.grow(48.0)
+	var padded: Rect2 = vp
 	var sh_mm: MultiMesh = _shadow_mm.multimesh if _shadow_mm != null else null
 	var buckets: Array = sim.chunk_buildings
 	var bucket_count: int = buckets.size()
@@ -2607,7 +3159,7 @@ func _update_buildings_and_smoke(vp: Rect2, z: float, sh_idx: int) -> int:
 				var bid: int = int(b.get("id", sm_idx))
 				var stex: Texture2D = _atlas.get_fx_frame("smoke", _anim_time, 6.0, bid)
 				if stex != null:
-					var wind_dir: float = 18.0 if sim.weather == 2 else (11.0 if sim.weather == 1 else 4.5)
+					var wind_dir: float = clampf(_wind_vec_cur.x * 16.0, -24.0, 24.0)
 					var p1: float = fposmod(_anim_time * 0.42 + float(bid) * 0.37, 1.0)
 					var sway1: float = sin(_anim_time * 1.4 + float(bid) * 0.9) * 2.5
 					var s_pos1: Vector2 = pos + Vector2(9.0 + wind_dir * p1 + sway1, -30.0 - p1 * 18.0)
@@ -2664,8 +3216,8 @@ func _update_props(vp: Rect2, z: float) -> void:
 				var wind_rot: float = 0.0
 				var sc_x_p: float = sc_f
 				if (not cool_mode) and pid < 100 and (pid < 72 or pid > 74):
-					var w_spd: float = 2.6 if sim.weather == 2 else (1.9 if sim.weather == 1 else 1.25)
-					var w_amp: float = 0.072 if sim.weather == 2 else (0.048 if sim.weather == 1 else 0.026)
+					var w_spd: float = 2.6 if _weather_state_cur == 2 else (2.1 if _weather_state_cur == 1 else (1.6 if _weather_state_cur == 4 else (0.85 if _weather_state_cur == 5 else 1.25)))
+					var w_amp: float = 0.072 if _weather_state_cur == 2 else (0.056 if _weather_state_cur == 1 else (0.036 if _weather_state_cur == 4 else (0.014 if _weather_state_cur == 5 else 0.026)))
 					var wave: float = sin(_anim_time * w_spd + float(tx) * 0.42 + float(ty) * 0.29)
 					wind_rot = wave * w_amp
 					sc_x_p = sc_f * (1.0 + wave * (w_amp * 0.45))
@@ -3020,7 +3572,7 @@ func _update_badges_fires_and_glows(vp: Rect2, z: float, gl_idx: int) -> int:
 	var fr_idx: int = 0
 	var bob: float = sin(_anim_time * 3.0) * 1.8
 	var pulse: float = 1.0 + 0.16 * sin(_anim_time * 8.0)
-	var padded: Rect2 = vp.grow(56.0)
+	var padded: Rect2 = vp
 
 	# Campfire flames on ow_campfire landmarks
 	for lm: Dictionary in sim.world.landmarks:
@@ -3234,55 +3786,31 @@ func _update_fx(vp: Rect2, sh_idx: int) -> int:
 				mm.set_instance_color(idx, Color(0.45, 1.0, 0.58, 0.32 + 0.42 * pulse_f))
 				idx += 1
 
-	# Seasonal rain streaks + water splash ripples / snow / autumn leaves / sunlit motes
-	if sim.weather == 1:
-		var drops: int = mini(44, MAX_FX_INSTANCES - idx)
-		for d in range(drops):
-			var rx: float = vp.position.x + fmod(float(d * 179) + _anim_time * 95.0, vw)
-			var ry: float = vp.position.y + fmod(float(d * 137) + _anim_time * 260.0, vh)
-			mm.set_instance_transform_2d(idx, Transform2D(1.25, Vector2(10.5, 1.2), 0.0, Vector2(rx, ry)))
-			mm.set_instance_color(idx, Color(0.74, 0.88, 1.0, 0.40))
-			idx += 1
+	# Rain splash ripples on water + autumn leaves (main rain/snow/dust handled by _weather_mm!)
+	var cur_z_fx: float = camera.zoom.x if camera != null else DEFAULT_START_ZOOM
+	if _weather_state_cur == 1 and cur_z_fx >= WEATHER_ZOOM_FADE_MIN and not cool_mode:
 		var ripples: int = mini(14, MAX_FX_INSTANCES - idx)
 		for rp in range(ripples):
-			var rpx: float = vp.position.x + fmod(float(rp * 271 + 31), vw)
-			var rpy: float = vp.position.y + fmod(float(rp * 181 + 67), vh)
+			var rpx: float = vp.position.x + fposmod(float(rp * 271 + 31), vw)
+			var rpy: float = vp.position.y + fposmod(float(rp * 181 + 67), vh)
 			var rt: Vector2i = sim.world.world_to_tile(Vector2(rpx, rpy))
 			if sim.world.is_water(rt.x, rt.y):
-				var rp_ph: float = fmod(_anim_time * 1.8 + float(rp) * 0.43, 1.0)
+				var rp_ph: float = fposmod(_anim_time * 1.8 + float(rp) * 0.43, 1.0)
 				var rw: float = lerpf(2.0, 10.0, rp_ph)
 				mm.set_instance_transform_2d(idx, Transform2D(0.0, Vector2(rw, rw * 0.48), 0.0, Vector2(rpx, rpy)))
 				mm.set_instance_color(idx, Color(0.84, 0.96, 1.0, (1.0 - rp_ph) * 0.42))
 				idx += 1
-	elif sim.weather == 2:
-		var flakes: int = mini(42, MAX_FX_INSTANCES - idx)
-		for f in range(flakes):
-			var fx: float = vp.position.x + fmod(float(f * 193) + sin(_anim_time + float(f)) * 18.0, vw)
-			var fy: float = vp.position.y + fmod(float(f * 149) + _anim_time * 32.0, vh)
-			mm.set_instance_transform_2d(idx, Transform2D(0.0, Vector2(2.6, 2.6), 0.0, Vector2(fx, fy)))
-			mm.set_instance_color(idx, Color(0.94, 0.97, 1.0, 0.65))
-			idx += 1
-	elif sim.month >= 7 and sim.month <= 9:
+	elif _weather_state_cur != 2 and sim.month >= 7 and sim.month <= 9 and cur_z_fx >= WEATHER_ZOOM_FADE_MIN:
 		# Warm tumbling autumn leaves!
 		var leaves: int = mini(22, MAX_FX_INSTANCES - idx)
 		for lv in range(leaves):
-			var lx: float = vp.position.x + fmod(float(lv * 211 + 19) + _anim_time * 24.0 + sin(_anim_time * 1.8 + float(lv)) * 14.0, vw)
-			var ly: float = vp.position.y + fmod(float(lv * 157 + 41) + _anim_time * 18.0, vh)
+			var lx: float = vp.position.x + fposmod(float(lv * 211 + 19) + _anim_time * (24.0 + _wind_vec_cur.x * 18.0) + sin(_anim_time * 1.8 + float(lv)) * 14.0, vw)
+			var ly: float = vp.position.y + fposmod(float(lv * 157 + 41) + _anim_time * 18.0, vh)
 			var lrot: float = _anim_time * 2.4 + float(lv)
 			var flip_3d: float = maxf(0.18, absf(cos(lrot * 1.65)))
 			var lcol: Color = Color(0.92, 0.56, 0.22, 0.72) if (lv & 1) == 0 else Color(0.84, 0.34, 0.20, 0.68)
 			mm.set_instance_transform_2d(idx, Transform2D(lrot, Vector2(4.4 * flip_3d, 2.4), 0.0, Vector2(lx, ly)))
 			mm.set_instance_color(idx, lcol)
-			idx += 1
-	else:
-		# Drifting golden sun-motes
-		var motes: int = mini(20, MAX_FX_INSTANCES - idx)
-		for s in range(motes):
-			var sx: float = vp.position.x + fmod(float(s * 197 + 31) + _anim_time * 7.0, vw) + sin(_anim_time * 1.1 + float(s)) * 12.0
-			var sy: float = vp.position.y + fmod(float(s * 131 + 73), vh) + cos(_anim_time * 0.9 + float(s) * 1.4) * 10.0
-			var sz: float = 2.0 + 1.0 * sin(_anim_time * 2.6 + float(s) * 2.1)
-			mm.set_instance_transform_2d(idx, Transform2D(0.0, Vector2(sz, sz), 0.0, Vector2(sx, sy)))
-			mm.set_instance_color(idx, Color(1.0, 0.92, 0.58, 0.38))
 			idx += 1
 	mm.visible_instance_count = idx
 	return sh_idx
@@ -3360,7 +3888,7 @@ func _update_world_banners(delta: float) -> void:
 # --- Smooth Pan / Midpoint Pinch Zoom / Tap ---
 
 func _unhandled_input(event: InputEvent) -> void:
-	if sim == null or sim.is_generating:
+	if _suspended_for_coliseum or sim == null or sim.is_generating:
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
@@ -3683,3 +4211,69 @@ class _DiplomacyOverlay extends Node2D:
 				var apex: Vector2 = pa.lerp(ctrl, 0.5).lerp(ctrl.lerp(pb, 0.5), 0.5)
 				draw_circle(apex, 5.2 if rel == RealmWorldSim.Relation.WAR else 4.0, Color(0.05, 0.05, 0.08, 0.82))
 				draw_circle(apex, 3.2 if rel == RealmWorldSim.Relation.WAR else 2.4, col.lightened(0.28))
+
+
+class _TelegraphOverlay extends Node2D:
+	var renderer: WorldObserverRenderer = null
+
+	func _draw() -> void:
+		if renderer == null or renderer.sim == null or renderer.sim.is_generating:
+			return
+		# 1. Pre-impact 0.3s power telegraphs (zero per-frame heap allocations!)
+		var t_arr: Array[Dictionary] = renderer._telegraphs
+		for i in range(t_arr.size()):
+			var t: Dictionary = t_arr[i]
+			if not bool(t["active"]):
+				continue
+			var pos: Vector2 = t["pos"] as Vector2
+			var rad: float = float(t["radius"])
+			var dur: float = maxf(float(t["dur"]), 0.05)
+			var u: float = clampf(float(t["age"]) / dur, 0.0, 1.0)
+			var col: Color = t["color"] as Color
+			var shrink_r: float = lerpf(rad * 1.15, rad * 0.16, u)
+			var disc_r: float = lerpf(rad * 0.92, rad * 0.32, u)
+			var alpha_f: float = 0.40 + 0.56 * u
+
+			draw_set_transform(pos, 0.0, Vector2(1.0, 0.58))
+			draw_circle(Vector2.ZERO, disc_r, Color(0.03, 0.04, 0.08, lerpf(0.14, 0.38, u)))
+			draw_arc(Vector2.ZERO, rad, 0.0, TAU, 36, Color(col.r, col.g, col.b, 0.34 * (1.0 - u * 0.35)), 1.6, true)
+			draw_arc(Vector2.ZERO, shrink_r, 0.0, TAU, 36, Color(0.04, 0.03, 0.03, 0.62 * alpha_f), 4.0, true)
+			draw_arc(Vector2.ZERO, shrink_r, 0.0, TAU, 36, Color(col.r, col.g, col.b, alpha_f), 2.3, true)
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+		# 2. Divine Grasp drag preview (floating tether + drop shadow + landing ring + charge arc)
+		if renderer._grasp_active:
+			var hp: Vector2 = renderer._grasp_hold_pos
+			var orig: Vector2 = renderer._grasp_origin_pos
+			var charge_u: float = clampf(renderer._grasp_charge_sec * 0.5, 0.0, 1.0)
+			var lift_y: float = -24.0 - charge_u * 10.0 + sin(renderer._anim_time * 6.0) * 2.5
+			var float_p: Vector2 = hp + Vector2(0.0, lift_y)
+			var ring_col: Color = Color(0.54, 0.88, 1.0, 0.94) if renderer._grasp_on_water else Color(1.0, 0.88, 0.36, 0.96)
+			var drop_r: float = 15.0 + charge_u * 8.0
+
+			# Subtle dashed tether from pickup origin to current drop point
+			var span: Vector2 = hp - orig
+			var dist: float = span.length()
+			if dist > 10.0:
+				var segs: int = mini(14, int(dist / 14.0) + 1)
+				for k in range(segs):
+					if (k & 1) == 1:
+						continue
+					var f0: float = float(k) / float(segs)
+					var f1: float = minf(1.0, float(k + 1) / float(segs))
+					draw_line(orig.lerp(hp, f0), orig.lerp(hp, f1), Color(ring_col.r, ring_col.g, ring_col.b, 0.42), 1.6, true)
+
+			# Ground drop-shadow & foreshortened landing ring
+			draw_set_transform(hp, 0.0, Vector2(1.0, 0.58))
+			draw_circle(Vector2.ZERO, drop_r * 0.92, Color(0.03, 0.04, 0.08, 0.36))
+			draw_arc(Vector2.ZERO, drop_r + 1.5, 0.0, TAU, 28, Color(0.04, 0.03, 0.03, 0.65), 3.4, true)
+			draw_arc(Vector2.ZERO, drop_r, 0.0, TAU, 28, ring_col, 2.0, true)
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+			# Vertical lift tether + floating preview ring & charge arc
+			draw_line(hp, float_p, Color(ring_col.r, ring_col.g, ring_col.b, 0.68), 1.8, true)
+			draw_arc(float_p, 11.0, 0.0, TAU, 24, Color(0.04, 0.03, 0.03, 0.68), 3.2, true)
+			draw_arc(float_p, 11.0, 0.0, TAU, 24, ring_col, 1.8, true)
+			if charge_u > 0.02:
+				draw_arc(float_p, 14.5, -PI * 0.5, -PI * 0.5 + TAU * charge_u, 24, Color(1.0, 0.96, 0.68, 0.95), 2.2, true)
+			draw_circle(float_p, 3.0, Color(1.0, 0.96, 0.78, 0.96))

@@ -1,9 +1,10 @@
 class_name AssetAtlas
 extends RefCounted
 
-## Living Realms v13.0.0 — Unified Real Pixel-Art Asset Atlas & Animation Registry.
-## Loads all staged PNG assets ONCE on boot (TEXTURE_FILTER_NEAREST) with verified
-## grid bounds and ETC2 decompress()+RGBA8 safety. Zero per-frame allocations!
+## Living Realms v15.0.0 — Unified Real Pixel-Art Asset Atlas & Animation Registry.
+## Loads all staged macro PNG assets ONCE on boot (TEXTURE_FILTER_NEAREST) with verified
+## grid bounds and ETC2 decompress()+RGBA8 safety. v15_arena side-view Coliseum sheets
+## and portraits are lazy-loaded strictly on demand. Zero per-frame allocations!
 
 var _baked: bool = false
 var _bld_cache: Dictionary = {}        # filename -> Texture2D
@@ -27,6 +28,11 @@ var _ui_icons: Dictionary = {}        # key -> Texture2D
 var _anims: Dictionary = {}           # key -> {rows, fps, size, is_farm, row_count}
 var _fx_strips: Dictionary = {}       # key -> Array[AtlasTexture]
 var _banner_cache: Dictionary = {}    # int key -> ImageTexture
+var _v15_macro_cache: Dictionary = {} # key -> Texture2D (assets/v15_macro/)
+var _arena_manifest_loaded: bool = false
+var _arena_manifest: Dictionary = {}
+var _arena_portrait_cache: Dictionary = {} # fighter_id -> Texture2D
+var _arena_clip_cache: Dictionary = {}     # "fighter_id:clip" -> Texture2D
 
 var crown_tex: ImageTexture = null
 var swords_tex: ImageTexture = null
@@ -357,6 +363,37 @@ const UI_ICON_FILES := {
 	"axe": "ui/ic_axe.png",
 }
 
+# v15.0.0 Perspective-Safe Dual-Scale ASSETS3 Registries
+const V15_MACRO_DIR: String = "res://assets/v15_macro/"
+const V15_ARENA_DIR: String = "res://assets/v15_arena/"
+const V15_ARENA_MANIFEST_PATH: String = "res://assets/v15_arena/manifest.json"
+
+const V15_MACRO_FILES := {
+	"water_tiles_6f": "water_tiles_6f.png",
+	"tree_autumn_strip": "tree_autumn_strip.png",
+	"decor_free": "decor_free.png",
+	"plants_sheet": "plants_sheet.png",
+	"props_sheet": "props_sheet.png",
+	"wall_sheet": "wall_sheet.png",
+	"portal_strip": "portal_strip.png",
+	"dog_golden": "dog_golden.png",
+	"dog_akita": "dog_akita.png",
+	"dog_dane": "dog_dane.png",
+	"dog_schnauzer": "dog_schnauzer.png",
+	"dog_bernard": "dog_bernard.png",
+	"dog_husky": "dog_husky.png",
+	"tree_sep_0": "tree_sep_0.png",
+	"tree_sep_1": "tree_sep_1.png",
+	"tree_sep_2": "tree_sep_2.png",
+	"tree_sep_3": "tree_sep_3.png",
+	"tree_sep_4": "tree_sep_4.png",
+	"tree_sep_5": "tree_sep_5.png",
+	"tree_sep_6": "tree_sep_6.png",
+	"tree_sep_7": "tree_sep_7.png",
+	"tree_sep_8": "tree_sep_8.png",
+	"tree_sep_9": "tree_sep_9.png",
+}
+
 
 func bake_all() -> void:
 	if _baked:
@@ -383,6 +420,7 @@ func bake_all() -> void:
 	_load_rpg_npcs()
 	_load_animations()
 	_load_fx_strips()
+	_load_v15_macro()
 	_prewarm_v9_buildings()
 
 
@@ -562,6 +600,15 @@ func _load_ui_icons() -> void:
 		var t: Texture2D = _load_tex(str(UI_ICON_FILES[key_var]))
 		if t != null:
 			_ui_icons[key] = t
+
+
+func _load_v15_macro() -> void:
+	_v15_macro_cache.clear()
+	for key_var in V15_MACRO_FILES.keys():
+		var key: String = str(key_var)
+		var t: Texture2D = _load_tex("v15_macro/" + str(V15_MACRO_FILES[key_var]))
+		if t != null:
+			_v15_macro_cache[key] = t
 
 
 func _load_rpg_npcs() -> void:
@@ -1099,3 +1146,106 @@ func get_banner_tex(kid: int, col: Color) -> ImageTexture:
 	var tex: ImageTexture = ImageTexture.create_from_image(_outline_img(im, Color(0.06, 0.05, 0.08, 1.0)))
 	_banner_cache[kid] = {"col": col, "tex": tex}
 	return tex
+
+
+# --- v15.0.0 Macro & Lazy Coliseum Arena Accessors ---
+
+func get_v15_macro_tex(key: String) -> Texture2D:
+	if _v15_macro_cache.has(key):
+		return _v15_macro_cache[key] as Texture2D
+	if V15_MACRO_FILES.has(key):
+		var t: Texture2D = _load_tex("v15_macro/" + str(V15_MACRO_FILES[key]))
+		if t != null:
+			_v15_macro_cache[key] = t
+			return t
+	return null
+
+
+func has_v15_macro(key: String) -> bool:
+	if _v15_macro_cache.has(key):
+		return true
+	if not V15_MACRO_FILES.has(key):
+		return false
+	return ResourceLoader.exists(V15_MACRO_DIR + str(V15_MACRO_FILES[key]))
+
+
+func get_arena_manifest() -> Dictionary:
+	if _arena_manifest_loaded:
+		return _arena_manifest
+	_arena_manifest_loaded = true
+	_arena_manifest = {}
+	if not FileAccess.file_exists(V15_ARENA_MANIFEST_PATH):
+		return _arena_manifest
+	var f: FileAccess = FileAccess.open(V15_ARENA_MANIFEST_PATH, FileAccess.READ)
+	if f == null:
+		return _arena_manifest
+	var raw: String = f.get_as_text()
+	f.close()
+	var parser := JSON.new()
+	var err: Error = parser.parse(raw)
+	if err == OK and parser.data is Dictionary:
+		_arena_manifest = parser.data as Dictionary
+	return _arena_manifest
+
+
+func get_arena_portrait_tex(fighter_id: String) -> Texture2D:
+	if fighter_id.is_empty():
+		return null
+	if _arena_portrait_cache.has(fighter_id):
+		return _arena_portrait_cache[fighter_id] as Texture2D
+	var manifest: Dictionary = get_arena_manifest()
+	if not manifest.has(fighter_id):
+		return null
+	var entry_var: Variant = manifest[fighter_id]
+	if not (entry_var is Dictionary):
+		return null
+	var entry: Dictionary = entry_var as Dictionary
+	var port_file: String = str(entry.get("portrait", ""))
+	if port_file.is_empty():
+		return null
+	var full: String = V15_ARENA_DIR + port_file
+	if not ResourceLoader.exists(full):
+		return null
+	var tex: Texture2D = load(full) as Texture2D
+	if tex != null:
+		_arena_portrait_cache[fighter_id] = tex
+	return tex
+
+
+func get_arena_clip_tex(fighter_id: String, clip_name: String) -> Texture2D:
+	if fighter_id.is_empty() or clip_name.is_empty():
+		return null
+	var ckey: String = "%s:%s" % [fighter_id, clip_name]
+	if _arena_clip_cache.has(ckey):
+		return _arena_clip_cache[ckey] as Texture2D
+	var manifest: Dictionary = get_arena_manifest()
+	if not manifest.has(fighter_id):
+		return null
+	var entry_var: Variant = manifest[fighter_id]
+	if not (entry_var is Dictionary):
+		return null
+	var entry: Dictionary = entry_var as Dictionary
+	var clips_var: Variant = entry.get("clips", null)
+	if not (clips_var is Dictionary):
+		return null
+	var clips: Dictionary = clips_var as Dictionary
+	if not clips.has(clip_name):
+		return null
+	var clip_var: Variant = clips[clip_name]
+	if not (clip_var is Dictionary):
+		return null
+	var clip_file: String = str((clip_var as Dictionary).get("file", ""))
+	if clip_file.is_empty():
+		return null
+	var full: String = V15_ARENA_DIR + clip_file
+	if not ResourceLoader.exists(full):
+		return null
+	var tex: Texture2D = load(full) as Texture2D
+	if tex != null:
+		_arena_clip_cache[ckey] = tex
+	return tex
+
+
+func release_arena_cache() -> void:
+	_arena_portrait_cache.clear()
+	_arena_clip_cache.clear()

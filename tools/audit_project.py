@@ -27,6 +27,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -95,6 +96,8 @@ ASSET_DIRS_OF_INTEREST = [
     "trees",
     "ui",
     "ui_frames",
+    "v15_arena",
+    "v15_macro",
     "wonders",
 ]
 
@@ -493,6 +496,110 @@ def collect_asset_atlas_refs(errors: List[str], warnings: List[str]) -> Tuple[Se
         for m in re.finditer(r'"([a-z0-9_]+/[a-z0-9_/]*v(?:9|10|11)_[a-z0-9_]+\.png)"', atxt):
             record(m.group(1), "AssetAtlas_v9_11_literal")
 
+        # v15.0.0 V15_MACRO_FILES registry
+        v15_blk = extract_gd_const_block(atxt, "V15_MACRO_FILES")
+        v15_entries = re.findall(r'"([^"]+)"\s*:\s*"([^"]+)"', "\n".join(strip_gd_comment(l) for l in v15_blk.splitlines()))
+        stats["V15_MACRO_FILES"] = len(v15_entries)
+        v15_filenames: Set[str] = set()
+        for _mkey, mfn in v15_entries:
+            v15_filenames.add(mfn)
+            record(f"v15_macro/{mfn}", "V15_MACRO_FILES")
+        macro_dir = ROOT / "assets" / "v15_macro"
+        if macro_dir.is_dir():
+            for fp in sorted(macro_dir.glob("*.png")):
+                if fp.name not in v15_filenames:
+                    warnings.append(f"[v15_macro orphan] assets/v15_macro/{fp.name} not registered in AssetAtlas.V15_MACRO_FILES")
+        elif v15_entries:
+            errors.append("[v15_macro missing] assets/v15_macro directory does not exist")
+
+        # v15.0.0 V15_ARENA manifest.json integrity & 8 MB budget check
+        arena_dir = ROOT / "assets" / "v15_arena"
+        manifest_path = arena_dir / "manifest.json"
+        if arena_dir.is_dir():
+            arena_files = [f for f in arena_dir.rglob("*") if f.is_file()]
+            arena_bytes = sum(f.stat().st_size for f in arena_files)
+            arena_mb = arena_bytes / (1024.0 * 1024.0)
+            stats["v15_arena_KB"] = int(round(arena_bytes / 1024.0))
+            if arena_bytes > 8 * 1024 * 1024:
+                warnings.append(f"[v15_arena budget] assets/v15_arena/ is {arena_mb:.2f} MB (exceeds 8 MB cap)")
+            if not manifest_path.is_file():
+                errors.append("[v15_arena manifest missing] res://assets/v15_arena/manifest.json")
+            else:
+                try:
+                    manifest_data = json.loads(read_text(manifest_path))
+                except Exception as exc:
+                    errors.append(f"[v15_arena manifest invalid JSON] {exc}")
+                    manifest_data = {}
+                if not isinstance(manifest_data, dict):
+                    errors.append("[v15_arena manifest schema] root JSON value must be an object")
+                    manifest_data = {}
+                stats["v15_arena_fighters"] = len(manifest_data)
+                referenced_arena: Set[str] = set()
+                for fid, entry in manifest_data.items():
+                    if not isinstance(entry, dict):
+                        errors.append(f"[v15_arena manifest] fighter '{fid}' entry must be an object")
+                        continue
+                    fw = entry.get("frame_w", 0)
+                    fh = entry.get("frame_h", 0)
+                    if not isinstance(fw, int) or fw <= 0 or not isinstance(fh, int) or fh <= 0:
+                        errors.append(f"[v15_arena manifest] fighter '{fid}' has invalid frame_w/frame_h ({fw}x{fh})")
+                    port_fn = str(entry.get("portrait", ""))
+                    if not port_fn:
+                        errors.append(f"[v15_arena manifest] fighter '{fid}' missing portrait filename")
+                    else:
+                        referenced_arena.add(port_fn)
+                        record(f"v15_arena/{port_fn}", f"v15_arena:{fid}:portrait")
+                    clips = entry.get("clips", {})
+                    if not isinstance(clips, dict) or not clips:
+                        errors.append(f"[v15_arena manifest] fighter '{fid}' missing clips dict")
+                        continue
+                    for cname, cmeta in clips.items():
+                        if not isinstance(cmeta, dict):
+                            errors.append(f"[v15_arena manifest] fighter '{fid}' clip '{cname}' must be an object")
+                            continue
+                        cfn = str(cmeta.get("file", ""))
+                        cfr = cmeta.get("frames", 0)
+                        cfps = cmeta.get("fps", 0)
+                        cloop = cmeta.get("loop", None)
+                        if not cfn:
+                            errors.append(f"[v15_arena manifest] fighter '{fid}' clip '{cname}' missing file")
+                        else:
+                            referenced_arena.add(cfn)
+                            record(f"v15_arena/{cfn}", f"v15_arena:{fid}:{cname}")
+                        if not isinstance(cfr, int) or cfr <= 0:
+                            errors.append(f"[v15_arena manifest] fighter '{fid}' clip '{cname}' invalid frames={cfr!r}")
+                        if not isinstance(cfps, (int, float)) or cfps <= 0:
+                            errors.append(f"[v15_arena manifest] fighter '{fid}' clip '{cname}' invalid fps={cfps!r}")
+                        if not isinstance(cloop, bool):
+                            errors.append(f"[v15_arena manifest] fighter '{fid}' clip '{cname}' loop must be boolean")
+                for fp in sorted(arena_dir.glob("*.png")):
+                    if fp.name not in referenced_arena:
+                        warnings.append(f"[v15_arena orphan] assets/v15_arena/{fp.name} not referenced in manifest.json")
+        elif "V15_ARENA_MANIFEST_PATH" in atxt:
+            errors.append("[v15_arena missing] assets/v15_arena directory does not exist")
+
+        # Check V15_MACRO_FILES dead keys (keys not referenced by literal name in other src/world/*.gd scripts)
+        if v15_entries:
+            other_gd_texts: List[str] = []
+            for gd_p in sorted((ROOT / "src").rglob("*.gd")):
+                if gd_p.resolve() == atlas_path.resolve():
+                    continue
+                other_gd_texts.append(read_text(gd_p))
+            combined_other = "\n".join(other_gd_texts)
+            dead_v15_keys = [mkey for mkey, _mfn in v15_entries if f'"{mkey}"' not in combined_other]
+            # Also handle dynamic "tree_sep_%d" or "dog_" usage so we don't spam false positives
+            if '"tree_sep_"' in combined_other or '"tree_sep_%' in combined_other:
+                dead_v15_keys = [k for k in dead_v15_keys if not k.startswith("tree_sep_")]
+            if '"dog_"' in combined_other or '"dog_%' in combined_other:
+                dead_v15_keys = [k for k in dead_v15_keys if not k.startswith("dog_")]
+            stats["V15_MACRO_dead_keys"] = len(dead_v15_keys)
+            if dead_v15_keys:
+                warnings.append(
+                    f"[v15_macro unreferenced keys] {len(dead_v15_keys)} key(s) in V15_MACRO_FILES not yet referenced outside AssetAtlas.gd: "
+                    + ", ".join(dead_v15_keys[:10])
+                    + ("..." if len(dead_v15_keys) > 10 else "")
+                )
+
     # 2. Scan src/world/*.gd for BUILDING_POOL_BY_RACE, v11_*, v10_*, ui_frames/*, etc.
     world_dir = ROOT / "src/world"
     if world_dir.is_dir():
@@ -829,10 +936,10 @@ def check_version_sync(errors: List[str], warnings: List[str]) -> Dict[str, str]
         lbl_vers = versions.get("WorldSimMain.tscn:version_labels", "")
         if lbl_vers and any(v != target_ver for v in lbl_vers.split(",")):
             errors.append(f"[scene version mismatch] WorldSimMain.tscn has {lbl_vers}, expected {target_ver}")
-        # Check version/code == major*100 + minor*10 + patch (e.g. 10.0.0 -> 1000, 11.0.0 -> 1100)
+        # Check version/code == major*10000 + minor*100 + patch (matches CI release-android.yml)
         parts = target_ver.split(".")
         if len(parts) == 3 and all(p.isdigit() for p in parts) and "export_presets.cfg:version/code" in versions:
-            expected_code = str(int(parts[0]) * 100 + int(parts[1]) * 10 + int(parts[2]))
+            expected_code = str(int(parts[0]) * 10000 + int(parts[1]) * 100 + int(parts[2]))
             actual_code = versions["export_presets.cfg:version/code"]
             if actual_code != expected_code:
                 warnings.append(f"[version/code check] export_presets.cfg has {actual_code}, formula yields {expected_code}")

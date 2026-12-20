@@ -1,0 +1,660 @@
+{
+  "hero_knight_1": {
+    "frame_w": 137,
+    "frame_h": 85,
+    "portrait": "hero_knight_1_portrait.png",
+    "clips": {
+      "idle": {
+        "file": "hero_knight_1_idle.png",
+        "frames": 11,
+        "fps": 10,
+        "loop": true
+      },
+      "run": {
+        "file": "hero_knight_1_run.png",
+        "frames": 8,
+        "fps": 12,
+        "loop": true
+      },
+      "attack1": {
+        "file": "hero_knight_1_attack1.png",
+        "frames": 7,
+        "fps": 14,
+        "loop": false
+      },
+      "attack2": {
+        "file": "hero_knight_1_attack2.png",
+        "frames": 7,
+        "fps": 14,
+        "loop": false
+      },
+      "hit": {
+        "file": "hero_knight_1_hit.png",
+        "frames": 4,
+        "fps": 10,
+        "loop": false
+      },
+      "death": {
+        "file": "hero_knight_1_death.png",
+        "frames": 11,
+        "fps": 10,
+        "loop": false
+      }
+    }
+  },
+  "medieval_king_2": {
+    "frame_w": 147,
+    "frame_h": 72,
+    "portrait": "medieval_king_2_portrait.png",
+    "clips": {
+      "idle": {
+        "file": "medieval_king_2_idle.png",
+        "frames": 8,
+        "fps": 10,
+        "loop": true
+      },
+      "run": {
+        "file": "medieval_king_2_run.png",
+        "frames": 8,
+        "fps": 12,
+        "loop": true
+      },
+      "attack1": {
+        "file": "medieval_king_2_attack1.png",
+        "frames": 4,
+        "fps": 12,
+        "loop": false
+      },
+      "attack2": {
+        "file": "medieval_king_2_attack2.png",
+        "frames": 4,
+        "fps": 12,
+        "loop": false
+      },
+      "hit": {
+        "file": "medieval_king_2_hit.png",
+        "frames": 4,
+        "fps": 10,
+        "loop": false
+      },
+      "death": {
+        "file": "medieval_king_2_death.png",
+        "frames": 6,
+        "fps": 9,
+        "loop": false
+      }
+    }
+  },
+  "medieval_warrior_2": {
+    "frame_w": 120,
+    "frame_h": 78,
+    "portrait": "medieval_warrior_2_portrait.png",
+    "clips": {
+      "idle": {
+        "file": "medieval_warrior_2_idle.png",
+        "frames": 8,
+        "fps": 10,
+        "loop": true
+      },
+      "run": {
+        "file": "medieval_warrior_2_run.png",
+        "frames": 8,
+        "fps": 12,
+        "loop": true
+      },
+      "attack1": {
+        "file": "medieval_warrior_2_attack1.png",
+        "frames": 4,
+        "fps": 12,
+        "loop": false
+      },
+      "attack2": {
+        "file": "medieval_warrior_2_attack2.png",
+        "frames": 4,
+        "fps": 12,
+        "loop": false
+      },
+      "hit": {
+        "file": "medieval_warrior_2_hit.png",
+        "frames": 4,
+        "fps": 10,
+        "loop": false
+      },
+      "death": {
+        "file": "medieval_warrior_2_death.png",
+        "frames": 6,
+        "fps": 9,
+        "loop": false
+      }
+    }
+  },
+  "medieval_warrior_3": {
+    "frame_w": 111,
+    "frame_h": 54,
+    "portrait": "medieval_warrior_3_portrait.png",
+    "clips": {
+      "idle": {
+        "file": "medieval_warrior_3_idle.png",
+        "frames": 10,
+        "fps": 10,
+        "loop": true
+      },
+      "run": {
+        "file": "medieval_warrior_3_run.png",
+        "frames": 6,
+        "fps": 11,
+        "loop": true
+      },
+      "attack1": {
+        "file": "medieval_warrior_3_attack1.png",
+        "frames": 4,
+        "fps": 12,
+        "loop": false
+      },
+      "attack2": {
+        "file": "medieval_warrior_3_attack2.png",
+        "frames": 4,
+        "fps": 12,
+        "loop": false
+      },
+      "hit": {
+        "file": "medieval_warrior_3_hit.png",
+        "frames": 3,
+        "fps": 10,
+        "loop": false
+      },
+      "death": {
+        "file": "medieval_warrior_3_death.png",
+        "frames": 9,
+        "fps": 10,
+        "loop": false
+      }
+    }
+  },
+  "martial_hero_1": {
+    "frame_w": 132,
+    "frame_h": 73,
+    "portrait": "martial_hero_1_portrait.png",
+    "clips": {
+      "idle": {
+        "file": "martial_hero_1_idle.png",
+        "frames": 8,
+        "fps": 10,
+        "loop": true
+      },
+      "run": {
+        "file": "martial_hero_1_run.png",
+        "frames": 8,
+        "fps": 12,
+        "loop": true
+      },
+      "attack1": {
+        "file": "martial_hero_1_attack1.png",
+        "frames": 6,
+        "fps": 14,
+        "loop": false
+      },
+      "attack2": {
+        "file": "martial_hero_1_attack2.png",
+        "frames": 6,
+        "fps": 14,
+        "loop": false
+      },
+      "hit": {
+        "file": "martial_hero_1_hit.png",
+        "frames": 4,
+        "fps": 10,
+        "loop": false
+      },
+      "death": {
+        "file": "martial_hero_1_death.png",
+        "frames": 6,
+        "fps": 9,
+        "loop": false
+      }
+    }
+  },
+  "martial_hero_2": {
+    "frame_w": 119,
+    "frame_h": 89,
+    "portrait": "martial_hero_2_portrait.png",
+    "clips": {
+      "idle": {
+        "file": "martial_hero_2_idle.png",
+        "frames": 4,
+        "fps": 8,
+        "loop": true
+      },
+      "run": {
+        "file": "martial_hero_2_run.png",
+        "frames": 8,
+        "fps": 12,
+        "loop": true
+      },
+      "attack1": {
+        "file": "martial_hero_2_attack1.png",
+        "frames": 4,
+        "fps": 12,
+        "loop": false
+      },
+      "attack2": {
+        "file": "martial_hero_2_attack2.png",
+        "frames": 4,
+        "fps": 12,
+        "loop": false
+      },
+      "hit": {
+        "file": "martial_hero_2_hit.png",
+        "frames": 3,
+        "fps": 10,
+        "loop": false
+      },
+      "death": {
+        "file": "martial_hero_2_death.png",
+        "frames": 7,
+        "fps": 10,
+        "loop": false
+      }
+    }
+  },
+  "huntress_1": {
+    "frame_w": 92,
+    "frame_h": 70,
+    "portrait": "huntress_1_portrait.png",
+    "clips": {
+      "idle": {
+        "file": "huntress_1_idle.png",
+        "frames": 8,
+        "fps": 10,
+        "loop": true
+      },
+      "run": {
+        "file": "huntress_1_run.png",
+        "frames": 8,
+        "fps": 12,
+        "loop": true
+      },
+      "attack1": {
+        "file": "huntress_1_attack1.png",
+        "frames": 5,
+        "fps": 13,
+        "loop": false
+      },
+      "attack2": {
+        "file": "huntress_1_attack2.png",
+        "frames": 5,
+        "fps": 13,
+        "loop": false
+      },
+      "hit": {
+        "file": "huntress_1_hit.png",
+        "frames": 3,
+        "fps": 10,
+        "loop": false
+      },
+      "death": {
+        "file": "huntress_1_death.png",
+        "frames": 8,
+        "fps": 10,
+        "loop": false
+      }
+    }
+  },
+  "huntress_2": {
+    "frame_w": 70,
+    "frame_h": 49,
+    "portrait": "huntress_2_portrait.png",
+    "clips": {
+      "idle": {
+        "file": "huntress_2_idle.png",
+        "frames": 10,
+        "fps": 10,
+        "loop": true
+      },
+      "run": {
+        "file": "huntress_2_run.png",
+        "frames": 8,
+        "fps": 12,
+        "loop": true
+      },
+      "attack1": {
+        "file": "huntress_2_attack1.png",
+        "frames": 6,
+        "fps": 13,
+        "loop": false
+      },
+      "hit": {
+        "file": "huntress_2_hit.png",
+        "frames": 3,
+        "fps": 10,
+        "loop": false
+      },
+      "death": {
+        "file": "huntress_2_death.png",
+        "frames": 10,
+        "fps": 10,
+        "loop": false
+      }
+    }
+  },
+  "wizard": {
+    "frame_w": 190,
+    "frame_h": 140,
+    "portrait": "wizard_portrait.png",
+    "clips": {
+      "idle": {
+        "file": "wizard_idle.png",
+        "frames": 6,
+        "fps": 9,
+        "loop": true
+      },
+      "run": {
+        "file": "wizard_run.png",
+        "frames": 8,
+        "fps": 12,
+        "loop": true
+      },
+      "attack1": {
+        "file": "wizard_attack1.png",
+        "frames": 8,
+        "fps": 13,
+        "loop": false
+      },
+      "attack2": {
+        "file": "wizard_attack2.png",
+        "frames": 8,
+        "fps": 13,
+        "loop": false
+      },
+      "hit": {
+        "file": "wizard_hit.png",
+        "frames": 4,
+        "fps": 10,
+        "loop": false
+      },
+      "death": {
+        "file": "wizard_death.png",
+        "frames": 7,
+        "fps": 10,
+        "loop": false
+      }
+    }
+  },
+  "evil_wizard_1": {
+    "frame_w": 98,
+    "frame_h": 73,
+    "portrait": "evil_wizard_1_portrait.png",
+    "clips": {
+      "idle": {
+        "file": "evil_wizard_1_idle.png",
+        "frames": 8,
+        "fps": 10,
+        "loop": true
+      },
+      "run": {
+        "file": "evil_wizard_1_run.png",
+        "frames": 8,
+        "fps": 12,
+        "loop": true
+      },
+      "attack1": {
+        "file": "evil_wizard_1_attack1.png",
+        "frames": 8,
+        "fps": 13,
+        "loop": false
+      },
+      "hit": {
+        "file": "evil_wizard_1_hit.png",
+        "frames": 4,
+        "fps": 10,
+        "loop": false
+      },
+      "death": {
+        "file": "evil_wizard_1_death.png",
+        "frames": 5,
+        "fps": 9,
+        "loop": false
+      }
+    }
+  },
+  "evil_wizard_2": {
+    "frame_w": 173,
+    "frame_h": 158,
+    "portrait": "evil_wizard_2_portrait.png",
+    "clips": {
+      "idle": {
+        "file": "evil_wizard_2_idle.png",
+        "frames": 8,
+        "fps": 10,
+        "loop": true
+      },
+      "run": {
+        "file": "evil_wizard_2_run.png",
+        "frames": 8,
+        "fps": 12,
+        "loop": true
+      },
+      "attack1": {
+        "file": "evil_wizard_2_attack1.png",
+        "frames": 8,
+        "fps": 13,
+        "loop": false
+      },
+      "attack2": {
+        "file": "evil_wizard_2_attack2.png",
+        "frames": 8,
+        "fps": 13,
+        "loop": false
+      },
+      "hit": {
+        "file": "evil_wizard_2_hit.png",
+        "frames": 3,
+        "fps": 10,
+        "loop": false
+      },
+      "death": {
+        "file": "evil_wizard_2_death.png",
+        "frames": 7,
+        "fps": 10,
+        "loop": false
+      }
+    }
+  },
+  "slime": {
+    "frame_w": 115,
+    "frame_h": 39,
+    "portrait": "slime_portrait.png",
+    "clips": {
+      "idle": {
+        "file": "slime_idle.png",
+        "frames": 14,
+        "fps": 10,
+        "loop": true
+      },
+      "run": {
+        "file": "slime_run.png",
+        "frames": 6,
+        "fps": 10,
+        "loop": true
+      },
+      "attack1": {
+        "file": "slime_attack1.png",
+        "frames": 19,
+        "fps": 14,
+        "loop": false
+      },
+      "hit": {
+        "file": "slime_hit.png",
+        "frames": 3,
+        "fps": 9,
+        "loop": false
+      },
+      "death": {
+        "file": "slime_death.png",
+        "frames": 11,
+        "fps": 10,
+        "loop": false
+      }
+    }
+  },
+  "mimic": {
+    "frame_w": 73,
+    "frame_h": 48,
+    "portrait": "mimic_portrait.png",
+    "clips": {
+      "idle": {
+        "file": "mimic_idle.png",
+        "frames": 9,
+        "fps": 10,
+        "loop": true
+      },
+      "run": {
+        "file": "mimic_run.png",
+        "frames": 6,
+        "fps": 10,
+        "loop": true
+      },
+      "attack1": {
+        "file": "mimic_attack1.png",
+        "frames": 14,
+        "fps": 13,
+        "loop": false
+      },
+      "hit": {
+        "file": "mimic_hit.png",
+        "frames": 3,
+        "fps": 9,
+        "loop": false
+      },
+      "death": {
+        "file": "mimic_death.png",
+        "frames": 6,
+        "fps": 9,
+        "loop": false
+      }
+    }
+  },
+  "bat": {
+    "frame_w": 76,
+    "frame_h": 59,
+    "portrait": "bat_portrait.png",
+    "clips": {
+      "idle": {
+        "file": "bat_idle.png",
+        "frames": 11,
+        "fps": 11,
+        "loop": true
+      },
+      "run": {
+        "file": "bat_run.png",
+        "frames": 11,
+        "fps": 13,
+        "loop": true
+      },
+      "attack1": {
+        "file": "bat_attack1.png",
+        "frames": 11,
+        "fps": 13,
+        "loop": false
+      },
+      "hit": {
+        "file": "bat_hit.png",
+        "frames": 3,
+        "fps": 10,
+        "loop": false
+      },
+      "death": {
+        "file": "bat_death.png",
+        "frames": 4,
+        "fps": 9,
+        "loop": false
+      }
+    }
+  },
+  "imp_red": {
+    "frame_w": 70,
+    "frame_h": 43,
+    "portrait": "imp_red_portrait.png",
+    "clips": {
+      "idle": {
+        "file": "imp_red_idle.png",
+        "frames": 6,
+        "fps": 10,
+        "loop": true
+      },
+      "run": {
+        "file": "imp_red_run.png",
+        "frames": 6,
+        "fps": 12,
+        "loop": true
+      },
+      "attack1": {
+        "file": "imp_red_attack1.png",
+        "frames": 6,
+        "fps": 12,
+        "loop": false
+      },
+      "attack2": {
+        "file": "imp_red_attack2.png",
+        "frames": 6,
+        "fps": 12,
+        "loop": false
+      },
+      "hit": {
+        "file": "imp_red_hit.png",
+        "frames": 3,
+        "fps": 10,
+        "loop": false
+      },
+      "death": {
+        "file": "imp_red_death.png",
+        "frames": 5,
+        "fps": 9,
+        "loop": false
+      }
+    }
+  },
+  "demon_axe_red": {
+    "frame_w": 90,
+    "frame_h": 58,
+    "portrait": "demon_axe_red_portrait.png",
+    "clips": {
+      "idle": {
+        "file": "demon_axe_red_idle.png",
+        "frames": 6,
+        "fps": 10,
+        "loop": true
+      },
+      "run": {
+        "file": "demon_axe_red_run.png",
+        "frames": 6,
+        "fps": 12,
+        "loop": true
+      },
+      "attack1": {
+        "file": "demon_axe_red_attack1.png",
+        "frames": 6,
+        "fps": 12,
+        "loop": false
+      },
+      "attack2": {
+        "file": "demon_axe_red_attack2.png",
+        "frames": 6,
+        "fps": 12,
+        "loop": false
+      },
+      "hit": {
+        "file": "demon_axe_red_hit.png",
+        "frames": 3,
+        "fps": 10,
+        "loop": false
+      },
+      "death": {
+        "file": "demon_axe_red_death.png",
+        "frames": 4,
+        "fps": 9,
+        "loop": false
+      }
+    }
+  }
+}

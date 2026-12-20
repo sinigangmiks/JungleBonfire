@@ -1,9 +1,10 @@
 extends Node
 
-## Living Realms v14.0.0 — Crash-Proof Multi-Slot Compressed Save/Load & Storage Manager.
-## Schema v6 persists weapon archetypes, RPG stats, live AI goals, morale/needs, ambitions,
-## A* road_paths, milestones_unlocked, fertility_years, farm_meta & volcano calderas,
-## and loads legacy v1..v5 saves seamlessly (auto-rescaling 320x320 -> 768x768).
+## Living Realms v15.0.0 — Crash-Proof Multi-Slot Compressed Save/Load & Storage Manager.
+## Schema v7 persists weather_state, wind_vec, drought_heat, relics, ruins, coliseum_history,
+## grasp_state, kingdom devotion/dread/creed/last_miracle, weapon archetypes, RPG stats, live AI
+## goals, morale/needs, ambitions, A* road_paths, milestones_unlocked, fertility_years, farm_meta
+## & volcano calderas, and loads legacy v1..v6 saves seamlessly (auto-rescaling 320x320 -> 768x768).
 ## Uses pure main-thread frame-sliced GZIP reads (ZERO worker Thread.new() crashes on Android!)
 ## plus corrupt-slot quarantine (*.corrupt) and boot_trace.log diagnostics.
 ## Stores compact GZIP-compressed binary world snapshots (`user://lr_slot_<name>.lrs`)
@@ -17,7 +18,7 @@ signal load_completed(ok: bool, data: Dictionary)
 const SAVE_PATH: String = "user://savegame.json"
 const SAVE_TMP_PATH: String = "user://savegame.tmp"
 const SAVE_BAK_PATH: String = "user://savegame.bak"
-const SAVE_SCHEMA_VERSION: int = 6
+const SAVE_SCHEMA_VERSION: int = 7
 
 const REALM_SLOTS: Array[String] = ["auto", "slot1", "slot2", "slot3"]
 const SLOT_PREFIX: String = "user://lr_"

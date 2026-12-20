@@ -656,6 +656,9 @@ func generate_terrain_passes() -> void:
 								biomes[py * MAP_SIZE + px] = Biome.BLIGHT
 				break
 
+	# Pass 4d: 2-pass biome majority smoothing (removes isolated single-tile speckles while protecting water/lava/snow)
+	_smooth_biomes_majority(2)
+
 	# Pass 5: Biome-specific flora placement (modulo x4 for proportional forest density on 768x768!)
 	var rf_ids: Array[int] = [1, 2, 3, 4, 5, 15, 16, 17, 45, 46, 49, 50, 51, 55, 56, 57, 60, 61, 62]
 	var gr_ids: Array[int] = [3, 4, 5, 6, 15, 20, 23, 24, 47, 48, 51, 52, 53, 54, 58, 59, 60, 62, 63]
@@ -1197,6 +1200,9 @@ func _generate_terrain_passes_async(progress: Callable) -> void:
 				break
 	await _slice_yield()
 
+	_emit_progress(progress, 0.36, "Smoothing biome borders...")
+	await _smooth_biomes_majority_async(2)
+
 	_emit_progress(progress, 0.38, "Planting forests & ruins...")
 	await _place_flora_clustered_async(progress)
 	_place_ruins_and_relics(rng)
@@ -1204,6 +1210,110 @@ func _generate_terrain_passes_async(progress: Callable) -> void:
 	_place_starter_bridges(rng, blight_centers)
 	_place_landmarks(rng)
 	await _slice_yield()
+
+
+func _is_protected_smooth_biome(b: int) -> bool:
+	return (
+		b == Biome.DEEP_OCEAN
+		or b == Biome.SHALLOW_WATER
+		or b == Biome.RIVER
+		or b == Biome.VOLCANO_LAVA
+		or b == Biome.SNOW_PEAK
+	)
+
+
+func _smooth_biomes_majority(passes: int = 2) -> void:
+	var total: int = MAP_SIZE * MAP_SIZE
+	if biomes.size() < total:
+		return
+	var hist := PackedInt32Array()
+	hist.resize(20)
+	var dst: PackedByteArray = biomes.duplicate()
+	var src: PackedByteArray = biomes
+	for _p in range(clampi(passes, 1, 2)):
+		for y in range(1, MAP_SIZE - 1):
+			var row: int = y * MAP_SIZE
+			for x in range(1, MAP_SIZE - 1):
+				var idx: int = row + x
+				var cur: int = src[idx]
+				if _is_protected_smooth_biome(cur):
+					dst[idx] = cur
+					continue
+				hist.fill(0)
+				var same_cnt: int = 0
+				for oy in range(-1, 2):
+					var n_row: int = (y + oy) * MAP_SIZE
+					for ox in range(-1, 2):
+						if ox == 0 and oy == 0:
+							continue
+						var nb: int = src[n_row + x + ox]
+						if nb == cur:
+							same_cnt += 1
+						elif not _is_protected_smooth_biome(nb) and nb >= 0 and nb < 20:
+							hist[nb] = hist[nb] + 1
+				if same_cnt <= 1:
+					var best_b: int = cur
+					var best_c: int = 4 # Require strict 5+ or dominant 4+ cluster to replace isolated speckle
+					for bi in range(20):
+						var cnt: int = hist[bi]
+						if cnt > best_c:
+							best_c = cnt
+							best_b = bi
+					dst[idx] = best_b
+				else:
+					dst[idx] = cur
+		src = dst
+		if _p + 1 < passes:
+			dst = src.duplicate()
+	biomes = src
+
+
+func _smooth_biomes_majority_async(passes: int = 2) -> void:
+	var total: int = MAP_SIZE * MAP_SIZE
+	if biomes.size() < total:
+		return
+	var hist := PackedInt32Array()
+	hist.resize(20)
+	var dst: PackedByteArray = biomes.duplicate()
+	var src: PackedByteArray = biomes
+	for _p in range(clampi(passes, 1, 2)):
+		for y in range(1, MAP_SIZE - 1):
+			var row: int = y * MAP_SIZE
+			for x in range(1, MAP_SIZE - 1):
+				var idx: int = row + x
+				var cur: int = src[idx]
+				if _is_protected_smooth_biome(cur):
+					dst[idx] = cur
+					continue
+				hist.fill(0)
+				var same_cnt: int = 0
+				for oy in range(-1, 2):
+					var n_row: int = (y + oy) * MAP_SIZE
+					for ox in range(-1, 2):
+						if ox == 0 and oy == 0:
+							continue
+						var nb: int = src[n_row + x + ox]
+						if nb == cur:
+							same_cnt += 1
+						elif not _is_protected_smooth_biome(nb) and nb >= 0 and nb < 20:
+							hist[nb] = hist[nb] + 1
+				if same_cnt <= 1:
+					var best_b: int = cur
+					var best_c: int = 4
+					for bi in range(20):
+						var cnt: int = hist[bi]
+						if cnt > best_c:
+							best_c = cnt
+							best_b = bi
+					dst[idx] = best_b
+				else:
+					dst[idx] = cur
+			if (y & 31) == 31:
+				await _slice_yield()
+		src = dst
+		if _p + 1 < passes:
+			dst = src.duplicate()
+	biomes = src
 
 
 func _place_flora_clustered_async(progress: Callable) -> void:
@@ -2345,6 +2455,19 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 	var idx_w: int = ty * MAP_SIZE + maxi(tx - 1, 0)
 	var idx_s: int = mini(ty + 1, MAP_SIZE - 1) * MAP_SIZE + tx
 	var idx_n: int = maxi(ty - 1, 0) * MAP_SIZE + tx
+
+	# 2.5D depth cues: 2-6px south-edge cliff skirts on sharp elevation drops (seamless across chunks)
+	var elev_drop_s: float = (elevation[idx] - elevation[idx_s]) if (ty < MAP_SIZE - 1 and not is_w and b != Biome.VOLCANO_LAVA) else 0.0
+	var cliff_skirt_h: int = 0
+	if elev_drop_s > 0.045:
+		cliff_skirt_h = clampi(int(round(2.0 + (elev_drop_s - 0.045) * 40.0)), 2, 6)
+	var b_n_is_land: bool = (ty > 0 and b_n > Biome.RIVER and b_n != Biome.VOLCANO_LAVA)
+	var n_elev_drop: float = (elevation[idx_n] - elevation[idx]) if b_n_is_land else 0.0
+	var n_skirt_overhang: int = 0
+	if n_elev_drop > 0.045:
+		var n_skirt_h: int = clampi(int(round(2.0 + (n_elev_drop - 0.045) * 40.0)), 2, 6)
+		n_skirt_overhang = maxi(0, n_skirt_h - TEX_SCALE)
+	var river_north_inset: bool = (b == Biome.RIVER and b_n_is_land)
 	var er: float = float(_tile_r[idx_e]) * 0.0039215686
 	var eg: float = float(_tile_g[idx_e]) * 0.0039215686
 	var eb_c: float = float(_tile_b[idx_e]) * 0.0039215686
@@ -2403,7 +2526,14 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 			pg += grain * g_amp
 			pb += grain * g_amp
 
-			if cliff_mode == 1:
+			if cliff_skirt_h > 0 and py >= TEX_SCALE - mini(cliff_skirt_h, TEX_SCALE):
+				var skirt_depth: int = TEX_SCALE - 1 - py
+				var rib_s: float = 0.86 if ((wx_i + py) & 3) == 0 else 1.0
+				var shade_s: float = 0.56 if skirt_depth == 0 else (0.68 if skirt_depth == 1 else (0.78 if skirt_depth == 2 else 0.86))
+				pr = lerpf(pr * shade_s, 0.22, 0.42) * rib_s
+				pg = lerpf(pg * shade_s, 0.24, 0.42) * rib_s
+				pb = lerpf(pb * shade_s, 0.30, 0.46) * rib_s
+			elif cliff_mode == 1:
 				if py == TEX_SCALE - 2:
 					pr = lerpf(pr * 0.80, 0.28, 0.36)
 					pg = lerpf(pg * 0.80, 0.29, 0.36)
@@ -2414,11 +2544,30 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 					pg = lerpf(pg * 0.58, 0.27, 0.44) * rib
 					pb = lerpf(pb * 0.58, 0.32, 0.46) * rib
 			elif cliff_mode == 2 and py == TEX_SCALE - 1:
-				pr *= 0.66
-				pg *= 0.63
-				pb *= 0.59
+				if b_s == Biome.RIVER:
+					pr *= 0.60
+					pg *= 0.60
+					pb *= 0.58
+				else:
+					pr *= 0.66
+					pg *= 0.63
+					pb *= 0.59
 
-			if (water_under_cliff or grass_under_cliff) and py == 0:
+			if river_north_inset:
+				if py == 0:
+					pr *= 0.62
+					pg *= 0.66
+					pb *= 0.72
+				elif py == 1:
+					pr *= 0.80
+					pg *= 0.83
+					pb *= 0.87
+			elif n_skirt_overhang > 0 and py < n_skirt_overhang:
+				var ov_mul: float = 0.64 if py == 0 else 0.78
+				pr *= ov_mul
+				pg *= ov_mul
+				pb *= minf(1.0, ov_mul * 1.06)
+			elif (water_under_cliff or grass_under_cliff) and py == 0:
 				pr *= 0.76
 				pg *= 0.78
 				pb *= 0.84

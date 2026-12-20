@@ -15,6 +15,12 @@ signal sound_cue(sfx_name: String)
 signal visual_fx_cue(kind: String, pos: Vector2, color: Color)
 signal auto_save_requested()
 signal milestone_unlocked(milestone_id: String, title: String, detail: String)
+signal weather_changed(new_state: int, wind: Vector2)
+signal creed_changed(kingdom_id: int, creed_id: String)
+signal relic_event(kind: String, relic: Dictionary)
+signal grasp_changed(active: bool, kind: String, id: int, world_pos: Vector2)
+signal coliseum_resolved(result: Dictionary)
+signal pre_impact_cue(kind: String, pos: Vector2, radius: float, lead_sec: float)
 
 enum Race { HUMANS, SYLVAN, ASHVEIL, IRONKIN, BLIGHT, ORCS }
 enum Relation { WAR, HOSTILE, NEUTRAL, TRUCE, TRADE, ALLIANCE }
@@ -179,6 +185,7 @@ const WORLD_CENTER := Vector2(3072.0, 3072.0)
 var atlas: AssetAtlas = AssetAtlas.new()
 var world: RealmWorldGen = RealmWorldGen.new()
 var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var weather_creed: WeatherCreedHelper = WeatherCreedHelper.new()
 
 var year: int = 1
 var month: int = 1
@@ -292,6 +299,7 @@ var _wildlife_timer: float = 0.0
 var _siege_fx_cooldown: float = 0.0
 var _rr_parity: int = 0
 var _tick_parity: int = 0
+var _sim_tick_counter: int = 0
 var _dead_indices: Array[int] = []
 var _agent_idx_by_id: Dictionary = {}
 var _hash_buckets: Array = []
@@ -372,6 +380,8 @@ func release_world_memory() -> void:
 	_dirty_buckets.clear()
 	_astar_hf.clear()
 	_astar_hn.clear()
+	weather_creed.reset()
+	_sim_tick_counter = 0
 	border_image = null
 	border_dirty = true
 
@@ -406,6 +416,8 @@ func new_world_async(seed_val: int = -1, progress: Callable = Callable()) -> voi
 func prepare_world_boot() -> void:
 	atlas.bake_all()
 	world.set_atlas(atlas)
+	weather_creed.reset()
+	_sim_tick_counter = 0
 
 
 func generate_terrain_step(seed_val: int = -1) -> void:
@@ -441,6 +453,8 @@ func _reset_sim_state() -> void:
 	_siege_fx_cooldown = 0.0
 	_rr_parity = 0
 	_tick_parity = 0
+	_sim_tick_counter = 0
+	weather_creed.reset()
 	_dead_indices.clear()
 	for bi in range(_hash_buckets.size()):
 		(_hash_buckets[bi] as Array).clear()
@@ -706,6 +720,7 @@ func _create_kingdom(kname: String, race: int, col: Color, arch: String = "") ->
 		"wars_won": 0,
 		"founded_year": year,
 	}
+	weather_creed.ensure_kingdom_defaults(k)
 	kingdoms.append(k)
 	kingdom_map[kid] = k
 	kingdom_color_map[kid] = col
@@ -1469,6 +1484,7 @@ func step(dt: float) -> void:
 func step_fast(dt: float, is_fast: bool) -> void:
 	_rr_parity = 1 - _rr_parity
 	_tick_parity += 1
+	_sim_tick_counter += 1
 	total_sim_time += dt
 	season_time += dt
 	if season_time >= 2.8:
@@ -1478,13 +1494,9 @@ func step_fast(dt: float, is_fast: bool) -> void:
 			month = 1
 			year += 1
 			_on_new_year()
-		var r_w: float = rng.randf()
-		if month >= 10 or month <= 2:
-			weather = 2 if r_w < 0.35 else 0
-		elif month >= 7 and month <= 9:
-			weather = 1 if r_w < 0.45 else 0
-		else:
-			weather = 1 if r_w < 0.14 else 0
+	weather_creed.tick_weather(self, dt)
+	if (_sim_tick_counter & 3) == 0:
+		weather_creed.tick_ruins(self, dt * 4.0)
 
 	if _siege_fx_cooldown > 0.0:
 		_siege_fx_cooldown = maxf(0.0, _siege_fx_cooldown - dt)
@@ -1703,11 +1715,12 @@ func _tick_cities_and_expansion() -> void:
 		var cp: Vector2i = c["tile"]
 
 		var spec: String = str(c.get("spec", "Settlement"))
+		var era_mods_c: Dictionary = weather_creed.get_era_modifiers(era_name)
 		var season_mult: float = _get_season_farm_mult()
 		var farm_info: Dictionary = _get_city_farm_bonus(int(c["id"]), cp)
-		var food_mult: float = season_mult * float(farm_info["crop_factor"])
+		var food_mult: float = season_mult * float(farm_info["crop_factor"]) * float(era_mods_c.get("farm_mult", 1.0)) * weather_creed.get_weather_farm_mult()
 		var is_summer: bool = (month >= 4 and month <= 6)
-		var gold_mult: float = 1.25 if (is_summer or spec == "Market") else (1.18 if spec == "Port" else 1.0)
+		var gold_mult: float = (1.25 if (is_summer or spec == "Market") else (1.18 if spec == "Port" else 1.0)) * float(era_mods_c.get("trade_mult", 1.0)) * float(era_mods_c.get("tax_mult", 1.0))
 		k["food"] = clampf(float(k["food"]) + (3.6 + float(c["tier"]) * 1.6) * food_mult * (1.22 if spec == "Port" else 1.0), 0.0, 99999.0)
 		k["wood"] = clampf(float(k["wood"]) + 2.8 + float(c["tier"]) * 1.2, 0.0, 99999.0)
 		k["stone"] = clampf(float(k["stone"]) + (1.4 + float(c["tier"]) * 0.8) * (1.40 if spec == "Foundry" else 1.0), 0.0, 99999.0)
@@ -1747,7 +1760,7 @@ func _tick_cities_and_expansion() -> void:
 						visual_fx_cue.emit("spore", world.tile_to_world(bx, by), Color(0.54, 0.94, 0.24))
 
 		if float(k["food"]) >= 12.0:
-			c["grow_timer"] = float(c["grow_timer"]) + 1.0
+			c["grow_timer"] = float(c["grow_timer"]) + float(era_mods_c.get("growth", 1.0))
 			if float(c["grow_timer"]) >= 3.2:
 				c["grow_timer"] = 0.0
 				c["pop"] = clampi(int(c["pop"]) + rng.randi_range(1, 3), 1, 9999)
@@ -2588,10 +2601,11 @@ func _tick_diplomacy() -> void:
 			sound_cue.emit("dusk")
 		return
 
+	var era_war_mult: float = float(weather_creed.get_era_modifiers(era_name).get("war_chance", 1.0))
 	match rel:
 		Relation.NEUTRAL:
 			var trade_p: float = 0.34 if (arch_a == "Mercantile" or temp_a == "Merchant" or temp_a == "Scholar") else 0.24
-			var war_p: float = 0.26 if (arch_a == "Expansionist" or arch_a == "Predator" or temp_a == "Warmonger") else 0.14
+			var war_p: float = (0.26 if (arch_a == "Expansionist" or arch_a == "Predator" or temp_a == "Warmonger") else 0.14) * era_war_mult
 			if r < trade_p:
 				set_relation(ida, idb, Relation.TRADE)
 				_log("Y%d: %s & %s opened Trade." % [year, str(a["name"]), str(b["name"])], Color(0.55, 0.88, 0.96), pos_a, "gold")
@@ -2687,34 +2701,41 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 				var dly: float = float(i) * rng.randf_range(0.11, 0.19)
 				subs.append({"pos": ip, "delay": dly, "radius": 52.0})
 			var pcol := Color(1.0, 0.48, 0.20)
+			pre_impact_cue.emit("meteor_shower", clamped_wp, shower_r, 0.3)
 			_emit_power_fx("meteor_shower", clamped_wp, shower_r, pcol, cnt, Vector2(-1, -1), 0.0, subs)
 			if apply_instant_if_no_fx:
 				for si: Dictionary in subs:
 					apply_deferred_impact("meteor", si["pos"] as Vector2, float(si["radius"]))
+			weather_creed.record_power_cast(self, "meteor_shower", clamped_wp, 1.0)
 			_log("Y%d: Meteor shower tore across the sky!" % year, pcol, clamped_wp, "ember")
 			return {"ok": true, "msg": "Meteor Shower!", "color": pcol, "city_id": -1}
 
 		"lightning":
+			pre_impact_cue.emit("lightning", clamped_wp, 46.0, 0.3)
 			if world.in_bounds(base_tile.x, base_tile.y):
 				world.stamp_scorch(base_tile.x, base_tile.y)
 			_damage_units_aoe(clamped_wp, 46.0, 95.0, 52.0, 25.0, false, -1, "Survived Sky-Bolt")
 			var lcol := Color(0.45, 0.88, 1.0)
 			_emit_power_fx("lightning", clamped_wp, 46.0, lcol, 1)
+			weather_creed.record_power_cast(self, "lightning", clamped_wp, 1.0)
 			_log("Y%d: Sky-bolt smote the realm!" % year, lcol, clamped_wp, "storm")
 			return {"ok": true, "msg": "Lightning Strike!", "color": lcol, "city_id": -1}
 
 		"quake":
+			pre_impact_cue.emit("quake", clamped_wp, 130.0, 0.3)
 			_damage_units_aoe(clamped_wp, 130.0, 24.0, 110.0, 45.0, false, -1, "Survived Quake")
 			var qcol := Color(0.78, 0.56, 0.34)
 			_emit_power_fx("quake", clamped_wp, 130.0, qcol, 1)
+			weather_creed.record_power_cast(self, "quake", clamped_wp, 1.0)
 			_log("Y%d: Great earthquake shook the continent!" % year, qcol, clamped_wp, "flame")
 			return {"ok": true, "msg": "Earthquake!", "color": qcol, "city_id": -1}
 
 		"storm":
-			weather = (weather + 1) % 3
-			var wlabel: String = "Clear Skies" if weather == 0 else ("Rainstorm" if weather == 1 else "Snow Blizzard")
+			set_weather_state((weather_creed.weather_state + 1) % 6, 30.0)
+			var wlabel: String = weather_creed.get_weather_name()
 			var scol := Color(0.56, 0.78, 1.0)
 			_emit_power_fx("storm", clamped_wp, 160.0, scol, 1)
+			weather_creed.record_power_cast(self, "storm", clamped_wp, 1.0)
 			_log("Y%d: Weather shifted to %s." % [year, wlabel], scol, clamped_wp, "storm")
 			return {"ok": true, "msg": wlabel, "color": scol, "city_id": -1}
 
@@ -2730,6 +2751,7 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 			_heal_units_and_cities(heal_p, 120.0, 55.0, 75.0, "Touched by Solar Blessing", "Inspired")
 			var gcol := Color(1.0, 0.86, 0.36)
 			_emit_power_fx("golden_age", clamped_wp, 120.0, gcol, 1)
+			weather_creed.record_power_cast(self, "golden_age", clamped_wp, 1.0)
 			_log("Y%d: Golden Age blessed %s!" % [year, str(gk["name"])], gcol, clamped_wp, "crown")
 			return {"ok": true, "msg": "Blessed %s!" % str(gk["name"]), "color": gcol, "city_id": int(gk["capital_id"])}
 
@@ -2765,6 +2787,7 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 			_heal_units_and_cities(clamped_wp, 160.0, 60.0, 30.0, "Blessed by Bloom", "Joyful")
 			var bcol := Color(0.42, 0.92, 0.50)
 			_emit_power_fx("bloom", clamped_wp, float(rad_b * RealmWorldGen.TILE_PX), bcol, 1)
+			weather_creed.record_power_cast(self, "bloom", clamped_wp, 1.0)
 			_log("Y%d: Lush Bloom planted %d trees (%d cleansed)!" % [year, planted, cleansed], bcol, clamped_wp, "magic")
 			return {"ok": true, "msg": "Lush Bloom! +%d trees" % planted, "color": bcol, "city_id": -1}
 
@@ -2779,6 +2802,7 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 			var hero: Dictionary = _spawn_agent(int(ck["id"]), int(ck["capital_id"]), int(ck["race"]), "hero", hwp, true, false)
 			var ccol: Color = ck["color"] as Color
 			_emit_power_fx("spawn_champion", hwp, 56.0, ccol, 1)
+			weather_creed.record_power_cast(self, "spawn_champion", hwp, 1.0)
 			if not hero.is_empty():
 				hero["mood"] = "Inspired"
 				add_agent_deed(hero, "Descended from the Heavens")
@@ -2808,6 +2832,7 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 			_connect_city_highways(nc, 2)
 			var rcol := Color(0.96, 0.80, 0.36)
 			_emit_power_fx("raise_city", nwp, 72.0, rcol, 1)
+			weather_creed.record_power_cast(self, "raise_city", nwp, 1.0)
 			_log("Y%d: %s raised %s!" % [year, str(rk["name"]), str(nc["name"])], rcol, nwp, "gold")
 			return {"ok": true, "msg": "Founded %s!" % str(nc["name"]), "color": rcol, "city_id": ncid}
 
@@ -2845,6 +2870,7 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 			var pcol_b := Color(0.58, 0.96, 0.24)
 			visual_fx_cue.emit("decal_blight_pool", clamped_wp, pcol_b)
 			_emit_power_fx("blight_seed", clamped_wp, float(12 * RealmWorldGen.TILE_PX), pcol_b, r_cnt)
+			weather_creed.record_power_cast(self, "blight_seed", clamped_wp, 1.0)
 			_log("Y%d: Blight spore cloud bloomed!" % year, pcol_b, clamped_wp, "skull")
 			return {"ok": true, "msg": "Blight Seeded!", "color": pcol_b, "city_id": -1}
 
@@ -2873,6 +2899,7 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 					vg["species"] = "slime3" if vi == 0 else "orc2"
 			var acol := Color(0.92, 0.24, 0.30)
 			_emit_power_fx("apex_raid", awp, 68.0, acol, 3)
+			weather_creed.record_power_cast(self, "apex_raid", awp, 1.0)
 			_log("Y%d: APEX ALPHA tore through a rift!" % year, acol, awp, "skull")
 			return {"ok": true, "msg": "Apex Raid!", "color": acol, "city_id": -1}
 
@@ -2901,11 +2928,13 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 				set_relation(ida, idb, Relation.TRUCE)
 				var tcol := Color(0.38, 0.92, 0.62)
 				_emit_power_fx("spark_war", cap_a, 64.0, tcol, 0, cap_b)
+				weather_creed.record_power_cast(self, "spark_war", cap_a, 1.0)
 				_log("Y%d: Truce forged: %s & %s!" % [year, str(ka["name"]), str(kb["name"])], tcol, cap_a, "scroll")
 				return {"ok": true, "msg": "Truce: %s & %s" % [str(ka["name"]), str(kb["name"])], "color": tcol, "city_id": int(ka["capital_id"])}
 			set_relation(ida, idb, Relation.WAR)
 			var wcol := Color(0.96, 0.30, 0.28)
 			_emit_power_fx("spark_war", cap_a, 64.0, wcol, 1, cap_b)
+			weather_creed.record_power_cast(self, "spark_war", cap_a, 1.0)
 			_log("Y%d: %s vs %s erupted!" % [year, str(ka["name"]), str(kb["name"])], wcol, cap_a, "flame")
 			return {"ok": true, "msg": "War: %s vs %s!" % [str(ka["name"]), str(kb["name"])], "color": wcol, "city_id": int(ka["capital_id"])}
 
@@ -2923,6 +2952,7 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 					_apply_wildlife_stats(ha, sp_h)
 			var hcol := Color(0.86, 0.76, 0.52)
 			_emit_power_fx("spawn_herd", h_wp, 56.0, hcol, h_cnt)
+			weather_creed.record_power_cast(self, "spawn_herd", h_wp, 1.0)
 			_log("Y%d: Wild herd gathered (%d creatures)." % [year, h_cnt], hcol, h_wp, "scroll")
 			return {"ok": true, "msg": "Spawned %d creatures" % h_cnt, "color": hcol, "city_id": -1}
 
@@ -2942,6 +2972,7 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 			var tcol := Color(0.76, 0.86, 0.94)
 			visual_fx_cue.emit("tornado", clamped_wp, tcol)
 			_emit_power_fx("tornado", clamped_wp, 64.0, tcol, 1)
+			weather_creed.record_power_cast(self, "tornado", clamped_wp, 1.0)
 			sound_cue.emit("thunder")
 			_log("Y%d: A swirling tornado swept across the realm!" % year, tcol, clamped_wp, "storm")
 			return {"ok": true, "msg": "Tornado Unleashed!", "color": tcol, "city_id": -1}
@@ -2951,6 +2982,8 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 			if fc.is_empty():
 				return {"ok": false, "msg": "No city found nearby.", "color": Color(0.72, 0.70, 0.65), "city_id": -1}
 			var fres: Dictionary = city_feast(int(fc["id"]))
+			if bool(fres.get("ok", false)):
+				weather_creed.record_power_cast(self, "festival", clamped_wp, 1.0)
 			return {"ok": bool(fres["ok"]), "msg": str(fres["msg"]), "color": fres["color"] as Color, "city_id": int(fres.get("city_id", -1))}
 
 		"erupt":
@@ -2967,6 +3000,7 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 						e_tile = vt_e
 						found_volc = true
 			var ewp: Vector2 = world.tile_to_world(e_tile.x, e_tile.y)
+			pre_impact_cue.emit("erupt", ewp, 110.0, 0.3)
 			if world.in_bounds(e_tile.x, e_tile.y):
 				world.stamp_scorch(e_tile.x, e_tile.y)
 			fertility_years["%d_%d" % [e_tile.x, e_tile.y]] = 2
@@ -2974,6 +3008,7 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 			var ecol := Color(1.0, 0.44, 0.14)
 			visual_fx_cue.emit("erupt", ewp, ecol)
 			_emit_power_fx("erupt", ewp, 110.0, ecol, 5)
+			weather_creed.record_power_cast(self, "erupt", ewp, 1.0)
 			world_event_fx.emit("eruption", ewp, ecol)
 			sound_cue.emit("quake")
 			_unlock_milestone("volcano_watcher", "Volcano Watcher", "Witnessed a magma eruption & ash bloom!", ewp)
@@ -3077,6 +3112,7 @@ func _damage_units_aoe(center: Vector2, radius: float, unit_dmg: float, knockbac
 				a["pos"] = Vector2(clampf(np.x, 8.0, max_w), clampf(np.y, 8.0, max_w))
 			if float(a["hp"]) <= 0.0:
 				total_deaths += 1
+				weather_creed.on_agent_death(self, a)
 				if ghosts.size() < MAX_GHOSTS and (bool(a["is_hero"]) or str(a["role"]) == "soldier"):
 					ghosts.append({"pos": a["pos"] as Vector2, "age": 0.0, "ttl": 2.4})
 			elif not deed_if_survive.is_empty():
@@ -3255,8 +3291,16 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 		if stagger_t > 0.0:
 			a["stagger_t"] = maxf(0.0, stagger_t - dt)
 		if float(a["hp"]) <= 0.0:
+			weather_creed.on_agent_death(self, a)
 			_dead_indices.append(i)
 			continue
+
+		if weather_creed.is_agent_held(int(a["id"])):
+			a["anim_state"] = "idle"
+			continue
+
+		if ((int(a["id"]) + _sim_tick_counter) & 3) == 0:
+			weather_creed.tick_agent_v15(self, world, city_map, a, dt * 4.0)
 
 		# Thermal optimization: stagger idle wildlife on 4x/8x fast-forward frames!
 		if is_fast and role == "wildlife" and int(a["combat_target_id"]) < 0 and float(a["flash"]) <= 0.0 and ((i & 1) != (_tick_parity & 1)):
@@ -3484,7 +3528,8 @@ func _execute_weapon_attack(a: Dictionary, foe: Dictionary, wpn: Dictionary, wpn
 	var str_a: float = float(stats_a.get("str", 10))
 	var int_a: float = float(stats_a.get("int", 10))
 	var cd_scale: float = clampf(1.0 - (agi_a - 10.0) * 0.015, 0.72, 1.12)
-	a["cooldown"] = float(wpn.get("cd", ATTACK_COOLDOWN)) * cd_scale
+	var rain_ranged_pen: float = 1.12 if (weather_creed.weather_state == WeatherCreedHelper.WeatherState.RAIN_STORM and float(wpn.get("range", 28.0)) > 60.0) else 1.0
+	a["cooldown"] = float(wpn.get("cd", ATTACK_COOLDOWN)) * cd_scale * rain_ranged_pen
 	a["atk_timer"] = ATTACK_LUNGE_TIME
 	a["anim_state"] = "attack"
 
@@ -3504,7 +3549,8 @@ func _execute_weapon_attack(a: Dictionary, foe: Dictionary, wpn: Dictionary, wpn
 	var crit_ch: float = float(wpn.get("crit", 0.12)) + (agi_a * 0.005)
 	var is_crit: bool = rng.randf() < clampf(crit_ch, 0.05, 0.52)
 	var crit_mult: float = 1.75 if is_crit else 1.0
-	var dealt: float = float(a["dmg"]) * float(wpn.get("dmg_mult", 1.0)) * tech_mult * clampf(stat_mult, 0.85, 1.85) * crit_mult * (1.25 if bool(a["is_hero"]) else 1.0)
+	var era_dmg_mult: float = float(weather_creed.get_era_modifiers(era_name).get("combat_dmg", 1.0))
+	var dealt: float = float(a["dmg"]) * float(wpn.get("dmg_mult", 1.0)) * tech_mult * clampf(stat_mult, 0.85, 1.85) * crit_mult * era_dmg_mult * (1.25 if bool(a["is_hero"]) else 1.0)
 	var foe_was_alive: bool = float(foe["hp"]) > 0.0
 	foe["hp"] = float(foe["hp"]) - dealt
 	foe["flash"] = 1.0
@@ -3581,8 +3627,12 @@ func _execute_weapon_attack(a: Dictionary, foe: Dictionary, wpn: Dictionary, wpn
 				continue
 			if _are_agents_hostile(my_kid, my_race, str(a["species"]), splash):
 				if foe_pos.distance_squared_to(splash["pos"] as Vector2) <= 36.0 * 36.0:
+					var sp_alive: bool = float(splash["hp"]) > 0.0
 					splash["hp"] = float(splash["hp"]) - dealt * 0.45
 					splash["flash"] = 0.72
+					if sp_alive and float(splash["hp"]) <= 0.0:
+						total_deaths += 1
+						weather_creed.on_agent_death(self, splash)
 					if wpn_id == "staff":
 						splash["burn_t"] = maxf(float(splash.get("burn_t", 0.0)), 2.2)
 					elif wpn_id == "halberd":
@@ -3608,6 +3658,7 @@ func _on_agent_kill(a: Dictionary, foe: Dictionary, mk_tech: Dictionary, traits:
 		add_agent_deed(a, "Avenged vs %s" % str(foe.get("name", "Nemesis")))
 		a["mood"] = "Inspired"
 	total_deaths += 1
+	weather_creed.on_agent_death(self, foe)
 	var cur_gt: int = int(a.get("gear_tier", 0))
 	var target_gt: int = 4 if new_kills >= 10 else (3 if new_kills >= 6 else (2 if new_kills >= 3 else (1 if new_kills >= 1 else 0)))
 	if target_gt > cur_gt:
@@ -3871,6 +3922,7 @@ func _siege_city(c: Dictionary, attacker_kid: int, dmg: float) -> void:
 		atk_k["wars_won"] = int(atk_k["wars_won"]) + 1
 		world.stamp_scorch(c_tile.x, c_tile.y)
 		_claim_rebel_territory(c, old_kid, attacker_kid)
+		weather_creed.on_city_razed(self, c, attacker_kid, old_kid)
 
 		_log("Y%d: %s captured %s!" % [year, str(atk_k["name"]), str(c["name"])], atk_k["color"] as Color, c_wp, "flame")
 		if _siege_fx_cooldown <= 0.0:
@@ -4218,9 +4270,65 @@ func get_season_name() -> String:
 
 
 func get_weather_name() -> String:
-	if weather == 2: return "Snow"
-	if weather == 1: return "Rain"
-	return "Clear"
+	return weather_creed.get_weather_name()
+
+
+# --- Living Realms v15.0.0 Weather, Era, Creed, Divine Grasp & Coliseum Delegates ---
+
+func get_weather_state() -> int:
+	return weather_creed.weather_state
+
+
+func set_weather_state(state: int, duration_sec: float = 28.0) -> void:
+	weather_creed.set_weather_state(self, state, duration_sec)
+
+
+func get_wind_vec() -> Vector2:
+	return weather_creed.wind_vec
+
+
+func get_era_modifiers() -> Dictionary:
+	return weather_creed.get_era_modifiers(era_name)
+
+
+func get_kingdom_creed(kid: int) -> String:
+	var k: Dictionary = get_kingdom(kid)
+	if k.is_empty():
+		return "NONE"
+	weather_creed.ensure_kingdom_defaults(k)
+	return str(k["creed"])
+
+
+func begin_divine_grasp(world_pos: Vector2, radius_px: float = 24.0) -> Dictionary:
+	return weather_creed.begin_divine_grasp(self, world_pos, radius_px)
+
+
+func move_divine_grasp(world_pos: Vector2) -> void:
+	weather_creed.move_divine_grasp(self, world_pos)
+
+
+func release_divine_grasp(world_pos: Vector2) -> Dictionary:
+	return weather_creed.release_divine_grasp(self, world_pos)
+
+
+func is_divine_grasp_active() -> bool:
+	return bool(weather_creed.grasp_state["active"])
+
+
+func get_divine_grasp_state() -> Dictionary:
+	return weather_creed.grasp_state.duplicate(true)
+
+
+func update_power_charge(power_id: String, charge_sec: float) -> float:
+	return weather_creed.update_power_charge(power_id, charge_sec)
+
+
+func get_hover_cue(world_pos: Vector2) -> Dictionary:
+	return weather_creed.get_hover_cue(world, agents, cities, world_pos)
+
+
+func apply_coliseum_result(payload: Dictionary) -> Dictionary:
+	return weather_creed.apply_coliseum_result(self, payload)
 
 
 func _log(text: String, col: Color, pos: Vector2 = WORLD_CENTER, icon: String = "scroll") -> void:
@@ -4691,8 +4799,9 @@ func get_save_data() -> Dictionary:
 	var total_pop_m: int = 0
 	for c: Dictionary in cities:
 		total_pop_m += int(c["pop"])
-	return {
-		"save_schema": 6,
+	var v7_data: Dictionary = weather_creed.to_save_dict()
+	var save_dict: Dictionary = {
+		"save_schema": 7,
 		"map_size": RealmWorldGen.MAP_SIZE,
 		"world_seed": world.world_seed,
 		"year": year,
@@ -4735,6 +4844,9 @@ func get_save_data() -> Dictionary:
 		"meta_cities": cities.size(),
 		"meta_pop": total_pop_m,
 	}
+	for k7 in v7_data.keys():
+		save_dict[k7] = v7_data[k7]
+	return save_dict
 
 
 func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
@@ -4885,6 +4997,7 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 		var kd: Dictionary = (kv as Dictionary).duplicate(true)
 		if not kd.has("id") or not (kd.get("color", null) is Color):
 			continue
+		weather_creed.ensure_kingdom_defaults(kd)
 		kingdoms.append(kd)
 		var kid: int = int(kd["id"])
 		kingdom_map[kid] = kd
@@ -5154,6 +5267,8 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 		world._bake_all_chunks()
 
 	_report_progress(progress, 0.95, "Painting borders...")
+	weather_creed.load_from_dict(d, weather, need_rescale, tile_scale, world_scale, target_sz, max_w)
+	weather = weather_creed.get_legacy_weather_code()
 	border_image = Image.create(RealmWorldGen.MAP_SIZE, RealmWorldGen.MAP_SIZE, false, Image.FORMAT_RGBA8)
 	_recount_wars()
 	await _rebuild_border_image_async()
@@ -5298,6 +5413,7 @@ func load_save_data(d: Dictionary) -> bool:
 			var kd: Dictionary = (kv as Dictionary).duplicate(true)
 			if not kd.has("id") or not (kd.get("color", null) is Color):
 				continue
+			weather_creed.ensure_kingdom_defaults(kd)
 			kingdoms.append(kd)
 			var kid: int = int(kd["id"])
 			kingdom_map[kid] = kd
@@ -5539,6 +5655,8 @@ func load_save_data(d: Dictionary) -> bool:
 
 	world._build_water_mask()
 	world._bake_all_chunks()
+	weather_creed.load_from_dict(d, weather, need_rescale, tile_scale, world_scale, target_sz, max_w)
+	weather = weather_creed.get_legacy_weather_code()
 	border_image = Image.create(RealmWorldGen.MAP_SIZE, RealmWorldGen.MAP_SIZE, false, Image.FORMAT_RGBA8)
 	_recount_wars()
 	_rebuild_border_image()

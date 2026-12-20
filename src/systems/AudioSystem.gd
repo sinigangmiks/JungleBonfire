@@ -23,6 +23,13 @@ var _next_player_idx: int = 0
 var _jitter_state: int = 987654321
 var _attached: bool = false
 var _last_play_ms: Dictionary = {}
+var _dip_active: bool = false
+var _dip_db: float = 0.0
+var _dip_remaining: float = 0.0
+var _dip_end_msec: int = 0
+var _base_day_db: float = -16.0
+var _base_night_db: float = -40.0
+var _base_rain_db: float = -40.0
 
 static var _configured_wavs: Dictionary = {}
 
@@ -88,6 +95,72 @@ func update_ambience(phase: int, weather: int, dt: float) -> void:
 		_amb_night.volume_db = lerpf(_amb_night.volume_db, target_night, step)
 	if _amb_rain != null and is_instance_valid(_amb_rain):
 		_amb_rain.volume_db = lerpf(_amb_rain.volume_db, target_rain, step)
+
+
+func update_weather_mix(weather_state: int, camera_zoom: float, is_night: bool) -> void:
+	if _dip_active and Time.get_ticks_msec() >= _dip_end_msec:
+		_dip_active = false
+		_dip_db = 0.0
+		_dip_remaining = 0.0
+	if muted:
+		return
+	var z_norm: float = clampf((camera_zoom - 0.35) / 1.45, 0.0, 1.0)
+	var zoom_db: float = lerpf(-4.5, 1.0, z_norm)
+	var st: int = clampi(weather_state, 0, 5)
+	var weather_duck: float = -4.0 if st == 1 else (-2.5 if st == 4 else (-1.5 if st == 2 else 0.0))
+	var drought_boost: float = 1.0 if st == 5 else 0.0
+	_base_day_db = (-42.0 if is_night else (-15.0 + weather_duck + drought_boost)) + zoom_db
+	_base_night_db = ((-13.0 + weather_duck) if is_night else -42.0) + zoom_db
+	if st == 1:
+		_base_rain_db = -10.5 + zoom_db
+	elif st == 2:
+		_base_rain_db = -21.5 + zoom_db
+	elif st == 4:
+		_base_rain_db = -31.0 + zoom_db
+	else:
+		_base_rain_db = -42.0
+	var dip_off: float = _dip_db if _dip_active else 0.0
+	if _amb_day != null and is_instance_valid(_amb_day):
+		_amb_day.volume_db = lerpf(_amb_day.volume_db, clampf(_base_day_db + dip_off, -60.0, 6.0), 0.14)
+	if _amb_night != null and is_instance_valid(_amb_night):
+		_amb_night.volume_db = lerpf(_amb_night.volume_db, clampf(_base_night_db + dip_off, -60.0, 6.0), 0.14)
+	if _amb_rain != null and is_instance_valid(_amb_rain):
+		_amb_rain.volume_db = lerpf(_amb_rain.volume_db, clampf(_base_rain_db + dip_off, -60.0, 6.0), 0.14)
+
+
+func trigger_impact_dip(duration_sec: float = 0.28, dip_db: float = -8.0) -> void:
+	var dur: float = clampf(duration_sec, 0.05, 3.0)
+	_dip_active = true
+	_dip_remaining = dur
+	_dip_db = clampf(dip_db, -24.0, 0.0)
+	_dip_end_msec = Time.get_ticks_msec() + int(round(dur * 1000.0))
+	if muted:
+		return
+	if _amb_day != null and is_instance_valid(_amb_day):
+		_amb_day.volume_db = clampf(_base_day_db + _dip_db, -60.0, 6.0)
+	if _amb_night != null and is_instance_valid(_amb_night):
+		_amb_night.volume_db = clampf(_base_night_db + _dip_db, -60.0, 6.0)
+	if _amb_rain != null and is_instance_valid(_amb_rain):
+		_amb_rain.volume_db = clampf(_base_rain_db + _dip_db, -60.0, 6.0)
+
+
+func tick_audio(dt: float) -> void:
+	if _dip_active:
+		_dip_remaining = maxf(0.0, _dip_remaining - maxf(0.0, dt))
+		if _dip_remaining <= 0.0 or Time.get_ticks_msec() >= _dip_end_msec:
+			_dip_active = false
+			_dip_db = 0.0
+			_dip_remaining = 0.0
+	if muted:
+		return
+	var dip_off: float = _dip_db if _dip_active else 0.0
+	var step: float = clampf(maxf(0.0, dt) * 6.0, 0.0, 1.0)
+	if _amb_day != null and is_instance_valid(_amb_day):
+		_amb_day.volume_db = lerpf(_amb_day.volume_db, clampf(_base_day_db + dip_off, -60.0, 6.0), step)
+	if _amb_night != null and is_instance_valid(_amb_night):
+		_amb_night.volume_db = lerpf(_amb_night.volume_db, clampf(_base_night_db + dip_off, -60.0, 6.0), step)
+	if _amb_rain != null and is_instance_valid(_amb_rain):
+		_amb_rain.volume_db = lerpf(_amb_rain.volume_db, clampf(_base_rain_db + dip_off, -60.0, 6.0), step)
 
 
 func set_muted(m: bool) -> void:

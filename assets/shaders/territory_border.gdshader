@@ -1,15 +1,16 @@
 shader_type canvas_item;
 
-// Living Realms v10.0.0 — Luminous Inward-Glow Empire Frontier Shader.
+// Living Realms v15.2.0 — Luminous Inward-Glow Empire Frontier Shader.
 // Zero screen copies (GLES3 Compatibility safe).
-// Input owner_tex (768x768 RGBA8, filter_nearest):
+// Input owner_tex (map_size x map_size RGBA8, filter_nearest):
 //   RGB = kingdom border color, A = (kingdom_id + 1) / 255.0 (0.0 = unclaimed).
-// Renders crisp outer dark ink (d: 0.00..0.11), bright metallic kingdom accent rim
-// (d: 0.08..0.24), and smooth exponential feathered inward glow (exp(-t * 3.1) * 0.42)
-// fading cleanly to 0.0 deep inside the empire so painted biomes stay vivid!
+// Renders crisp outer dark ink (d: 0.00..0.115), bright metallic kingdom accent rim
+// (d: 0.06..0.255), and steeper exponential feathered inward glow so painted biomes
+// (forests, deserts, rivers) stay vibrant and readable!
 uniform float map_size = 768.0;
 uniform float show_borders = 1.0;
-uniform float inner_glow_strength = 0.42;
+uniform float inner_glow_strength = 0.34;
+uniform float atlas_boost = 0.0;
 
 bool in_grid(vec2 cell) {
 	return cell.x >= 0.0 && cell.y >= 0.0 && cell.x < map_size && cell.y < map_size;
@@ -116,24 +117,28 @@ void fragment() {
 		discard;
 	}
 
-	// Crisp outer ink (0..0.11) + luminous metallic rim (0.08..0.24) + exp inward glow
-	float outer_ink = 1.0 - smoothstep(0.06, 0.115, d);
-	float accent_rim = smoothstep(0.06, 0.105, d) * (1.0 - smoothstep(0.18, 0.255, d));
-	float t = clamp(d / 1.95, 0.0, 1.0);
-	float glow_tail = 1.0 - smoothstep(0.76, 1.0, t);
-	float inward_glow = exp(-t * 3.1) * inner_glow_strength * glow_tail;
+	// Crisp outer ink + luminous metallic rim + steeper exp inward glow (keeps interior vivid)
+	float ab = clamp(atlas_boost, 0.0, 1.0);
+	float ink_end = mix(0.115, 0.145, ab);
+	float rim_end = mix(0.245, 0.30, ab);
+	float outer_ink = 1.0 - smoothstep(0.055, ink_end, d);
+	float accent_rim = smoothstep(0.055, ink_end - 0.012, d) * (1.0 - smoothstep(rim_end - 0.065, rim_end, d));
+	float t = clamp(d / 1.92, 0.0, 1.0);
+	float glow_tail = 1.0 - smoothstep(0.68, 1.0, t);
+	float eff_glow = inner_glow_strength * mix(1.0, 0.88, ab);
+	float inward_glow = exp(-t * 3.85) * eff_glow * glow_tail;
 
-	vec3 ink_col = vec3(0.05, 0.04, 0.07);
-	vec3 rim_col = mix(me.rgb, vec3(1.0, 0.96, 0.86), 0.34);
-	vec3 glow_col = mix(me.rgb, vec3(1.0, 0.94, 0.80), 0.12);
+	vec3 ink_col = vec3(0.06, 0.045, 0.06);
+	vec3 rim_col = mix(me.rgb, vec3(1.0, 0.95, 0.82), mix(0.36, 0.44, ab));
+	vec3 glow_col = mix(me.rgb, vec3(1.0, 0.94, 0.80), 0.10);
 
-	float a_ink = outer_ink * 0.84;
-	float a_rim = accent_rim * 0.92;
-	float out_a = clamp(max(max(a_ink, a_rim), inward_glow), 0.0, 0.94);
+	float a_ink = outer_ink * mix(0.86, 0.94, ab);
+	float a_rim = accent_rim * mix(0.90, 0.96, ab);
+	float out_a = clamp(max(max(a_ink, a_rim), inward_glow), 0.0, 0.96);
 
-	vec3 out_rgb = mix(glow_col, rim_col, clamp(accent_rim * 1.15, 0.0, 1.0));
+	vec3 out_rgb = mix(glow_col, rim_col, clamp(accent_rim * 1.18, 0.0, 1.0));
 	out_rgb = mix(out_rgb, ink_col, clamp(outer_ink * 0.95, 0.0, 1.0));
 
-	float aa_edge = smoothstep(0.0, 0.04, d);
+	float aa_edge = smoothstep(0.0, 0.038, d);
 	COLOR = vec4(out_rgb, out_a * aa_edge);
 }

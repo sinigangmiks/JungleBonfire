@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Living Realms v15.0.0 local headless verification pipeline.
+"""Living Realms v15.2.0 local headless verification pipeline.
 
 Runs sequentially from the jungle-bonfire project root:
   1. godot --headless --path . --import
@@ -19,7 +19,8 @@ from typing import List, Tuple
 
 ROOT = Path(__file__).resolve().parent.parent
 GODOT_BIN = Path(r"C:\Users\Neian\Downloads\Godot_v4.8-stable_win64.exe\Godot_v4.8-stable_win64_console.exe")
-ERR_PATTERN = re.compile(r"SCRIPT ERROR:|Parse Error:|Failed to load script")
+ERR_PATTERN = re.compile(r"SCRIPT ERROR:|Parse Error:|Failed to load script|custom_samplers|SHADER ERROR|Shader compilation failed")
+WARN_PATTERN = re.compile(r"WARNING:|leaked|ObjectDB instances|resources still in use")
 
 
 def run_step(label: str, cmd: List[str], scan_errors: bool, timeout_sec: int = 240) -> Tuple[bool, str]:
@@ -58,11 +59,14 @@ def run_step(label: str, cmd: List[str], scan_errors: bool, timeout_sec: int = 2
     elapsed = time.monotonic() - t0
     output = "".join(lines)
     err_hits = [ln.strip() for ln in lines if ERR_PATTERN.search(ln)]
+    warn_hits = [ln.strip() for ln in lines if WARN_PATTERN.search(ln)]
 
     if rc != 0:
         return False, f"EXIT {rc} ({elapsed:.1f}s)"
     if scan_errors and err_hits:
-        return False, f"{len(err_hits)} script/parse error line(s) ({elapsed:.1f}s): {err_hits[0]}"
+        return False, f"{len(err_hits)} script/parse/shader error line(s) ({elapsed:.1f}s): {err_hits[0]}"
+    if warn_hits:
+        return True, f"PASS ({elapsed:.1f}s, {len(warn_hits)} warning/leak line(s))"
     return True, f"PASS ({elapsed:.1f}s)"
 
 

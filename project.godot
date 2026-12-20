@@ -11,11 +11,11 @@ config_version=5
 [application]
 
 config/name="Living Realms"
-config/version="15.1.0"
+config/version="15.2.0"
 config/icon="res://icon.png"
-run/max_fps=60
 run/main_scene="res://src/world/WorldSimMain.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")
+run/max_fps=60
 boot_splash/bg_color=Color(0.05, 0.04, 0.04, 1)
 boot_splash/show_image=true
 boot_splash/image="res://assets/branding/splash_bg.png"

@@ -229,6 +229,9 @@ func save_realm_slot(slot_id: String, sim_override: RefCounted = null) -> Dictio
 		"cities": int(sim_data.get("meta_cities", 0)),
 		"pop": int(sim_data.get("meta_pop", 0)),
 		"seed": int(sim_data.get("world_seed", 0)),
+		"world_size": str(sim_data.get("world_size", "standard")),
+		"map_size": int(sim_data.get("map_size", 512)),
+		"chunks_per_side": int(sim_data.get("chunks_per_side", 8)),
 		"size_bytes": _get_file_size(path),
 	}
 	var mf: FileAccess = FileAccess.open(get_meta_path(slot_id), FileAccess.WRITE)
@@ -308,6 +311,34 @@ func save_realm_slot_async(slot_id: String, sim_override: RefCounted = null) -> 
 	return res
 
 
+func _has_valid_world_grids(sim_data: Dictionary) -> bool:
+	var og_var: Variant = sim_data.get("owner_grid", null)
+	var ou8_var: Variant = sim_data.get("owner_u8", null)
+	var has_valid_owners: bool = (
+		(og_var is PackedInt32Array and (og_var as PackedInt32Array).size() >= 64)
+		or (ou8_var is PackedByteArray and (ou8_var as PackedByteArray).size() >= 64)
+	)
+	if not has_valid_owners or not (sim_data.get("kingdoms", null) is Array):
+		return false
+	var biomes_var: Variant = sim_data.get("biomes", null)
+	if biomes_var is PackedByteArray:
+		var b_len: int = (biomes_var as PackedByteArray).size()
+		var ms: int = int(sim_data.get("map_size", 0))
+		if ms > 0:
+			if b_len != ms * ms:
+				return false
+		else:
+			var valid_legacy: bool = (
+				b_len == 320 * 320
+				or b_len == 384 * 384
+				or b_len == 512 * 512
+				or b_len == 768 * 768
+			)
+			if not valid_legacy:
+				return false
+	return true
+
+
 func load_realm_slot_async(slot_id: String, sim_override: RefCounted = null, progress: Callable = Callable()) -> Dictionary:
 	if not _is_valid_slot_id(slot_id):
 		load_completed.emit(false, {})
@@ -350,13 +381,7 @@ func load_realm_slot_async(slot_id: String, sim_override: RefCounted = null, pro
 		load_completed.emit(false, {})
 		return {"ok": false, "msg": "Corrupt save payload.", "data": {}}
 	var sim_data: Dictionary = data_var as Dictionary
-	var og_var: Variant = sim_data.get("owner_grid", null)
-	var ou8_var: Variant = sim_data.get("owner_u8", null)
-	var has_valid_owners: bool = (
-		(og_var is PackedInt32Array and (og_var as PackedInt32Array).size() >= 64)
-		or (ou8_var is PackedByteArray and (ou8_var as PackedByteArray).size() >= 64)
-	)
-	if not has_valid_owners or not (sim_data.get("kingdoms", null) is Array):
+	if not _has_valid_world_grids(sim_data):
 		_quarantine_corrupt_slot(slot_id)
 		_loading_in_progress = false
 		load_completed.emit(false, {})
@@ -427,6 +452,10 @@ func load_realm_slot(slot_id: String, sim_override: RefCounted = null) -> Dictio
 		load_completed.emit(false, {})
 		return {"ok": false, "msg": "Corrupt save payload.", "data": {}}
 	var sim_data: Dictionary = data_var as Dictionary
+	if not _has_valid_world_grids(sim_data):
+		_quarantine_corrupt_slot(slot_id)
+		load_completed.emit(false, {})
+		return {"ok": false, "msg": "Save missing required world grids.", "data": {}}
 	if schema_ver <= 3 and sim_data.has("cam_pos") and sim_data["cam_pos"] is Vector2:
 		sim_data["cam_pos"] = (sim_data["cam_pos"] as Vector2) * 1.2
 

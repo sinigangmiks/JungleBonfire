@@ -1,11 +1,11 @@
 class_name ColiseumModal
 extends Control
 
-## Living Realms v15.1.0 — Royal Cartographer Grand Coliseum Modal.
+## Living Realms v15.2.0 — Royal Cartographer Grand Coliseum Modal.
 ## Full-screen PRESET_FULL_RECT overlay displaying a detached 640x360 SubViewport
 ## via a full-bleed TextureRect (STRETCH_KEEP_ASPECT_COVERED, NEAREST) with smart
-## per-edge cutout clearance, tap-to-aim hazard casting, hero cycling, and a
-## pooled 4-Empire / 8-Empire visual bracket ladder.
+## per-edge cutout clearance, tap-to-aim hazard casting, hero cycling, Alagard
+## combat numerals with crisp dark outlines, and a pooled 4/8-Empire bracket ladder.
 
 signal coliseum_opened()
 signal coliseum_closed(last_results: Array)
@@ -552,9 +552,11 @@ func _build_arena_view() -> void:
 	_timer_lbl = Label.new()
 	_timer_lbl.text = "00:00"
 	_timer_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_timer_lbl.add_theme_font_override("font", PixelTheme.get_body_font_semi())
-	_timer_lbl.add_theme_font_size_override("font_size", 15)
+	_timer_lbl.add_theme_font_override("font", PixelTheme.get_combat_font())
+	_timer_lbl.add_theme_font_size_override("font_size", 16)
 	_timer_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
+	_timer_lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.01, 0.005, 1.0))
+	_timer_lbl.add_theme_constant_override("outline_size", 3)
 	_timer_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mid_v.add_child(_timer_lbl)
 
@@ -687,7 +689,7 @@ func _build_fighter_hud(parent: HBoxContainer, is_left: bool) -> Dictionary:
 	vb.add_child(empire_lbl)
 
 	var hp_bar := ProgressBar.new()
-	hp_bar.custom_minimum_size = Vector2(0, 16.0)
+	hp_bar.custom_minimum_size = Vector2(0, 18.0)
 	hp_bar.show_percentage = false
 	hp_bar.min_value = 0.0
 	hp_bar.max_value = 100.0
@@ -702,11 +704,14 @@ func _build_fighter_hud(parent: HBoxContainer, is_left: bool) -> Dictionary:
 	hp_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hp_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hp_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	hp_lbl.add_theme_font_override("font", PixelTheme.get_body_font_semi())
-	hp_lbl.add_theme_font_size_override("font_size", 10)
+	hp_lbl.add_theme_font_override("font", PixelTheme.get_combat_font())
+	hp_lbl.add_theme_font_size_override("font_size", 11)
 	hp_lbl.add_theme_color_override("font_color", Color.WHITE)
-	hp_lbl.add_theme_color_override("font_outline_color", Color(0.04, 0.02, 0.01, 1.0))
-	hp_lbl.add_theme_constant_override("outline_size", 2)
+	hp_lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.01, 0.005, 1.0))
+	hp_lbl.add_theme_constant_override("outline_size", 4)
+	hp_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.85))
+	hp_lbl.add_theme_constant_override("shadow_offset_x", 1)
+	hp_lbl.add_theme_constant_override("shadow_offset_y", 1)
 	hp_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hp_bar.add_child(hp_lbl)
 
@@ -794,10 +799,16 @@ func _build_lobby_view() -> void:
 	_hero_prev_a = card_a["hero_prev"] as Button
 	_hero_next_a = card_a["hero_next"] as Button
 
-	var vs_lbl := _make_heading_label("VS", 22, PixelTheme.COL_AMBER, true)
+	var vs_lbl := Label.new()
+	vs_lbl.text = "VS"
+	vs_lbl.add_theme_font_override("font", PixelTheme.get_combat_font())
+	vs_lbl.add_theme_font_size_override("font_size", 26)
+	vs_lbl.add_theme_color_override("font_color", PixelTheme.COL_AMBER)
+	vs_lbl.add_theme_color_override("font_outline_color", Color(0.03, 0.015, 0.008, 1.0))
+	vs_lbl.add_theme_constant_override("outline_size", 4)
 	vs_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vs_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	vs_lbl.custom_minimum_size = Vector2(40.0, 44.0)
+	vs_lbl.custom_minimum_size = Vector2(46.0, 44.0)
 	vs_lbl.clip_text = false
 	vs_row.add_child(vs_lbl)
 
@@ -1185,8 +1196,11 @@ func _build_fallout_view() -> void:
 	w_info.add_child(_fallout_winner_lbl)
 
 	_fallout_tag_lbl = Label.new()
-	_fallout_tag_lbl.add_theme_font_size_override("font_size", 12)
+	_fallout_tag_lbl.add_theme_font_override("font", PixelTheme.get_combat_font())
+	_fallout_tag_lbl.add_theme_font_size_override("font_size", 13)
 	_fallout_tag_lbl.add_theme_color_override("font_color", PixelTheme.COL_AMBER)
+	_fallout_tag_lbl.add_theme_color_override("font_outline_color", Color(0.03, 0.015, 0.008, 1.0))
+	_fallout_tag_lbl.add_theme_constant_override("outline_size", 3)
 	_fallout_tag_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	w_info.add_child(_fallout_tag_lbl)
 
@@ -1554,6 +1568,7 @@ func _on_arena_match_finished(summary: Dictionary) -> void:
 	_apply_safe_margins()
 	_populate_fallout_view(summary, payload, result)
 	_show_view("fallout")
+	_play_sfx("ko_boom")
 	_play_sfx("victory")
 	fallout_applied.emit(result)
 
@@ -1630,4 +1645,7 @@ func _on_next_bout_pressed() -> void:
 
 func _play_sfx(cue: String) -> void:
 	if _audio != null:
-		_audio.play(cue)
+		if _audio.has_method("play_sfx"):
+			_audio.play_sfx(cue, 0.0, -6.0)
+		else:
+			_audio.play(cue)

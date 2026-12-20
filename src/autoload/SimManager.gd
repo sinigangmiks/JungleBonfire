@@ -25,6 +25,12 @@ func _ready() -> void:
 	new_game(-1)
 
 
+func _exit_tree() -> void:
+	if audio != null:
+		audio.shutdown()
+		audio = null
+
+
 func new_game(_seed_val: int = -1) -> void:
 	sim_speed = 0.0
 	is_paused = true

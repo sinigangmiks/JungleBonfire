@@ -1,0 +1,26 @@
+# Living Realms (jungle-bonfire) — Asset Credits & Licenses
+
+## Typography (`assets/fonts/`)
+- **Cinzel** (`display_bold.ttf`, `Cinzel-Variable.ttf`) — SIL Open Font License 1.1 (`Cinzel-OFL.txt`)
+- **Crimson Pro** (`body_regular.ttf`, `body_bold.ttf`) — SIL Open Font License 1.1 (`CrimsonPro-OFL.txt`)
+- **Inter** (`Inter-Variable.ttf`) — SIL Open Font License 1.1 (`Inter-OFL.txt`)
+- **Alagard** (`pixel_combat.ttf`) — Hewett Tsoi, free for personal & commercial use (with credit)
+
+## Studio Music (`assets/audio/music/`)
+- **Pixel Fantasy 30 Tracks Music Pack** (curated & transcoded to compact mono OGG loops:
+  `overworld_peace_1.ogg`, `overworld_peace_2.ogg`, `world_war.ogg`,
+  `coliseum_battle_1.ogg`, `coliseum_victory.ogg`)
+
+## Ambience (`assets/audio/ambience/`)
+- **Minifantasy Forgotten Plains SFX** (Leohpaz) — `amb_wind.ogg`, `amb_ocean.ogg`
+- **Sonniss GDC 2026 GameAudio Bundle** (Sonik Sound Library, royalty-free commercial license) — `amb_town.ogg`
+
+## Sound Effects (`assets/audio/sfx/`)
+- **Kenney Interface Sounds 1.0** (Kenney.nl) — CC0 1.0 (`hover.ogg`, `save.ogg`)
+- **Kenney Impact Sounds 1.0** (Kenney.nl) — CC0 1.0 (`era_chime.ogg`, `parry_clang_1..2.ogg`)
+- **Kenney RPG Audio** (Kenney.nl) — CC0 1.0 (`drawer_open.ogg`, `drawer_close.ogg`, `tab.ogg`, `coin.ogg`, `grasp_pick.ogg`, `grasp_drop.ogg`)
+- **UI Soundpack** — `click_1.ogg`, `click_2.ogg`
+- **Minifantasy Dungeon SFX** (Leohpaz) — `sword_hit_1..3.ogg`, `bow_release_1..2.ogg`
+- **RPG Essentials Free** (Leohpaz) — `meteor.ogg`, `lightning.ogg`, `quake.ogg`, `bless.ogg`, `arrow_hit_1..2.ogg`, `spell_hit_1..2.ogg`, `lava_vent.ogg`
+- **Shapeforms Audio Free Sound Effects** — `heavy_hit_1..2.ogg`, `spell_cast_1..2.ogg`, `dodge_whoosh.ogg`, `crit_impact.ogg`, `ko_boom.ogg`
+- **Sonniss GDC 2026 GameAudio Bundle** (royalty-free commercial license: Jake Fielding, Ivo Vicic, Sonik Sound Library, Epic Stock Media) — `war_horn.ogg`, `city_founded.ogg`, `bout_horn.ogg`, `crowd_cheer_1..2.ogg`, `crowd_gasp.ogg`

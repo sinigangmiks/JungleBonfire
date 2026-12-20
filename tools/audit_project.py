@@ -659,13 +659,160 @@ def collect_asset_atlas_refs(errors: List[str], warnings: List[str]) -> Tuple[Se
             for m in re.finditer(r'get_ui_frame_tex\s*\(\s*"([^"]+\.png)"', code):
                 record("ui_frames/" + m.group(1), "PixelTheme:tex")
 
-    # 4. Also check v11 assets if present (flag partial/in-progress only as warnings if not referenced yet,
-    #    or errors if referenced above!). Here we simply record existing branding & fonts info.
-    for sub in ["assets/branding", "assets/fonts", "assets/audio"]:
+    # 4. Track curated assets/fonts/ and assets/audio/ (dead keys, unused files, v15.2.0 10 MB cap)
+    font_audio_refs, fa_stats = check_fonts_and_audio(errors, warnings)
+    referenced |= font_audio_refs
+    stats.update(fa_stats)
+
+    # Record branding count
+    bp = ROOT / "assets/branding"
+    if bp.is_dir():
+        stats["assets/branding"] = sum(1 for f in bp.rglob("*") if f.is_file())
+
+    return referenced, stats
+
+
+LEGACY_FONT_AUDIO_FILES = {
+    "assets/fonts/Cinzel-Variable.ttf",
+    "assets/fonts/Inter-Variable.ttf",
+    "assets/audio/jungle_day.wav",
+    "assets/audio/jungle_night.wav",
+    "assets/audio/rain_loop.wav",
+}
+
+
+def check_fonts_and_audio(errors: List[str], warnings: List[str]) -> Tuple[Set[str], Dict[str, int]]:
+    referenced: Set[str] = set()
+    stats: Dict[str, int] = {}
+
+    # Scan src/ text for font and SFX key references
+    src_texts: List[str] = []
+    for sp in sorted((ROOT / "src").rglob("*")):
+        if sp.is_file() and sp.suffix in {".gd", ".tscn", ".tres"}:
+            src_texts.append(read_text(sp))
+    all_src_text = "\n".join(src_texts)
+
+    # 1. PixelTheme.gd font constants
+    pt_path = ROOT / "src/ui/PixelTheme.gd"
+    if pt_path.exists():
+        ptxt = read_text(pt_path)
+        for fm in re.finditer(r'const\s+(PATH_FONT_\w+)\s*:\s*String\s*=\s*"res://([^"]+)"', ptxt):
+            cname, rel_p = fm.group(1), fm.group(2)
+            if (ROOT / rel_p).is_file():
+                referenced.add(rel_p)
+            else:
+                errors.append(f"[font missing:{cname}] res://{rel_p}")
+
+    # Also detect direct font references across src/ (e.g. ColiseumArena.gd -> Cinzel-Variable.ttf)
+    for fm in re.finditer(r'res://(assets/fonts/[^"\'\s\)]+)', all_src_text):
+        rel_p = fm.group(1)
+        if (ROOT / rel_p).is_file():
+            referenced.add(rel_p)
+        else:
+            errors.append(f"[font missing] res://{rel_p}")
+
+    # 2. AudioSystem.gd music, ambience, SFX_MANIFEST, SFX_ALIASES
+    as_path = ROOT / "src/systems/AudioSystem.gd"
+    manifest_keys: Set[str] = set()
+    if as_path.exists():
+        atxt = read_text(as_path)
+        for am in re.finditer(r'const\s+(PATH_(?:MUSIC|AMB)_\w+)\s*:\s*String\s*=\s*"res://([^"]+)"', atxt):
+            cname, rel_p = am.group(1), am.group(2)
+            if (ROOT / rel_p).is_file():
+                referenced.add(rel_p)
+            else:
+                errors.append(f"[audio missing:{cname}] res://{rel_p}")
+
+        sfx_blk = extract_gd_const_block(atxt, "SFX_MANIFEST")
+        sfx_entries = re.findall(r'"([^"]+)"\s*:\s*\[([^\]]*)\]', "\n".join(strip_gd_comment(l) for l in sfx_blk.splitlines()), re.S)
+        stats["SFX_MANIFEST_keys"] = len(sfx_entries)
+        for skey, sbody in sfx_entries:
+            manifest_keys.add(skey)
+            spaths = re.findall(r'"res://([^"]+)"', sbody)
+            if not spaths:
+                errors.append(f"[audio dead key] AudioSystem.SFX_MANIFEST['{skey}'] has empty path list")
+            for sp in spaths:
+                if (ROOT / sp).is_file():
+                    referenced.add(sp)
+                else:
+                    errors.append(f"[audio missing:{skey}] res://{sp}")
+
+        alias_blk = extract_gd_const_block(atxt, "SFX_ALIASES")
+        alias_entries = re.findall(r'"([^"]+)"\s*:\s*"([^"]+)"', "\n".join(strip_gd_comment(l) for l in alias_blk.splitlines()))
+        stats["SFX_ALIASES"] = len(alias_entries)
+        alias_targets: Set[str] = set()
+        for akey, atgt in alias_entries:
+            alias_targets.add(atgt)
+            if atgt not in manifest_keys and atgt != "coliseum_victory":
+                errors.append(f"[audio dead alias] AudioSystem.SFX_ALIASES['{akey}'] -> '{atgt}' not in SFX_MANIFEST")
+
+        # Check SFX_MANIFEST keys unreferenced anywhere outside AudioSystem.gd (including via aliases)
+        other_src_parts: List[str] = []
+        for sp in sorted((ROOT / "src").rglob("*")):
+            if sp.is_file() and sp.suffix in {".gd", ".tscn", ".tres"} and sp.resolve() != as_path.resolve():
+                other_src_parts.append(read_text(sp))
+        other_src = "\n".join(other_src_parts)
+        unused_sfx_keys: List[str] = []
+        for skey in sorted(manifest_keys):
+            if f'"{skey}"' in other_src:
+                continue
+            aliased_used = any(atgt == skey and f'"{akey}"' in other_src for akey, atgt in alias_entries)
+            if not aliased_used:
+                unused_sfx_keys.append(skey)
+        stats["SFX_MANIFEST_unused_keys"] = len(unused_sfx_keys)
+        if unused_sfx_keys:
+            warnings.append(
+                f"[audio unreferenced keys] {len(unused_sfx_keys)} key(s) in SFX_MANIFEST not referenced outside AudioSystem.gd: "
+                + ", ".join(unused_sfx_keys)
+            )
+
+    # 3. Disk inventory & v15.2.0 10 MB budget check for assets/fonts/ + assets/audio/
+    media_exts = {".ttf", ".otf", ".woff", ".woff2", ".ogg", ".wav", ".mp3"}
+    new_count = 0
+    new_bytes = 0
+    legacy_bytes = 0
+    total_media_bytes = 0
+    total_all_bytes = 0
+    unused_media: List[str] = []
+
+    for sub in ["assets/fonts", "assets/audio"]:
         dp = ROOT / sub
-        if dp.is_dir():
-            cnt = sum(1 for f in dp.rglob("*") if f.is_file())
-            stats[sub] = cnt
+        if not dp.is_dir():
+            continue
+        file_cnt = 0
+        for f in sorted(dp.rglob("*")):
+            if not f.is_file():
+                continue
+            file_cnt += 1
+            sz = f.stat().st_size
+            total_all_bytes += sz
+            if f.suffix.lower() not in media_exts:
+                continue
+            rp = rel_posix(f)
+            total_media_bytes += sz
+            if rp in LEGACY_FONT_AUDIO_FILES:
+                legacy_bytes += sz
+            else:
+                new_count += 1
+                new_bytes += sz
+            if rp not in referenced:
+                unused_media.append(f"{rp} ({sz / 1024:.1f} KB)")
+        stats[sub] = file_cnt
+
+    stats["v15_2_new_media_files"] = new_count
+    stats["v15_2_new_media_KB"] = int(round(new_bytes / 1024.0))
+    stats["legacy_font_audio_KB"] = int(round(legacy_bytes / 1024.0))
+    stats["font_audio_media_total_KB"] = int(round(total_media_bytes / 1024.0))
+    stats["font_audio_all_total_KB"] = int(round(total_all_bytes / 1024.0))
+
+    if new_bytes > 10 * 1024 * 1024:
+        errors.append(
+            f"[v15.2.0 budget exceeded] {new_count} new font+audio files total {new_bytes / (1024.0 * 1024.0):.2f} MB (> 10.00 MB cap)"
+        )
+    if unused_media:
+        warnings.append(
+            f"[unused font/audio] {len(unused_media)} unreferenced media file(s): " + ", ".join(unused_media)
+        )
 
     return referenced, stats
 
@@ -1021,10 +1168,10 @@ def main() -> int:
         print(f"\nERRORS ({len(errors)}):")
         for e in errors:
             print(f"  X {e}")
-        print("\nAUDIT RESULT: FAIL")
+        print(f"\nAUDIT RESULT: FAIL ({len(errors)} errors, {len(warnings)} warnings)")
         return 1
 
-    print("\nAUDIT RESULT: PASS (0 errors)")
+    print(f"\nAUDIT RESULT: PASS (0 errors, {len(warnings)} warnings)")
     return 0
 
 

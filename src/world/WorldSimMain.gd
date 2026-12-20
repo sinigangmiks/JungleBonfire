@@ -1,18 +1,19 @@
 extends Node2D
 
-## Living Realms v15.0.0 — Royal Cartographer Studio HUD, Zero-GC Pools & Coliseum Isolation.
+## Living Realms v15.2.0 — Royal Cartographer Studio HUD, Zero-GC Pools, Audio & Shader Warmup.
 ## - Zero runtime queue-free or scene-instantiate calls across HUD pools
 ## - Safe-area aware layout (DisplayServer.get_display_safe_area(), clamped 0..64px)
 ## - Single-slot mutually-exclusive drawers with >=48dp touch targets
 ## - Standalone Coliseum isolation, Divine Grasp, hold-to-charge rings, 6-state weather & era cues
-## - Godot 4.8 FuzzySearch in DiploDrawer & Chronicle Archive + responsive labels
-## - Android back button / ui_cancel priority panel dismissal
+## - Timer-coalesced dirty-flag UI updates, step_budgeted sim ticks, & S/D/U/DC micro-profiler
+## - Hidden-render shader warmup splash, World Size selector, Quality tiers, & curated audio director
 
 const TICK_DT: float = 0.1
 const MAX_FRAME_DELTA: float = 0.05
 const SIM_BUDGET_USEC: int = 4500
 const BORDER_REBUILD_INTERVAL: float = 1.5
-const DIPLO_REFRESH_CAP: float = 2.5
+const HUD_COALESCE_INTERVAL: float = 0.4
+const DIPLO_REFRESH_CAP: float = 0.4
 const MINIMAP_CALM_INTERVAL: float = 0.5
 const AUDIO_MIX_INTERVAL: float = 0.25
 const HOVER_QUERY_INTERVAL: float = 0.083
@@ -27,6 +28,7 @@ const HUD_CUTOUT_PAD: float = 6.0
 const SCROLL_TAP_DELTA_MAX: float = 8.0
 const PREFS_PATH: String = "user://prefs.cfg"
 const WORLD_CENTER: Vector2 = Vector2(3072.0, 3072.0)
+const WORLD_SIZE_PRESETS: Array[String] = ["compact", "standard", "grand"]
 
 const WEATHER_UI_MAP: Array[Dictionary] = [
 	{"name": "Clear", "icon": "weather_clear", "tint": Color(1.0, 1.0, 1.0, 1.0)},
@@ -104,6 +106,7 @@ var _top_bar_bottom: float = 52.0
 
 var _coliseum_modal: ColiseumModal = null
 var _coliseum_open: bool = false
+var _pending_coliseum_toast: String = ""
 
 var _fuzzy: FuzzySearch = FuzzySearch.new()
 var _diplo_query: String = ""
@@ -132,6 +135,8 @@ var speed_mult: float = 1.0
 var is_paused: bool = false
 var _accum: float = 0.0
 var _hud_timer: float = 0.0
+var _ui_coalesce_timer: float = 0.0
+var _last_ui_ms: float = 0.0
 var _fps_timer: float = 0.0
 var _frame_ms_avg: float = 16.6
 var _border_timer: float = 0.0
@@ -140,6 +145,8 @@ var _diplo_last_refresh_t: float = -10.0
 var _diplo_last_tab: int = -1
 var _diplo_dirty: bool = true
 var _title_orbit_t: float = 0.0
+var _has_era_initialized: bool = false
+var _last_music_ctx: String = ""
 
 var _inspected_kingdom_id: int = -1
 var _inspected_city_id: int = -1
@@ -180,6 +187,12 @@ var _saves_storage_lbl: Label = null
 var _powers_log_btn: Button = null
 
 var _perf_mode: int = 0 # 0=60 FPS, 1=30 Cool, 2=Max
+var _graphics_quality: int = 1 # 0=Low, 1=Balanced, 2=High
+var _world_size_preset: String = "standard" # "compact" | "standard" | "grand"
+var _music_enabled: bool = true
+var _sfx_enabled: bool = true
+var _music_volume: float = 0.75
+var _sfx_volume: float = 0.85
 var _last_max_fps: int = -1
 var _minimap_calm_t: float = 0.0
 var _minimap_last_cam: Vector2 = Vector2(-99999.0, -99999.0)
@@ -298,19 +311,25 @@ var _ghost_btn_sb: StyleBox = null
 
 @onready var _menu_panel: PanelContainer = $HUDLayer/Root/MenuPanel
 @onready var _menu_title: Label = $HUDLayer/Root/MenuPanel/Margin/VBox/MenuTitle
-@onready var _world_col: PanelContainer = $HUDLayer/Root/MenuPanel/Margin/VBox/Cols/WorldCol
-@onready var _perf_col: PanelContainer = $HUDLayer/Root/MenuPanel/Margin/VBox/Cols/PerfCol
-@onready var _world_hdr: Label = $HUDLayer/Root/MenuPanel/Margin/VBox/Cols/WorldCol/VBox/WorldHdr
-@onready var _perf_hdr: Label = $HUDLayer/Root/MenuPanel/Margin/VBox/Cols/PerfCol/VBox/PerfHdr
-@onready var _new_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/Cols/WorldCol/VBox/NewWorldBtn
-@onready var _saves_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/Cols/WorldCol/VBox/SavesBtn
-@onready var _labels_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/Cols/WorldCol/VBox/LabelsBtn
-@onready var _borders_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/Cols/WorldCol/VBox/BordersBtn
-@onready var _day_night_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/Cols/PerfCol/VBox/DayNightBtn
-@onready var _perf_mode_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/Cols/PerfCol/VBox/PerfModeBtn
-@onready var _perf_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/Cols/PerfCol/VBox/PerfBtn
-@onready var _hud_edge_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/Cols/PerfCol/VBox/HudEdgeBtn
-@onready var _mute_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/Cols/PerfCol/VBox/MuteBtn
+@onready var _menu_cols_scroll: ScrollContainer = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll
+@onready var _world_col: PanelContainer = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol
+@onready var _perf_col: PanelContainer = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol
+@onready var _world_hdr: Label = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox/WorldHdr
+@onready var _perf_hdr: Label = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/PerfHdr
+@onready var _new_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox/NewWorldBtn
+@onready var _world_compact_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox/WorldSizeRow/CompactBtn
+@onready var _world_standard_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox/WorldSizeRow/StandardBtn
+@onready var _world_grand_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox/WorldSizeRow/GrandBtn
+@onready var _saves_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox/SavesBtn
+@onready var _labels_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox/LabelsBtn
+@onready var _borders_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox/BordersBtn
+@onready var _day_night_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/DayNightBtn
+@onready var _quality_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/QualityBtn
+@onready var _perf_mode_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/PerfModeBtn
+@onready var _perf_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/PerfBtn
+@onready var _hud_edge_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/HudEdgeBtn
+@onready var _music_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/AudioRow/MusicBtn
+@onready var _sfx_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/AudioRow/SfxBtn
 @onready var _menu_version_lbl: Label = $HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow/VersionLbl
 @onready var _update_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow/UpdateBtn
 @onready var _close_menu_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow/CloseMenuBtn
@@ -334,14 +353,19 @@ func _ready() -> void:
 	if SimManager != null:
 		SimManager.set_speed(0.0)
 		audio = SimManager.audio
-		if audio != null:
-			audio.set_muted(false)
 
 	_apply_v13_styling()
 	_configure_scroll_containers()
 	_load_prefs()
+	_apply_audio_prefs()
+	if sim != null and sim.has_method("set_world_size"):
+		sim.set_world_size(_world_size_preset)
 	_apply_safe_area()
 	get_viewport().size_changed.connect(_apply_safe_area)
+
+	# Keep live world node visible underneath the opaque splash layer so hidden shader warmup frames render cleanly.
+	if _world_canvas != null:
+		_world_canvas.visible = true
 
 	_splash = SplashLoadingOverlay.new()
 	add_child(_splash)
@@ -382,6 +406,7 @@ func _ready() -> void:
 		if SaveManager != null:
 			var sres: Dictionary = SaveManager.save_realm_slot("auto", sim)
 			if bool(sres.get("ok", false)):
+				_play_sfx("save", -9.0)
 				_show_toast("Auto-Saved Y%d · %.0f KB" % [sim.year, float(sres.get("size_kb", 0.0))])
 	)
 	if SaveManager != null:
@@ -390,12 +415,11 @@ func _ready() -> void:
 	sim.power_fx_triggered.connect(func(payload: Dictionary) -> void:
 		if director.enabled:
 			var pk: String = str(payload.get("kind", "Event"))
-			var pp: Vector2 = payload.get("pos", WORLD_CENTER) as Vector2
+			var pp: Vector2 = payload.get("pos", _world_center()) as Vector2
 			director.notify_event(pp, pk.replace("_", " ").capitalize(), 1.48, 130.0, pk)
 	)
 	sim.sound_cue.connect(func(sfx: String) -> void:
-		if audio != null:
-			audio.play(sfx, -10.0)
+		_play_sfx(sfx, -10.0)
 	)
 
 	_minimap.camera = _camera
@@ -407,6 +431,7 @@ func _ready() -> void:
 		_renderer.follow_kingdom_id = -1
 		_renderer.follow_agent_id = -1
 		_renderer.glide_to(wp, maxf(_camera.zoom.x, 0.92))
+		_play_sfx("click", -12.0)
 	)
 
 	_build_speed_buttons()
@@ -420,13 +445,35 @@ func _ready() -> void:
 	_prealloc_diplo_pools()
 	_setup_coliseum_modal()
 	_apply_perf_mode(_perf_mode, false)
+	_apply_graphics_quality(_graphics_quality, false)
+	_update_world_size_btns()
+	_update_audio_btns()
 	_update_hud_edge_btn()
 	_apply_safe_area()
 
+	_world_compact_btn.pressed.connect(func() -> void:
+		_bounce_btn(_world_compact_btn)
+		_set_world_size_preset("compact")
+	)
+	_world_standard_btn.pressed.connect(func() -> void:
+		_bounce_btn(_world_standard_btn)
+		_set_world_size_preset("standard")
+	)
+	_world_grand_btn.pressed.connect(func() -> void:
+		_bounce_btn(_world_grand_btn)
+		_set_world_size_preset("grand")
+	)
+	_quality_btn.pressed.connect(func() -> void:
+		_bounce_btn(_quality_btn)
+		_apply_graphics_quality((_graphics_quality + 1) % 3, true)
+		_play_sfx("click", -11.0)
+		_show_toast(_get_quality_label(_graphics_quality))
+	)
 	_saves_btn.pressed.connect(func() -> void:
 		if _is_busy() or _coliseum_open:
 			return
 		_bounce_btn(_saves_btn)
+		_play_sfx("click", -11.0)
 		_close_all_drawers(_saves_panel)
 		_refresh_saves_panel()
 		_show_panel_animated(_saves_panel, Vector2(0.0, 16.0))
@@ -436,24 +483,21 @@ func _ready() -> void:
 		_bounce_btn(_borders_btn)
 		_renderer.user_borders_enabled = not _renderer.user_borders_enabled
 		_borders_btn.text = "Borders: ON" if _renderer.user_borders_enabled else "Borders: OFF"
-		if audio != null:
-			audio.play("tap", -12.0)
+		_play_sfx("click", -12.0)
 		_show_toast("Territory borders shown" if _renderer.user_borders_enabled else "Territory borders hidden")
 	)
 	_perf_mode_btn.text = _get_perf_mode_label(_perf_mode)
 	_perf_mode_btn.pressed.connect(func() -> void:
 		_bounce_btn(_perf_mode_btn)
 		_apply_perf_mode((_perf_mode + 1) % 3, true)
-		if audio != null:
-			audio.play("tap", -12.0)
+		_play_sfx("click", -12.0)
 		_show_toast(_get_perf_mode_label(_perf_mode))
 	)
 	_hud_edge_btn.pressed.connect(func() -> void:
 		_bounce_btn(_hud_edge_btn)
 		var next_mode: String = "safe" if _hud_edge_mode == "smart" else "smart"
 		set_hud_edge_mode(next_mode)
-		if audio != null:
-			audio.play("tap", -12.0)
+		_play_sfx("click", -12.0)
 		_show_toast("HUD Edge: %s" % next_mode.capitalize())
 	)
 	_era_toggle_btn.pressed.connect(func() -> void:
@@ -473,12 +517,12 @@ func _ready() -> void:
 		_bounce_btn(_title_continue_btn)
 		if _boot_loaded_save:
 			_dismiss_title_overlay()
-			if audio != null:
-				audio.play("dawn", -8.0)
+			_play_sfx("era_chime", -8.0)
 		else:
 			_request_load_slot("auto")
 	)
 	_armed_cancel_btn.pressed.connect(func() -> void:
+		_play_sfx("click", -12.0)
 		if _grasp_mode:
 			_set_grasp_mode(false)
 		else:
@@ -487,6 +531,7 @@ func _ready() -> void:
 	_powers_close_btn.pressed.connect(func() -> void: _hide_panel_animated(_powers_dock))
 
 	_diplo_tabs.tab_changed.connect(func(_tab: int) -> void:
+		_play_sfx("tab", -11.0)
 		if _diplo_drawer.visible:
 			_refresh_diplo()
 	)
@@ -518,6 +563,7 @@ func _ready() -> void:
 		if _is_busy() or _coliseum_open:
 			return
 		_bounce_btn(_dir_btn)
+		_play_sfx("click", -11.0)
 		var m: int = director.cycle_mode()
 		_update_director_btn_ui(m)
 		var toast_msg: String = "Director: OFF"
@@ -537,6 +583,7 @@ func _ready() -> void:
 		if _is_busy() or _coliseum_open or _title_overlay.visible:
 			return
 		_bounce_btn(_coliseum_btn)
+		_play_sfx("click", -11.0)
 		_open_coliseum()
 	)
 	_diplo_btn.pressed.connect(func() -> void:
@@ -576,29 +623,51 @@ func _ready() -> void:
 	_new_btn.pressed.connect(func() -> void:
 		if _is_busy():
 			return
+		_play_sfx("click", -11.0)
 		_hide_panel_animated(_menu_panel)
 		_request_new_world()
 	)
 	_day_night_btn.pressed.connect(func() -> void:
+		_bounce_btn(_day_night_btn)
 		_renderer.show_day_night = not _renderer.show_day_night
 		_day_night_btn.text = "Day / Night: ON" if _renderer.show_day_night else "Day / Night: OFF"
+		_play_sfx("click", -12.0)
 	)
 	_perf_btn.pressed.connect(func() -> void:
+		_bounce_btn(_perf_btn)
 		_show_perf_overlay = not _show_perf_overlay
 		_fps_chip.visible = _show_perf_overlay
 		_perf_btn.text = "FPS Overlay: ON" if _show_perf_overlay else "FPS Overlay: OFF"
+		_play_sfx("click", -12.0)
 	)
-	_mute_btn.pressed.connect(func() -> void:
-		if audio != null:
-			var m: bool = audio.toggle_mute()
-			_mute_btn.text = "Audio: MUTED" if m else "Audio: ON"
-			_mute_btn.icon = PixelTheme.get_hud_icon("audio_off" if m else "audio_on")
+	_music_btn.pressed.connect(func() -> void:
+		_bounce_btn(_music_btn)
+		_music_enabled = not _music_enabled
+		_apply_audio_prefs()
+		_save_prefs()
+		_update_audio_btns()
+		_sync_music_context()
+		_play_sfx("click", -12.0)
+		_show_toast("Music: ON" if _music_enabled else "Music: OFF")
+	)
+	_sfx_btn.pressed.connect(func() -> void:
+		_bounce_btn(_sfx_btn)
+		_sfx_enabled = not _sfx_enabled
+		_apply_audio_prefs()
+		_save_prefs()
+		_update_audio_btns()
+		if _sfx_enabled:
+			_play_sfx("click", -11.0)
+		_show_toast("SFX: ON" if _sfx_enabled else "SFX: OFF")
 	)
 	_labels_btn.pressed.connect(func() -> void:
+		_bounce_btn(_labels_btn)
 		_renderer.show_labels = not _renderer.show_labels
 		_labels_btn.text = "City Names: ON" if _renderer.show_labels else "City Names: OFF"
+		_play_sfx("click", -12.0)
 	)
 	_update_btn.pressed.connect(func() -> void:
+		_play_sfx("click", -11.0)
 		_hide_panel_animated(_menu_panel)
 		_open_updates()
 	)
@@ -614,15 +683,13 @@ func _ready() -> void:
 			_renderer.follow_kingdom_id = -1
 			_renderer.follow_agent_id = _inspected_agent_id
 			_insp_follow_btn.text = "Following"
-			if audio != null:
-				audio.play("tap", -12.0)
+			_play_sfx("click", -12.0)
 		elif _inspected_kingdom_id >= 0:
 			director.disable()
 			_update_director_btn_ui(-1)
 			_renderer.follow_agent_id = -1
 			_renderer.follow_kingdom_id = _inspected_kingdom_id
-			if audio != null:
-				audio.play("tap", -12.0)
+			_play_sfx("click", -12.0)
 	)
 
 	_watch_btn.pressed.connect(func() -> void:
@@ -630,18 +697,19 @@ func _ready() -> void:
 			return
 		_bounce_btn(_watch_btn)
 		_dismiss_title_overlay()
-		_renderer.glide_to(WORLD_CENTER, 0.72)
-		if audio != null:
-			audio.play("dawn", -8.0)
+		_renderer.glide_to(_world_center(), 0.72)
+		_play_sfx("era_chime", -8.0)
 	)
 	_title_new_btn.pressed.connect(func() -> void:
 		if _is_busy():
 			return
 		_bounce_btn(_title_new_btn)
+		_play_sfx("click", -11.0)
 		_request_new_world()
 	)
 	_title_upd_btn.pressed.connect(func() -> void:
 		_bounce_btn(_title_upd_btn)
+		_play_sfx("click", -11.0)
 		_open_updates()
 	)
 
@@ -656,6 +724,21 @@ func _notification(what: int) -> void:
 
 
 func _exit_tree() -> void:
+	if _splash != null and is_instance_valid(_splash) and _splash.has_method("_kill_fade_tween"):
+		_splash.call("_kill_fade_tween")
+	if _title_fade_tw != null and is_instance_valid(_title_fade_tw):
+		_title_fade_tw.kill()
+		_title_fade_tw = null
+	for tw_v in _panel_tweens.values():
+		var tw: Tween = tw_v as Tween
+		if tw != null and is_instance_valid(tw):
+			tw.kill()
+	_panel_tweens.clear()
+	for btw_v in _bounce_tweens.values():
+		var btw: Tween = btw_v as Tween
+		if btw != null and is_instance_valid(btw):
+			btw.kill()
+	_bounce_tweens.clear()
 	if audio != null:
 		audio.shutdown()
 
@@ -696,6 +779,7 @@ func _input(event: InputEvent) -> void:
 							_update_grasp_pill_text()
 							_clear_hover_cue()
 							_renderer.push_world_banner("Grasped %s" % _grasp_entity_name, PixelTheme.COL_GOLD, wp_g)
+							_play_sfx("grasp_pick", -8.0)
 							_haptic(16)
 							get_viewport().set_input_as_handled()
 				elif _grasp_dragging:
@@ -707,6 +791,7 @@ func _input(event: InputEvent) -> void:
 					_update_grasp_pill_text()
 					if bool(rel.get("ok", false)):
 						_renderer.push_world_banner("Released %s" % str(rel.get("kind", "unit")).capitalize(), PixelTheme.COL_EMERALD, rel.get("pos", wp_r) as Vector2)
+						_play_sfx("grasp_drop", -8.0)
 						_haptic(18)
 					get_viewport().set_input_as_handled()
 		elif event is InputEventMouseMotion and _grasp_dragging:
@@ -732,6 +817,7 @@ func _input(event: InputEvent) -> void:
 					_grasp_pointer_idx = st_g.index
 					_grasp_entity_name = _resolve_grasp_entity_name(gres_t)
 					_update_grasp_pill_text()
+					_play_sfx("grasp_pick", -8.0)
 					_haptic(16)
 					get_viewport().set_input_as_handled()
 			elif not st_g.pressed and _grasp_dragging and st_g.index == _grasp_pointer_idx:
@@ -744,6 +830,7 @@ func _input(event: InputEvent) -> void:
 				_update_grasp_pill_text()
 				if bool(rel_t.get("ok", false)):
 					_renderer.push_world_banner("Released %s" % str(rel_t.get("kind", "unit")).capitalize(), PixelTheme.COL_EMERALD, rel_t.get("pos", wp_sr) as Vector2)
+					_play_sfx("grasp_drop", -8.0)
 					_haptic(18)
 				get_viewport().set_input_as_handled()
 		elif event is InputEventScreenDrag and _grasp_dragging:
@@ -1083,8 +1170,8 @@ func _apply_safe_area() -> void:
 	var avail_right: float = vp_size.x - (safe_right if _hud_edge_mode == "safe" else HUD_EDGE_PAD)
 	var avail_cx: float = (avail_left + avail_right) * 0.5
 	var avail_h: float = vp_size.y - bot_pad - dr_top
-	var mp_w: float = minf(552.0, avail_right - avail_left)
-	var mp_h: float = minf(468.0, avail_h)
+	var mp_w: float = minf(576.0, avail_right - avail_left)
+	var mp_h: float = minf(512.0, avail_h)
 	var mp_y: float = maxf(dr_top, roundf(dr_top + (avail_h - mp_h) * 0.5))
 	_set_ctrl_rect(_menu_panel, roundf(avail_cx - mp_w * 0.5), mp_y, mp_w, mp_h)
 	if _saves_panel != null:
@@ -1110,7 +1197,7 @@ func _layout_fps_chip() -> void:
 	if _era_popover != null and _era_popover.visible:
 		fx = _era_popover.position.x
 		fy = _era_popover.position.y + _era_popover.size.y + 6.0
-	_set_ctrl_rect(_fps_chip, fx, fy, 138.0, 26.0)
+	_set_ctrl_rect(_fps_chip, fx, fy, 268.0, 26.0)
 
 
 func _layout_toast_pill() -> void:
@@ -1128,11 +1215,27 @@ func _start_boot_load() -> void:
 	_is_initial_boot = true
 	_enter_after_load = false
 	_boot_loading = true
+	_has_era_initialized = false
+	if _world_canvas != null:
+		_world_canvas.visible = true
 	if _renderer != null and _renderer.has_method("set_title_mode"):
 		_renderer.set_title_mode(true)
 	if _splash != null:
 		_splash.snap_visible("Awakening the Realm...")
-	_loader.start_boot(true)
+	_begin_staggered_boot()
+
+
+func _begin_staggered_boot() -> void:
+	var tree: SceneTree = get_tree()
+	# Stagger boot across frames so theme/audio preload completes before heavy generation begins.
+	if tree != null:
+		await tree.process_frame
+		if not is_inside_tree():
+			return
+	if sim != null and sim.has_method("set_world_size"):
+		sim.set_world_size(_world_size_preset)
+	if _loader != null:
+		_loader.start_boot(true)
 
 
 func _request_new_world() -> void:
@@ -1142,7 +1245,12 @@ func _request_new_world() -> void:
 	_enter_after_load = true
 	_boot_loaded_save = false
 	_boot_loading = true
+	_has_era_initialized = false
 	_prepare_for_world_swap()
+	if _world_canvas != null:
+		_world_canvas.visible = true
+	if sim != null and sim.has_method("set_world_size"):
+		sim.set_world_size(_world_size_preset)
 	if _splash != null:
 		_splash.snap_visible("Forging a New Continent...")
 	_loader.start_new_world()
@@ -1206,16 +1314,22 @@ func _on_loader_finished(ok: bool, msg: String, was_load: bool) -> void:
 	_minimap.camera = _camera
 	if _minimap.has_method("invalidate"):
 		_minimap.invalidate()
+	if _world_canvas != null:
+		_world_canvas.visible = true
+	if _renderer != null and _renderer.has_method("set_graphics_quality"):
+		_renderer.set_graphics_quality(_graphics_quality)
 	_refresh_continue_btn()
 	_refresh_hud()
+	if sim != null:
+		sim.hud_dirty = false
+		sim.minimap_dirty = false
+		sim.diplo_dirty = false
 	_diplo_dirty = true
 	if _diplo_drawer.visible:
 		_refresh_diplo()
+	_has_era_initialized = true
 
-	if _splash != null:
-		_splash.dismiss()
-
-	if not _shown_crash_recovery and _loader != null and _loader.recovered_from_crash:
+	if ok and not _shown_crash_recovery and _loader != null and _loader.recovered_from_crash:
 		_shown_crash_recovery = true
 		_show_toast("Recovered from an earlier crash - details saved", 4.5)
 	elif not msg.is_empty():
@@ -1230,9 +1344,18 @@ func _on_loader_finished(ok: bool, msg: String, was_load: bool) -> void:
 		_dismiss_title_overlay()
 	elif _renderer != null and _renderer.has_method("set_title_mode"):
 		_renderer.set_title_mode(_title_overlay.visible)
+
+	# Keep live world visible underneath the opaque splash layer and warm up shaders for 3 hidden frames.
+	if _renderer != null and _renderer.has_method("render_frame"):
+		_renderer.render_frame(0.016, 0.0)
+	if _splash != null:
+		_splash.finish_with_warmup(get_tree())
+
+	_sync_music_context()
+	if audio != null and _renderer != null:
+		audio.update_world_ambience(_renderer.zoom_tier, _renderer.water_ratio, _renderer.city_proximity, _coliseum_open)
 	if ok and (was_load or enter_now or not _title_overlay.visible):
-		if audio != null:
-			audio.play("dawn", -8.0)
+		_play_sfx("era_chime", -8.0)
 
 
 func _clear_inspector_selection() -> void:
@@ -1376,10 +1499,12 @@ func _apply_v13_styling() -> void:
 	_labels_btn.icon = PixelTheme.get_hud_icon("labels")
 	_borders_btn.icon = PixelTheme.get_hud_icon("borders")
 	_day_night_btn.icon = PixelTheme.get_hud_icon("daynight")
+	_quality_btn.icon = PixelTheme.get_hud_icon("perf")
 	_perf_mode_btn.icon = PixelTheme.get_hud_icon("perf")
 	_perf_btn.icon = PixelTheme.get_hud_icon("perf")
 	_hud_edge_btn.icon = PixelTheme.get_hud_icon("borders")
-	_mute_btn.icon = PixelTheme.get_hud_icon("audio_on")
+	_music_btn.icon = PixelTheme.get_hud_icon("audio_on")
+	_sfx_btn.icon = PixelTheme.get_hud_icon("audio_on")
 	_update_btn.icon = PixelTheme.get_hud_icon("update")
 
 	_close_menu_btn.add_theme_stylebox_override("normal", _solid_gold_btn_sb)
@@ -1519,6 +1644,7 @@ func _dismiss_title_overlay() -> void:
 		_title_overlay.visible = false
 		_title_overlay.modulate.a = 1.0
 		_set_hud_chrome_visible(true)
+		_sync_music_context()
 	)
 
 
@@ -1547,6 +1673,7 @@ func _show_panel_animated(panel: Control, slide_offset: Vector2) -> void:
 	tw.tween_property(panel, "modulate:a", 1.0, 0.18)
 	tw.tween_property(panel, "position", rest_pos, 0.20)
 	_panel_tweens[pid_k] = tw
+	_play_sfx("drawer_open", -10.0)
 	_sync_drawer_button_states()
 	_sync_chronicle_box_visibility()
 
@@ -1566,6 +1693,7 @@ func _hide_panel_animated(panel: Control) -> void:
 		return
 	panel.visible = false
 	panel.modulate.a = 1.0
+	_play_sfx("drawer_close", -11.0)
 	_sync_drawer_button_states()
 	_sync_chronicle_box_visibility()
 	if panel == _era_popover:
@@ -1918,12 +2046,126 @@ func _apply_insp_stats_collapse() -> void:
 
 
 func _show_toast(msg: String, duration: float = 2.6) -> void:
-	if _toast_pill == null or _toast_lbl == null:
+	if _toast_pill == null or _toast_lbl == null or _coliseum_open:
 		return
 	_toast_lbl.text = msg
 	_toast_pill.visible = true
 	_toast_pill.modulate.a = 1.0
 	_toast_t = duration
+
+
+func _world_center() -> Vector2:
+	if sim != null and sim.world != null:
+		var h: float = float(sim.world.world_px) * 0.5
+		if h > 1.0:
+			return Vector2(h, h)
+	return WORLD_CENTER
+
+
+func _play_sfx(id: String, vol_db: float = -8.0, pan: float = 0.0) -> void:
+	if audio == null or id.is_empty():
+		return
+	if audio.has_method("play_sfx"):
+		audio.play_sfx(id, pan, vol_db)
+	elif audio.has_method("play"):
+		audio.play(id, vol_db)
+
+
+func _play_power_sfx(power_id: String) -> void:
+	match power_id:
+		"meteor_shower", "erupt":
+			_play_sfx("meteor", -6.0)
+		"lightning", "storm", "tornado":
+			_play_sfx("lightning", -6.0)
+		"quake", "apex_raid", "blight_seed":
+			_play_sfx("quake", -6.0)
+		"spark_war":
+			_play_sfx("war_horn", -7.0)
+		_:
+			_play_sfx("bless", -7.0)
+
+
+func _sync_music_context() -> void:
+	if audio == null or not audio.has_method("set_music_context"):
+		return
+	var target_ctx: String = "overworld"
+	if _coliseum_open:
+		target_ctx = "coliseum"
+	elif _title_overlay != null and _title_overlay.visible:
+		target_ctx = "title"
+	elif sim != null and sim.total_wars >= 3:
+		target_ctx = "war"
+	if target_ctx != _last_music_ctx:
+		_last_music_ctx = target_ctx
+		audio.set_music_context(target_ctx)
+
+
+func _get_quality_label(q: int) -> String:
+	match q:
+		0:
+			return "Quality: Low"
+		2:
+			return "Quality: High"
+		_:
+			return "Quality: Bal"
+
+
+func _apply_graphics_quality(q: int, persist: bool) -> void:
+	_graphics_quality = clampi(q, 0, 2)
+	if _quality_btn != null:
+		_quality_btn.text = _get_quality_label(_graphics_quality)
+	if _renderer != null and _renderer.has_method("set_graphics_quality"):
+		_renderer.set_graphics_quality(_graphics_quality)
+	if persist:
+		_save_prefs()
+
+
+func _set_world_size_preset(preset: String) -> void:
+	var norm: String = preset.strip_edges().to_lower()
+	if not WORLD_SIZE_PRESETS.has(norm):
+		norm = "standard"
+	_world_size_preset = norm
+	if sim != null and sim.has_method("set_world_size"):
+		sim.set_world_size(_world_size_preset)
+	_update_world_size_btns()
+	_save_prefs()
+	_play_sfx("click", -11.0)
+	_show_toast("World Size: %s (applies on New World)" % _world_size_preset.capitalize())
+
+
+func _update_world_size_btns() -> void:
+	if _world_compact_btn != null:
+		_style_toggle_btn(_world_compact_btn, _world_size_preset == "compact")
+	if _world_standard_btn != null:
+		_style_toggle_btn(_world_standard_btn, _world_size_preset == "standard")
+	if _world_grand_btn != null:
+		_style_toggle_btn(_world_grand_btn, _world_size_preset == "grand")
+
+
+func _apply_audio_prefs() -> void:
+	if audio == null:
+		return
+	if audio.has_method("set_muted"):
+		audio.set_muted(false)
+	if audio.has_method("set_music_enabled"):
+		audio.set_music_enabled(_music_enabled)
+	if audio.has_method("set_sfx_enabled"):
+		audio.set_sfx_enabled(_sfx_enabled)
+	if audio.has_method("set_music_volume"):
+		audio.set_music_volume(_music_volume)
+	if audio.has_method("set_sfx_volume"):
+		audio.set_sfx_volume(_sfx_volume)
+
+
+func _update_audio_btns() -> void:
+	if _music_btn != null:
+		_music_btn.text = "Music: ON" if _music_enabled else "Music: OFF"
+		_music_btn.icon = PixelTheme.get_hud_icon("audio_on" if _music_enabled else "audio_off")
+		_style_toggle_btn(_music_btn, _music_enabled)
+	if _sfx_btn != null:
+		_sfx_btn.text = "SFX: ON" if _sfx_enabled else "SFX: OFF"
+		_sfx_btn.icon = PixelTheme.get_hud_icon("audio_on" if _sfx_enabled else "audio_off")
+		_style_toggle_btn(_sfx_btn, _sfx_enabled)
 
 
 func _get_perf_mode_label(mode: int) -> String:
@@ -1938,6 +2180,7 @@ func _get_perf_mode_label(mode: int) -> String:
 
 func _load_prefs() -> void:
 	var cfg := ConfigFile.new()
+	var needs_save: bool = false
 	if cfg.load(PREFS_PATH) == OK:
 		_perf_mode = clampi(int(cfg.get_value("display", "perf_mode", 0)), 0, 2)
 		var em: String = str(cfg.get_value("display", "hud_edge_mode", "smart")).strip_edges().to_lower()
@@ -1949,17 +2192,54 @@ func _load_prefs() -> void:
 			cfg.set_value("display", "perf_mode", _perf_mode)
 			cfg.set_value("display", "hud_edge_mode", _hud_edge_mode)
 			cfg.set_value("display", "perf_migrated_v151", true)
+			needs_save = true
+
+		# One-time v15.2.0 graphics quality migration (default Balanced = 1)
+		var q_migrated: bool = bool(cfg.get_value("display", "quality_migrated_v152", false))
+		if not q_migrated:
+			_graphics_quality = 1
+			cfg.set_value("display", "graphics_quality", _graphics_quality)
+			cfg.set_value("display", "quality_migrated_v152", true)
+			needs_save = true
+		else:
+			_graphics_quality = clampi(int(cfg.get_value("display", "graphics_quality", 1)), 0, 2)
+
+		var ws: String = str(cfg.get_value("world", "size_preset", "standard")).strip_edges().to_lower()
+		_world_size_preset = ws if WORLD_SIZE_PRESETS.has(ws) else "standard"
+
+		# Audio prefs with backward compatibility for legacy audio_muted key
+		var legacy_muted: bool = bool(cfg.get_value("audio", "audio_muted", false))
+		_music_enabled = bool(cfg.get_value("audio", "music_enabled", not legacy_muted))
+		_sfx_enabled = bool(cfg.get_value("audio", "sfx_enabled", not legacy_muted))
+		_music_volume = clampf(float(cfg.get_value("audio", "music_volume", 0.75)), 0.0, 1.0)
+		_sfx_volume = clampf(float(cfg.get_value("audio", "sfx_volume", 0.85)), 0.0, 1.0)
+		if needs_save:
 			cfg.save(PREFS_PATH)
 	else:
 		_perf_mode = 0
+		_graphics_quality = 1
 		_hud_edge_mode = "smart"
+		_world_size_preset = "standard"
+		_music_enabled = true
+		_sfx_enabled = true
+		_music_volume = 0.75
+		_sfx_volume = 0.85
 
 
 func _save_prefs() -> void:
 	var cfg := ConfigFile.new()
+	cfg.load(PREFS_PATH)
 	cfg.set_value("display", "perf_mode", _perf_mode)
+	cfg.set_value("display", "graphics_quality", _graphics_quality)
 	cfg.set_value("display", "hud_edge_mode", _hud_edge_mode)
 	cfg.set_value("display", "perf_migrated_v151", true)
+	cfg.set_value("display", "quality_migrated_v152", true)
+	cfg.set_value("world", "size_preset", _world_size_preset)
+	cfg.set_value("audio", "music_enabled", _music_enabled)
+	cfg.set_value("audio", "sfx_enabled", _sfx_enabled)
+	cfg.set_value("audio", "music_volume", _music_volume)
+	cfg.set_value("audio", "sfx_volume", _sfx_volume)
+	cfg.set_value("audio", "audio_muted", (not _music_enabled) and (not _sfx_enabled))
 	cfg.save(PREFS_PATH)
 
 
@@ -1969,6 +2249,8 @@ func _apply_perf_mode(mode: int, persist: bool) -> void:
 		_perf_mode_btn.text = _get_perf_mode_label(_perf_mode)
 	if _renderer != null and _renderer.has_method("set_cool_mode"):
 		_renderer.set_cool_mode(_perf_mode == 1)
+	if _renderer != null and _renderer.has_method("set_graphics_quality") and _perf_mode != 1:
+		_renderer.set_graphics_quality(_graphics_quality)
 	var target_fps: int = 30 if _perf_mode == 1 else (60 if _perf_mode == 0 else 0)
 	if target_fps != _last_max_fps:
 		_last_max_fps = target_fps
@@ -2013,8 +2295,7 @@ func _jump_to_hotspot() -> void:
 	_renderer.glide_to(wp, zm)
 	_show_toast(str(hs.get("label", "Heading to action!")), 3.0)
 	_haptic(18)
-	if audio != null:
-		audio.play("tap", -12.0)
+	_play_sfx("click", -12.0)
 
 
 func _on_milestone_unlocked(_mid: String, title: String, _detail: String) -> void:
@@ -2074,6 +2355,7 @@ func _open_coliseum() -> void:
 
 func _on_coliseum_opened() -> void:
 	_coliseum_open = true
+	_pending_coliseum_toast = ""
 	_disarm_power()
 	_cancel_divine_grasp()
 	_clear_hover_cue()
@@ -2085,6 +2367,9 @@ func _on_coliseum_opened() -> void:
 		_fps_chip.visible = false
 	if _toast_pill != null:
 		_toast_pill.visible = false
+	_toast_t = 0.0
+	if _chronicle_box != null:
+		_chronicle_box.visible = false
 	if _world_canvas != null:
 		_world_canvas.visible = false
 		_world_canvas.process_mode = Node.PROCESS_MODE_DISABLED
@@ -2092,6 +2377,9 @@ func _on_coliseum_opened() -> void:
 		_camera.enabled = false
 	if _renderer != null:
 		_renderer.suspend_for_coliseum()
+	_sync_music_context()
+	if audio != null and audio.has_method("update_world_ambience"):
+		audio.update_world_ambience(0.0, 0.0, 0.0, true)
 
 
 func _on_coliseum_closed(_last_results: Array) -> void:
@@ -2111,6 +2399,13 @@ func _on_coliseum_closed(_last_results: Array) -> void:
 		_fps_chip.visible = _show_perf_overlay
 	_diplo_dirty = true
 	_refresh_hud()
+	_sync_music_context()
+	if audio != null and _renderer != null and audio.has_method("update_world_ambience"):
+		audio.update_world_ambience(_renderer.zoom_tier, _renderer.water_ratio, _renderer.city_proximity, false)
+	if not _pending_coliseum_toast.is_empty():
+		var msg_p: String = _pending_coliseum_toast
+		_pending_coliseum_toast = ""
+		_show_toast(msg_p, 3.2)
 	if _inspector_panel != null and _inspector_panel.visible:
 		if _inspected_agent_id >= 0:
 			var ag: Dictionary = sim.get_agent_by_id(_inspected_agent_id)
@@ -2127,7 +2422,11 @@ func _on_coliseum_fallout_applied(result: Dictionary) -> void:
 	_diplo_dirty = true
 	var diplo_out: String = str(result.get("diplomacy_outcome", ""))
 	if not diplo_out.is_empty():
-		_show_toast("Arena Decree: %s" % diplo_out.replace("_", " ").capitalize(), 3.2)
+		var msg_f: String = "Arena Decree: %s" % diplo_out.replace("_", " ").capitalize()
+		if _coliseum_open:
+			_pending_coliseum_toast = msg_f
+		else:
+			_show_toast(msg_f, 3.2)
 
 
 func _resolve_grasp_entity_name(gres: Dictionary) -> String:
@@ -2180,8 +2479,7 @@ func _set_grasp_mode(on: bool) -> void:
 		_update_grasp_pill_text()
 		_armed_pill.visible = true
 		_layout_toast_pill()
-		if audio != null:
-			audio.play("tap", -12.0)
+		_play_sfx("click", -12.0)
 	else:
 		_cancel_divine_grasp()
 
@@ -2308,7 +2606,7 @@ func _wire_scroll_safe_btn(btn: Button, scroll: ScrollContainer, on_tap: Callabl
 
 func _configure_scroll_containers() -> void:
 	var scrolls: Array[ScrollContainer] = [
-		_emp_scroll, _war_scroll, _won_scroll, _chronicle_scroll, _insp_body_scroll, _saves_scroll,
+		_emp_scroll, _war_scroll, _won_scroll, _chronicle_scroll, _insp_body_scroll, _saves_scroll, _menu_cols_scroll,
 	]
 	for sc: ScrollContainer in scrolls:
 		if sc == null:
@@ -2360,6 +2658,8 @@ func _build_saves_pool() -> void:
 				return
 			var cap_sid: String = str(_save_slot_pool[slot_idx]["sid"])
 			var sr: Dictionary = SaveManager.save_realm_slot(cap_sid, sim)
+			if bool(sr.get("ok", false)):
+				_play_sfx("save", -8.0)
 			_show_toast(str(sr.get("msg", "Saved")))
 			_refresh_saves_panel()
 		)
@@ -2480,6 +2780,7 @@ func _build_speed_buttons() -> void:
 		var spd: float = speeds[i]
 		btn.pressed.connect(func() -> void:
 			_bounce_btn(btn)
+			_play_sfx("click", -12.0)
 			_set_speed(spd)
 		)
 		_spd_row.add_child(btn)
@@ -2503,6 +2804,7 @@ func _build_lens_buttons() -> void:
 		var lv: int = int(d[2])
 		btn.pressed.connect(func() -> void:
 			_bounce_btn(btn)
+			_play_sfx("click", -12.0)
 			_renderer.lens = lv
 			_renderer.show_borders = (lv != WorldObserverRenderer.Lens.BIOMES)
 			_renderer.show_war_lines = (lv != WorldObserverRenderer.Lens.BIOMES)
@@ -2607,6 +2909,7 @@ func _cast_armed_power_at(wp: Vector2, charge_mult: float) -> void:
 	var msg: String = ("%s (%.1fx)" % [base_msg, charge_mult]) if charge_mult > 1.05 else base_msg
 	if bool(res.get("ok", false)):
 		_diplo_dirty = true
+		_play_power_sfx(_armed_power)
 		_haptic(22)
 		_renderer.push_world_banner(msg, res.get("color", _armed_power_color) as Color, wp)
 	else:
@@ -2640,6 +2943,7 @@ func _build_powers_dock() -> void:
 		var cap_tab: String = tab_name
 		tb.pressed.connect(func() -> void:
 			_bounce_btn(tb)
+			_play_sfx("tab", -11.0)
 			_active_power_tab = cap_tab
 			_refresh_powers_grid()
 		)
@@ -2813,12 +3117,14 @@ func _on_inspector_quick_slot(slot: int) -> void:
 			_renderer.push_world_banner(str(bres.get("msg", "Blessed!")), bres.get("color", PixelTheme.COL_GOLD) as Color, ap)
 			_render_agent_inspector(sim.get_agent_by_id(_inspected_agent_id))
 			if bool(bres.get("ok", false)):
+				_play_sfx("bless", -7.0)
 				_haptic(20)
 		elif slot == 1:
 			var pres: Dictionary = sim.promote_agent(_inspected_agent_id)
 			_renderer.push_world_banner(str(pres.get("msg", "Crowned!")), pres.get("color", PixelTheme.COL_GOLD) as Color, ap)
 			_render_agent_inspector(sim.get_agent_by_id(_inspected_agent_id))
 			if bool(pres.get("ok", false)):
+				_play_sfx("bless", -7.0)
 				_haptic(22)
 		elif slot == 2:
 			var akid: int = int(ag["kingdom_id"])
@@ -2829,11 +3135,13 @@ func _on_inspector_quick_slot(slot: int) -> void:
 				var wres: Dictionary = sim.cast_power("spark_war", kp)
 				if bool(wres.get("ok", false)):
 					_diplo_dirty = true
+					_play_sfx("war_horn", -7.0)
 					_haptic(22)
 				_renderer.push_world_banner(str(wres.get("msg", "War")), wres.get("color", PixelTheme.COL_GOLD) as Color, kp)
 		else:
 			var mres: Dictionary = sim.cast_power("meteor_shower", ap)
 			if bool(mres.get("ok", false)):
+				_play_sfx("meteor", -6.0)
 				_haptic(24)
 			_renderer.push_world_banner(str(mres.get("msg", "Meteor")), mres.get("color", PixelTheme.COL_GOLD) as Color, ap)
 		return
@@ -2870,6 +3178,7 @@ func _on_inspector_quick_slot(slot: int) -> void:
 	var res: Dictionary = sim.cast_power(pid, target_p)
 	if bool(res.get("ok", false)):
 		_diplo_dirty = true
+		_play_power_sfx(pid)
 		_haptic(22)
 		_renderer.push_world_banner(str(res.get("msg", pid)), res.get("color", PixelTheme.COL_GOLD) as Color, target_p)
 	else:
@@ -2939,23 +3248,24 @@ func _process(delta: float) -> void:
 		_audio_mix_timer += delta
 		if _audio_mix_timer >= AUDIO_MIX_INTERVAL:
 			_audio_mix_timer = 0.0
-			var is_night_now: bool = bool(_renderer.call("is_night")) if (_renderer != null and _renderer.has_method("is_night")) else (_renderer != null and _renderer.show_day_night and (sim.month >= 10 or sim.month <= 2))
-			var cam_z: float = _camera.zoom.x if _camera != null else 1.0
-			if audio.has_method("update_weather_mix"):
-				audio.update_weather_mix(sim.get_weather_state(), cam_z, is_night_now)
-			else:
-				audio.update_ambience(
-					GameConstants.DayPhase.NIGHT if is_night_now else GameConstants.DayPhase.DAY,
-					GameConstants.Weather.RAIN if sim.weather > 0 else GameConstants.Weather.CLEAR,
-					AUDIO_MIX_INTERVAL
+			if audio.has_method("update_world_ambience") and _renderer != null:
+				audio.update_world_ambience(
+					_renderer.zoom_tier,
+					_renderer.water_ratio,
+					_renderer.city_proximity,
+					_coliseum_open
 				)
+			elif audio.has_method("update_weather_mix"):
+				var is_night_now: bool = bool(_renderer.call("is_night")) if (_renderer != null and _renderer.has_method("is_night")) else (_renderer != null and _renderer.show_day_night and (sim.month >= 10 or sim.month <= 2))
+				var cam_z: float = _camera.zoom.x if _camera != null else 1.0
+				audio.update_weather_mix(sim.get_weather_state(), cam_z, is_night_now)
 
 	if _title_overlay.visible and _camera != null:
 		_title_orbit_t += delta * 0.10
-		var center: float = float(RealmWorldGen.WORLD_PX) * 0.5
+		var center_v: Vector2 = _world_center()
 		var orbit_z: float = maxf(0.70, _renderer.get_min_zoom())
 		_camera.zoom = Vector2(orbit_z, orbit_z)
-		_camera.position = Vector2(center + cos(_title_orbit_t) * 420.0, center + sin(_title_orbit_t * 0.72) * 280.0)
+		_camera.position = Vector2(center_v.x + cos(_title_orbit_t) * 420.0, center_v.y + sin(_title_orbit_t * 0.72) * 280.0)
 		_renderer.clamp_camera()
 	elif director.enabled:
 		director.update(delta, sim, _camera, _renderer.get_min_zoom())
@@ -2963,26 +3273,18 @@ func _process(delta: float) -> void:
 
 	var clamped: float = minf(delta, MAX_FRAME_DELTA)
 	if not is_paused and speed_mult > 0.0:
-		_accum += clamped * speed_mult
-		if _accum > TICK_DT * 8.0:
-			_accum = TICK_DT * 8.0
-		var sim_start_usec: int = Time.get_ticks_usec()
-		if speed_mult >= 4.0:
-			var steps_run: int = 0
-			while _accum >= TICK_DT and steps_run < 2:
-				var pending_ticks: float = _accum / TICK_DT
-				var batch_mult: float = clampf(pending_ticks * 0.5 if steps_run == 0 else pending_ticks, 1.0, 2.5 if steps_run == 0 else 2.0)
-				var consume: float = minf(TICK_DT * batch_mult, _accum)
-				_accum -= consume
-				sim.step_fast(consume, true)
-				steps_run += 1
-				if (Time.get_ticks_usec() - sim_start_usec) >= SIM_BUDGET_USEC:
-					break
+		if sim.has_method("step_budgeted"):
+			sim.step_budgeted(clamped, speed_mult, TICK_DT)
+			_accum = fposmod(_accum + clamped * speed_mult, TICK_DT)
 		else:
+			_accum += clamped * speed_mult
+			if _accum > TICK_DT * 8.0:
+				_accum = TICK_DT * 8.0
+			var sim_start_usec: int = Time.get_ticks_usec()
 			var normal_steps: int = 0
 			while _accum >= TICK_DT and normal_steps < 4:
 				_accum -= TICK_DT
-				sim.step_fast(TICK_DT, false)
+				sim.step_fast(TICK_DT, speed_mult >= 4.0)
 				normal_steps += 1
 				if (Time.get_ticks_usec() - sim_start_usec) >= SIM_BUDGET_USEC:
 					break
@@ -2990,13 +3292,14 @@ func _process(delta: float) -> void:
 	_border_timer += delta
 	if _border_timer >= BORDER_REBUILD_INTERVAL:
 		_border_timer = 0.0
-		sim.rebuild_border_if_dirty()
+		if sim.borders_dirty:
+			sim.rebuild_border_if_dirty()
 
 	var alpha: float = clampf(_accum / TICK_DT, 0.0, 1.0)
 	_renderer.render_frame(delta, alpha)
 
 	_minimap_calm_t += delta
-	var cam_moved: bool = true
+	var cam_moved: bool = false
 	if _camera != null:
 		var cur_cam: Vector2 = _camera.get_screen_center_position()
 		var cur_z: float = _camera.zoom.x
@@ -3004,21 +3307,36 @@ func _process(delta: float) -> void:
 		if cam_moved:
 			_minimap_last_cam = cur_cam
 			_minimap_last_zoom = cur_z
-	if cam_moved or _minimap_calm_t >= MINIMAP_CALM_INTERVAL:
+	if cam_moved:
 		_minimap.refresh(_minimap_calm_t)
 		_minimap_calm_t = 0.0
 
 	_diplo_elapsed += delta
-	if _diplo_drawer.visible:
-		if _diplo_tabs.current_tab != _diplo_last_tab:
-			_refresh_diplo()
-		elif _diplo_dirty and (_diplo_elapsed - _diplo_last_refresh_t) >= DIPLO_REFRESH_CAP:
-			_refresh_diplo()
+	if _diplo_drawer.visible and _diplo_tabs.current_tab != _diplo_last_tab:
+		var t_tab_u: int = Time.get_ticks_usec()
+		sim.diplo_dirty = false
+		_refresh_diplo()
+		_last_ui_ms = float(Time.get_ticks_usec() - t_tab_u) * 0.001
 
-	_hud_timer += delta
-	if _hud_timer >= 0.65:
-		_hud_timer = 0.0
-		_refresh_hud()
+	# Timer-coalesced dirty-flag UI refresh (0.4s fixed interval) with micro-profiler timing
+	_ui_coalesce_timer += delta
+	if _ui_coalesce_timer >= HUD_COALESCE_INTERVAL:
+		_ui_coalesce_timer = 0.0
+		var ui_t0: int = Time.get_ticks_usec()
+		var did_ui_work: bool = false
+		if sim.hud_dirty:
+			sim.hud_dirty = false
+			_refresh_hud()
+			did_ui_work = true
+		if sim.minimap_dirty:
+			sim.minimap_dirty = false
+			_minimap.refresh(HUD_COALESCE_INTERVAL)
+			_minimap_calm_t = 0.0
+			did_ui_work = true
+		if _diplo_drawer.visible and (sim.diplo_dirty or _diplo_dirty):
+			sim.diplo_dirty = false
+			_refresh_diplo()
+			did_ui_work = true
 		if _inspector_panel.visible and _inspected_agent_id >= 0:
 			var live_a: Dictionary = sim.get_agent_by_id(_inspected_agent_id)
 			if live_a.is_empty() or float(live_a["hp"]) <= 0.0:
@@ -3029,6 +3347,9 @@ func _process(delta: float) -> void:
 				_renderer.follow_agent_id = -1
 			else:
 				_render_agent_inspector(live_a)
+			did_ui_work = true
+		if did_ui_work:
+			_last_ui_ms = float(Time.get_ticks_usec() - ui_t0) * 0.001
 
 	if _toast_t > 0.0:
 		_toast_t -= delta
@@ -3040,9 +3361,15 @@ func _process(delta: float) -> void:
 	if _show_perf_overlay:
 		_frame_ms_avg = lerpf(_frame_ms_avg, delta * 1000.0, 0.12)
 		_fps_timer += delta
-		if _fps_timer >= 0.5:
+		if _fps_timer >= 0.4:
 			_fps_timer = 0.0
-			_fps_lbl.text = "%d FPS · %.1fms" % [Engine.get_frames_per_second(), _frame_ms_avg]
+			var fps_now: int = Engine.get_frames_per_second()
+			var frame_ms_i: int = int(round(_frame_ms_avg))
+			var sim_ms_i: int = int(round(sim.last_sim_ms))
+			var draw_ms_i: int = int(round(_renderer.last_draw_ms if _renderer != null else 0.0))
+			var ui_ms_i: int = int(round(_last_ui_ms))
+			var dc_now: int = _renderer.last_draw_calls if _renderer != null else 0
+			_fps_lbl.text = "%d FPS · %dms | S%d D%d U%d | DC %d" % [fps_now, frame_ms_i, sim_ms_i, draw_ms_i, ui_ms_i, dc_now]
 
 	_update_hover_cue(delta)
 
@@ -3087,6 +3414,8 @@ func _refresh_era_popover() -> void:
 func _refresh_hud() -> void:
 	var era_t: String = sim.era_name
 	if era_t != _last_era_txt:
+		if _has_era_initialized and not _last_era_txt.is_empty() and not _title_overlay.visible and not _coliseum_open:
+			_play_sfx("era_chime", -7.0)
 		_era_lbl.text = era_t
 		_last_era_txt = era_t
 		var em: Dictionary = sim.get_era_modifiers()
@@ -3135,11 +3464,14 @@ func _refresh_hud() -> void:
 		_last_pop_val = total_pop
 	var war_v: int = sim.total_wars
 	if war_v != _last_war_val:
+		if _has_era_initialized and _last_war_val >= 0 and war_v > _last_war_val and not _title_overlay.visible and not _coliseum_open:
+			_play_sfx("war_horn", -8.0)
 		_war_lbl.text = str(war_v)
 		var wcol: Color = PixelTheme.COL_CRIMSON if war_v > 0 else PixelTheme.COL_MUTED
 		_war_lbl.add_theme_color_override("font_color", wcol)
 		_war_icon.modulate = Color.WHITE if war_v > 0 else Color(0.75, 0.68, 0.60, 0.80)
 		_last_war_val = war_v
+		_sync_music_context()
 
 
 func _build_chronicle_pool() -> void:
@@ -3299,10 +3631,15 @@ func _on_chronicle_added(entry: Dictionary) -> void:
 	var msg: String = str(entry.get("text", ""))
 	var msg_lc: String = msg.to_lower()
 
-	if not _title_overlay.visible and not _coliseum_open and (icon_key == "sword" or icon_key == "flame" or icon_key == "skull"):
-		_renderer.push_world_banner(msg, accent, wp)
-		if msg_lc.contains("captured") or msg_lc.contains("fell to") or msg_lc.contains("conquered") or msg_lc.contains("seized"):
-			_haptic(26)
+	if not _title_overlay.visible and not _coliseum_open:
+		if icon_key == "sword" or icon_key == "flame" or icon_key == "skull":
+			_renderer.push_world_banner(msg, accent, wp)
+			if msg_lc.contains("captured") or msg_lc.contains("fell to") or msg_lc.contains("conquered") or msg_lc.contains("seized"):
+				_haptic(26)
+		if msg_lc.contains("founded") or msg_lc.contains("settled") or icon_key == "city":
+			_play_sfx("city_founded", -8.0)
+		elif msg_lc.contains("declared war") or msg_lc.contains("civil war") or msg_lc.contains("war erupts"):
+			_play_sfx("war_horn", -7.0)
 	if director.enabled:
 		var ev_kind: String = ""
 		if msg_lc.contains("civil war"):
@@ -3378,15 +3715,15 @@ func _on_world_tapped(wp: Vector2, tile: Vector2i) -> void:
 		_render_agent_inspector(hit_agent)
 		_close_all_drawers(_inspector_panel)
 		_show_panel_animated(_inspector_panel, Vector2(20.0, 0.0))
-		if audio != null:
-			audio.play("tap", -12.0)
+		_play_sfx("click", -12.0)
 		return
 
 	_inspected_agent_id = -1
 	_renderer.set_selected_agent(-1)
 	_insp_follow_btn.text = "Follow Empire"
 
-	var tile_idx: int = tile.y * RealmWorldGen.MAP_SIZE + tile.x
+	var map_sz: int = sim.world.map_size if sim.world != null else RealmWorldGen.MAP_SIZE
+	var tile_idx: int = tile.y * map_sz + tile.x
 	var kid: int = sim.world.owner_grid[tile_idx] if tile_idx >= 0 and tile_idx < sim.world.owner_grid.size() else -1
 	var near_city: Dictionary = {}
 	var best_d: float = 10.0
@@ -3414,8 +3751,7 @@ func _on_world_tapped(wp: Vector2, tile: Vector2i) -> void:
 	_render_kingdom_city_inspector(kid, near_city)
 	_close_all_drawers(_inspector_panel)
 	_show_panel_animated(_inspector_panel, Vector2(20.0, 0.0))
-	if audio != null:
-		audio.play("tap", -12.0)
+	_play_sfx("click", -12.0)
 
 
 func _format_creed_line(k: Dictionary) -> String:

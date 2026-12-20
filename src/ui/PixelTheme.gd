@@ -1,13 +1,15 @@
 class_name PixelTheme
 extends RefCounted
 
-## Living Realms v14.0.0 — "Royal Cartographer's Atlas" Design System.
+## Living Realms v15.2.0 — "Royal Cartographer's Atlas" Design System.
 ## Warm forged espresso-oak & walnut lacquer surfaces framed in antique brushed-gold
 ## 9-patch beveled textures (assets/ui/v14/), painted full-color fantasy mini icons,
-## 10 weapon icons, ornate gold dividers, and Cinzel + Inter typography.
+## 10 weapon icons, ornate gold dividers, and Cinzel + Crimson Pro + Alagard typography.
 
-const PATH_FONT_DISPLAY: String = "res://assets/fonts/Cinzel-Variable.ttf"
-const PATH_FONT_BODY: String = "res://assets/fonts/Inter-Variable.ttf"
+const PATH_FONT_DISPLAY: String = "res://assets/fonts/display_bold.ttf"
+const PATH_FONT_BODY: String = "res://assets/fonts/body_regular.ttf"
+const PATH_FONT_BODY_BOLD: String = "res://assets/fonts/body_bold.ttf"
+const PATH_FONT_COMBAT: String = "res://assets/fonts/pixel_combat.ttf"
 const DIR_V14: String = "res://assets/ui/v14/"
 const DIR_HUD_ICONS: String = "res://assets/ui/hud/"
 const DIR_UI_FRAMES: String = "res://assets/ui_frames/"
@@ -132,6 +134,8 @@ static var _display_font: Font = null
 static var _display_font_bold: Font = null
 static var _body_font: Font = null
 static var _body_font_semi: Font = null
+static var _body_font_bold: Font = null
+static var _combat_font: Font = null
 static var _tex_cache: Dictionary = {}
 static var _v14_cache: Dictionary = {}
 static var _icon_cache: Dictionary = {}
@@ -145,7 +149,6 @@ static func get_display_font() -> Font:
 	if f != null:
 		var fv := FontVariation.new()
 		fv.base_font = f
-		fv.variation_opentype = {2003265652: 600}
 		fv.spacing_glyph = 1
 		_display_font = fv
 	else:
@@ -160,8 +163,7 @@ static func get_display_font_bold() -> Font:
 	if f != null:
 		var fv := FontVariation.new()
 		fv.base_font = f
-		fv.variation_opentype = {2003265652: 700}
-		fv.spacing_glyph = 3
+		fv.spacing_glyph = 2
 		_display_font_bold = fv
 	else:
 		_display_font_bold = get_display_font()
@@ -173,10 +175,7 @@ static func get_body_font() -> Font:
 		return _body_font
 	var f: Font = _load_font(PATH_FONT_BODY)
 	if f != null:
-		var fv := FontVariation.new()
-		fv.base_font = f
-		fv.variation_opentype = {2003265652: 450}
-		_body_font = fv
+		_body_font = f
 	else:
 		_body_font = ThemeDB.fallback_font
 	return _body_font
@@ -185,15 +184,34 @@ static func get_body_font() -> Font:
 static func get_body_font_semi() -> Font:
 	if _body_font_semi != null:
 		return _body_font_semi
-	var f: Font = _load_font(PATH_FONT_BODY)
+	var f: Font = _load_font(PATH_FONT_BODY_BOLD)
 	if f != null:
-		var fv := FontVariation.new()
-		fv.base_font = f
-		fv.variation_opentype = {2003265652: 600}
-		_body_font_semi = fv
+		_body_font_semi = f
 	else:
 		_body_font_semi = get_body_font()
 	return _body_font_semi
+
+
+static func get_body_font_bold() -> Font:
+	if _body_font_bold != null:
+		return _body_font_bold
+	var f: Font = _load_font(PATH_FONT_BODY_BOLD)
+	if f != null:
+		_body_font_bold = f
+	else:
+		_body_font_bold = get_body_font_semi()
+	return _body_font_bold
+
+
+static func get_combat_font() -> Font:
+	if _combat_font != null:
+		return _combat_font
+	var f: Font = _load_font(PATH_FONT_COMBAT)
+	if f != null:
+		_combat_font = f
+	else:
+		_combat_font = get_display_font_bold()
+	return _combat_font
 
 
 static func get_v14_tex(filename: String) -> Texture2D:
@@ -305,12 +323,14 @@ static func build_atlas_theme() -> Theme:
 	t.default_font = body_f
 	t.default_font_size = 13
 
-	# Labels
+	# Labels (crisp subtle dark outline + shadow for Crimson Pro on warm walnut oak)
 	t.set_font("font", "Label", body_f)
 	t.set_color("font_color", "Label", COL_TEXT)
-	t.set_color("font_shadow_color", "Label", Color(0.02, 0.01, 0.005, 0.65))
+	t.set_color("font_shadow_color", "Label", Color(0.02, 0.01, 0.005, 0.78))
 	t.set_constant("shadow_offset_x", "Label", 0)
 	t.set_constant("shadow_offset_y", "Label", 1)
+	t.set_color("font_outline_color", "Label", Color(0.03, 0.02, 0.01, 0.62))
+	t.set_constant("outline_size", "Label", 1)
 
 	# Carved-oak & antique-gold 9-patch panels
 	var panel_sb: StyleBox = make_9p("frame_panel_9p.png", 20.0, 12.0, 10.0)
@@ -318,11 +338,11 @@ static func build_atlas_theme() -> Theme:
 	t.set_stylebox("panel", "Panel", panel_sb)
 
 	# Forged bronze buttons
-	var btn_n: StyleBox = make_9p("btn_brass_9p.png", 10.0, 10.0, 6.0, COL_BTN, COL_BORDER_SUBTLE)
-	var btn_h: StyleBox = make_9p("btn_brass_hover_9p.png", 10.0, 10.0, 6.0, COL_BTN_HOVER, COL_BORDER_GLASS)
-	var btn_p: StyleBox = make_9p("btn_pressed_9p.png", 10.0, 10.0, 6.0, COL_BTN_PRESSED, COL_BORDER_GOLD)
-	var btn_d: StyleBoxFlat = make_flat_btn(Color(0.10, 0.075, 0.055, 0.55), Color(0.42, 0.32, 0.18, 0.35), 8, 10.0, 6.0)
-	var btn_f: StyleBoxFlat = make_flat_btn(Color(0, 0, 0, 0), COL_BORDER_GOLD, 8, 10.0, 6.0)
+	var btn_n: StyleBox = make_9p("btn_brass_9p.png", 10.0, 10.0, 5.0, COL_BTN, COL_BORDER_SUBTLE)
+	var btn_h: StyleBox = make_9p("btn_brass_hover_9p.png", 10.0, 10.0, 5.0, COL_BTN_HOVER, COL_BORDER_GLASS)
+	var btn_p: StyleBox = make_9p("btn_pressed_9p.png", 10.0, 10.0, 5.0, COL_BTN_PRESSED, COL_BORDER_GOLD)
+	var btn_d: StyleBoxFlat = make_flat_btn(Color(0.10, 0.075, 0.055, 0.55), Color(0.42, 0.32, 0.18, 0.35), 8, 10.0, 5.0)
+	var btn_f: StyleBoxFlat = make_flat_btn(Color(0, 0, 0, 0), COL_BORDER_GOLD, 8, 10.0, 5.0)
 
 	t.set_font("font", "Button", body_semi)
 	t.set_stylebox("normal", "Button", btn_n)
@@ -334,6 +354,8 @@ static func build_atlas_theme() -> Theme:
 	t.set_color("font_hover_color", "Button", COL_GOLD_TEXT)
 	t.set_color("font_pressed_color", "Button", COL_GOLD)
 	t.set_color("font_disabled_color", "Button", Color(0.55, 0.48, 0.40, 0.55))
+	t.set_color("font_outline_color", "Button", Color(0.03, 0.02, 0.01, 0.52))
+	t.set_constant("outline_size", "Button", 1)
 	# Keep full-color painted icons crisp and untinted!
 	t.set_color("icon_normal_color", "Button", Color.WHITE)
 	t.set_color("icon_hover_color", "Button", Color(1.08, 1.04, 0.96, 1.0))

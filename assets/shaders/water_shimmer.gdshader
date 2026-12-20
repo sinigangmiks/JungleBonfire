@@ -8,6 +8,9 @@ uniform float caustic_scale = 110.0;
 uniform float shimmer_strength = 1.0;
 
 void fragment() {
+	if (shimmer_strength <= 0.01) {
+		discard;
+	}
 	vec4 m = texture(water_mask_tex, UV);
 	if (m.a < 0.05) {
 		discard;

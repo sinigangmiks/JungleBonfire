@@ -1,11 +1,12 @@
 shader_type canvas_item;
 
-// Subtle drifting NW->SE cloud shadows across the 5120x5120 continent.
-// Zero screen copies; keeps sunlit landscapes vivid (alpha capped at 0.13!).
+// Subtle drifting NW->SE cloud shadows across the continent.
+// Zero screen copies; keeps sunlit landscapes vivid (alpha capped ~0.14!).
 uniform float cloud_strength = 1.0;
 uniform vec2 parallax_off = vec2(0.0, 0.0);
 uniform vec2 wind_vec = vec2(0.013, 0.0075);
 uniform float cloud_density = 0.50;
+uniform float world_scale = 1.0;
 
 float hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -30,13 +31,13 @@ void fragment() {
 		discard;
 	}
 	vec2 drift = TIME * wind_vec;
-	vec2 p = (UV + drift + parallax_off) * 6.5;
+	vec2 p = (UV + drift + parallax_off) * (6.5 * clamp(world_scale, 0.45, 1.5));
 	// Single cheap value-noise pass for mobile fill-rate budgets + subtle crisp rim
 	float n = vnoise(p);
 	float cd = clamp(cloud_density, 0.15, 0.90);
 	float cloud = smoothstep(cd, cd + 0.28, n);
 	float rim = smoothstep(cd - 0.04, cd + 0.03, n) * (1.0 - smoothstep(cd + 0.03, cd + 0.12, n));
-	float alpha = (cloud * 0.145 + rim * 0.038) * cs;
+	float alpha = (cloud * 0.135 + rim * 0.036) * cs;
 	if (alpha <= 0.002) {
 		discard;
 	}

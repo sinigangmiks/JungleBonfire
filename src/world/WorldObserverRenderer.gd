@@ -1,16 +1,16 @@
 class_name WorldObserverRenderer
 extends Node2D
 
-## Living Realms v13.0.0 — Crash-Proof Async Renderer & Budgeted Chunk Streaming.
-## Adds release_world_textures(), ImageTexture reuse via update(), strict per-frame
-## lazy/dirty chunk upload budgets, sim.is_generating guard, and NaN/INF camera safety.
+## Living Realms v15.2.0 — Chiaroscuro Lighting, 4-Band Strategic Zoom Ladder & Cached Illuminated Atlas.
+## Dynamic chunk sizing (36/64/144), zero-overdraw additive glows, crisp procedural weather textures,
+## graphics quality tiers (Low/Balanced/High), and throttled render/audio telemetry.
 
 signal world_tapped(world_pos: Vector2, tile: Vector2i)
 signal user_interacted()
 
 enum Lens { POLITICAL, BIOMES, WARS_TRADE, DENSITY }
 
-const CHUNK_COUNT: int = RealmWorldGen.CHUNKS_PER_SIDE * RealmWorldGen.CHUNKS_PER_SIDE
+const MAX_CHUNKS_POOL: int = 144
 const DIRTY_UPLOAD_INTERVAL: float = 0.25
 const MAX_DIRTY_UPLOADS_PER_BATCH: int = 2
 const MAX_LAZY_UPLOADS_PER_FRAME: int = 3
@@ -54,21 +54,25 @@ const MAX_RING_FX: int = 16
 const MAX_DECAL_FX: int = 28
 const MAX_METEOR_SHADOWS: int = 12
 const MAX_WEATHER_INSTANCES: int = 180
+const MAX_AMBIENT_INSTANCES: int = 48
 const MAX_TELEGRAPHS: int = 16
 const MAX_RELIC_SPRITES: int = 24
-const WEATHER_ZOOM_FADE_MIN: float = 0.42
-const WEATHER_ZOOM_FADE_SPAN: float = 0.16
+const WEATHER_ZOOM_FADE_MIN: float = 0.56
+const WEATHER_ZOOM_FADE_SPAN: float = 0.20
 const CULL_PAD_PX: float = 96.0
 
-const ZOOM_MIN: float = 0.25
+const ZOOM_MIN: float = 0.12
 const ZOOM_MAX: float = 4.0
 const DEFAULT_START_ZOOM: float = 0.65
+const ZOOM_CLOSE_MIN: float = 1.35
+const ZOOM_MID_MIN: float = 0.95
+const ZOOM_REGIONAL_MIN: float = 0.65
 const TAP_DRAG_THRESHOLD: float = 16.0
-const PROP_ZOOM_THRESHOLD: float = 0.72
-const DISTRICT_ZOOM_THRESHOLD: float = 0.45
-const AGENT_SPRITE_ZOOM: float = 0.55
-const LABEL_ZOOM_THRESHOLD: float = 0.42
-const SMOKE_ZOOM_THRESHOLD: float = 0.45
+const PROP_ZOOM_THRESHOLD: float = 0.65
+const DISTRICT_ZOOM_THRESHOLD: float = 0.55
+const AGENT_SPRITE_ZOOM: float = 0.58
+const LABEL_ZOOM_THRESHOLD: float = 0.58
+const SMOKE_ZOOM_THRESHOLD: float = 0.68
 
 const SMOKE_SPRITES: Dictionary = {
 	"bakery.png": true,
@@ -89,12 +93,57 @@ var show_labels: bool = true
 var show_war_lines: bool = true
 var show_day_night: bool = true
 var cool_mode: bool = false
+var graphics_quality: int = 1  # 0=Low, 1=Balanced (default), 2=High
+var last_draw_ms: float = 0.0
+var last_draw_calls: int = 0
+var zoom_tier: float = 1.0
+var water_ratio: float = 0.3
+var city_proximity: float = 0.0
 var follow_kingdom_id: int = -1
 var follow_agent_id: int = -1
 var selected_city_id: int = -1
 var selected_agent_id: int = -1
 var hud_block_check: Callable = Callable()
 var _on_title: bool = false
+
+# Dynamic world dimensions (synced from sim.gen / sim.world)
+var _map_size: int = RealmWorldGen.MAP_SIZE
+var _chunks_per_side: int = RealmWorldGen.CHUNKS_PER_SIDE
+var _total_chunks: int = RealmWorldGen.TOTAL_CHUNKS
+var _world_px: float = float(RealmWorldGen.WORLD_PX)
+var _min_zoom: float = ZOOM_MIN
+var _cur_zoom: float = DEFAULT_START_ZOOM
+
+# 4-Band smooth fade weights & quality caps
+var _w_critters: float = 1.0
+var _w_dogs: float = 1.0
+var _w_trees: float = 1.0
+var _w_diorama: float = 1.0
+var _w_atlas: float = 0.0
+var _w_borders_boost: float = 0.0
+var _atlas_was_full: bool = false
+var _glow_cap: int = 52
+var _shadow_cap: int = 290
+var _telemetry_t: float = 99.0
+var _last_parchment_mix: float = -1.0
+var _last_atlas_boost: float = -1.0
+var _last_lbl_scale: float = -1.0
+var _last_agent_lbl_scale: float = -1.0
+
+# Cached Illuminated Cartographic Atlas map (single draw call zoomed out!)
+var _atlas_backdrop: _AtlasBackdrop = null
+var _atlas_sprite: Sprite2D = null
+var _atlas_base_tex: ImageTexture = null
+var _atlas_overlay: _AtlasOverlay = null
+var _atlas_empires: Array[Dictionary] = []
+var _atlas_wonders: Array[Vector2] = []
+var _atlas_border_ver: int = -1
+var _atlas_seed: int = -1
+var _atlas_map_size: int = -1
+var _atlas_show_borders: int = -1
+var _atlas_lens: int = -1
+var _atlas_dirty_local: bool = true
+var _atlas_rebuild_cd: float = 0.0
 
 var _atlas: AssetAtlas = null
 var _chunk_root: Node2D = null
@@ -144,6 +193,14 @@ var _shadow_mm: MultiMeshInstance2D = null
 var _dots_mm: MultiMeshInstance2D = null
 var _fx_mm: MultiMeshInstance2D = null
 var _weather_mm: MultiMeshInstance2D = null
+var _ambient_mm: MultiMeshInstance2D = null
+var _weather_tex_rain: ImageTexture = null
+var _weather_tex_pollen: ImageTexture = null
+var _weather_tex_leaf: ImageTexture = null
+var _weather_tex_ash: ImageTexture = null
+var _weather_tex_ripple: ImageTexture = null
+var _last_weather_tex_kind: String = ""
+var _last_ambient_tex_kind: String = ""
 var _sel_overlay: _SelectionOverlay = null
 var _war_overlay: _DiplomacyOverlay = null
 var _telegraph_overlay: _TelegraphOverlay = null
@@ -242,6 +299,7 @@ var _last_lbl_cap: PackedByteArray = PackedByteArray()
 var _cap_ribbon_sb: StyleBoxFlat = null
 var _town_ribbon_sb: StyleBoxFlat = null
 var _display_font: Font = null
+var _display_font_bold: Font = null
 var _body_font: Font = null
 
 var _world_banners: Array[Dictionary] = []
@@ -305,9 +363,19 @@ func _ready() -> void:
 	_rng.randomize()
 	_fx_rng.randomize()
 	_bake_meteor_shadow_tex()
+	_bake_weather_textures()
 	_init_telegraph_pool()
 	_init_label_styles()
 	_build_layers()
+	set_graphics_quality(graphics_quality)
+
+
+func _bake_weather_textures() -> void:
+	_weather_tex_rain = ImageTexture.create_from_image(WeatherCreedHelper.build_weather_particle_image("rain"))
+	_weather_tex_pollen = ImageTexture.create_from_image(WeatherCreedHelper.build_weather_particle_image("pollen"))
+	_weather_tex_leaf = ImageTexture.create_from_image(WeatherCreedHelper.build_weather_particle_image("leaf"))
+	_weather_tex_ash = ImageTexture.create_from_image(WeatherCreedHelper.build_weather_particle_image("ash"))
+	_weather_tex_ripple = ImageTexture.create_from_image(WeatherCreedHelper.build_weather_particle_image("ripple"))
 
 
 func _init_telegraph_pool() -> void:
@@ -340,6 +408,7 @@ func _bake_meteor_shadow_tex() -> void:
 
 func _init_label_styles() -> void:
 	_display_font = PixelTheme.get_display_font()
+	_display_font_bold = PixelTheme.get_display_font_bold()
 	_body_font = PixelTheme.get_body_font()
 
 	_cap_ribbon_sb = StyleBoxFlat.new()
@@ -364,7 +433,15 @@ func _init_label_styles() -> void:
 
 
 func _build_layers() -> void:
-	# Layer 0: 10x10 Chunked Terrain Pool (lazy GPU upload + visibility culling)
+	# Layer -1: Antique parchment/ocean backdrop visible outside world edges at full Atlas zoom
+	_atlas_backdrop = _AtlasBackdrop.new()
+	_atlas_backdrop.name = "AtlasBackdrop"
+	_atlas_backdrop.renderer = self
+	_atlas_backdrop.z_index = -1
+	_atlas_backdrop.visible = false
+	add_child(_atlas_backdrop)
+
+	# Layer 0: Dynamic Chunked Terrain Pool (supports 36/64/144 chunks without reallocating!)
 	_chunk_root = Node2D.new()
 	_chunk_root.name = "TerrainChunks"
 	_chunk_root.z_index = 0
@@ -373,26 +450,27 @@ func _build_layers() -> void:
 
 	var cscale: float = float(RealmWorldGen.CHUNK_WORLD_PX) / float(RealmWorldGen.CHUNK_TEX_PX)
 	var cw: float = float(RealmWorldGen.CHUNK_WORLD_PX)
-	var per_side: int = RealmWorldGen.CHUNKS_PER_SIDE
-	_chunk_vis.resize(CHUNK_COUNT)
+	var per_side: int = _chunks_per_side
+	_chunk_vis.resize(MAX_CHUNKS_POOL)
 	_chunk_vis.fill(0)
-	for cy in range(per_side):
-		for cx in range(per_side):
-			var sp := Sprite2D.new()
-			sp.name = "Chunk_%d_%d" % [cx, cy]
-			sp.centered = false
-			sp.visible = false
-			sp.scale = Vector2(cscale, cscale)
-			var pos := Vector2(float(cx) * cw, float(cy) * cw)
-			sp.position = pos
-			sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-			_chunk_root.add_child(sp)
-			_chunk_sprites.append(sp)
-			_chunk_textures.append(null)
-			_chunk_rects.append(Rect2(pos, Vector2(cw, cw)))
+	for i in range(MAX_CHUNKS_POOL):
+		var cx: int = i % per_side
+		var cy: int = i / per_side
+		var sp := Sprite2D.new()
+		sp.name = "Chunk_%d" % i
+		sp.centered = false
+		sp.visible = false
+		sp.scale = Vector2(cscale, cscale)
+		var pos := Vector2(float(cx) * cw, float(cy) * cw)
+		sp.position = pos
+		sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_chunk_root.add_child(sp)
+		_chunk_sprites.append(sp)
+		_chunk_textures.append(null)
+		_chunk_rects.append(Rect2(pos, Vector2(cw, cw)))
 
 	# Layer 1: Zero-screen-copy water shimmer, caustics & shoreline surf foam
-	var world_px: float = float(RealmWorldGen.WORLD_PX)
+	var world_px: float = _world_px
 	_water_sprite = Sprite2D.new()
 	_water_sprite.name = "WaterShimmer"
 	_water_sprite.centered = false
@@ -450,8 +528,9 @@ func _build_layers() -> void:
 		if bs != null:
 			_border_mat = ShaderMaterial.new()
 			_border_mat.shader = bs
-			_border_mat.set_shader_parameter("map_size", float(RealmWorldGen.MAP_SIZE))
-			_border_mat.set_shader_parameter("inner_glow_strength", 0.42)
+			_border_mat.set_shader_parameter("map_size", float(_map_size))
+			_border_mat.set_shader_parameter("inner_glow_strength", 0.34)
+			_border_mat.set_shader_parameter("atlas_boost", 0.0)
 			_border_mat.set_shader_parameter("show_borders", 1.0)
 			_border_sprite.material = _border_mat
 	add_child(_border_sprite)
@@ -590,8 +669,15 @@ func _build_layers() -> void:
 	_telegraph_overlay.z_index = 8
 	add_child(_telegraph_overlay)
 
-	# Layer 8: Dedicated wind-oriented weather MultiMesh (rain, snow/ash, dust/pollen)
+	# Layer 8: Dedicated wind-oriented weather MultiMesh (procedural rain, pollen, ash) + ambient leaves/ripples
 	_weather_mm = _make_mm("WeatherParticles", MAX_WEATHER_INSTANCES, 8, true)
+	if _weather_tex_rain != null:
+		_weather_mm.texture = _weather_tex_rain
+		_last_weather_tex_kind = "rain"
+	_ambient_mm = _make_mm("AmbientParticles", MAX_AMBIENT_INSTANCES, 8, true)
+	if _weather_tex_leaf != null:
+		_ambient_mm.texture = _weather_tex_leaf
+		_last_ambient_tex_kind = "leaf"
 
 	# Layer 7: Subtle drifting NW->SE cloud shadows across land & sea
 	_cloud_sprite = Sprite2D.new()
@@ -609,6 +695,7 @@ func _build_layers() -> void:
 			_cloud_mat.set_shader_parameter("cloud_strength", 1.0)
 			_cloud_mat.set_shader_parameter("wind_vec", _cloud_wind_cur)
 			_cloud_mat.set_shader_parameter("cloud_density", _cloud_density_cur)
+			_cloud_mat.set_shader_parameter("world_scale", world_px / 6144.0)
 			_cloud_sprite.material = _cloud_mat
 	add_child(_cloud_sprite)
 
@@ -626,6 +713,24 @@ func _build_layers() -> void:
 	_war_overlay.renderer = self
 	_war_overlay.z_index = 9
 	add_child(_war_overlay)
+
+	# Layer 9b: Pre-baked Illuminated Cartographic Atlas texture (single draw call zoomed out!)
+	_atlas_sprite = Sprite2D.new()
+	_atlas_sprite.name = "IlluminatedAtlas"
+	_atlas_sprite.centered = false
+	_atlas_sprite.position = Vector2.ZERO
+	_atlas_sprite.z_index = 9
+	_atlas_sprite.visible = false
+	_atlas_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	add_child(_atlas_sprite)
+
+	# Layer 10a: Lightweight Cartographic Overlay (compass rose, rhumb lines, Cinzel names, crests, wonders)
+	_atlas_overlay = _AtlasOverlay.new()
+	_atlas_overlay.name = "AtlasCartographicOverlay"
+	_atlas_overlay.renderer = self
+	_atlas_overlay.z_index = 10
+	_atlas_overlay.visible = false
+	add_child(_atlas_overlay)
 
 	# Layer 10: Heraldic dark-obsidian/gold-accented city nameplates & floating banners
 	var lbl_root := Node2D.new()
@@ -694,6 +799,7 @@ func _build_layers() -> void:
 			vmat.set_shader_parameter("vignette_strength", 0.30)
 			vmat.set_shader_parameter("grade_tint", _grade_tint_cur)
 			vmat.set_shader_parameter("era_warmth", _era_warmth_cur)
+			vmat.set_shader_parameter("parchment_mix", 0.0)
 			_vig_mat = vmat
 			vrect.material = vmat
 			_vignette_rect = vrect
@@ -709,6 +815,20 @@ func _exit_tree() -> void:
 	_farm_prop_texs.clear()
 	_volcano_cone_texs.clear()
 	_farm_cache.clear()
+	_atlas_empires.clear()
+	_atlas_wonders.clear()
+	_atlas_base_tex = null
+	if _atlas_sprite != null:
+		_atlas_sprite.texture = null
+	_weather_tex_rain = null
+	_weather_tex_pollen = null
+	_weather_tex_leaf = null
+	_weather_tex_ash = null
+	_weather_tex_ripple = null
+	if _weather_mm != null:
+		_weather_mm.texture = null
+	if _ambient_mm != null:
+		_ambient_mm.texture = null
 	_border_tex = null
 	_water_mask_tex = null
 	_meteor_shadow_tex = null
@@ -808,8 +928,101 @@ func _sanitize_wind(v: Vector2) -> Vector2:
 	return sv
 
 
+func _world_obj() -> RealmWorldGen:
+	if sim == null:
+		return null
+	var g: Variant = sim.get("gen")
+	if g is RealmWorldGen:
+		return g as RealmWorldGen
+	return sim.world
+
+
+func _sync_world_dims(force: bool = false) -> bool:
+	var w: RealmWorldGen = _world_obj()
+	var n_ms: int = RealmWorldGen.MAP_SIZE
+	var n_cps: int = RealmWorldGen.CHUNKS_PER_SIDE
+	var n_tot: int = RealmWorldGen.TOTAL_CHUNKS
+	var n_wpx: float = float(RealmWorldGen.WORLD_PX)
+	if w != null:
+		var v_ms: Variant = w.get("map_size")
+		if v_ms is int and int(v_ms) > 0:
+			n_ms = int(v_ms)
+		var v_cps: Variant = w.get("chunks_per_side")
+		if v_cps is int and int(v_cps) > 0:
+			n_cps = int(v_cps)
+		else:
+			n_cps = maxi(1, n_ms / RealmWorldGen.CHUNK_TILES)
+		var v_tot: Variant = w.get("total_chunks")
+		if v_tot is int and int(v_tot) > 0:
+			n_tot = int(v_tot)
+		else:
+			n_tot = n_cps * n_cps
+		var v_wpx: Variant = w.get("world_px")
+		if (v_wpx is int or v_wpx is float) and float(v_wpx) > 0.0:
+			n_wpx = float(v_wpx)
+		else:
+			n_wpx = float(n_ms * RealmWorldGen.TILE_PX)
+
+	var changed: bool = force or (n_ms != _map_size) or (n_cps != _chunks_per_side) or (n_tot != _total_chunks) or (absf(n_wpx - _world_px) > 0.5)
+	if not changed:
+		return false
+
+	_map_size = n_ms
+	_chunks_per_side = n_cps
+	_total_chunks = n_tot
+	_world_px = n_wpx
+	_atlas_dirty_local = true
+
+	# Grow chunk sprite pool ONLY if a future world preset ever exceeds MAX_CHUNKS_POOL
+	var cscale: float = float(RealmWorldGen.CHUNK_WORLD_PX) / float(RealmWorldGen.CHUNK_TEX_PX)
+	var cw: float = float(RealmWorldGen.CHUNK_WORLD_PX)
+	if _chunk_root != null:
+		while _chunk_sprites.size() < _total_chunks:
+			var sp := Sprite2D.new()
+			sp.name = "Chunk_%d" % _chunk_sprites.size()
+			sp.centered = false
+			sp.visible = false
+			sp.scale = Vector2(cscale, cscale)
+			sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			_chunk_root.add_child(sp)
+			_chunk_sprites.append(sp)
+			_chunk_textures.append(null)
+			_chunk_rects.append(Rect2(Vector2.ZERO, Vector2(cw, cw)))
+		_chunk_vis.resize(_chunk_sprites.size())
+		for i in range(_chunk_sprites.size()):
+			var sp_i: Sprite2D = _chunk_sprites[i]
+			if i < _total_chunks:
+				var cx: int = i % _chunks_per_side
+				var cy: int = i / _chunks_per_side
+				var pos := Vector2(float(cx) * cw, float(cy) * cw)
+				sp_i.position = pos
+				_chunk_rects[i] = Rect2(pos, Vector2(cw, cw))
+			else:
+				if sp_i.visible:
+					sp_i.visible = false
+				if sp_i.texture != null:
+					sp_i.texture = null
+				_chunk_textures[i] = null
+				_chunk_vis[i] = 0
+
+	if _water_sprite != null:
+		_water_sprite.scale = Vector2(_world_px, _world_px)
+	if _water_mat != null:
+		_water_mat.set_shader_parameter("caustic_scale", 132.0 * (_world_px / 6144.0))
+	if _cloud_sprite != null:
+		_cloud_sprite.scale = Vector2(_world_px, _world_px)
+	if _cloud_mat != null:
+		_cloud_mat.set_shader_parameter("world_scale", _world_px / 6144.0)
+	if _border_mat != null:
+		_border_mat.set_shader_parameter("map_size", float(_map_size))
+	if _atlas_sprite != null and _atlas_base_tex != null:
+		_atlas_sprite.scale = Vector2(_world_px / maxf(float(_atlas_base_tex.get_width()), 1.0), _world_px / maxf(float(_atlas_base_tex.get_height()), 1.0))
+	_min_zoom = get_min_zoom()
+	return true
+
+
 func _sanitize_world_pos(p: Vector2) -> Vector2:
-	var max_w: float = float(RealmWorldGen.WORLD_PX)
+	var max_w: float = _world_px
 	var sp: Vector2 = _sanitize_vec2(p, Vector2(max_w * 0.5, max_w * 0.5))
 	return Vector2(clampf(sp.x, 0.0, max_w), clampf(sp.y, 0.0, max_w))
 
@@ -845,12 +1058,14 @@ func suspend_for_coliseum() -> void:
 	_zoom_target = -1.0
 	if _weather_mm != null and _weather_mm.multimesh != null:
 		_weather_mm.multimesh.visible_instance_count = 0
+	if _ambient_mm != null and _ambient_mm.multimesh != null:
+		_ambient_mm.multimesh.visible_instance_count = 0
 
 
 func _sync_vignette_visibility() -> void:
 	if _vignette_rect == null:
 		return
-	var need_vig: bool = (_vig_last > 0.01) or (_grade_tint_cur.a > 0.005)
+	var need_vig: bool = (_vig_last > 0.01) or (_grade_tint_cur.a > 0.005) or (_last_parchment_mix > 0.005)
 	if _vignette_rect.visible != need_vig:
 		_vignette_rect.visible = need_vig
 
@@ -975,8 +1190,10 @@ func attach_sim(world_sim: RealmWorldSim) -> void:
 			_fx_mm.texture = _atlas.white_tex
 			_dots_mm.texture = _atlas.white_tex
 			_shadow_mm.texture = _atlas.white_tex
-		if _weather_mm != null and _atlas.white_tex != null:
+		if _weather_mm != null and _weather_mm.texture == null and _atlas.white_tex != null:
 			_weather_mm.texture = _atlas.white_tex
+		if _ambient_mm != null and _ambient_mm.texture == null and _atlas.white_tex != null:
+			_ambient_mm.texture = _atlas.white_tex
 		if _water_sprite != null and _atlas.white_tex != null:
 			_water_sprite.texture = _atlas.white_tex
 		if _water_mat != null and _atlas.white_tex != null:
@@ -1031,15 +1248,33 @@ func _safe_fallback_tex() -> Texture2D:
 
 func release_world_textures() -> void:
 	var fb_tex: Texture2D = _safe_fallback_tex()
-	for i in range(CHUNK_COUNT):
+	for i in range(_chunk_sprites.size()):
 		_chunk_textures[i] = null
 		var sp: Sprite2D = _chunk_sprites[i]
 		if sp.texture != null:
 			sp.texture = null
 		if sp.visible:
 			sp.visible = false
-		_chunk_vis[i] = 0
+		if i < _chunk_vis.size():
+			_chunk_vis[i] = 0
 	_visible_chunks.clear()
+	_atlas_base_tex = null
+	_atlas_empires.clear()
+	_atlas_wonders.clear()
+	_atlas_border_ver = -1
+	_atlas_seed = -1
+	_atlas_map_size = -1
+	_atlas_show_borders = -1
+	_atlas_lens = -1
+	_atlas_dirty_local = true
+	if _atlas_sprite != null:
+		_atlas_sprite.visible = false
+		if fb_tex != null:
+			_atlas_sprite.texture = fb_tex
+	if _atlas_overlay != null:
+		_atlas_overlay.visible = false
+	if _atlas_backdrop != null:
+		_atlas_backdrop.visible = false
 	_border_tex = null
 	if _border_sprite != null:
 		_border_sprite.visible = false
@@ -1104,6 +1339,8 @@ func release_world_textures() -> void:
 	_hide_from(_relic_pool, 0)
 	if _weather_mm != null and _weather_mm.multimesh != null:
 		_weather_mm.multimesh.visible_instance_count = 0
+	if _ambient_mm != null and _ambient_mm.multimesh != null:
+		_ambient_mm.multimesh.visible_instance_count = 0
 	_reset_telegraphs_and_grasp()
 	selected_city_id = -1
 	selected_agent_id = -1
@@ -1115,16 +1352,23 @@ func release_world_textures() -> void:
 func sync_textures_full() -> void:
 	if sim == null:
 		return
-	for i in range(CHUNK_COUNT):
+	_sync_world_dims(true)
+	for i in range(_chunk_sprites.size()):
 		var sp: Sprite2D = _chunk_sprites[i]
 		if sp.visible:
 			sp.visible = false
-		_chunk_vis[i] = 0
+		if i < _chunk_vis.size():
+			_chunk_vis[i] = 0
 		# Clear stale textures so lazy/preupload streams fresh world chunks
 		_chunk_textures[i] = null
 		if sp.texture != null:
 			sp.texture = null
 	_dirty_upload_timer = 0.0
+	_atlas_dirty_local = true
+	_atlas_border_ver = -1
+	_atlas_seed = -1
+	_atlas_map_size = -1
+	_atlas_was_full = false
 
 	_last_road_ver = -1
 	_farm_cache.clear()
@@ -1184,12 +1428,16 @@ func sync_textures_full() -> void:
 func preupload_center_chunks(max_uploads: int = 12) -> int:
 	if sim == null or camera == null:
 		return 0
-	var imgs: Array[Image] = sim.world.chunk_images
-	if imgs.size() < CHUNK_COUNT:
+	_sync_world_dims(false)
+	var w: RealmWorldGen = _world_obj()
+	if w == null:
+		return 0
+	var imgs: Array[Image] = w.chunk_images
+	if imgs.size() < _total_chunks:
 		return 0
 	var vp: Rect2 = _get_view_rect()
 	var uploaded: int = 0
-	for i in range(CHUNK_COUNT):
+	for i in range(_total_chunks):
 		if uploaded >= max_uploads:
 			break
 		if _chunk_textures[i] != null or not _chunk_rects[i].intersects(vp):
@@ -1201,8 +1449,8 @@ func preupload_center_chunks(max_uploads: int = 12) -> int:
 			_chunk_sprites[i].texture = ntex
 			_chunk_sprites[i].visible = true
 			_chunk_vis[i] = 1
-			if sim.world.dirty_chunks.has(i):
-				sim.world.dirty_chunks.erase(i)
+			if w.dirty_chunks.has(i):
+				w.dirty_chunks.erase(i)
 			uploaded += 1
 	return uploaded
 
@@ -1210,12 +1458,13 @@ func preupload_center_chunks(max_uploads: int = 12) -> int:
 func focus_center() -> void:
 	if camera == null:
 		return
+	_sync_world_dims(false)
 	_glide_active = false
 	_pan_vel = Vector2.ZERO
 	_zoom_target = -1.0
 	follow_kingdom_id = -1
 	follow_agent_id = -1
-	var mid := Vector2(float(RealmWorldGen.WORLD_PX) * 0.5, float(RealmWorldGen.WORLD_PX) * 0.5)
+	var mid := Vector2(_world_px * 0.5, _world_px * 0.5)
 	var target: Vector2 = mid
 	if sim != null and not sim.cities.is_empty():
 		var best_score: float = 999999.0
@@ -1251,9 +1500,12 @@ func _is_near_water(tx: int, ty: int) -> bool:
 func get_min_zoom() -> float:
 	var vs: Vector2 = get_viewport_rect().size
 	if vs.x <= 1.0 or vs.y <= 1.0:
-		return ZOOM_MIN
-	var world_px: float = float(RealmWorldGen.WORLD_PX)
-	return maxf(vs.x / world_px, vs.y / world_px) * 1.015
+		_min_zoom = ZOOM_MIN
+		return _min_zoom
+	var wpx: float = maxf(_world_px, 1.0)
+	# Fit the entire world cleanly inside 20:9 and 16:9 viewports with balanced parchment/ocean margins
+	_min_zoom = clampf(minf(vs.x / wpx, vs.y / wpx) * 0.92, 0.08, 0.60)
+	return _min_zoom
 
 
 func focus_world_pos(wp: Vector2, zoom_val: float = 1.4) -> void:
@@ -1792,16 +2044,39 @@ func is_camera_active() -> bool:
 	)
 
 
-func set_cool_mode(enabled: bool) -> void:
-	cool_mode = enabled
+func set_graphics_quality(q: int) -> void:
+	graphics_quality = clampi(q, 0, 2)
+	cool_mode = (graphics_quality == 0)
+	if graphics_quality == 0:
+		_glow_cap = 24
+		_shadow_cap = 140
+	elif graphics_quality == 1:
+		_glow_cap = 52
+		_shadow_cap = 290
+	else:
+		_glow_cap = MAX_GLOW_SPRITES
+		_shadow_cap = MAX_SHADOW_INSTANCES
 	if _water_mat != null:
-		_water_mat.set_shader_parameter("shimmer_strength", 0.72 if enabled else 1.0)
-	if enabled and _weather_mm != null and _weather_mm.multimesh != null:
-		_weather_mm.multimesh.visible_instance_count = mini(_weather_mm.multimesh.visible_instance_count, 64)
+		var shimmer_v: float = 0.55 if graphics_quality == 0 else (0.90 if graphics_quality == 1 else 1.0)
+		_water_mat.set_shader_parameter("shimmer_strength", shimmer_v)
+	if graphics_quality == 0:
+		if _weather_mm != null and _weather_mm.multimesh != null:
+			_weather_mm.multimesh.visible_instance_count = mini(_weather_mm.multimesh.visible_instance_count, 48)
+		if _ambient_mm != null and _ambient_mm.multimesh != null:
+			_ambient_mm.multimesh.visible_instance_count = mini(_ambient_mm.multimesh.visible_instance_count, 12)
 	_last_cloud_strength = -1.0
 	_tree_accent_tick_t = 99.0
 	_last_tree_z = -1.0
 	_last_prop_z = -1.0
+
+
+func set_cool_mode(enabled: bool) -> void:
+	if enabled:
+		set_graphics_quality(0)
+	elif graphics_quality == 0:
+		set_graphics_quality(1)
+	else:
+		set_graphics_quality(graphics_quality)
 
 
 func _update_farm_props(vp: Rect2, z: float) -> void:
@@ -1820,7 +2095,7 @@ func _update_farm_props(vp: Rect2, z: float) -> void:
 
 	var p_idx: int = 0
 	var t_idx: int = 0
-	if z >= 0.45:
+	if z >= ZOOM_REGIONAL_MIN and _w_trees > 0.02:
 		var padded: Rect2 = vp
 		var season_tint: Color
 		if sim.month >= 10 or sim.month <= 2:
@@ -1831,8 +2106,10 @@ func _update_farm_props(vp: Rect2, z: float) -> void:
 			season_tint = Color(0.98, 0.88, 0.42, 0.11)
 		else:
 			season_tint = Color(0.68, 0.92, 0.52, 0.09)
+		season_tint.a *= _w_trees
+		var prop_mod := Color(1.0, 1.0, 1.0, _w_trees)
 
-		var sz: int = RealmWorldGen.MAP_SIZE
+		var sz: int = _map_size
 		for c: Dictionary in sim.cities:
 			var cid: int = int(c["id"])
 			var ct: Vector2i = c["tile"]
@@ -1886,7 +2163,7 @@ func _update_farm_props(vp: Rect2, z: float) -> void:
 				if ftex == null:
 					continue
 				var fsc: float = float(it["sc"])
-				_apply_sp(_farm_prop_pool[p_idx], ftex, it["pos"] as Vector2, Vector2(fsc, fsc), Vector2(0.0, -float(ftex.get_height()) * 0.35))
+				_apply_sp(_farm_prop_pool[p_idx], ftex, it["pos"] as Vector2, Vector2(fsc, fsc), Vector2(0.0, -float(ftex.get_height()) * 0.35), prop_mod)
 				p_idx += 1
 	_hide_from(_farm_prop_pool, p_idx)
 	_hide_from(_farm_tint_pool, t_idx)
@@ -1898,8 +2175,11 @@ func render_frame(delta: float, alpha: float) -> void:
 	var gen_var: Variant = sim.get("is_generating")
 	if gen_var is bool and bool(gen_var):
 		return
+	var _t_draw_start: int = Time.get_ticks_usec()
+	_sync_world_dims(false)
 	_anim_time += delta
 	_interact_grace_t = maxf(0.0, _interact_grace_t - delta)
+	_atlas_rebuild_cd = maxf(0.0, _atlas_rebuild_cd - delta)
 	_cue_budget = 6
 
 	# Unified v15 weather + era color grade & wind interpolation
@@ -1978,7 +2258,7 @@ func render_frame(delta: float, alpha: float) -> void:
 		clamp_camera()
 		_cam_center_cache = camera.get_screen_center_position()
 		if _cloud_mat != null:
-			var wpx_c: float = maxf(float(RealmWorldGen.WORLD_PX), 1.0)
+			var wpx_c: float = maxf(_world_px, 1.0)
 			var npar: Vector2 = (_cam_center_cache / wpx_c) * 0.085
 			if npar.distance_squared_to(_last_cloud_par) > 0.000004:
 				_last_cloud_par = npar
@@ -1987,13 +2267,116 @@ func render_frame(delta: float, alpha: float) -> void:
 	var vp: Rect2 = _get_view_rect()
 	var cull_vp: Rect2 = vp.grow(CULL_PAD_PX)
 	var z: float = camera.zoom.x if camera != null else DEFAULT_START_ZOOM
+	_cur_zoom = z
+	zoom_tier = z
 
-	_update_terrain_chunks(vp, delta)
+	# Smooth staggered 4-Band Strategic Zoom Ladder weights (zero single-frame pops!)
+	# Close (>1.35): full diorama | Mid (0.95..1.35): micro-critters fade
+	# Regional (0.65..0.95): trees/small houses fade, borders sharpen | Atlas (<0.65): pre-baked cartographic map
+	_w_critters = clampf((z - ZOOM_MID_MIN) / (ZOOM_CLOSE_MIN - ZOOM_MID_MIN), 0.0, 1.0)
+	_w_dogs = clampf((z - 0.85) / 0.30, 0.0, 1.0)
+	_w_trees = clampf((z - ZOOM_REGIONAL_MIN) / (ZOOM_MID_MIN - ZOOM_REGIONAL_MIN), 0.0, 1.0)
+	_w_diorama = clampf((z - 0.48) / 0.24, 0.0, 1.0)
+	_w_atlas = 1.0 - clampf((z - 0.46) / 0.22, 0.0, 1.0)
+	_w_borders_boost = clampf((ZOOM_MID_MIN - z) / 0.35, 0.0, 1.0)
+
+	# Push parchment edge tone & border atlas boost uniforms only on meaningful delta
+	var pm_target: float = _w_atlas * 0.82
+	if _vig_mat != null and absf(pm_target - _last_parchment_mix) > 0.008:
+		_last_parchment_mix = pm_target
+		_vig_mat.set_shader_parameter("parchment_mix", pm_target)
+		_sync_vignette_visibility()
+	if _border_mat != null and absf(_w_borders_boost - _last_atlas_boost) > 0.015:
+		_last_atlas_boost = _w_borders_boost
+		_border_mat.set_shader_parameter("atlas_boost", _w_borders_boost)
+
+	# Throttled audio/render telemetry (water_ratio + city_proximity)
+	_telemetry_t += delta
+	if _telemetry_t >= 0.35:
+		_telemetry_t = 0.0
+		_update_telemetry(vp)
 
 	var show_b: bool = user_borders_enabled and show_borders and lens != Lens.BIOMES and _border_tex != null
+	var show_b_i: int = 1 if show_b else 0
+	var full_atlas: bool = (_w_atlas >= 0.99)
+
+	# Update cached Illuminated Cartographic Atlas texture ONLY when dirty
+	if _w_atlas > 0.01:
+		_ensure_atlas_fresh(show_b_i)
+	if _atlas_sprite != null:
+		var a_vis: bool = (_w_atlas > 0.01) and (_atlas_base_tex != null)
+		if _atlas_sprite.visible != a_vis:
+			_atlas_sprite.visible = a_vis
+		if a_vis:
+			_atlas_sprite.modulate = Color(1.0, 1.0, 1.0, _w_atlas)
+	if _atlas_overlay != null:
+		var ao_vis: bool = (_w_atlas > 0.05) and not _on_title
+		if _atlas_overlay.visible != ao_vis:
+			_atlas_overlay.visible = ao_vis
+		if ao_vis:
+			_atlas_overlay.queue_redraw()
+	if _atlas_backdrop != null:
+		var need_bd: bool = (vp.position.x < 0.0 or vp.position.y < 0.0 or vp.end.x > _world_px or vp.end.y > _world_px or _w_atlas > 0.15)
+		if _atlas_backdrop.visible != need_bd:
+			_atlas_backdrop.visible = need_bd
+		if need_bd:
+			_atlas_backdrop.queue_redraw()
+
+	# Fade water shimmer & cloud shadows smoothly into Atlas view
+	if _water_sprite != null:
+		var w_vis: bool = (_water_mask_tex != null) and (not full_atlas)
+		if _water_sprite.visible != w_vis:
+			_water_sprite.visible = w_vis
+	if _cloud_sprite != null:
+		var c_vis: bool = (not full_atlas) and (_cloud_mat != null)
+		if _cloud_sprite.visible != c_vis:
+			_cloud_sprite.visible = c_vis
+
+	if _chunk_root != null and _chunk_root.visible == full_atlas:
+		_chunk_root.visible = not full_atlas
+
+	if full_atlas:
+		# Near-60-FPS Atlas fast path: hide heavy world pools once on entering full Atlas
+		if not _atlas_was_full:
+			_atlas_was_full = true
+			_hide_diorama_pools_for_atlas()
+		if _border_sprite.visible:
+			_border_sprite.visible = false
+		if _road_mesh_inst != null and _road_mesh_inst.visible:
+			_road_mesh_inst.visible = false
+		if _weather_mm != null and _weather_mm.multimesh != null:
+			_weather_mm.multimesh.visible_instance_count = 0
+		if _ambient_mm != null and _ambient_mm.multimesh != null:
+			_ambient_mm.multimesh.visible_instance_count = 0
+		_update_telegraphs_and_grasp(delta)
+		_banner_tick_t += delta
+		if _banner_tick_t >= 0.12:
+			var b_dt_a: float = _banner_tick_t
+			_banner_tick_t = 0.0
+			_update_world_banners(b_dt_a)
+		if _war_overlay != null:
+			if _on_title:
+				if _war_overlay.visible:
+					_war_overlay.visible = false
+			else:
+				if not _war_overlay.visible:
+					_war_overlay.visible = true
+				_war_redraw_t += delta
+				if _war_redraw_t >= 0.18 or lens != _last_war_lens or show_war_lines != _last_war_show or sim.diplomacy_version != _last_diplo_ver:
+					_last_war_lens = lens
+					_last_war_show = show_war_lines
+					_last_diplo_ver = sim.diplomacy_version
+					_war_redraw_t = 0.0
+					_war_overlay.queue_redraw()
+		last_draw_ms = float(Time.get_ticks_usec() - _t_draw_start) / 1000.0
+		last_draw_calls = int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
+		return
+
+	_atlas_was_full = false
+	_update_terrain_chunks(vp, delta)
+
 	if _border_sprite.visible != show_b:
 		_border_sprite.visible = show_b
-	var show_b_i: int = 1 if show_b else 0
 	if _border_mat != null and _last_show_borders != show_b_i:
 		_last_show_borders = show_b_i
 		_border_mat.set_shader_parameter("show_borders", float(show_b_i))
@@ -2007,9 +2390,12 @@ func render_frame(delta: float, alpha: float) -> void:
 
 	var sh_idx: int = 0
 	var gl_idx: int = 0
-	if _road_mesh_inst != null and _last_road_ver != sim.road_version:
-		_last_road_ver = sim.road_version
-		_rebuild_road_mesh()
+	if _road_mesh_inst != null:
+		if _last_road_ver != sim.road_version:
+			_last_road_ver = sim.road_version
+			_rebuild_road_mesh()
+		elif not _road_mesh_inst.visible and _road_mesh_inst.mesh != null:
+			_road_mesh_inst.visible = true
 	var vc_res: Vector2i = _update_volcanoes(vp, sh_idx, gl_idx)
 	sh_idx = vc_res.x
 	gl_idx = vc_res.y
@@ -2041,7 +2427,7 @@ func render_frame(delta: float, alpha: float) -> void:
 	_update_weather_particles(vp, z)
 	_update_telegraphs_and_grasp(delta)
 	if _shadow_mm != null:
-		_shadow_mm.multimesh.visible_instance_count = sh_idx
+		_shadow_mm.multimesh.visible_instance_count = mini(sh_idx, _shadow_cap)
 	_label_tick_t += delta
 	var lbl_interval: float = 0.20 if cool_mode else 0.10
 	if _label_tick_t >= lbl_interval:
@@ -2075,6 +2461,318 @@ func render_frame(delta: float, alpha: float) -> void:
 				_last_diplo_ver = d_ver
 				_war_redraw_t = 0.0
 				_war_overlay.queue_redraw()
+
+	last_draw_ms = float(Time.get_ticks_usec() - _t_draw_start) / 1000.0
+	last_draw_calls = int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
+
+
+func _update_telemetry(vp: Rect2) -> void:
+	var w: RealmWorldGen = _world_obj()
+	if w != null:
+		var water_hits: int = 0
+		var total_s: int = 0
+		var step_x: float = vp.size.x * 0.20
+		var step_y: float = vp.size.y * 0.20
+		for gy in range(5):
+			var wy: float = vp.position.y + (float(gy) + 0.5) * step_y
+			for gx in range(5):
+				var wx: float = vp.position.x + (float(gx) + 0.5) * step_x
+				var t: Vector2i = w.world_to_tile(Vector2(wx, wy))
+				if w.in_bounds(t.x, t.y):
+					if w.is_water(t.x, t.y):
+						water_hits += 1
+				else:
+					water_hits += 1
+				total_s += 1
+		if total_s > 0:
+			water_ratio = clampf(float(water_hits) / float(total_s), 0.0, 1.0)
+	if sim != null and not sim.cities.is_empty() and w != null:
+		var min_d2: float = INF
+		var cc: Vector2 = _cam_center_cache
+		for c: Dictionary in sim.cities:
+			var ct: Vector2i = c["tile"]
+			var cp: Vector2 = w.tile_to_world(ct.x, ct.y)
+			var d2: float = cc.distance_squared_to(cp)
+			if d2 < min_d2:
+				min_d2 = d2
+		city_proximity = 1.0 - clampf(sqrt(min_d2) / 420.0, 0.0, 1.0)
+	else:
+		city_proximity = 0.0
+
+
+func _hide_diorama_pools_for_atlas() -> void:
+	_hide_from(_bld_pool, 0)
+	_hide_from(_bridge_pool, 0)
+	_hide_from(_landmark_pool, 0)
+	_hide_from(_prop_pool, 0)
+	_hide_from(_tree_accent_pool, 0)
+	_hide_from(_agent_pool, 0)
+	_hide_from(_caravan_pool, 0)
+	_hide_from(_farm_prop_pool, 0)
+	_hide_from(_farm_tint_pool, 0)
+	_hide_from(_volcano_cone_pool, 0)
+	_hide_from(_volcano_lava_pool, 0)
+	_hide_from(_volcano_smoke_pool, 0)
+	_hide_from(_smoke_pool, 0)
+	_hide_from(_fire_pool, 0)
+	_hide_from(_glow_pool, 0)
+	_hide_from(_ghost_pool, 0)
+	_hide_from(_bird_pool, 0)
+	_hide_from(_cat_pool, 0)
+	_hide_from(_dog_pool, 0)
+	_hide_from(_banner_pool, 0)
+	_hide_from(_crown_pool, 0)
+	_hide_from(_siege_pool, 0)
+	_hide_from(_relic_pool, 0)
+	if _shadow_mm != null and _shadow_mm.multimesh != null:
+		_shadow_mm.multimesh.visible_instance_count = 0
+	if _dots_mm != null and _dots_mm.multimesh != null:
+		_dots_mm.multimesh.visible_instance_count = 0
+	if _fx_mm != null and _fx_mm.multimesh != null:
+		_fx_mm.multimesh.visible_instance_count = 0
+	for li in range(_city_label_pool.size()):
+		if _city_label_pool[li].visible:
+			_city_label_pool[li].visible = false
+	for ai in range(_agent_lbl_pool.size()):
+		if _agent_lbl_pool[ai].visible:
+			_agent_lbl_pool[ai].visible = false
+
+
+func _ensure_atlas_fresh(show_b_i: int) -> void:
+	var w: RealmWorldGen = _world_obj()
+	if w == null or sim == null:
+		return
+	var sim_atlas_dirty: bool = bool(sim.get("atlas_dirty")) if ("atlas_dirty" in sim) else false
+	var sim_borders_dirty: bool = (bool(sim.get("borders_dirty")) if ("borders_dirty" in sim) else false) or sim.border_dirty
+	var need: bool = (
+		_atlas_base_tex == null
+		or _atlas_dirty_local
+		or sim_atlas_dirty
+		or sim_borders_dirty
+		or _atlas_border_ver != sim.border_version
+		or _atlas_seed != w.world_seed
+		or _atlas_map_size != _map_size
+		or _atlas_show_borders != show_b_i
+		or _atlas_lens != lens
+	)
+	if not need:
+		return
+	if _atlas_base_tex != null and _atlas_seed == w.world_seed and _atlas_map_size == _map_size and _atlas_rebuild_cd > 0.0:
+		return
+	_rebuild_atlas_base(w, show_b_i == 1)
+	_rebuild_atlas_metadata(w)
+	_atlas_dirty_local = false
+	_atlas_border_ver = sim.border_version
+	_atlas_seed = w.world_seed
+	_atlas_map_size = _map_size
+	_atlas_show_borders = show_b_i
+	_atlas_lens = lens
+	_atlas_rebuild_cd = 0.45
+	if "atlas_dirty" in sim:
+		sim.set("atlas_dirty", false)
+
+
+func _rebuild_atlas_base(w: RealmWorldGen, bake_borders: bool) -> void:
+	var sz: int = _map_size
+	if w.biomes.size() < sz * sz:
+		return
+	var atlas_dim: int = 384 if sz <= 384 else 512
+	var step_f: float = float(sz) / float(atlas_dim)
+	var buf := PackedByteArray()
+	buf.resize(atlas_dim * atlas_dim * 4)
+
+	var has_owners: bool = bake_borders and (w.owner_grid.size() >= sz * sz)
+	var has_elev: bool = w.elevation.size() >= sz * sz
+	var has_coast: bool = w.coast_dist.size() >= sz * sz
+	var color_map: Dictionary = sim.kingdom_color_map
+
+	var b_idx: int = 0
+	for ay in range(atlas_dim):
+		var ty: int = clampi(int(float(ay) * step_f), 0, sz - 1)
+		var ty_n: int = maxi(0, ty - 1)
+		var ty_s: int = mini(sz - 1, ty + 1)
+		var row: int = ty * sz
+		var row_n: int = ty_n * sz
+		var row_s: int = ty_s * sz
+		for ax in range(atlas_dim):
+			var tx: int = clampi(int(float(ax) * step_f), 0, sz - 1)
+			var tx_w: int = maxi(0, tx - 1)
+			var tx_e: int = mini(sz - 1, tx + 1)
+			var idx: int = row + tx
+			var bm: int = int(w.biomes[idx])
+			var is_w: bool = (bm == RealmWorldGen.Biome.DEEP_OCEAN or bm == RealmWorldGen.Biome.SHALLOW_WATER or bm == RealmWorldGen.Biome.RIVER)
+
+			var r: float
+			var g: float
+			var b: float
+			match bm:
+				RealmWorldGen.Biome.DEEP_OCEAN:
+					r = 0.14; g = 0.25; b = 0.34
+				RealmWorldGen.Biome.SHALLOW_WATER:
+					r = 0.27; g = 0.44; b = 0.50
+				RealmWorldGen.Biome.RIVER:
+					r = 0.24; g = 0.43; b = 0.52
+				RealmWorldGen.Biome.SAND_BEACH:
+					r = 0.80; g = 0.72; b = 0.54
+				RealmWorldGen.Biome.GRASSLAND:
+					r = 0.56; g = 0.64; b = 0.40
+				RealmWorldGen.Biome.RAINFOREST:
+					r = 0.31; g = 0.46; b = 0.30
+				RealmWorldGen.Biome.DESERT:
+					r = 0.80; g = 0.68; b = 0.45
+				RealmWorldGen.Biome.HIGHLAND:
+					r = 0.56; g = 0.55; b = 0.43
+				RealmWorldGen.Biome.MOUNTAIN:
+					r = 0.50; g = 0.46; b = 0.41
+				RealmWorldGen.Biome.SNOW_PEAK:
+					r = 0.86; g = 0.84; b = 0.79
+				RealmWorldGen.Biome.ASH_SWAMP:
+					r = 0.38; g = 0.40; b = 0.34
+				RealmWorldGen.Biome.BLIGHT:
+					r = 0.41; g = 0.33; b = 0.44
+				RealmWorldGen.Biome.VOLCANO_LAVA:
+					r = 0.86; g = 0.34; b = 0.16
+				RealmWorldGen.Biome.VOLCANIC_ASH:
+					r = 0.34; g = 0.30; b = 0.29
+				RealmWorldGen.Biome.TUNDRA:
+					r = 0.64; g = 0.66; b = 0.60
+				RealmWorldGen.Biome.SAVANNA:
+					r = 0.70; g = 0.64; b = 0.40
+				RealmWorldGen.Biome.BADLANDS:
+					r = 0.68; g = 0.48; b = 0.35
+				RealmWorldGen.Biome.BLOSSOM_GROVE:
+					r = 0.72; g = 0.56; b = 0.54
+				RealmWorldGen.Biome.OASIS:
+					r = 0.44; g = 0.62; b = 0.44
+				_:
+					r = 0.52; g = 0.56; b = 0.42
+
+			var grain: float = (float(((ax * 37 + ay * 17) ^ (ax * 7)) & 15) / 15.0 - 0.5) * 0.032
+			if not is_w and has_elev:
+				var e_nw: float = w.elevation[row_n + tx_w]
+				var e_se: float = w.elevation[row_s + tx_e]
+				var shade: float = clampf((e_nw - e_se) * 2.8, -0.18, 0.18)
+				r += shade * 0.90 + grain
+				g += shade * 0.85 + grain
+				b += shade * 0.72 + grain * 0.8
+			else:
+				r += grain * 0.6
+				g += grain * 0.6
+				b += grain * 0.5
+				if bm == RealmWorldGen.Biome.SHALLOW_WATER and has_coast:
+					var cd: int = int(w.coast_dist[idx])
+					if cd > 0 and (cd & 3) == 0:
+						r *= 1.07; g *= 1.06; b *= 1.04
+
+			if not is_w:
+				var b_n: int = int(w.biomes[row_n + tx])
+				var b_s: int = int(w.biomes[row_s + tx])
+				var b_w2: int = int(w.biomes[row + tx_w])
+				var b_e2: int = int(w.biomes[row + tx_e])
+				var touch_water: bool = (
+					b_n == RealmWorldGen.Biome.DEEP_OCEAN or b_n == RealmWorldGen.Biome.SHALLOW_WATER
+					or b_s == RealmWorldGen.Biome.DEEP_OCEAN or b_s == RealmWorldGen.Biome.SHALLOW_WATER
+					or b_w2 == RealmWorldGen.Biome.DEEP_OCEAN or b_w2 == RealmWorldGen.Biome.SHALLOW_WATER
+					or b_e2 == RealmWorldGen.Biome.DEEP_OCEAN or b_e2 == RealmWorldGen.Biome.SHALLOW_WATER
+				)
+				if touch_water:
+					r = 0.13; g = 0.095; b = 0.075
+
+			if has_owners and not is_w:
+				var oid: int = int(w.owner_grid[idx])
+				if oid >= 0:
+					var kcol: Color = color_map.get(oid, Color(0.84, 0.72, 0.44)) as Color
+					var on: int = int(w.owner_grid[row_n + tx])
+					var os: int = int(w.owner_grid[row_s + tx])
+					var ow: int = int(w.owner_grid[row + tx_w])
+					var oe: int = int(w.owner_grid[row + tx_e])
+					var is_edge: bool = (on != oid or os != oid or ow != oid or oe != oid)
+					if is_edge:
+						r = lerpf(0.08, kcol.r, 0.35)
+						g = lerpf(0.06, kcol.g, 0.35)
+						b = lerpf(0.07, kcol.b, 0.35)
+					else:
+						var ty_n2: int = maxi(0, ty - 2)
+						var ty_s2: int = mini(sz - 1, ty + 2)
+						var tx_w2: int = maxi(0, tx - 2)
+						var tx_e2: int = mini(sz - 1, tx + 2)
+						var near_edge: bool = (
+							int(w.owner_grid[ty_n2 * sz + tx]) != oid
+							or int(w.owner_grid[ty_s2 * sz + tx]) != oid
+							or int(w.owner_grid[row + tx_w2]) != oid
+							or int(w.owner_grid[row + tx_e2]) != oid
+						)
+						var wash: float = 0.56 if near_edge else 0.24
+						r = lerpf(r, kcol.r, wash)
+						g = lerpf(g, kcol.g, wash)
+						b = lerpf(b, kcol.b, wash)
+
+			var ux: float = float(ax) / float(atlas_dim - 1) - 0.5
+			var uy: float = float(ay) / float(atlas_dim - 1) - 0.5
+			var edge_d: float = maxf(absf(ux), absf(uy)) * 2.0
+			if edge_d > 0.84:
+				var et: float = clampf((edge_d - 0.84) / 0.16, 0.0, 1.0)
+				r = lerpf(r, 0.56, et * 0.38)
+				g = lerpf(g, 0.46, et * 0.32)
+				b = lerpf(b, 0.30, et * 0.26)
+
+			buf[b_idx] = clampi(int(r * 255.0), 0, 255)
+			buf[b_idx + 1] = clampi(int(g * 255.0), 0, 255)
+			buf[b_idx + 2] = clampi(int(b * 255.0), 0, 255)
+			buf[b_idx + 3] = 255
+			b_idx += 4
+
+	var img := Image.create_from_data(atlas_dim, atlas_dim, false, Image.FORMAT_RGBA8, buf)
+	if _atlas_base_tex != null and _atlas_base_tex.get_width() == atlas_dim and _atlas_base_tex.get_height() == atlas_dim:
+		_atlas_base_tex.update(img)
+	else:
+		_atlas_base_tex = ImageTexture.create_from_image(img)
+	if _atlas_sprite != null:
+		_atlas_sprite.texture = _atlas_base_tex
+		_atlas_sprite.scale = Vector2(_world_px / float(atlas_dim), _world_px / float(atlas_dim))
+
+
+func _rebuild_atlas_metadata(w: RealmWorldGen) -> void:
+	_atlas_empires.clear()
+	_atlas_wonders.clear()
+	if sim == null or w == null:
+		return
+	for lm: Dictionary in w.landmarks:
+		if bool(lm.get("is_wonder", false)):
+			var lt: Vector2i = lm["tile"]
+			_atlas_wonders.append(w.tile_to_world(lt.x, lt.y))
+	var sum_pos: Dictionary = {}
+	var cnt_map: Dictionary = {}
+	var cap_map: Dictionary = {}
+	for c: Dictionary in sim.cities:
+		var kid: int = int(c.get("kingdom_id", -1))
+		if kid < 0:
+			continue
+		var ct: Vector2i = c["tile"]
+		var wp: Vector2 = w.tile_to_world(ct.x, ct.y)
+		var weight: float = 2.5 if bool(c.get("is_capital", false)) else 1.0
+		sum_pos[kid] = (sum_pos.get(kid, Vector2.ZERO) as Vector2) + wp * weight
+		cnt_map[kid] = float(cnt_map.get(kid, 0.0)) + weight
+		if bool(c.get("is_capital", false)):
+			cap_map[kid] = {"pos": wp, "siege": bool(c.get("under_siege", false))}
+	for kv in sim.kingdoms:
+		var k: Dictionary = kv as Dictionary
+		if not bool(k.get("alive", false)):
+			continue
+		var kid: int = int(k["id"])
+		var wt: float = float(cnt_map.get(kid, 0.0))
+		if wt <= 0.0:
+			continue
+		var center: Vector2 = (sum_pos[kid] as Vector2) / wt
+		var cap_info: Dictionary = cap_map.get(kid, {"pos": center, "siege": false}) as Dictionary
+		_atlas_empires.append({
+			"id": kid,
+			"name": str(k.get("name", "Realm")),
+			"color": k.get("color", Color(0.95, 0.85, 0.56)) as Color,
+			"center": center,
+			"cap_pos": cap_info["pos"] as Vector2,
+			"siege": bool(cap_info["siege"]),
+		})
 
 
 func _refresh_weather_and_grade_targets(snap: bool) -> void:
@@ -2196,8 +2894,11 @@ func _update_weather_particles(vp: Rect2, z: float) -> void:
 	if _weather_mm == null or _weather_mm.multimesh == null:
 		return
 	var mm: MultiMesh = _weather_mm.multimesh
+	var amm: MultiMesh = _ambient_mm.multimesh if _ambient_mm != null else null
 	if z < WEATHER_ZOOM_FADE_MIN or not visible:
 		mm.visible_instance_count = 0
+		if amm != null:
+			amm.visible_instance_count = 0
 		return
 	var z_fade: float = clampf((z - WEATHER_ZOOM_FADE_MIN) / WEATHER_ZOOM_FADE_SPAN, 0.0, 1.0)
 	var vw: float = maxf(vp.size.x, 1.0)
@@ -2206,43 +2907,73 @@ func _update_weather_particles(vp: Rect2, z: float) -> void:
 	var w_spd: float = maxf(wv.length(), 0.05)
 	var ws: int = _weather_state_cur
 	var idx: int = 0
+	var a_idx: int = 0
+	var w_cap: int = 48 if graphics_quality == 0 else (112 if graphics_quality == 1 else MAX_WEATHER_INSTANCES)
+	var a_cap: int = 12 if graphics_quality == 0 else (28 if graphics_quality == 1 else MAX_AMBIENT_INSTANCES)
 
-	if ws == 1: # RAIN_STORM
-		var count: int = mini(64 if cool_mode else MAX_WEATHER_INSTANCES, MAX_WEATHER_INSTANCES)
+	# Swap crisp procedural mini-texture only when weather kind changes
+	var want_kind: String = "rain" if ws == 1 else ("ash" if ws == 2 else "pollen")
+	if _last_weather_tex_kind != want_kind:
+		_last_weather_tex_kind = want_kind
+		var wtex: Texture2D = _weather_tex_rain if want_kind == "rain" else (_weather_tex_ash if want_kind == "ash" else _weather_tex_pollen)
+		if wtex != null:
+			_weather_mm.texture = wtex
+
+	if ws == 1: # RAIN_STORM — angled crisp pixel rain streaks + water/ground ripple rings
+		var count: int = mini(w_cap, MAX_WEATHER_INSTANCES)
 		var rain_vel := Vector2(wv.x * 165.0, 260.0 + absf(wv.y) * 90.0)
 		var rain_ang: float = rain_vel.angle()
-		var rain_len: float = clampf(11.0 + w_spd * 4.5, 10.0, 20.0)
-		var rcol := Color(0.76, 0.89, 1.0, 0.46 * z_fade)
+		var rain_len: float = clampf(12.0 + w_spd * 5.0, 11.0, 22.0)
+		var rcol := Color(0.84, 0.93, 1.0, 0.62 * z_fade)
 		for i in range(count):
 			var spd_var: float = 0.84 + float(i & 7) * 0.045
 			var px: float = vp.position.x + fposmod(float(i * 179 + 29) + _anim_time * rain_vel.x * spd_var, vw)
 			var py: float = vp.position.y + fposmod(float(i * 137 + 43) + _anim_time * rain_vel.y * spd_var, vh)
-			mm.set_instance_transform_2d(idx, Transform2D(rain_ang, Vector2(rain_len, 1.35), 0.0, Vector2(px, py)))
+			mm.set_instance_transform_2d(idx, Transform2D(rain_ang, Vector2(rain_len, 3.2), 0.0, Vector2(px, py)))
 			mm.set_instance_color(idx, rcol)
 			idx += 1
-	elif ws == 2: # SNOW_ASHFALL
-		var count_s: int = mini(48 if cool_mode else 150, MAX_WEATHER_INSTANCES)
+		if amm != null and _weather_tex_ripple != null and graphics_quality >= 1:
+			if _last_ambient_tex_kind != "ripple":
+				_last_ambient_tex_kind = "ripple"
+				_ambient_mm.texture = _weather_tex_ripple
+			var w_ref: RealmWorldGen = _world_obj()
+			for rp in range(a_cap):
+				var rpx: float = vp.position.x + fposmod(float(rp * 271 + 31), vw)
+				var rpy: float = vp.position.y + fposmod(float(rp * 181 + 67), vh)
+				var on_water: bool = false
+				if w_ref != null:
+					var rt: Vector2i = w_ref.world_to_tile(Vector2(rpx, rpy))
+					on_water = w_ref.is_water(rt.x, rt.y)
+				if on_water or (rp & 3) == 0:
+					var rp_ph: float = fposmod(_anim_time * 1.9 + float(rp) * 0.43, 1.0)
+					var rw: float = lerpf(3.0, 12.5 if on_water else 7.5, rp_ph)
+					var ra: float = (1.0 - rp_ph) * (0.52 if on_water else 0.24) * z_fade
+					amm.set_instance_transform_2d(a_idx, Transform2D(0.0, Vector2(rw, rw * 0.56), 0.0, Vector2(rpx, rpy)))
+					amm.set_instance_color(a_idx, Color(0.88, 0.97, 1.0, ra))
+					a_idx += 1
+	elif ws == 2: # SNOW_ASHFALL — crystal snow / charcoal ash / glowing volcanic embers
+		var count_s: int = mini(int(float(w_cap) * 0.85), MAX_WEATHER_INSTANCES)
 		var snow_vel := Vector2(wv.x * 46.0, 28.0 + absf(wv.y) * 20.0)
 		var is_ashy_era: bool = (sim.era_name == "Age of Cataclysm" or sim.era_name == "Age of Blood & Iron")
-		var snow_col := Color(0.94, 0.97, 1.0, 0.64 * z_fade)
-		var ash_col := Color(0.68, 0.60, 0.56, 0.56 * z_fade)
-		var cinder_col := Color(0.96, 0.54, 0.24, 0.60 * z_fade)
+		var snow_col := Color(0.95, 0.98, 1.0, 0.72 * z_fade)
+		var ash_col := Color(0.62, 0.56, 0.54, 0.64 * z_fade)
+		var cinder_col := Color(1.0, 0.54, 0.18, 0.84 * z_fade)
 		for i in range(count_s):
 			var spd_s: float = 0.72 + float(i & 7) * 0.08
 			var sway: float = sin(_anim_time * (1.2 + float(i & 3) * 0.35) + float(i) * 1.13) * 16.0
 			var px: float = vp.position.x + fposmod(float(i * 193 + 17) + _anim_time * snow_vel.x * spd_s + sway, vw)
 			var py: float = vp.position.y + fposmod(float(i * 149 + 61) + _anim_time * snow_vel.y * spd_s, vh)
-			var sz_f: float = 2.2 + float(i % 3) * 0.9
+			var sz_f: float = 3.8 + float(i % 3) * 1.5
 			var fcol: Color = snow_col
-			if is_ashy_era and (i % 4 == 0):
-				fcol = cinder_col if (i % 12 == 0) else ash_col
-			elif i % 9 == 0:
-				fcol = ash_col
-			mm.set_instance_transform_2d(idx, Transform2D(_anim_time * 0.9 + float(i), Vector2(sz_f, sz_f), 0.0, Vector2(px, py)))
+			if is_ashy_era and (i % 3 == 0):
+				fcol = cinder_col if (i % 9 == 0) else ash_col
+			elif i % 7 == 0:
+				fcol = cinder_col if (i % 21 == 0) else ash_col
+			mm.set_instance_transform_2d(idx, Transform2D(_anim_time * 1.1 + float(i), Vector2(sz_f, sz_f), 0.0, Vector2(px, py)))
 			mm.set_instance_color(idx, fcol)
 			idx += 1
-	elif ws == 5: # DROUGHT
-		var count_d: int = mini(24 if cool_mode else 72, MAX_WEATHER_INSTANCES)
+	elif ws == 5: # DROUGHT — glowing golden heat dust motes
+		var count_d: int = mini(int(float(w_cap) * 0.45), MAX_WEATHER_INSTANCES)
 		var dust_vel := Vector2(wv.x * 84.0 + 16.0, wv.y * 30.0 - 6.0)
 		var dust_ang: float = dust_vel.angle()
 		for i in range(count_d):
@@ -2250,27 +2981,46 @@ func _update_weather_particles(vp: Rect2, z: float) -> void:
 			var bob_d: float = sin(_anim_time * 1.4 + float(i) * 0.91) * 9.0
 			var px: float = vp.position.x + fposmod(float(i * 223 + 13) + _anim_time * dust_vel.x * spd_d, vw)
 			var py: float = vp.position.y + fposmod(float(i * 163 + 53) + _anim_time * dust_vel.y * spd_d + bob_d, vh)
-			var d_a: float = (0.20 + 0.16 * (0.5 + 0.5 * sin(_anim_time * 2.1 + float(i)))) * z_fade
-			var d_len: float = 2.8 + float(i % 3) * 0.85
-			mm.set_instance_transform_2d(idx, Transform2D(dust_ang, Vector2(d_len, 1.8), 0.0, Vector2(px, py)))
-			mm.set_instance_color(idx, Color(0.96, 0.78, 0.44, d_a))
+			var d_a: float = (0.28 + 0.20 * (0.5 + 0.5 * sin(_anim_time * 2.1 + float(i)))) * z_fade
+			var d_len: float = 4.6 + float(i % 3) * 1.4
+			mm.set_instance_transform_2d(idx, Transform2D(dust_ang, Vector2(d_len, 3.2), 0.0, Vector2(px, py)))
+			mm.set_instance_color(idx, Color(0.98, 0.80, 0.44, d_a))
 			idx += 1
-	elif not cool_mode:
-		# CLEAR (0), PARTLY_CLOUDY (3), OVERCAST (4): gentle wind-borne pollen/dust/mist motes
-		var count_m: int = 48 if ws == 3 else (36 if ws == 4 else 40)
-		var mote_vel := wv * (34.0 if ws == 4 else 22.0)
-		var base_c := Color(0.84, 0.88, 0.96, 0.24 * z_fade) if ws == 4 else Color(1.0, 0.94, 0.62, 0.34 * z_fade)
+	elif graphics_quality >= 1:
+		# CLEAR (0), PARTLY_CLOUDY (3), OVERCAST (4): crisp golden spring pollen / soft mist motes
+		var count_m: int = mini(w_cap, 44 if ws == 3 else (32 if ws == 4 else 38))
+		var mote_vel := wv * (32.0 if ws == 4 else 20.0)
+		var is_spring: bool = (sim.month >= 3 and sim.month <= 6)
+		var base_c := Color(0.84, 0.89, 0.96, 0.30 * z_fade) if ws == 4 else (Color(1.0, 0.92, 0.48, 0.56 * z_fade) if is_spring else Color(1.0, 0.94, 0.64, 0.42 * z_fade))
 		for i in range(count_m):
 			var sway_m: float = sin(_anim_time * 1.05 + float(i) * 1.37) * 12.0
 			var bob_m: float = cos(_anim_time * 0.88 + float(i) * 1.71) * 10.0
 			var px: float = vp.position.x + fposmod(float(i * 197 + 31) + _anim_time * mote_vel.x + sway_m, vw)
 			var py: float = vp.position.y + fposmod(float(i * 131 + 73) + _anim_time * mote_vel.y + bob_m, vh)
-			var sz_m: float = 1.9 + 1.0 * sin(_anim_time * 2.4 + float(i) * 2.1)
+			var sz_m: float = 4.2 + 1.4 * sin(_anim_time * 2.4 + float(i) * 2.1)
 			mm.set_instance_transform_2d(idx, Transform2D(0.0, Vector2(sz_m, sz_m), 0.0, Vector2(px, py)))
 			mm.set_instance_color(idx, Color(base_c.r, base_c.g, base_c.b, base_c.a * (0.65 + 0.35 * sin(_anim_time * 1.9 + float(i)))))
 			idx += 1
 
+		# Tumbling crisp procedural autumn leaves during months 7..9
+		if amm != null and _weather_tex_leaf != null and sim.month >= 7 and sim.month <= 9:
+			if _last_ambient_tex_kind != "leaf":
+				_last_ambient_tex_kind = "leaf"
+				_ambient_mm.texture = _weather_tex_leaf
+			var l_count: int = mini(a_cap, 30)
+			for lv in range(l_count):
+				var lx: float = vp.position.x + fposmod(float(lv * 211 + 19) + _anim_time * (22.0 + wv.x * 18.0) + sin(_anim_time * 1.7 + float(lv)) * 14.0, vw)
+				var ly: float = vp.position.y + fposmod(float(lv * 157 + 41) + _anim_time * 17.0, vh)
+				var lrot: float = _anim_time * 2.2 + float(lv)
+				var flip_3d: float = maxf(0.24, absf(cos(lrot * 1.5)))
+				var lcol: Color = Color(0.96, 0.58, 0.20, 0.86 * z_fade) if (lv % 3 == 0) else (Color(0.88, 0.32, 0.18, 0.82 * z_fade) if (lv % 3 == 1) else Color(0.96, 0.78, 0.24, 0.80 * z_fade))
+				amm.set_instance_transform_2d(a_idx, Transform2D(lrot, Vector2(7.6 * flip_3d, 4.6), 0.0, Vector2(lx, ly)))
+				amm.set_instance_color(a_idx, lcol)
+				a_idx += 1
+
 	mm.visible_instance_count = idx
+	if amm != null:
+		amm.visible_instance_count = a_idx
 
 
 func _update_telegraphs_and_grasp(delta: float) -> void:
@@ -2419,7 +3169,8 @@ func _update_day_night_tint(delta: float) -> void:
 
 	mod_tint.color = mod_tint.color.lerp(target_tint, clampf(delta * 1.4, 0.0, 1.0))
 	if _cloud_mat != null:
-		var eff_cs: float = cloud_s * (0.45 if cool_mode else 1.0)
+		var q_cloud: float = 0.38 if graphics_quality == 0 else (0.85 if graphics_quality == 1 else 1.0)
+		var eff_cs: float = cloud_s * q_cloud * (1.0 - _w_atlas * 0.65)
 		if absf(eff_cs - _last_cloud_strength) > 0.005:
 			_last_cloud_strength = eff_cs
 			_cloud_mat.set_shader_parameter("cloud_strength", eff_cs)
@@ -2745,12 +3496,15 @@ func _update_power_fx(delta: float, gl_idx: int) -> int:
 
 func _update_terrain_chunks(vp: Rect2, delta: float) -> void:
 	_visible_chunks.clear()
-	var imgs: Array[Image] = sim.world.chunk_images
-	if imgs.size() < CHUNK_COUNT:
+	var w: RealmWorldGen = _world_obj()
+	if w == null:
+		return
+	var imgs: Array[Image] = w.chunk_images
+	if imgs.size() < _total_chunks:
 		return
 	var t0_usec: int = Time.get_ticks_usec()
 	var lazy_uploaded: int = 0
-	for i in range(CHUNK_COUNT):
+	for i in range(_total_chunks):
 		var is_vis: bool = _chunk_rects[i].intersects(vp)
 		var sp: Sprite2D = _chunk_sprites[i]
 		if is_vis:
@@ -2762,8 +3516,8 @@ func _update_terrain_chunks(vp: Rect2, delta: float) -> void:
 					_chunk_textures[i] = ntex
 					sp.texture = ntex
 					lazy_uploaded += 1
-					if sim.world.dirty_chunks.has(i):
-						sim.world.dirty_chunks.erase(i)
+					if w.dirty_chunks.has(i):
+						w.dirty_chunks.erase(i)
 			if _chunk_textures[i] != null:
 				if _chunk_vis[i] == 0:
 					sp.visible = true
@@ -2774,13 +3528,13 @@ func _update_terrain_chunks(vp: Rect2, delta: float) -> void:
 				_chunk_vis[i] = 0
 
 	_dirty_upload_timer = minf(_dirty_upload_timer + delta, DIRTY_UPLOAD_INTERVAL + 0.1)
-	if _dirty_upload_timer >= DIRTY_UPLOAD_INTERVAL and not sim.world.dirty_chunks.is_empty():
+	if _dirty_upload_timer >= DIRTY_UPLOAD_INTERVAL and not w.dirty_chunks.is_empty():
 		_dirty_upload_timer = 0.0
 		var uploaded: int = 0
 		for cidx: int in _visible_chunks:
 			if uploaded >= MAX_DIRTY_UPLOADS_PER_BATCH or (Time.get_ticks_usec() - t0_usec) >= CHUNK_UPLOAD_BUDGET_USEC:
 				break
-			if not sim.world.dirty_chunks.has(cidx):
+			if not w.dirty_chunks.has(cidx):
 				continue
 			var tex: ImageTexture = _chunk_textures[cidx]
 			var img: Image = imgs[cidx]
@@ -2791,7 +3545,7 @@ func _update_terrain_chunks(vp: Rect2, delta: float) -> void:
 					var rtex: ImageTexture = ImageTexture.create_from_image(img)
 					_chunk_textures[cidx] = rtex
 					_chunk_sprites[cidx].texture = rtex
-				sim.world.dirty_chunks.erase(cidx)
+				w.dirty_chunks.erase(cidx)
 				uploaded += 1
 
 
@@ -2799,20 +3553,27 @@ func _get_view_rect() -> Rect2:
 	var vs: Vector2 = get_viewport_rect().size
 	if camera == null:
 		return Rect2(0, 0, vs.x, vs.y)
-	var z: float = maxf(camera.zoom.x, 0.1)
+	var z: float = maxf(camera.zoom.x, 0.05)
 	var half: Vector2 = (vs * 0.5) / z + Vector2(64.0, 64.0)
 	return Rect2(camera.get_screen_center_position() - half, half * 2.0)
 
 
 func _emit_glow(gl_idx: int, kind: String, pos: Vector2, diameter_px: float, alpha_val: float) -> int:
-	if gl_idx >= _glow_pool.size():
+	if gl_idx >= _glow_cap or gl_idx >= _glow_pool.size():
+		return gl_idx
+	if _w_diorama <= 0.03:
 		return gl_idx
 	var gtex: Texture2D = _atlas.get_glow_tex(kind)
 	if gtex == null:
 		return gl_idx
+	var eff_d: float = diameter_px
+	# Close-zoom fill-rate trim: cap screen-space glow quad size to keep Mali-G68/G57 fast
+	if _cur_zoom > 1.25:
+		var max_screen_px: float = 240.0 if graphics_quality == 0 else (300.0 if graphics_quality == 1 else 380.0)
+		eff_d = minf(eff_d, max_screen_px / _cur_zoom)
 	var gw: float = maxf(float(gtex.get_width()), 1.0)
-	var sc_f: float = diameter_px / gw
-	_apply_sp(_glow_pool[gl_idx], gtex, pos, Vector2(sc_f, sc_f), Vector2.ZERO, Color(1.0, 1.0, 1.0, clampf(alpha_val, 0.0, 1.0)))
+	var sc_f: float = eff_d / gw
+	_apply_sp(_glow_pool[gl_idx], gtex, pos, Vector2(sc_f, sc_f), Vector2.ZERO, Color(1.0, 1.0, 1.0, clampf(alpha_val * _w_diorama, 0.0, 1.0)))
 	return gl_idx + 1
 
 
@@ -3063,19 +3824,23 @@ func _update_volcanoes(vp: Rect2, sh_idx: int, gl_idx: int) -> Vector2i:
 					var l_pulse: float = 1.0 + 0.05 * sin(_anim_time * 3.1 + float(i) * 1.4)
 					_apply_sp(_volcano_lava_pool[lava_idx], ltex, crater_wp, l_base_sc * l_pulse, Vector2.ZERO, Color(1.0, 0.94, 0.84, 0.96))
 					lava_idx += 1
-			var g_alpha: float = (0.44 + 0.14 * sin(_anim_time * 2.8 + float(i) * 1.7)) * maxf(_dusk_glow_mult, 0.72)
-			gl_idx = _emit_glow(gl_idx, "amber", crater_wp + Vector2(0.0, -4.0), 152.0, g_alpha)
+			var g_alpha: float = (0.42 + 0.14 * sin(_anim_time * 2.8 + float(i) * 1.7)) * maxf(_dusk_glow_mult, 0.72)
+			# Crimson chiaroscuro volcanic underglow + amber crater pulse
+			gl_idx = _emit_glow(gl_idx, "crimson", vwp + Vector2(0.0, -18.0), 170.0, g_alpha * 0.85)
+			if graphics_quality >= 1:
+				gl_idx = _emit_glow(gl_idx, "amber", crater_wp + Vector2(0.0, -4.0), 124.0, g_alpha * 0.78)
 			var stex: Texture2D = _atlas.get_fx_frame("smoke", _anim_time, 5.0, i * 3)
-			if stex != null:
-				var puff_n: int = 1 if cool_mode else 2
+			if stex != null and _w_diorama > 0.05:
+				var puff_n: int = 1 if graphics_quality == 0 else 2
+				var sm_trim: float = clampf(1.8 / maxf(_cur_zoom, 1.0), 0.72, 1.0)
 				for p_i in range(puff_n):
 					if smoke_idx >= _volcano_smoke_pool.size():
 						break
 					var ph: float = fposmod(_anim_time * 0.24 + float(i) * 0.37 + float(p_i) * 0.5, 1.0)
 					var sway: float = sin(_anim_time * 0.9 + float(i) + float(p_i) * 2.1) * 9.0
 					var spos: Vector2 = crater_wp + Vector2(sway + ph * 26.0, -8.0 - ph * 64.0)
-					var s_sc: float = lerpf(0.95, 2.25, ph)
-					var s_col := Color(0.28, 0.22, 0.24, (1.0 - ph) * 0.52)
+					var s_sc: float = lerpf(0.95, 2.10, ph) * sm_trim
+					var s_col := Color(0.28, 0.22, 0.24, (1.0 - ph) * 0.50 * _w_diorama)
 					_apply_sp(_volcano_smoke_pool[smoke_idx], stex, spos, Vector2(s_sc, s_sc), Vector2(0.0, -16.0), s_col)
 					smoke_idx += 1
 	_hide_from(_volcano_cone_pool, cone_idx)
@@ -3165,9 +3930,14 @@ func _update_landmarks(vp: Rect2, _z: float, sh_idx: int, gl_idx: int) -> Vector
 			gl_idx = _emit_glow(gl_idx, "violet", wp + Vector2(0.0, -12.0), 86.0, 0.34 * _dusk_glow_mult)
 		elif is_wonder:
 			target_px = 62.0
+			# Subtle focal contrast/rim glow accent around Wonders so they read instantly at every band
+			var w_pulse: float = 0.34 + 0.10 * sin(_anim_time * 2.2 + float(idx))
+			gl_idx = _emit_glow(gl_idx, "amber", wp + Vector2(0.0, -16.0), 108.0, w_pulse * maxf(_dusk_glow_mult, 0.62))
 		elif kind == "shipwreck" or kind == "mermaid_house" or kind == "dragon_bones" or kind == "mega_tree":
 			target_px = 48.0
 			has_shadow = (kind == "mega_tree" or kind == "mermaid_house")
+			if kind == "mega_tree":
+				gl_idx = _emit_glow(gl_idx, "emerald", wp + Vector2(0.0, -14.0), 92.0, (0.28 + 0.08 * sin(_anim_time * 2.0 + float(idx))) * maxf(_dusk_glow_mult, 0.55))
 		elif kind == "statue1" or kind == "statue2" or kind == "statue_marble" or kind == "arch1" or kind == "arch2":
 			target_px = 40.0
 			has_shadow = (kind == "statue1" or kind == "statue2" or kind == "statue_marble")
@@ -3238,12 +4008,12 @@ func _update_landmarks(vp: Rect2, _z: float, sh_idx: int, gl_idx: int) -> Vector
 			lm_rot = sin(_anim_time * 1.6 + float(idx) * 1.3) * 0.032
 		elif kind.begins_with("banner_"):
 			lm_rot = sin(_anim_time * 3.8 + float(lt.x)) * 0.055
-		_apply_sp(_landmark_pool[idx], tex, lm_pos, Vector2(sc_f, sc_f), off, Color.WHITE, false, lm_rot)
+		_apply_sp(_landmark_pool[idx], tex, lm_pos, Vector2(sc_f, sc_f), off, Color(1.0, 1.0, 1.0, _w_diorama if is_wonder or not anim_key.is_empty() else _w_trees), false, lm_rot)
 		idx += 1
-		if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES and has_shadow:
+		if sh_mm != null and sh_idx < _shadow_cap and has_shadow:
 			var sw: float = target_px * 0.56
 			sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(wp, sw, sw * 0.36))
-			sh_mm.set_instance_color(sh_idx, _shadow_col)
+			sh_mm.set_instance_color(sh_idx, Color(_shadow_col.r, _shadow_col.g, _shadow_col.b, _shadow_col.a * (_w_diorama if is_wonder else _w_trees)))
 			sh_idx += 1
 	_hide_from(_landmark_pool, idx)
 	return Vector2i(sh_idx, gl_idx)
@@ -3256,8 +4026,9 @@ func _is_biome_ruin(kind: String) -> bool:
 func _update_buildings_and_smoke(vp: Rect2, z: float, sh_idx: int) -> int:
 	var b_idx: int = 0
 	var sm_idx: int = 0
-	var show_all_districts: bool = z >= DISTRICT_ZOOM_THRESHOLD
-	var show_smoke: bool = z >= SMOKE_ZOOM_THRESHOLD
+	var show_all_districts: bool = (z >= DISTRICT_ZOOM_THRESHOLD) and (_w_trees > 0.02)
+	var show_smoke: bool = (z >= SMOKE_ZOOM_THRESHOLD) and (_w_trees > 0.08)
+	var sm_trim: float = clampf(1.8 / maxf(z, 1.0), 0.72, 1.0)
 	var padded: Rect2 = vp
 	var sh_mm: MultiMesh = _shadow_mm.multimesh if _shadow_mm != null else null
 	var buckets: Array = sim.chunk_buildings
@@ -3274,6 +4045,9 @@ func _update_buildings_and_smoke(vp: Rect2, z: float, sh_idx: int) -> int:
 			var is_c: bool = bool(b["is_center"])
 			if not is_c and not show_all_districts:
 				continue
+			var b_alpha: float = _w_diorama if is_c else (_w_trees * _w_diorama)
+			if b_alpha <= 0.02:
+				continue
 			var pos: Vector2 = b["pos"] as Vector2
 			if not padded.has_point(pos):
 				continue
@@ -3287,13 +4061,13 @@ func _update_buildings_and_smoke(vp: Rect2, z: float, sh_idx: int) -> int:
 			var tw: float = maxf(float(tex.get_width()), 1.0)
 			var th: float = maxf(float(tex.get_height()), 1.0)
 			var sc_f: float = target_px / tw
-			_apply_sp(_bld_pool[b_idx], tex, pos, Vector2(sc_f, sc_f), Vector2(0.0, -th * 0.34))
+			_apply_sp(_bld_pool[b_idx], tex, pos, Vector2(sc_f, sc_f), Vector2(0.0, -th * 0.34), Color(1.0, 1.0, 1.0, b_alpha))
 			b_idx += 1
 
-			if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES:
+			if sh_mm != null and sh_idx < _shadow_cap:
 				var sw: float = 38.0 if is_c else 26.0
 				sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(pos, sw, sw * 0.38))
-				sh_mm.set_instance_color(sh_idx, _shadow_col)
+				sh_mm.set_instance_color(sh_idx, Color(_shadow_col.r, _shadow_col.g, _shadow_col.b, _shadow_col.a * b_alpha))
 				sh_idx += 1
 
 			if show_smoke and sm_idx < _smoke_pool.size() and SMOKE_SPRITES.has(spr_name):
@@ -3304,15 +4078,15 @@ func _update_buildings_and_smoke(vp: Rect2, z: float, sh_idx: int) -> int:
 					var p1: float = fposmod(_anim_time * 0.42 + float(bid) * 0.37, 1.0)
 					var sway1: float = sin(_anim_time * 1.4 + float(bid) * 0.9) * 2.5
 					var s_pos1: Vector2 = pos + Vector2(9.0 + wind_dir * p1 + sway1, -30.0 - p1 * 18.0)
-					var sc1: float = lerpf(0.48, 0.82, p1)
-					_apply_sp(_smoke_pool[sm_idx], stex, s_pos1, Vector2(sc1, sc1), Vector2(0.0, -14.0), Color(1.0, 1.0, 1.0, (1.0 - p1) * 0.65))
+					var sc1: float = lerpf(0.48, 0.80, p1) * sm_trim
+					_apply_sp(_smoke_pool[sm_idx], stex, s_pos1, Vector2(sc1, sc1), Vector2(0.0, -14.0), Color(1.0, 1.0, 1.0, (1.0 - p1) * 0.62 * _w_trees))
 					sm_idx += 1
-					if sm_idx < _smoke_pool.size():
+					if graphics_quality >= 1 and sm_idx < _smoke_pool.size():
 						var p2: float = fposmod(p1 + 0.5, 1.0)
 						var sway2: float = sin(_anim_time * 1.2 + float(bid) * 1.7 + 1.4) * 3.5
 						var s_pos2: Vector2 = pos + Vector2(9.0 + wind_dir * p2 + sway2, -30.0 - p2 * 22.0)
-						var sc2: float = lerpf(0.55, 0.96, p2)
-						_apply_sp(_smoke_pool[sm_idx], stex, s_pos2, Vector2(sc2, sc2), Vector2(0.0, -14.0), Color(1.0, 1.0, 1.0, (1.0 - p2) * 0.50))
+						var sc2: float = lerpf(0.55, 0.92, p2) * sm_trim
+						_apply_sp(_smoke_pool[sm_idx], stex, s_pos2, Vector2(sc2, sc2), Vector2(0.0, -14.0), Color(1.0, 1.0, 1.0, (1.0 - p2) * 0.48 * _w_trees))
 						sm_idx += 1
 		if b_idx >= _bld_pool.size():
 			break
@@ -3329,22 +4103,28 @@ func _update_props(vp: Rect2, z: float) -> void:
 	_last_prop_z = z
 	_last_prop_dirty = sim.world.dirty_chunks.size()
 	var idx: int = 0
-	if z >= PROP_ZOOM_THRESHOLD:
-		var max_t: int = RealmWorldGen.MAP_SIZE - 1
-		var t_min_raw: Vector2i = sim.world.world_to_tile(vp.position)
-		var t_max_raw: Vector2i = sim.world.world_to_tile(vp.position + vp.size)
+	if z >= PROP_ZOOM_THRESHOLD and _w_trees > 0.02:
+		var max_t: int = _map_size - 1
+		var w_ref: RealmWorldGen = _world_obj()
+		var t_min_raw: Vector2i = w_ref.world_to_tile(vp.position)
+		var t_max_raw: Vector2i = w_ref.world_to_tile(vp.position + vp.size)
 		var step: int = 1 if z >= 1.55 else 2
 		var x0: int = maxi(0, (maxi(t_min_raw.x, 0) / step) * step)
 		var y0: int = maxi(0, (maxi(t_min_raw.y, 0) / step) * step)
 		var x1: int = clampi(t_max_raw.x, 0, max_t)
 		var y1: int = clampi(t_max_raw.y, 0, max_t)
+		var tree_mod := Color(1.0, 1.0, 1.0, _w_trees)
+		var clutter_mod := Color(1.0, 1.0, 1.0, _w_critters)
 		for ty in range(y0, y1 + 1, step):
-			var row: int = ty * RealmWorldGen.MAP_SIZE
+			var row: int = ty * _map_size
 			for tx in range(x0, x1 + 1, step):
 				if idx >= _prop_pool.size():
 					break
-				var pid: int = sim.world.prop_grid[row + tx]
+				var pid: int = w_ref.prop_grid[row + tx]
 				if pid == 0:
+					continue
+				# Small ground clutter/rocks fade smoothly in Mid band (0.95..1.35)
+				if pid >= 100 and _w_critters <= 0.02:
 					continue
 				var tex: Texture2D = _atlas.get_rock_tex(pid - 100) if pid >= 100 else _atlas.get_prop_tex(pid)
 				if tex == null:
@@ -3353,7 +4133,7 @@ func _update_props(vp: Rect2, z: float) -> void:
 				var h_var: float = 0.88 + float((tx * 31 + ty * 17) & 7) * 0.04
 				var base_h: float = 22.0 if pid >= 100 else (60.0 if (pid >= 55 and pid <= 57) else (52.0 if (pid == 72 or pid == 73) else (28.0 if pid == 74 else 48.0)))
 				var sc_f: float = clampf((base_h * h_var) / th, 0.24, 1.35)
-				var p_wp: Vector2 = sim.world.tile_to_world(tx, ty)
+				var p_wp: Vector2 = w_ref.tile_to_world(tx, ty)
 				var wind_rot: float = 0.0
 				var sc_x_p: float = sc_f
 				if (not cool_mode) and pid < 100 and (pid < 72 or pid > 74):
@@ -3368,7 +4148,7 @@ func _update_props(vp: Rect2, z: float) -> void:
 					p_wp,
 					Vector2(sc_x_p, sc_f),
 					Vector2(0.0, -th * 0.36),
-					Color.WHITE,
+					clutter_mod if pid >= 100 else tree_mod,
 					false,
 					wind_rot
 				)
@@ -3397,14 +4177,15 @@ func _update_caravans(vp: Rect2, alpha: float, z: float, sh_idx: int) -> int:
 		var facing_cv: Vector2 = cv["facing"] as Vector2
 		var flp: bool = facing_cv.x < -0.1
 		var rot_cv: float = sin(_anim_time * 2.1 + float(idx) * 1.9) * (0.072 if is_boat else 0.022)
-		_apply_sp(_caravan_pool[idx], tex, draw_pos, Vector2(sc_f, sc_f), Vector2.ZERO, Color.WHITE, flp, rot_cv)
-		if (not cool_mode) and is_boat and fposmod(_anim_time + float(idx) * 0.31, 0.26) < 0.030 and _active_fx_particles.size() < MAX_FX_PARTICLES:
+		var cv_alpha: float = clampf(1.0 - _w_atlas * 0.9, 0.0, 1.0)
+		_apply_sp(_caravan_pool[idx], tex, draw_pos, Vector2(sc_f, sc_f), Vector2.ZERO, Color(1.0, 1.0, 1.0, cv_alpha), flp, rot_cv)
+		if (not cool_mode) and is_boat and _w_diorama > 0.25 and fposmod(_anim_time + float(idx) * 0.31, 0.26) < 0.030 and _active_fx_particles.size() < MAX_FX_PARTICLES:
 			var back_dir: Vector2 = -facing_cv.normalized() if facing_cv.length_squared() > 0.01 else Vector2.LEFT
 			_burst_particles(pos + back_dir * 8.0, 2, 14.0, Color(0.90, 0.97, 1.0, 0.58), 2.8, 0.75, 0.0)
 		idx += 1
-		if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES:
+		if sh_mm != null and sh_idx < _shadow_cap:
 			sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(pos, 14.0, 5.2))
-			sh_mm.set_instance_color(sh_idx, _shadow_col)
+			sh_mm.set_instance_color(sh_idx, Color(_shadow_col.r, _shadow_col.g, _shadow_col.b, _shadow_col.a * cv_alpha))
 			sh_idx += 1
 	_hide_from(_caravan_pool, idx)
 	return sh_idx
@@ -3432,12 +4213,13 @@ func _get_dog_frames(breed: String) -> Array[AtlasTexture]:
 	return frames
 
 
-func _update_dogs(vp: Rect2, z: float, sh_idx: int) -> int:
+func _update_dogs(vp: Rect2, _z: float, sh_idx: int) -> int:
 	var idx: int = 0
-	if z >= 0.58 and not sim.dogs.is_empty():
-		var sh_mm: MultiMesh = _shadow_mm.multimesh if (_shadow_mm != null and not cool_mode) else null
+	if _w_dogs > 0.02 and not sim.dogs.is_empty():
+		var sh_mm: MultiMesh = _shadow_mm.multimesh if (_shadow_mm != null and graphics_quality >= 1) else null
 		var walk_fps: float = 4.0 if cool_mode else 7.0
 		var idle_fps: float = 1.2 if cool_mode else 2.2
+		var d_mod := Color(1.0, 1.0, 1.0, _w_dogs)
 		for dg: Dictionary in sim.dogs:
 			if idx >= _dog_pool.size():
 				break
@@ -3460,11 +4242,11 @@ func _update_dogs(vp: Rect2, z: float, sh_idx: int) -> int:
 			var tex: Texture2D = frames[f_idx]
 			if tex == null:
 				continue
-			_apply_sp(_dog_pool[idx], tex, p, Vector2(0.76, 0.76), Vector2(0.0, -10.0), Color.WHITE, flp, 0.0)
+			_apply_sp(_dog_pool[idx], tex, p, Vector2(0.76, 0.76), Vector2(0.0, -10.0), d_mod, flp, 0.0)
 			idx += 1
-			if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES:
+			if sh_mm != null and sh_idx < _shadow_cap:
 				sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(p, 6.0, 2.4))
-				sh_mm.set_instance_color(sh_idx, _shadow_col)
+				sh_mm.set_instance_color(sh_idx, Color(_shadow_col.r, _shadow_col.g, _shadow_col.b, _shadow_col.a * _w_dogs))
 				sh_idx += 1
 	_hide_from(_dog_pool, idx)
 	return sh_idx
@@ -3506,7 +4288,7 @@ func _get_macro_tree_tex(tkey: String) -> Texture2D:
 
 
 func _update_tree_accents(vp: Rect2, z: float, delta: float) -> void:
-	if sim == null or sim.tree_accents.is_empty() or z < 0.48:
+	if sim == null or sim.tree_accents.is_empty() or _w_trees <= 0.02:
 		_hide_from(_tree_accent_pool, 0)
 		return
 	if cool_mode:
@@ -3521,6 +4303,7 @@ func _update_tree_accents(vp: Rect2, z: float, delta: float) -> void:
 	var a_frames: Array[AtlasTexture] = _get_autumn_tree_frames()
 	var a_n: int = a_frames.size()
 	var a_fps: float = 2.5 if cool_mode else 5.0
+	var tr_mod := Color(1.0, 1.0, 1.0, _w_trees)
 	for i in range(sim.tree_accents.size()):
 		if idx >= _tree_accent_pool.size():
 			break
@@ -3550,14 +4333,15 @@ func _update_tree_accents(vp: Rect2, z: float, delta: float) -> void:
 			continue
 		if not cool_mode:
 			rot_v = sin(_anim_time * 1.35 + float(i) * 0.77) * (0.022 if _weather_state_cur == 1 else 0.012)
-		_apply_sp(_tree_accent_pool[idx], tex, p, Vector2(sc_f, sc_f), Vector2(0.0, off_y), Color.WHITE, false, rot_v)
+		_apply_sp(_tree_accent_pool[idx], tex, p, Vector2(sc_f, sc_f), Vector2(0.0, off_y), tr_mod, false, rot_v)
 		idx += 1
 	_hide_from(_tree_accent_pool, idx)
 
 
-func _update_cats(vp: Rect2, z: float) -> void:
+func _update_cats(vp: Rect2, _z: float) -> void:
 	var idx: int = 0
-	if z >= 1.15 and not sim.cats.is_empty():
+	if _w_critters > 0.02 and not sim.cats.is_empty():
+		var c_mod := Color(1.0, 1.0, 1.0, _w_critters)
 		for ct: Dictionary in sim.cats:
 			if idx >= _cat_pool.size():
 				break
@@ -3567,7 +4351,7 @@ func _update_cats(vp: Rect2, z: float) -> void:
 			var tex: Texture2D = _atlas.get_fx_frame("cat", _anim_time, 5.0, int(ct["id"]))
 			if tex == null:
 				continue
-			_apply_sp(_cat_pool[idx], tex, p, Vector2(0.42, 0.42), Vector2(0.0, -6.0))
+			_apply_sp(_cat_pool[idx], tex, p, Vector2(0.42, 0.42), Vector2(0.0, -6.0), c_mod)
 			idx += 1
 	_hide_from(_cat_pool, idx)
 
@@ -3726,20 +4510,21 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int, gl_idx: int)
 					sq_x *= 1.10
 					sq_y *= 0.92
 				var base_tint: Color = a.get("tint", Color.WHITE) as Color
-				var mod_c: Color = Color(1.0, 0.52, 0.52) if hit_flash else base_tint
+				var mod_c: Color = Color(1.0, 0.52, 0.52, _w_diorama) if hit_flash else Color(base_tint.r, base_tint.g, base_tint.b, base_tint.a * _w_diorama)
 				_apply_sp(_agent_pool[sp_idx], tex, draw_pos, Vector2(sc_f * sq_x, sc_f * sq_y), off, mod_c, flp, 0.0)
 				sp_idx += 1
-				if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES:
+				if sh_mm != null and sh_idx < _shadow_cap:
 					var ss: float = (9.5 if is_hero else (13.5 if sp_id == "apex_alpha" else 6.2)) * sc_mult
 					sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(pos, ss, ss * 0.40))
-					sh_mm.set_instance_color(sh_idx, _shadow_col)
+					sh_mm.set_instance_color(sh_idx, Color(_shadow_col.r, _shadow_col.g, _shadow_col.b, _shadow_col.a * _w_diorama))
 					sh_idx += 1
 				continue
 
-		if dot_idx < MAX_DOT_INSTANCES:
+		if dot_idx < MAX_DOT_INSTANCES and _w_diorama > 0.03:
 			var dsz: float = (6.5 if is_hero else (4.4 if role == "soldier" else (3.4 if role == "farm" else 2.8))) * sc_mult
+			var dc: Color = Color(0.96, 0.90, 0.72) if role == "farm" else col
 			mm.set_instance_transform_2d(dot_idx, Transform2D(0.0, Vector2(dsz, dsz), 0.0, pos))
-			mm.set_instance_color(dot_idx, Color(0.96, 0.90, 0.72) if role == "farm" else col)
+			mm.set_instance_color(dot_idx, Color(dc.r, dc.g, dc.b, dc.a * _w_diorama))
 			dot_idx += 1
 
 	# Populate floating character nameplates pool
@@ -3770,6 +4555,11 @@ func _apply_agent_lbl(idx: int, txt: String, col: Color, pos: Vector2) -> void:
 	if _last_agent_lbl_col[idx] != col:
 		l.add_theme_color_override("font_color", col)
 		_last_agent_lbl_col[idx] = col
+	# Clamp world-space hero label scaling so zoomed-in names stay crisp and proportional
+	var ls: float = clampf(1.0 / maxf(_cur_zoom, 0.70), 0.46, 1.05)
+	_last_agent_lbl_scale = ls
+	if l.scale.x != ls:
+		l.scale = Vector2(ls, ls)
 	if l.position != pos:
 		l.position = pos
 
@@ -3920,21 +4710,28 @@ func _update_badges_fires_and_glows(vp: Rect2, z: float, gl_idx: int) -> int:
 						_apply_sp(_fire_pool[fr_idx], ftex, wp + Vector2(-14.0, -6.0), Vector2(0.68, 0.68), Vector2.ZERO, Color(1.0, 0.86, 0.60, 0.92))
 						fr_idx += 1
 		elif is_cap:
-			var gkind: String = "violet" if race == RealmWorldSim.Race.ASHVEIL else ("emerald" if race == RealmWorldSim.Race.BLIGHT else "amber")
-			var flicker: float = 0.34 + 0.08 * sin(_anim_time * 5.2 + float(cid) * 1.3)
-			gl_idx = _emit_glow(gl_idx, gkind, wp + Vector2(-4.0, -4.0), 108.0, flicker * _dusk_glow_mult)
-			if z >= 0.60 and fr_idx < _fire_pool.size():
+			# Zero-overdraw chiaroscuro localized glow: warm amber city lanterns (dusk/night boost),
+			# emerald Sylvan sanctuaries, violet Blight hives & Ashveil sanctums
+			var gkind: String = "violet" if (race == RealmWorldSim.Race.ASHVEIL or race == RealmWorldSim.Race.BLIGHT) else ("emerald" if race == RealmWorldSim.Race.SYLVAN else "amber")
+			var flicker: float = 0.36 + 0.09 * sin(_anim_time * 5.2 + float(cid) * 1.3)
+			gl_idx = _emit_glow(gl_idx, gkind, wp + Vector2(-4.0, -4.0), 112.0, flicker * _dusk_glow_mult)
+			if z >= 0.65 and fr_idx < _fire_pool.size():
 				var htex: Texture2D = _atlas.get_fx_frame("fire_alt", _anim_time, 8.0, cid)
 				if htex != null:
-					_apply_sp(_fire_pool[fr_idx], htex, wp + Vector2(-20.0, 6.0), Vector2(0.76, 0.76), Vector2(0.0, -10.0), Color(1.0, 0.94, 0.80, 0.92))
+					_apply_sp(_fire_pool[fr_idx], htex, wp + Vector2(-20.0, 6.0), Vector2(0.76, 0.76), Vector2(0.0, -10.0), Color(1.0, 0.94, 0.80, 0.92 * _w_diorama))
 					fr_idx += 1
 				else:
 					var hfb: Texture2D = _atlas.get_fx_frame("fire", _anim_time, 8.0, cid)
 					if hfb != null:
-						_apply_sp(_fire_pool[fr_idx], hfb, wp + Vector2(-18.0, 6.0), Vector2(0.42, 0.42), Vector2.ZERO, Color(1.0, 0.92, 0.72, 0.88))
+						_apply_sp(_fire_pool[fr_idx], hfb, wp + Vector2(-18.0, 6.0), Vector2(0.42, 0.42), Vector2.ZERO, Color(1.0, 0.92, 0.72, 0.88 * _w_diorama))
 						fr_idx += 1
 		elif race == RealmWorldSim.Race.BLIGHT:
-			gl_idx = _emit_glow(gl_idx, "emerald", wp, 72.0, 0.24 * _dusk_glow_mult)
+			gl_idx = _emit_glow(gl_idx, "violet", wp, 76.0, 0.30 * _dusk_glow_mult)
+		elif race == RealmWorldSim.Race.SYLVAN:
+			gl_idx = _emit_glow(gl_idx, "emerald", wp, 66.0, 0.22 * _dusk_glow_mult)
+		elif _dusk_glow_mult > 0.60:
+			# Warm localized lantern pool directly over visible town centers at dusk/night
+			gl_idx = _emit_glow(gl_idx, "amber", wp + Vector2(0.0, -2.0), 62.0, 0.26 * _dusk_glow_mult)
 
 	_hide_from(_crown_pool, cr_idx)
 	_hide_from(_banner_pool, bn_idx)
@@ -3977,9 +4774,9 @@ func _update_birds(vp: Rect2, sh_idx: int) -> int:
 		var b_pos: Vector2 = p + Vector2(0.0, -alt) + _parallax_off(p, alt * 0.75)
 		_apply_sp(_bird_pool[idx], tex, b_pos, Vector2(0.68, 0.68), Vector2.ZERO, Color(1.0, 0.98, 0.92, 0.92), flp)
 		idx += 1
-		if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES:
+		if sh_mm != null and sh_idx < _shadow_cap:
 			sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(p, 6.5, 2.5))
-			sh_mm.set_instance_color(sh_idx, Color(0.05, 0.07, 0.14, _shadow_alpha * 0.72))
+			sh_mm.set_instance_color(sh_idx, Color(0.05, 0.07, 0.14, _shadow_alpha * 0.72 * _w_diorama))
 			sh_idx += 1
 	_hide_from(_bird_pool, idx)
 	return sh_idx
@@ -4007,7 +4804,7 @@ func _update_fx(vp: Rect2, sh_idx: int) -> int:
 		mm.set_instance_transform_2d(idx, Transform2D(draw_vel.angle(), Vector2(8.8, 2.5), 0.0, air_pos))
 		mm.set_instance_color(idx, pr["color"] as Color)
 		idx += 1
-		if sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES:
+		if sh_mm != null and sh_idx < _shadow_cap:
 			var sh_sc: float = lerpf(1.0, 0.55, z_h / maxf(arc_h, 1.0))
 			sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(ground_pos, 4.2 * sh_sc, 1.8 * sh_sc))
 			sh_mm.set_instance_color(sh_idx, Color(0.04, 0.05, 0.12, 0.30 * sh_sc))
@@ -4028,7 +4825,7 @@ func _update_fx(vp: Rect2, sh_idx: int) -> int:
 		mm.set_instance_transform_2d(idx, Transform2D(prot, Vector2(psz, psz), 0.0, ppos + Vector2(0.0, -pz)))
 		mm.set_instance_color(idx, Color(pc.r, pc.g, pc.b, pc.a * (1.0 - pu)))
 		idx += 1
-		if pz > 2.0 and sh_mm != null and sh_idx < MAX_SHADOW_INSTANCES:
+		if pz > 2.0 and sh_mm != null and sh_idx < _shadow_cap:
 			var ps_a: float = clampf(0.28 * (1.0 - pu) * (1.0 - pz / 90.0), 0.04, 0.28)
 			sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(ppos, maxf(1.8, psz * 0.72), maxf(1.0, psz * 0.34)))
 			sh_mm.set_instance_color(sh_idx, Color(0.04, 0.05, 0.12, ps_a))
@@ -4074,39 +4871,18 @@ func _update_fx(vp: Rect2, sh_idx: int) -> int:
 					mm.set_instance_color(idx, Color(0.45, 1.0, 0.58, 0.32 + 0.42 * pulse_f))
 					idx += 1
 
-	# Rain splash ripples on water + autumn leaves (main rain/snow/dust handled by _weather_mm!)
-	var cur_z_fx: float = camera.zoom.x if camera != null else DEFAULT_START_ZOOM
-	if _weather_state_cur == 1 and cur_z_fx >= WEATHER_ZOOM_FADE_MIN and not cool_mode:
-		var ripples: int = mini(14, MAX_FX_INSTANCES - idx)
-		for rp in range(ripples):
-			var rpx: float = vp.position.x + fposmod(float(rp * 271 + 31), vw)
-			var rpy: float = vp.position.y + fposmod(float(rp * 181 + 67), vh)
-			var rt: Vector2i = sim.world.world_to_tile(Vector2(rpx, rpy))
-			if sim.world.is_water(rt.x, rt.y):
-				var rp_ph: float = fposmod(_anim_time * 1.8 + float(rp) * 0.43, 1.0)
-				var rw: float = lerpf(2.0, 10.0, rp_ph)
-				mm.set_instance_transform_2d(idx, Transform2D(0.0, Vector2(rw, rw * 0.48), 0.0, Vector2(rpx, rpy)))
-				mm.set_instance_color(idx, Color(0.84, 0.96, 1.0, (1.0 - rp_ph) * 0.42))
-				idx += 1
-	elif (not cool_mode) and _weather_state_cur != 2 and sim.month >= 7 and sim.month <= 9 and cur_z_fx >= WEATHER_ZOOM_FADE_MIN:
-		# Warm tumbling autumn leaves!
-		var leaves: int = mini(22, MAX_FX_INSTANCES - idx)
-		for lv in range(leaves):
-			var lx: float = vp.position.x + fposmod(float(lv * 211 + 19) + _anim_time * (24.0 + _wind_vec_cur.x * 18.0) + sin(_anim_time * 1.8 + float(lv)) * 14.0, vw)
-			var ly: float = vp.position.y + fposmod(float(lv * 157 + 41) + _anim_time * 18.0, vh)
-			var lrot: float = _anim_time * 2.4 + float(lv)
-			var flip_3d: float = maxf(0.18, absf(cos(lrot * 1.65)))
-			var lcol: Color = Color(0.92, 0.56, 0.22, 0.72) if (lv & 1) == 0 else Color(0.84, 0.34, 0.20, 0.68)
-			mm.set_instance_transform_2d(idx, Transform2D(lrot, Vector2(4.4 * flip_3d, 2.4), 0.0, Vector2(lx, ly)))
-			mm.set_instance_color(idx, lcol)
-			idx += 1
+	# Rain ripples & autumn leaves are now rendered by _ambient_mm with crisp procedural textures!
 	mm.visible_instance_count = idx
 	return sh_idx
 
 
 func _update_city_labels(vp: Rect2, z: float) -> void:
 	var idx: int = 0
-	if show_labels and z >= LABEL_ZOOM_THRESHOLD:
+	var lbl_alpha: float = clampf((z - 0.56) / 0.14, 0.0, 1.0)
+	if show_labels and z >= LABEL_ZOOM_THRESHOLD and lbl_alpha > 0.02:
+		# Clamp world-space city label scaling so zoomed-in names stay crisp and proportional
+		var ls: float = clampf(1.0 / maxf(z, 0.65), 0.48, 1.12)
+		_last_lbl_scale = ls
 		for c: Dictionary in sim.cities:
 			if idx >= _city_label_pool.size():
 				break
@@ -4117,6 +4893,7 @@ func _update_city_labels(vp: Rect2, z: float) -> void:
 			var kid: int = int(c["kingdom_id"])
 			var is_cap: bool = bool(c["is_capital"])
 			var col: Color = (sim.kingdom_color_map.get(kid, Color.WHITE) as Color).lightened(0.36)
+			col.a = lbl_alpha
 			var txt: String = "%s · %d" % [str(c["name"]), int(c["pop"])]
 			var l: Label = _city_label_pool[idx]
 			if not l.visible:
@@ -4136,7 +4913,11 @@ func _update_city_labels(vp: Rect2, z: float) -> void:
 			if _last_lbl_col[idx] != col:
 				l.add_theme_color_override("font_color", col)
 				_last_lbl_col[idx] = col
-			var target_p: Vector2 = wp + Vector2(-46.0 if is_cap else -38.0, -64.0 if is_cap else -46.0)
+			if l.scale.x != ls:
+				l.scale = Vector2(ls, ls)
+			var x_off: float = (-46.0 if is_cap else -38.0) * ls
+			var y_off: float = (-64.0 if is_cap else -46.0) * (0.65 + 0.35 * ls)
+			var target_p: Vector2 = wp + Vector2(x_off, y_off)
 			if l.position != target_p:
 				l.position = target_p
 			idx += 1
@@ -4147,6 +4928,7 @@ func _update_city_labels(vp: Rect2, z: float) -> void:
 
 func _update_world_banners(delta: float) -> void:
 	var write_i: int = 0
+	var b_sc: float = clampf(1.0 / maxf(_cur_zoom, 0.55), 0.52, 1.35)
 	for i in range(_world_banners.size()):
 		var b: Dictionary = _world_banners[i]
 		var age: float = float(b["age"]) + delta
@@ -4158,12 +4940,14 @@ func _update_world_banners(delta: float) -> void:
 		if write_i < _banner_lbl_pool.size():
 			var bl: Label = _banner_lbl_pool[write_i]
 			var u: float = clampf(age / ttl, 0.0, 1.0)
-			var bp: Vector2 = (b["pos"] as Vector2) + Vector2(-54.0, -76.0 - u * 34.0)
+			var bp: Vector2 = (b["pos"] as Vector2) + Vector2(-54.0 * b_sc, -76.0 - u * 34.0)
 			var bc: Color = (b["color"] as Color).lightened(0.28)
 			if not bl.visible:
 				bl.visible = true
 			if bl.text != str(b["text"]):
 				bl.text = str(b["text"])
+			if bl.scale.x != b_sc:
+				bl.scale = Vector2(b_sc, b_sc)
 			bl.position = bp
 			bl.modulate = Color(bc.r, bc.g, bc.b, 1.0 - smoothstep(0.55, 1.0, u))
 		write_i += 1
@@ -4359,7 +5143,7 @@ func _zoom_at(factor: float, pivot: Vector2) -> void:
 func clamp_camera() -> void:
 	if camera == null:
 		return
-	var world_px: float = float(RealmWorldGen.WORLD_PX)
+	var world_px: float = maxf(_world_px, 1.0)
 	var cx: float = world_px * 0.5
 	var min_z: float = get_min_zoom()
 	var raw_zx: float = camera.zoom.x if is_finite(camera.zoom.x) and camera.zoom.x > 0.0 else DEFAULT_START_ZOOM
@@ -4577,3 +5361,124 @@ class _TelegraphOverlay extends Node2D:
 			if charge_u > 0.02:
 				draw_arc(float_p, 14.5, -PI * 0.5, -PI * 0.5 + TAU * charge_u, 24, Color(1.0, 0.96, 0.68, 0.95), 2.2, true)
 			draw_circle(float_p, 3.0, Color(1.0, 0.96, 0.78, 0.96))
+
+
+class _AtlasBackdrop extends Node2D:
+	## Warm aged-parchment / deep-ocean framing behind the continent when zoomed out past world bounds.
+	var renderer: WorldObserverRenderer = null
+
+	func _draw() -> void:
+		if renderer == null:
+			return
+		var wpx: float = maxf(renderer._world_px, 1.0)
+		var pad: float = maxf(wpx * 0.85, 2400.0)
+		# Deep aged sea/vellum margin surrounding the illuminated map sheet
+		draw_rect(Rect2(-pad, -pad, wpx + pad * 2.0, wpx + pad * 2.0), Color(0.10, 0.16, 0.22, 1.0), true)
+		var frame_pad: float = maxf(wpx * 0.025, 48.0)
+		draw_rect(Rect2(-frame_pad, -frame_pad, wpx + frame_pad * 2.0, wpx + frame_pad * 2.0), Color(0.26, 0.20, 0.13, 0.92), true)
+		draw_rect(Rect2(-frame_pad, -frame_pad, wpx + frame_pad * 2.0, wpx + frame_pad * 2.0), Color(0.76, 0.62, 0.36, 0.65), false, maxf(wpx * 0.004, 10.0), true)
+
+
+class _AtlasOverlay extends Node2D:
+	## Lightweight cartographic overlay for Atlas zoom: compass rose, faint rhumb lines,
+	## Cinzel Bold empire names over heartlands, heraldic capital crests, animated crossed swords,
+	## and highlighted wonder icons.
+	var renderer: WorldObserverRenderer = null
+
+	func _draw() -> void:
+		if renderer == null or renderer.sim == null or renderer.sim.is_generating:
+			return
+		var wa: float = renderer._w_atlas
+		if wa <= 0.02:
+			return
+		var wpx: float = maxf(renderer._world_px, 1.0)
+		var z: float = maxf(renderer._cur_zoom, 0.08)
+		var inv_z: float = 1.0 / z
+		var anim_t: float = renderer._anim_time
+
+		# 1. Double-ruled cartographic border frame
+		var f_col := Color(0.84, 0.70, 0.42, 0.56 * wa)
+		var i_col := Color(0.16, 0.11, 0.07, 0.72 * wa)
+		draw_rect(Rect2(0.0, 0.0, wpx, wpx), i_col, false, 6.0 * inv_z, true)
+		draw_rect(Rect2(10.0 * inv_z, 10.0 * inv_z, wpx - 20.0 * inv_z, wpx - 20.0 * inv_z), f_col, false, 2.0 * inv_z, true)
+
+		# 2. Subtle ocean compass rose (bottom-left corner) & faint radiating rhumb lines
+		var rose_c := Vector2(wpx * 0.11, wpx * 0.88)
+		var rhumb_col := Color(0.86, 0.76, 0.54, 0.14 * wa)
+		for ri in range(16):
+			var ang: float = float(ri) * (TAU / 16.0)
+			var dir := Vector2(cos(ang), sin(ang))
+			draw_line(rose_c + dir * (44.0 * inv_z), rose_c + dir * (wpx * 1.15), rhumb_col, 1.0 * inv_z, true)
+
+		var r_out: float = 34.0 * inv_z
+		var r_in: float = 10.0 * inv_z
+		draw_circle(rose_c, r_out + 4.0 * inv_z, Color(0.10, 0.15, 0.20, 0.54 * wa))
+		draw_arc(rose_c, r_out + 4.0 * inv_z, 0.0, TAU, 32, Color(0.86, 0.70, 0.36, 0.78 * wa), 1.8 * inv_z, true)
+		draw_arc(rose_c, r_out - 6.0 * inv_z, 0.0, TAU, 32, Color(0.86, 0.70, 0.36, 0.42 * wa), 1.0 * inv_z, true)
+		for pi in range(8):
+			var ang_p: float = float(pi) * (TAU / 8.0) - PI * 0.5
+			var is_card: bool = ((pi & 1) == 0)
+			var tip_r: float = r_out if is_card else (r_out * 0.68)
+			var tip: Vector2 = rose_c + Vector2(cos(ang_p), sin(ang_p)) * tip_r
+			var side_l: Vector2 = rose_c + Vector2(cos(ang_p - 0.38), sin(ang_p - 0.38)) * r_in
+			var side_r: Vector2 = rose_c + Vector2(cos(ang_p + 0.38), sin(ang_p + 0.38)) * r_in
+			var dark_p := Color(0.24, 0.18, 0.10, 0.88 * wa)
+			var gold_p := Color(0.92, 0.78, 0.44, 0.92 * wa) if is_card else Color(0.76, 0.64, 0.38, 0.75 * wa)
+			draw_colored_polygon(PackedVector2Array([rose_c, tip, side_l]), gold_p)
+			draw_colored_polygon(PackedVector2Array([rose_c, side_r, tip]), dark_p)
+		draw_circle(rose_c, 3.6 * inv_z, Color(0.96, 0.86, 0.56, 0.95 * wa))
+
+		# 3. Highlighted Wonder icons (gilded diamond beacons)
+		var w_pulse: float = 1.0 + 0.16 * sin(anim_t * 3.0)
+		for wp: Vector2 in renderer._atlas_wonders:
+			var wr: float = 7.5 * inv_z * w_pulse
+			draw_circle(wp, wr * 1.45, Color(1.0, 0.86, 0.36, 0.24 * wa))
+			var wpts := PackedVector2Array([
+				wp + Vector2(0.0, -wr),
+				wp + Vector2(wr * 0.72, 0.0),
+				wp + Vector2(0.0, wr),
+				wp + Vector2(-wr * 0.72, 0.0),
+			])
+			draw_colored_polygon(wpts, Color(0.98, 0.86, 0.40, 0.92 * wa))
+			draw_polyline(PackedVector2Array([wpts[0], wpts[1], wpts[2], wpts[3], wpts[0]]), Color(0.14, 0.09, 0.05, 0.88 * wa), 1.4 * inv_z, true)
+
+		# 4. Heraldic capital crests, animated crossed-sword war markers & Cinzel Bold empire names
+		var font_b: Font = renderer._display_font_bold if renderer._display_font_bold != null else renderer._display_font
+		var base_fs: int = 26
+		var txt_sc: float = clampf(inv_z * 0.62, 0.65, 5.2)
+		var s_pulse: float = 1.0 + 0.15 * sin(anim_t * 6.0)
+		for emp: Dictionary in renderer._atlas_empires:
+			var e_col: Color = emp["color"] as Color
+			var cap_p: Vector2 = emp["cap_pos"] as Vector2
+			var center_p: Vector2 = emp["center"] as Vector2
+			var e_name: String = str(emp["name"]).to_upper()
+			var under_siege: bool = bool(emp["siege"])
+
+			# Heraldic shield/diamond capital crest
+			var cr: float = 6.2 * inv_z
+			draw_circle(cap_p, cr * 1.32, Color(0.08, 0.06, 0.05, 0.82 * wa))
+			draw_circle(cap_p, cr * 0.95, Color(e_col.r, e_col.g, e_col.b, 0.96 * wa))
+			draw_arc(cap_p, cr * 0.98, 0.0, TAU, 16, Color(0.98, 0.88, 0.56, 0.92 * wa), 1.5 * inv_z, true)
+
+			# Animated crossed-sword war marker above sieged capitals
+			if under_siege:
+				var sp: Vector2 = cap_p + Vector2(0.0, -14.0 * inv_z)
+				var sw: float = 7.0 * inv_z * s_pulse
+				var blade_c := Color(1.0, 0.34, 0.24, 0.96 * wa)
+				var ink_c := Color(0.06, 0.04, 0.04, 0.92 * wa)
+				draw_line(sp + Vector2(-sw, -sw), sp + Vector2(sw, sw), ink_c, 4.2 * inv_z, true)
+				draw_line(sp + Vector2(-sw, sw), sp + Vector2(sw, -sw), ink_c, 4.2 * inv_z, true)
+				draw_line(sp + Vector2(-sw, -sw), sp + Vector2(sw, sw), blade_c, 2.2 * inv_z, true)
+				draw_line(sp + Vector2(-sw, sw), sp + Vector2(sw, -sw), blade_c, 2.2 * inv_z, true)
+
+			# Clean Cinzel Bold empire name centered over heartland (fixed glyph size + transform scale = zero atlas thrashing!)
+			if font_b != null and not e_name.is_empty():
+				var t_sz: Vector2 = font_b.get_string_size(e_name, HORIZONTAL_ALIGNMENT_LEFT, -1, base_fs)
+				var origin_p := Vector2(center_p.x - (t_sz.x * txt_sc) * 0.5, center_p.y - 10.0 * inv_z)
+				var sh_c := Color(0.06, 0.04, 0.03, 0.86 * wa)
+				var fg_c: Color = e_col.lightened(0.45)
+				fg_c.a = 0.94 * wa
+				draw_set_transform(origin_p, 0.0, Vector2(txt_sc, txt_sc))
+				draw_string(font_b, Vector2(2.2, 2.2), e_name, HORIZONTAL_ALIGNMENT_LEFT, -1, base_fs, sh_c)
+				draw_string(font_b, Vector2.ZERO, e_name, HORIZONTAL_ALIGNMENT_LEFT, -1, base_fs, fg_c)
+				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

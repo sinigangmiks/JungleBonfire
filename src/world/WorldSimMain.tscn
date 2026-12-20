@@ -303,7 +303,7 @@ visible = false
 layout_mode = 1
 offset_left = 10.0
 offset_top = 58.0
-offset_right = 148.0
+offset_right = 278.0
 offset_bottom = 84.0
 mouse_filter = 2
 
@@ -311,7 +311,7 @@ mouse_filter = 2
 layout_mode = 2
 mouse_filter = 2
 theme_override_font_sizes/font_size = 10
-text = "-- FPS · --ms"
+text = "-- FPS · --ms | S0 D0 U0 | DC 0"
 horizontal_alignment = 1
 
 [node name="BottomLeftCluster" type="VBoxContainer" parent="HUDLayer/Root"]
@@ -736,10 +736,10 @@ anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
-offset_left = -276.0
-offset_top = -234.0
-offset_right = 276.0
-offset_bottom = 234.0
+offset_left = -288.0
+offset_top = -256.0
+offset_right = 288.0
+offset_bottom = 256.0
 grow_horizontal = 2
 grow_vertical = 2
 
@@ -765,92 +765,148 @@ custom_minimum_size = Vector2(0, 1)
 layout_mode = 2
 color = Color(1, 1, 1, 0.09)
 
-[node name="Cols" type="HBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
+[node name="ColsScroll" type="ScrollContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
 layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+vertical_scroll_mode = 1
+scroll_deadzone = 12
+
+[node name="Cols" type="HBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
 size_flags_vertical = 3
 theme_override_constants/separation = 12
 
-[node name="WorldCol" type="PanelContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/Cols"]
+[node name="WorldCol" type="PanelContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols"]
 layout_mode = 2
 size_flags_horizontal = 3
 
-[node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/Cols/WorldCol"]
+[node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol"]
 layout_mode = 2
 theme_override_constants/separation = 6
 
-[node name="WorldHdr" type="Label" parent="HUDLayer/Root/MenuPanel/Margin/VBox/Cols/WorldCol/VBox"]
+[node name="WorldHdr" type="Label" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 10
 text = "WORLD"
 horizontal_alignment = 0
 
-[node name="NewWorldBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/Cols/WorldCol/VBox"]
+[node name="NewWorldBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
 custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 alignment = 0
 text = "New World"
 
-[node name="SavesBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/Cols/WorldCol/VBox"]
+[node name="WorldSizeRow" type="HBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="CompactBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox/WorldSizeRow"]
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 1
+theme_override_font_sizes/font_size = 11
+text = "Compact"
+
+[node name="StandardBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox/WorldSizeRow"]
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 1
+theme_override_font_sizes/font_size = 11
+text = "Standard"
+
+[node name="GrandBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox/WorldSizeRow"]
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 1
+theme_override_font_sizes/font_size = 11
+text = "Grand"
+
+[node name="SavesBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
 custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 alignment = 0
 text = "Saves & Storage"
 
-[node name="LabelsBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/Cols/WorldCol/VBox"]
+[node name="LabelsBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
 custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 alignment = 0
 text = "City Names: ON"
 
-[node name="BordersBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/Cols/WorldCol/VBox"]
+[node name="BordersBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
 custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 alignment = 0
 text = "Borders: ON"
 
-[node name="PerfCol" type="PanelContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/Cols"]
+[node name="PerfCol" type="PanelContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols"]
 layout_mode = 2
 size_flags_horizontal = 3
 
-[node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/Cols/PerfCol"]
+[node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol"]
 layout_mode = 2
 theme_override_constants/separation = 6
 
-[node name="PerfHdr" type="Label" parent="HUDLayer/Root/MenuPanel/Margin/VBox/Cols/PerfCol/VBox"]
+[node name="PerfHdr" type="Label" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 10
 text = "DISPLAY & AUDIO"
 horizontal_alignment = 0
 
-[node name="DayNightBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/Cols/PerfCol/VBox"]
-custom_minimum_size = Vector2(0, 48)
+[node name="DayNightBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox"]
+custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 alignment = 0
 text = "Day / Night: ON"
 
-[node name="PerfModeBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/Cols/PerfCol/VBox"]
-custom_minimum_size = Vector2(0, 48)
+[node name="QualityBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox"]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+alignment = 0
+text = "Quality: Bal"
+
+[node name="PerfModeBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox"]
+custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 alignment = 0
 text = "Perf: 60 FPS"
 
-[node name="PerfBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/Cols/PerfCol/VBox"]
-custom_minimum_size = Vector2(0, 48)
+[node name="PerfBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox"]
+custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 alignment = 0
 text = "FPS Overlay: OFF"
 
-[node name="HudEdgeBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/Cols/PerfCol/VBox"]
-custom_minimum_size = Vector2(0, 48)
+[node name="HudEdgeBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox"]
+custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 alignment = 0
 text = "HUD Edge: Smart"
 
-[node name="MuteBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/Cols/PerfCol/VBox"]
-custom_minimum_size = Vector2(0, 48)
+[node name="AudioRow" type="HBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox"]
 layout_mode = 2
-alignment = 0
-text = "Audio: ON"
+theme_override_constants/separation = 4
+
+[node name="MusicBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/AudioRow"]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 1
+theme_override_font_sizes/font_size = 11
+text = "Music: ON"
+
+[node name="SfxBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/AudioRow"]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 1
+theme_override_font_sizes/font_size = 11
+text = "SFX: ON"
 
 [node name="FooterRow" type="HBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
 layout_mode = 2
@@ -861,7 +917,7 @@ alignment = 2
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 11
-text = "v15.1.0"
+text = "v15.2.0"
 
 [node name="UpdateBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow"]
 custom_minimum_size = Vector2(154, 48)
@@ -991,7 +1047,7 @@ grow_horizontal = 0
 grow_vertical = 0
 theme_override_font_sizes/font_size = 11
 theme_override_colors/font_color = Color(0.84, 0.86, 0.9, 0.58)
-text = "v15.1.0"
+text = "v15.2.0"
 horizontal_alignment = 2
 
 [node name="UpdateModal" parent="HUDLayer" instance=ExtResource("3_upd")]

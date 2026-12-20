@@ -1,9 +1,61 @@
 extends SceneTree
 
-## Living Realms v15.0.0 — Headless Smoke Test.
-## Validates version constants, AssetAtlas v15 macro + arena lazy loading,
-## RealmWorldSim generation/ticking, weather transitions, Divine Grasp,
-## Coliseum writeback, and v7 save/reload round-trip.
+## Living Realms v15.2.0 — Headless Smoke Test.
+## Validates version constants, curated assets/fonts & assets/audio manifests,
+## AudioSystem lifecycle, WorldGen Compact/Standard/Grand presets, RealmWorldSim
+## step_budgeted() & granular dirty flags, WorldObserverRenderer 4-band zoom ladder,
+## cached Atlas layer, gradient border shader uniforms, glow stamps, weather textures,
+## quality tiers & telemetry, SplashLoadingOverlay warmup+reveal, AssetAtlas v15 macro
+## pruning/wiring + arena lazy loading, Divine Grasp + camera lock, HUD zero-overlap &
+## cutout layout (1280x720 & 1600x720), ScrollContainer pooled rows, full-bleed Coliseum
+## viewport & tap-to-aim mapping, road pruning on city raze, compact v7 save/reload
+## round-trip (world_size persistence + backward compat) + boot.lock check, and zero orphans.
+
+const V15_1_REQUIRED_MACRO_KEYS: Array[String] = [
+	"dog_golden",
+	"dog_akita",
+	"dog_dane",
+	"dog_schnauzer",
+	"dog_bernard",
+	"dog_husky",
+	"tree_autumn_strip",
+	"tree_sep_0",
+	"tree_sep_1",
+	"tree_sep_2",
+	"tree_sep_3",
+	"tree_sep_4",
+	"tree_sep_5",
+	"tree_sep_6",
+	"tree_sep_7",
+	"tree_sep_8",
+	"tree_sep_9",
+]
+
+const V15_1_PRUNED_MACRO_KEYS: Array[String] = [
+	"water_tiles_6f",
+	"plants_sheet",
+]
+
+const V15_2_CURATED_FONTS: Array[String] = [
+	"res://assets/fonts/display_bold.ttf",
+	"res://assets/fonts/body_regular.ttf",
+	"res://assets/fonts/body_bold.ttf",
+	"res://assets/fonts/pixel_combat.ttf",
+]
+
+const V15_2_MUSIC_PATHS: Array[String] = [
+	"res://assets/audio/music/overworld_peace_1.ogg",
+	"res://assets/audio/music/overworld_peace_2.ogg",
+	"res://assets/audio/music/world_war.ogg",
+	"res://assets/audio/music/coliseum_battle_1.ogg",
+	"res://assets/audio/music/coliseum_victory.ogg",
+]
+
+const V15_2_AMBIENCE_PATHS: Array[String] = [
+	"res://assets/audio/ambience/amb_wind.ogg",
+	"res://assets/audio/ambience/amb_ocean.ogg",
+	"res://assets/audio/ambience/amb_town.ogg",
+]
 
 var _ran: bool = false
 var _failures: Array[String] = []
@@ -14,6 +66,10 @@ func _process(_delta: float) -> bool:
 		return false
 	_ran = true
 	_run_all()
+	return false
+
+
+func _finish_and_quit() -> void:
 	if _failures.is_empty():
 		print("SMOKE_TEST: PASS (all checks succeeded)")
 		quit(0)
@@ -22,7 +78,6 @@ func _process(_delta: float) -> bool:
 		for f: String in _failures:
 			print("  FAIL: %s" % f)
 		quit(1)
-	return false
 
 
 func _check(cond: bool, label: String, detail: String = "") -> void:
@@ -50,18 +105,697 @@ func _read_script_const(script_path: String, node_name: String, const_name: Stri
 	return null
 
 
+func _collect_buttons(node: Node, out: Array[Button]) -> void:
+	if node == null:
+		return
+	for ch: Node in node.get_children():
+		if ch is Button:
+			out.append(ch as Button)
+		_collect_buttons(ch, out)
+
+
+func _assert_no_pairwise_overlap(controls: Dictionary, case_label: String) -> void:
+	var names: Array[String] = []
+	var rects: Array[Rect2] = []
+	for k_var in controls.keys():
+		var name_s: String = str(k_var)
+		var ctrl: Control = controls[k_var] as Control
+		if ctrl == null or not ctrl.visible:
+			continue
+		names.append(name_s)
+		rects.append(ctrl.get_rect())
+	var overlap_details: Array[String] = []
+	for i in range(names.size()):
+		for j in range(i + 1, names.size()):
+			var ra: Rect2 = rects[i]
+			var rb: Rect2 = rects[j]
+			if ra.intersects(rb, false):
+				var inter: Rect2 = ra.intersection(rb)
+				if inter.size.x > 0.5 and inter.size.y > 0.5:
+					overlap_details.append("%s%s vs %s%s" % [names[i], str(ra), names[j], str(rb)])
+	_check(
+		overlap_details.is_empty(),
+		"HUD zero overlap [%s] (%d visible)" % [case_label, names.size()],
+		"; ".join(overlap_details)
+	)
+
+
+func _verify_hud_and_grasp_live() -> void:
+	var packed: PackedScene = load("res://src/world/WorldSimMain.tscn") as PackedScene
+	_check(packed != null, "Loaded res://src/world/WorldSimMain.tscn")
+	if packed == null:
+		return
+
+	var main: Node = packed.instantiate()
+	root.add_child(main)
+
+	# Let WorldLoader finish initial boot cleanly (also ensures boot.lock is cleared cleanly)
+	var wait_frames: int = 0
+	var loader_node: Node = main.get("_loader") as Node
+	while wait_frames < 900:
+		await process_frame
+		wait_frames += 1
+		var is_boot_loading: bool = bool(main.get("_boot_loading"))
+		var is_loader_busy: bool = loader_node != null and bool(loader_node.get("busy"))
+		if not is_boot_loading and not is_loader_busy:
+			break
+	_check(wait_frames < 900, "WorldSimMain finished initial boot cleanly", "frames=%d" % wait_frames)
+
+	var main_sim: RealmWorldSim = main.get("sim") as RealmWorldSim
+	var renderer: Node = main.get("_renderer") as Node
+	var cam: Camera2D = main.get("_camera") as Camera2D
+	var splash: SplashLoadingOverlay = main.get("_splash") as SplashLoadingOverlay
+	var title_overlay: Control = main.get("_title_overlay") as Control
+	var realm_ribbon: Control = main.get("_realm_ribbon") as Control
+	var top_center_pill: Control = main.get("_top_center_pill") as Control
+	var top_right_pill: Control = main.get("_top_right_pill") as Control
+	var fps_chip: Control = main.get("_fps_chip") as Control
+	var music_btn: Button = main.get("_music_btn") as Button
+	var sfx_btn: Button = main.get("_sfx_btn") as Button
+	var bottom_left: Control = main.get("_bottom_left_cluster") as Control
+	var bottom_action: Control = main.get("_bottom_action_pill") as Control
+	var chronicle_box: Control = main.get("_chronicle_box") as Control
+	var powers_dock: Control = main.get("_powers_dock") as Control
+	var era_popover: Control = main.get("_era_popover") as Control
+	var diplo_drawer: Control = main.get("_diplo_drawer") as Control
+	var chronicle_drawer: Control = main.get("_chronicle_drawer") as Control
+
+	_check(
+		fps_chip != null and fps_chip.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+		"FpsChip mouse_filter == MOUSE_FILTER_IGNORE"
+	)
+	_check(
+		music_btn != null and sfx_btn != null,
+		"MenuPanel audio toggle buttons exist (MusicBtn, SfxBtn)"
+	)
+	var live_mute_btn: Node = main.find_child("MuteBtn", true, false)
+	print("INFO: Legacy MuteBtn node present=%s (v15.2.0 uses MusicBtn/SfxBtn)" % str(live_mute_btn != null))
+	if splash != null:
+		var sp_wait: int = 0
+		while sp_wait < 90 and splash.visible:
+			await process_frame
+			sp_wait += 1
+		_check(
+			not splash.visible and not bool(splash.get("_active")),
+			"Live SplashLoadingOverlay warmup + reveal completed cleanly",
+			"visible=%s active=%s waited=%d" % [str(splash.visible), str(splash.get("_active")), sp_wait]
+		)
+
+	# Dismiss title cleanly without async tween lag
+	var old_tw: Tween = main.get("_title_fade_tw") as Tween
+	if old_tw != null and is_instance_valid(old_tw):
+		old_tw.kill()
+		main.set("_title_fade_tw", null)
+	if title_overlay != null:
+		title_overlay.visible = false
+		title_overlay.modulate.a = 1.0
+	if renderer != null and renderer.has_method("set_title_mode"):
+		renderer.set_title_mode(false)
+	main.call("_set_hud_chrome_visible", true)
+	if fps_chip != null:
+		fps_chip.visible = true
+	await process_frame
+
+	# Check Scrollable list rows (Assertion 2)
+	var scroll_specs: Array[Dictionary] = [
+		{"name": "DiploDrawer/Empires", "sc": main.get("_emp_scroll"), "vbox": main.get("_emp_vbox"), "pool": main.get("_emp_pool")},
+		{"name": "DiploDrawer/Wars", "sc": main.get("_war_scroll"), "vbox": main.get("_war_vbox"), "pool": main.get("_war_pool")},
+		{"name": "DiploDrawer/Wonders", "sc": main.get("_won_scroll"), "vbox": main.get("_won_vbox"), "pool": main.get("_won_pool")},
+		{"name": "ChronicleDrawer/Scroll", "sc": main.get("_chronicle_scroll"), "vbox": main.get("_chronicle_search_vbox"), "pool": main.get("_chronicle_search_pool")},
+	]
+	for spec: Dictionary in scroll_specs:
+		var sname: String = str(spec["name"])
+		var sc: ScrollContainer = spec["sc"] as ScrollContainer
+		var vbox: VBoxContainer = spec["vbox"] as VBoxContainer
+		var pool_arr: Array = spec["pool"] as Array
+		_check(sc != null, "%s exists as ScrollContainer" % sname)
+		if sc == null:
+			continue
+		_check(
+			sc.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED,
+			"%s horizontal_scroll_mode == SCROLL_MODE_DISABLED" % sname,
+			"got %d" % sc.horizontal_scroll_mode
+		)
+		_check(
+			sc.scroll_deadzone == 12,
+			"%s scroll_deadzone == 12" % sname,
+			"got %d" % sc.scroll_deadzone
+		)
+		var child_rows: int = vbox.get_child_count() if vbox != null else 0
+		_check(
+			pool_arr.size() >= 13 and child_rows >= 13,
+			"%s pooled rows >= 13" % sname,
+			"pool=%d children=%d" % [pool_arr.size(), child_rows]
+		)
+		var row_btns: Array[Button] = []
+		_collect_buttons(vbox, row_btns)
+		var bad_filter: int = 0
+		for rb: Button in row_btns:
+			if rb.mouse_filter != Control.MOUSE_FILTER_PASS:
+				bad_filter += 1
+		_check(
+			row_btns.size() >= 13 and bad_filter == 0,
+			"%s child buttons use MOUSE_FILTER_PASS" % sname,
+			"buttons=%d non_pass=%d" % [row_btns.size(), bad_filter]
+		)
+
+	# HUD zero-overlap & cutout matrix (Assertion 1)
+	var orig_root_size: Vector2i = root.size
+	var orig_content_size: Vector2i = root.content_scale_size
+	var test_sizes: Array[Vector2i] = [Vector2i(1280, 720), Vector2i(1600, 720)]
+	for win_sz: Vector2i in test_sizes:
+		root.size = win_sz
+		root.content_scale_size = win_sz
+		await process_frame
+		var vp_sz: Vector2 = main.get_viewport().get_visible_rect().size
+		_check(
+			absf(vp_sz.x - float(win_sz.x)) <= 1.0 and absf(vp_sz.y - float(win_sz.y)) <= 1.0,
+			"Viewport resized to %dx%d" % [win_sz.x, win_sz.y],
+			"got %s" % str(vp_sz)
+		)
+
+		var left_cutout: Array[Rect2] = [Rect2(0.0, 280.0, 44.0, 160.0)]
+		var right_cutout: Array[Rect2] = [Rect2(float(win_sz.x - 44), 280.0, 44.0, 160.0)]
+		var cutout_cases: Array[Dictionary] = [
+			{"name": "left_cutout", "rects": left_cutout},
+			{"name": "right_cutout", "rects": right_cutout},
+		]
+		for cc: Dictionary in cutout_cases:
+			var cname: String = "%dx%d/%s" % [win_sz.x, win_sz.y, str(cc["name"])]
+			var c_rects: Array[Rect2] = cc["rects"] as Array[Rect2]
+
+			# Base HUD + PowersDock + EraPopover open
+			main.call("_close_all_drawers", null)
+			if fps_chip != null:
+				fps_chip.visible = true
+			if powers_dock != null:
+				powers_dock.visible = true
+			if era_popover != null:
+				era_popover.visible = true
+			main.call("set_cutout_override_for_test", c_rects, win_sz)
+			await process_frame
+
+			if fps_chip != null and realm_ribbon != null:
+				var rr_rect: Rect2 = realm_ribbon.get_rect()
+				var fps_rect: Rect2 = fps_chip.get_rect()
+				_check(
+					absf(fps_rect.position.x - rr_rect.position.x) <= 2.0 and fps_rect.position.y >= rr_rect.end.y - 0.5,
+					"FpsChip positioned below RealmRibbon [%s]" % cname,
+					"rr=%s fps=%s" % [str(rr_rect), str(fps_rect)]
+				)
+
+			var open_hud := {
+				"RealmRibbon": realm_ribbon,
+				"TopCenterPill": top_center_pill,
+				"TopRightPill": top_right_pill,
+				"FpsChip": fps_chip,
+				"BottomLeftCluster": bottom_left,
+				"BottomActionPill": bottom_action,
+				"ChronicleBox": chronicle_box,
+				"PowersDock": powers_dock,
+				"EraPopover": era_popover,
+			}
+			_assert_no_pairwise_overlap(open_hud, cname + "/base+powers+era")
+
+			# Check DiploDrawer hides ChronicleBox and clears top bar & bottom margin
+			main.call("_close_all_drawers", diplo_drawer)
+			if diplo_drawer != null:
+				diplo_drawer.visible = true
+			main.call("_sync_chronicle_box_visibility")
+			main.call("_apply_safe_area")
+			await process_frame
+			var top_bar_bot: float = float(main.get("_top_bar_bottom"))
+			_check(
+				chronicle_box != null and not chronicle_box.visible,
+				"DiploDrawer hides ChronicleBox [%s]" % cname
+			)
+			if diplo_drawer != null:
+				var dr: Rect2 = diplo_drawer.get_rect()
+				_check(
+					dr.position.y >= top_bar_bot + 1.0 and dr.end.y <= vp_sz.y + 0.5,
+					"DiploDrawer clears top bar & bottom margin [%s]" % cname,
+					"drawer=%s top_bar_bot=%.1f vp_h=%.1f" % [str(dr), top_bar_bot, vp_sz.y]
+				)
+			var diplo_hud := {
+				"RealmRibbon": realm_ribbon,
+				"TopCenterPill": top_center_pill,
+				"TopRightPill": top_right_pill,
+				"FpsChip": fps_chip,
+				"BottomLeftCluster": bottom_left,
+				"BottomActionPill": bottom_action,
+				"ChronicleBox": chronicle_box,
+				"DiploDrawer": diplo_drawer,
+			}
+			_assert_no_pairwise_overlap(diplo_hud, cname + "/diplo")
+
+			# Check ChronicleDrawer hides ChronicleBox and clears top bar & bottom margin
+			main.call("_close_all_drawers", chronicle_drawer)
+			if chronicle_drawer != null:
+				chronicle_drawer.visible = true
+			main.call("_sync_chronicle_box_visibility")
+			main.call("_apply_safe_area")
+			await process_frame
+			_check(
+				chronicle_box != null and not chronicle_box.visible,
+				"ChronicleDrawer hides ChronicleBox [%s]" % cname
+			)
+			if chronicle_drawer != null:
+				var cr: Rect2 = chronicle_drawer.get_rect()
+				_check(
+					cr.position.y >= top_bar_bot + 1.0 and cr.end.y <= vp_sz.y + 0.5,
+					"ChronicleDrawer clears top bar & bottom margin [%s]" % cname,
+					"drawer=%s top_bar_bot=%.1f vp_h=%.1f" % [str(cr), top_bar_bot, vp_sz.y]
+				)
+			var chron_hud := {
+				"RealmRibbon": realm_ribbon,
+				"TopCenterPill": top_center_pill,
+				"TopRightPill": top_right_pill,
+				"FpsChip": fps_chip,
+				"BottomLeftCluster": bottom_left,
+				"BottomActionPill": bottom_action,
+				"ChronicleBox": chronicle_box,
+				"ChronicleDrawer": chronicle_drawer,
+			}
+			_assert_no_pairwise_overlap(chron_hud, cname + "/chronicle")
+
+	# Clear cutout override and restore viewport size
+	var empty_cutouts: Array[Rect2] = []
+	main.call("set_cutout_override_for_test", empty_cutouts, Vector2i.ZERO)
+	main.call("_close_all_drawers", null)
+	root.size = orig_root_size
+	root.content_scale_size = orig_content_size
+	await process_frame
+
+	# Assertion 4: Divine Grasp camera lock on live WorldObserverRenderer
+	var live_agent: Dictionary = {}
+	if main_sim != null:
+		for av in main_sim.agents:
+			var ad: Dictionary = av as Dictionary
+			if float(ad.get("hp", 0.0)) > 0.0:
+				live_agent = ad
+				break
+	_check(
+		main_sim != null and renderer != null and cam != null and not live_agent.is_empty(),
+		"Live WorldSimMain ready for Divine Grasp camera lock test"
+	)
+	if main_sim != null and renderer != null and cam != null and not live_agent.is_empty():
+		var start_wp: Vector2 = live_agent["pos"] as Vector2
+		var g_begin: Dictionary = main_sim.begin_divine_grasp(start_wp, 28.0)
+		_check(
+			bool(g_begin.get("ok", false)) and main_sim.is_divine_grasp_active(),
+			"Live Divine Grasp activated on agent",
+			str(g_begin)
+		)
+		renderer.set("_pan_vel", Vector2(240.0, -180.0))
+		var cam_before: Vector2 = cam.position
+
+		var mb_down := InputEventMouseButton.new()
+		mb_down.button_index = MOUSE_BUTTON_LEFT
+		mb_down.pressed = true
+		mb_down.position = Vector2(520.0, 320.0)
+		renderer._unhandled_input(mb_down)
+
+		var mm_drag := InputEventMouseMotion.new()
+		mm_drag.position = Vector2(680.0, 420.0)
+		mm_drag.relative = Vector2(160.0, 100.0)
+		renderer._unhandled_input(mm_drag)
+
+		var st_down := InputEventScreenTouch.new()
+		st_down.index = 0
+		st_down.pressed = true
+		st_down.position = Vector2(600.0, 360.0)
+		renderer._unhandled_input(st_down)
+
+		var st_drag := InputEventScreenDrag.new()
+		st_drag.index = 0
+		st_drag.position = Vector2(760.0, 260.0)
+		st_drag.relative = Vector2(160.0, -100.0)
+		renderer._unhandled_input(st_drag)
+
+		var pan_vel_after: Vector2 = renderer.get("_pan_vel") as Vector2
+		_check(
+			cam.position.is_equal_approx(cam_before),
+			"Camera does NOT drift during Divine Grasp drag/pan",
+			"before=%s after=%s" % [str(cam_before), str(cam.position)]
+		)
+		_check(
+			pan_vel_after == Vector2.ZERO,
+			"Renderer _pan_vel zeroed during Divine Grasp",
+			"got %s" % str(pan_vel_after)
+		)
+		var g_rel: Dictionary = main_sim.release_divine_grasp(start_wp + Vector2(10.0, -6.0))
+		_check(
+			bool(g_rel.get("ok", false)) and g_rel.has("reaction"),
+			"Live release_divine_grasp() returns 'reaction' key",
+			str(g_rel)
+		)
+
+	# v15.2.0 Renderer checks: 4-band zoom ladder, gradient borders, cached Atlas layer,
+	# localized glow stamps, procedural weather textures, quality tiers, and telemetry exports.
+	if renderer != null and main_sim != null and cam != null:
+		var min_z: float = float(renderer.call("get_min_zoom"))
+		_check(
+			min_z >= 0.08 and min_z <= 0.60,
+			"WorldObserverRenderer.get_min_zoom() in [0.08, 0.60]",
+			"got %.3f" % min_z
+		)
+		var border_mat: ShaderMaterial = renderer.get("_border_mat") as ShaderMaterial
+		_check(border_mat != null, "Renderer gradient border ShaderMaterial initialized")
+		if border_mat != null:
+			var bm_sz: Variant = border_mat.get_shader_parameter("map_size")
+			var exp_ms: float = float(main_sim.world.map_size)
+			_check(
+				bm_sz != null and absf(float(bm_sz) - exp_ms) <= 0.5,
+				"territory_border.gdshader uniform map_size matches world.map_size",
+				"got=%s expected=%.1f" % [str(bm_sz), exp_ms]
+			)
+		var wx_ok: bool = true
+		var wx_missing: Array[String] = []
+		for wx_prop: String in ["_weather_tex_rain", "_weather_tex_pollen", "_weather_tex_leaf", "_weather_tex_ash", "_weather_tex_ripple"]:
+			var wtx: Variant = renderer.get(wx_prop)
+			if not (wtx is ImageTexture):
+				wx_ok = false
+				wx_missing.append(wx_prop)
+		_check(
+			wx_ok,
+			"All 5 procedural weather textures baked as ImageTexture",
+			"missing=%s" % str(wx_missing)
+		)
+		# Step across 4 zoom bands (Atlas, Regional, Mid, Close)
+		var world_center := Vector2(float(main_sim.world.world_px) * 0.5, float(main_sim.world.world_px) * 0.5)
+		var zoom_probes: Array[float] = [min_z, 0.75, 1.10, 1.60]
+		var z_tiers: Array[float] = []
+		for zp: float in zoom_probes:
+			renderer.call("focus_world_pos", world_center, zp)
+			await process_frame
+			z_tiers.append(float(renderer.get("zoom_tier")))
+		var atlas_tex: ImageTexture = renderer.get("_atlas_base_tex") as ImageTexture
+		if atlas_tex == null:
+			renderer.call("_ensure_atlas_fresh", 1)
+			atlas_tex = renderer.get("_atlas_base_tex") as ImageTexture
+		_check(
+			atlas_tex != null and atlas_tex.get_width() > 0 and atlas_tex.get_height() > 0,
+			"Cached Atlas base layer (_atlas_base_tex) built and non-empty",
+			"got %s" % ("null" if atlas_tex == null else "%dx%d" % [atlas_tex.get_width(), atlas_tex.get_height()])
+		)
+		var tiers_ok: bool = z_tiers.size() == 4
+		for zt: float in z_tiers:
+			if is_nan(zt) or is_inf(zt) or zt < 0.0:
+				tiers_ok = false
+		_check(
+			tiers_ok,
+			"4-band zoom ladder updates zoom_tier cleanly",
+			"tiers=%s" % str(z_tiers)
+		)
+		# Localized glow stamp
+		renderer.call("_spawn_fx_glow", "fire", world_center, 48.0, 0.8, 0.5)
+		var glow_pool: Array = renderer.get("_glow_pool") as Array
+		var max_glow: int = int(_read_script_const("res://src/world/WorldObserverRenderer.gd", "", "MAX_GLOW_SPRITES"))
+		_check(
+			glow_pool != null and glow_pool.size() <= max_glow,
+			"Localized glow stamp executes with bounded pool",
+			"pool=%d max=%d" % [glow_pool.size() if glow_pool != null else -1, max_glow]
+		)
+		# Quality tiers 0..2
+		var qt_ok: bool = true
+		var qt_detail: String = ""
+		for q in [0, 1, 2]:
+			renderer.call("set_graphics_quality", q)
+			var exp_cool: bool = (q == 0)
+			var got_q: int = int(renderer.get("graphics_quality"))
+			var got_cool: bool = bool(renderer.get("cool_mode"))
+			if got_q != q or got_cool != exp_cool:
+				qt_ok = false
+				qt_detail += "q=%d(got=%d,cool=%s) " % [q, got_q, str(got_cool)]
+		renderer.call("set_graphics_quality", 1)
+		_check(qt_ok, "WorldObserverRenderer.set_graphics_quality(0..2) updates tier & cool_mode", qt_detail)
+		# Telemetry exports
+		var draw_ms: float = float(renderer.get("last_draw_ms"))
+		var draw_calls: int = int(renderer.get("last_draw_calls"))
+		var wr: float = float(renderer.get("water_ratio"))
+		var cp: float = float(renderer.get("city_proximity"))
+		_check(
+			draw_ms >= 0.0 and not is_nan(draw_ms)
+			and draw_calls >= 0
+			and wr >= 0.0 and wr <= 1.0
+			and cp >= 0.0 and cp <= 1.0,
+			"Renderer telemetry exports valid (last_draw_ms, last_draw_calls, water_ratio, city_proximity)",
+			"ms=%.3f calls=%d wr=%.3f cp=%.3f" % [draw_ms, draw_calls, wr, cp]
+		)
+
+	# Clean teardown of WorldSimMain (triggers _exit_tree -> audio.shutdown())
+	if main.get_parent() != null:
+		main.get_parent().remove_child(main)
+	main.free()
+	await process_frame
+	await process_frame
+
+
+func _collect_ogg_files(dir_path: String, out: Array[String]) -> void:
+	var da: DirAccess = DirAccess.open(dir_path)
+	if da == null:
+		return
+	da.list_dir_begin()
+	var nm: String = da.get_next()
+	while not nm.is_empty():
+		if not nm.begins_with("."):
+			var full: String = dir_path.path_join(nm)
+			if da.current_is_dir():
+				_collect_ogg_files(full, out)
+			elif nm.ends_with(".ogg"):
+				out.append(full)
+		nm = da.get_next()
+	da.list_dir_end()
+
+
+func _verify_fonts_and_audio() -> void:
+	# Curated v15.2.0 fonts
+	var bad_fonts: Array[String] = []
+	for fp: String in V15_2_CURATED_FONTS:
+		if not FileAccess.file_exists(fp) or not ResourceLoader.exists(fp):
+			bad_fonts.append(fp + ":missing")
+			continue
+		var fres: Resource = load(fp)
+		if not (fres is Font):
+			bad_fonts.append(fp + ":not_font")
+	_check(
+		bad_fonts.is_empty(),
+		"All 4 curated v15.2.0 fonts exist and load as Font",
+		str(bad_fonts)
+	)
+	var theme_fonts_ok: bool = (
+		PixelTheme.get_display_font_bold() != null
+		and PixelTheme.get_body_font() != null
+		and PixelTheme.get_body_font_bold() != null
+		and PixelTheme.get_combat_font() != null
+	)
+	_check(theme_fonts_ok, "PixelTheme font getters return non-null Font resources")
+
+	# Curated v15.2.0 audio files (music, ambience, sfx/ui, sfx/world, sfx/arena)
+	var expected_audio: Dictionary = {}
+	var bad_audio: Array[String] = []
+	for mp: String in V15_2_MUSIC_PATHS:
+		expected_audio[mp] = true
+		if not ResourceLoader.exists(mp) or not (load(mp) is AudioStream):
+			bad_audio.append(mp)
+	for ap: String in V15_2_AMBIENCE_PATHS:
+		expected_audio[ap] = true
+		if not ResourceLoader.exists(ap) or not (load(ap) is AudioStream):
+			bad_audio.append(ap)
+
+	var dead_manifest_keys: Array[String] = []
+	for k_var in AudioSystem.SFX_MANIFEST.keys():
+		var key_s: String = str(k_var)
+		var arr: Array = AudioSystem.SFX_MANIFEST[k_var] as Array
+		if arr.is_empty():
+			dead_manifest_keys.append(key_s + ":empty")
+			continue
+		for p_var in arr:
+			var p_s: String = str(p_var)
+			expected_audio[p_s] = true
+			if not ResourceLoader.exists(p_s) or not (load(p_s) is AudioStream):
+				bad_audio.append(p_s)
+
+	var dead_aliases: Array[String] = []
+	for ak_var in AudioSystem.SFX_ALIASES.keys():
+		var tgt: String = str(AudioSystem.SFX_ALIASES[ak_var])
+		if not AudioSystem.SFX_MANIFEST.has(tgt) and tgt != "coliseum_victory":
+			dead_aliases.append("%s->%s" % [str(ak_var), tgt])
+
+	var disk_oggs: Array[String] = []
+	_collect_ogg_files("res://assets/audio", disk_oggs)
+	var unreferenced_oggs: Array[String] = []
+	for dp: String in disk_oggs:
+		if not expected_audio.has(dp):
+			unreferenced_oggs.append(dp)
+
+	_check(
+		bad_audio.is_empty(),
+		"All %d curated v15.2.0 audio .ogg files exist and load as AudioStream" % expected_audio.size(),
+		str(bad_audio)
+	)
+	_check(
+		dead_manifest_keys.is_empty() and dead_aliases.is_empty(),
+		"AudioSystem SFX_MANIFEST & SFX_ALIASES have 0 dead keys",
+		"manifest=%s aliases=%s" % [str(dead_manifest_keys), str(dead_aliases)]
+	)
+	_check(
+		unreferenced_oggs.is_empty(),
+		"All %d .ogg files under res://assets/audio/ are wired into AudioSystem" % disk_oggs.size(),
+		str(unreferenced_oggs)
+	)
+
+	# AudioSystem functional lifecycle check
+	var host := Node.new()
+	host.name = "AudioSmokeHost"
+	root.add_child(host)
+	var asys := AudioSystem.new()
+	var sfx_groups: Dictionary = asys.get("_sfx_groups") as Dictionary
+	var music_streams: Dictionary = asys.get("_music_streams") as Dictionary
+	_check(
+		sfx_groups.size() >= AudioSystem.SFX_MANIFEST.size() and music_streams.size() == 5,
+		"AudioSystem loaded real SFX groups & 5 music streams",
+		"sfx_groups=%d music_streams=%d" % [sfx_groups.size(), music_streams.size()]
+	)
+	_check(
+		asys.music_enabled and asys.sfx_enabled
+		and absf(asys.music_volume - 0.75) < 0.01
+		and absf(asys.sfx_volume - 0.85) < 0.01,
+		"AudioSystem exposes music_enabled/sfx_enabled/music_volume/sfx_volume defaults"
+	)
+	asys.attach(host)
+	for ctx: String in ["title", "overworld", "war", "coliseum", "victory"]:
+		asys.set_music_context(ctx)
+	asys.play_sfx("click", -0.5, -6.0)
+	asys.play_sfx("sword_hit", 0.5, -6.0)
+	asys.play_sfx("victory", 0.0, -6.0)
+	asys.update_world_ambience(0.4, 0.5, 0.25, false)
+	asys.tick_audio(0.25)
+	asys.set_music_enabled(false)
+	asys.set_music_enabled(true)
+	asys.set_sfx_enabled(false)
+	asys.set_sfx_enabled(true)
+	asys.set_music_volume(0.5)
+	asys.set_sfx_volume(0.6)
+	_check(
+		absf(asys.music_volume - 0.5) < 0.01 and absf(asys.sfx_volume - 0.6) < 0.01,
+		"AudioSystem volume/context/sfx/ambience APIs execute cleanly"
+	)
+	asys.shutdown()
+	_check(
+		(asys.get("_sfx_groups") as Dictionary).is_empty()
+		and (asys.get("_music_streams") as Dictionary).is_empty()
+		and (asys.get("_players") as Array).is_empty(),
+		"AudioSystem.shutdown() frees players & clears stream caches cleanly"
+	)
+	if host.get_parent() != null:
+		host.get_parent().remove_child(host)
+	host.free()
+
+
+func _verify_worldgen_presets_and_compat() -> void:
+	var default_wg := RealmWorldGen.new()
+	_check(
+		default_wg.world_size == "standard"
+		and default_wg.map_size == 512
+		and default_wg.chunks_per_side == 8
+		and default_wg.total_chunks == 64
+		and default_wg.world_px == 4096,
+		"RealmWorldGen defaults to standard (512, 8x8=64, 4096px)",
+		"got size=%s ms=%d cps=%d tot=%d wpx=%d" % [default_wg.world_size, default_wg.map_size, default_wg.chunks_per_side, default_wg.total_chunks, default_wg.world_px]
+	)
+	default_wg.release_memory()
+
+	var presets: Array[Dictionary] = [
+		{"name": "compact", "ms": 384, "cps": 6, "tot": 36, "wpx": 3072, "seed": 11015},
+		{"name": "standard", "ms": 512, "cps": 8, "tot": 64, "wpx": 4096, "seed": 22015},
+		{"name": "grand", "ms": 768, "cps": 12, "tot": 144, "wpx": 6144, "seed": 33015},
+	]
+	for spec: Dictionary in presets:
+		var pname: String = str(spec["name"])
+		var p_sim := RealmWorldSim.new()
+		p_sim.prepare_world_boot()
+		p_sim.set_world_size(pname)
+		p_sim.generate_terrain_step(int(spec["seed"]))
+		p_sim.spawn_empires_step()
+		p_sim.finalize_world_step()
+		var w: RealmWorldGen = p_sim.world
+		_check(
+			w.world_size == pname
+			and w.map_size == int(spec["ms"])
+			and w.chunks_per_side == int(spec["cps"])
+			and w.total_chunks == int(spec["tot"])
+			and w.world_px == int(spec["wpx"])
+			and p_sim.kingdoms.size() > 0
+			and p_sim.cities.size() > 0,
+			"WorldGen preset '%s' builds cleanly (%d, %dx%d=%d, %dpx)" % [pname, int(spec["ms"]), int(spec["cps"]), int(spec["cps"]), int(spec["tot"]), int(spec["wpx"])],
+			"got ms=%d cps=%d tot=%d wpx=%d k=%d c=%d" % [w.map_size, w.chunks_per_side, w.total_chunks, w.world_px, p_sim.kingdoms.size(), p_sim.cities.size()]
+		)
+		if pname == "compact":
+			var c_save: Dictionary = p_sim.get_save_data()
+			_check(str(c_save.get("world_size", "")) == "compact" and int(c_save.get("map_size", -1)) == 384, "Compact save stores world_size='compact' & map_size=384")
+			var c_fresh := RealmWorldSim.new()
+			var c_ok: bool = c_fresh.load_save_data(c_save)
+			_check(
+				c_ok and c_fresh.world.world_size == "compact" and c_fresh.world.map_size == 384,
+				"Compact save round-trip preserves world_size='compact' & map_size=384"
+			)
+			# Backward compatibility: legacy save dict missing 'world_size' key infers from map_size
+			var compat_save: Dictionary = c_save.duplicate(false)
+			compat_save.erase("world_size")
+			var compat_fresh := RealmWorldSim.new()
+			var compat_ok: bool = compat_fresh.load_save_data(compat_save)
+			_check(
+				compat_ok and compat_fresh.world.world_size == "compact" and compat_fresh.world.map_size == 384,
+				"Backward-compat save without 'world_size' infers preset from map_size"
+			)
+			c_fresh.release_world_memory()
+			compat_fresh.release_world_memory()
+		p_sim.release_world_memory()
+
+
+func _verify_standalone_splash() -> void:
+	var sp := SplashLoadingOverlay.new()
+	root.add_child(sp)
+	sp.snap_visible("Smoke Test Warmup...")
+	sp.set_progress(0.55, "Testing Shader Warmup...")
+	var fired := {"done": false}
+	sp.dismissed.connect(func() -> void:
+		fired["done"] = true
+	)
+	sp.finish_with_warmup(self)
+	var wait_f: int = 0
+	while wait_f < 180 and not bool(fired["done"]):
+		await process_frame
+		wait_f += 1
+	_check(
+		bool(fired["done"]) and not sp.visible,
+		"Standalone SplashLoadingOverlay warmup + reveal emits dismissed and hides",
+		"done=%s visible=%s frames=%d" % [str(fired["done"]), str(sp.visible), wait_f]
+	)
+	if sp.get_parent() != null:
+		sp.get_parent().remove_child(sp)
+	sp.free()
+
+
 func _run_all() -> void:
-	print("=== Living Realms v15.0.0 Headless Smoke Test ===")
+	print("=== Living Realms v15.2.0 Headless Smoke Test ===")
 
 	# 1. Version & save schema constants
 	var app_ver_var: Variant = _read_script_const("res://src/autoload/GameConstants.gd", "GameConstants", "APP_VERSION")
 	var schema_var: Variant = _read_script_const("res://src/autoload/SaveManager.gd", "SaveManager", "SAVE_SCHEMA_VERSION")
 	var app_ver: String = str(app_ver_var) if app_ver_var != null else ""
 	var save_schema: int = int(schema_var) if schema_var != null else -1
-	_check(app_ver == "15.0.0", "GameConstants.APP_VERSION == 15.0.0", "got '%s'" % app_ver)
+	_check(app_ver == "15.2.0", "GameConstants.APP_VERSION == 15.2.0", "got '%s'" % app_ver)
 	_check(save_schema == 7, "SaveManager.SAVE_SCHEMA_VERSION == 7", "got %d" % save_schema)
 
-	# 2. AssetAtlas bake + v15_macro + v15_arena manifest & portrait
+	# 1b. v15.2.0 Fonts, Audio assets & AudioSystem lifecycle
+	_verify_fonts_and_audio()
+
+	# 1c. v15.2.0 WorldGen presets (Compact/Standard/Grand) & world_size save compat
+	_verify_worldgen_presets_and_compat()
+
+	# 2. AssetAtlas bake + v15_macro pruned/wired checks + v15_arena manifest & portrait
 	var atlas: AssetAtlas = AssetAtlas.new()
 	atlas.bake_all()
 	var wtex: ImageTexture = atlas.white_tex
@@ -70,8 +804,24 @@ func _run_all() -> void:
 		"AssetAtlas.white_tex is strictly 1x1",
 		"got %s" % ("null" if wtex == null else "%dx%d" % [wtex.get_width(), wtex.get_height()])
 	)
-	var water_tex: Texture2D = atlas.get_v15_macro_tex("water_tiles_6f")
-	_check(water_tex != null, "AssetAtlas.get_v15_macro_tex('water_tiles_6f') != null")
+	for pkey: String in V15_1_PRUNED_MACRO_KEYS:
+		var in_dict: bool = AssetAtlas.V15_MACRO_FILES.has(pkey)
+		var png_exists: bool = FileAccess.file_exists("res://assets/v15_macro/%s.png" % pkey)
+		var tex_p: Texture2D = atlas.get_v15_macro_tex(pkey)
+		_check(
+			not in_dict and not png_exists and tex_p == null,
+			"v15_macro '%s' pruned cleanly" % pkey,
+			"in_dict=%s png_exists=%s tex_null=%s" % [str(in_dict), str(png_exists), str(tex_p == null)]
+		)
+	var missing_macro_keys: Array[String] = []
+	for rkey: String in V15_1_REQUIRED_MACRO_KEYS:
+		if not AssetAtlas.V15_MACRO_FILES.has(rkey) or atlas.get_v15_macro_tex(rkey) == null:
+			missing_macro_keys.append(rkey)
+	_check(
+		missing_macro_keys.is_empty(),
+		"All %d wired v15_macro keys exist and load (6 dog_*, tree_autumn_strip, tree_sep_0..9)" % V15_1_REQUIRED_MACRO_KEYS.size(),
+		"missing=%s" % str(missing_macro_keys)
+	)
 	var manifest: Dictionary = atlas.get_arena_manifest()
 	_check(manifest.size() >= 14, "AssetAtlas.get_arena_manifest().size() >= 14", "got %d" % manifest.size())
 	var first_fighter_id: String = ""
@@ -92,10 +842,39 @@ func _run_all() -> void:
 	_check(sim.cities.size() > 0, "World generated cities > 0", "got %d" % sim.cities.size())
 	_check(sim.agents.size() >= 2, "World generated agents >= 2", "got %d" % sim.agents.size())
 
-	# 4. Tick 60 steps
+	# 4. Tick 60 steps + v15.2.0 step_budgeted(8x) & granular dirty flags
 	for _i in range(60):
 		sim.step_fast(0.1, false)
 	_check(sim.total_sim_time >= 5.9, "Ticked 60 steps (0.1s dt)", "total_sim_time=%.2f" % sim.total_sim_time)
+
+	sim.hud_dirty = false
+	sim.minimap_dirty = false
+	sim.borders_dirty = false
+	sim.atlas_dirty = false
+	sim.diplo_dirty = false
+	var total_budgeted: int = 0
+	var max_sub_seen: int = 0
+	var max_sim_ms_seen: float = 0.0
+	for _b in range(40):
+		var scount: int = sim.step_budgeted(0.05, 8.0, 0.1)
+		total_budgeted += scount
+		max_sub_seen = maxi(max_sub_seen, scount)
+		max_sim_ms_seen = maxf(max_sim_ms_seen, sim.last_sim_ms)
+		if sim.hud_dirty and total_budgeted >= 1:
+			break
+	_check(
+		total_budgeted > 0
+		and max_sub_seen <= sim.max_substeps_per_frame
+		and max_sim_ms_seen >= 0.0
+		and not is_nan(max_sim_ms_seen),
+		"WorldSim.step_budgeted(8x) stays bounded and records last_sim_ms",
+		"total=%d max_sub=%d/%d max_ms=%.3f" % [total_budgeted, max_sub_seen, sim.max_substeps_per_frame, max_sim_ms_seen]
+	)
+	_check(
+		sim.hud_dirty and (sim.minimap_dirty or sim.borders_dirty or sim.atlas_dirty or sim.diplo_dirty),
+		"Granular dirty flags triggered during step_budgeted() (hud_dirty + spatial)",
+		"hud=%s min=%s bdr=%s atl=%s dip=%s steps=%d" % [str(sim.hud_dirty), str(sim.minimap_dirty), str(sim.borders_dirty), str(sim.atlas_dirty), str(sim.diplo_dirty), total_budgeted]
+	)
 
 	# 5. Weather transitions (1 = RAIN_STORM, 5 = DROUGHT)
 	sim.set_weather_state(1, 30.0)
@@ -134,6 +913,7 @@ func _run_all() -> void:
 		sim.move_divine_grasp(moved_pos)
 		var rel_res: Dictionary = sim.release_divine_grasp(moved_pos)
 		_check(bool(rel_res.get("ok", false)), "release_divine_grasp returned ok=true", str(rel_res))
+		_check(rel_res.has("reaction"), "release_divine_grasp returned 'reaction' key", str(rel_res))
 		_check(not sim.is_divine_grasp_active(), "is_divine_grasp_active() == false after release")
 
 	# 7. apply_coliseum_result with extended keys
@@ -193,7 +973,7 @@ func _run_all() -> void:
 	var cyc3: int = director.cycle_mode()
 	_check(not director.enabled and cyc3 == -1, "AutoDirector cycle_mode() disables cleanly", "got %d enabled=%s" % [cyc3, str(director.enabled)])
 
-	# 9. Wave 2 isolated ColiseumModal + SubViewport + God Interventions + cache cleanup
+	# 9. v15.1.0 Assertion 3: Coliseum full-screen viewport, camera, fighters, & tap-to-aim mapping
 	var alive_kids: Array[int] = []
 	for kv in sim.kingdoms:
 		var kd: Dictionary = kv as Dictionary
@@ -207,6 +987,12 @@ func _run_all() -> void:
 	var modal := ColiseumModal.new()
 	root.add_child(modal)
 	modal.setup(sim, atlas, null)
+	await process_frame
+	_check(
+		modal.anchor_left == 0.0 and modal.anchor_top == 0.0 and modal.anchor_right == 1.0 and modal.anchor_bottom == 1.0
+		and modal.offset_left == 0.0 and modal.offset_top == 0.0 and modal.offset_right == 0.0 and modal.offset_bottom == 0.0,
+		"ColiseumModal anchors fill 0..1 with zero offsets"
+	)
 	var fired := {"count": 0, "last": {}}
 	modal.fallout_applied.connect(func(res: Dictionary) -> void:
 		fired["count"] = int(fired["count"]) + 1
@@ -217,6 +1003,33 @@ func _run_all() -> void:
 	var launched: bool = modal.launch_bout("1v1", kid_a, kid_b, "blood_feud")
 	_check(launched, "ColiseumModal.launch_bout('1v1', %d, %d, 'blood_feud') == true" % [kid_a, kid_b])
 	_check(modal.is_in_arena(), "ColiseumModal.is_in_arena() == true after launch")
+
+	var sub_vp: SubViewport = modal.get_node_or_null("ArenaSubViewport") as SubViewport
+	_check(sub_vp != null and sub_vp.is_inside_tree(), "ArenaSubViewport attached in SceneTree")
+	if sub_vp != null:
+		_check(
+			sub_vp.size == Vector2i(640, 360),
+			"ArenaSubViewport.size == Vector2i(640, 360)",
+			"got %s" % str(sub_vp.size)
+		)
+		_check(
+			sub_vp.render_target_update_mode == SubViewport.UPDATE_ALWAYS,
+			"ArenaSubViewport update mode == UPDATE_ALWAYS while fighting",
+			"got %d" % sub_vp.render_target_update_mode
+		)
+
+	var stage_rect: TextureRect = modal.find_child("ArenaStageRect", true, false) as TextureRect
+	_check(stage_rect != null, "ArenaStageRect exists as TextureRect")
+	if stage_rect != null and sub_vp != null:
+		_check(
+			stage_rect.stretch_mode == TextureRect.STRETCH_KEEP_ASPECT_COVERED,
+			"ArenaStageRect.stretch_mode == STRETCH_KEEP_ASPECT_COVERED",
+			"got %d" % stage_rect.stretch_mode
+		)
+		_check(
+			stage_rect.texture is ViewportTexture and stage_rect.texture == sub_vp.get_texture(),
+			"ArenaStageRect.texture is ViewportTexture matching ArenaSubViewport.get_texture()"
+		)
 
 	var arena: ColiseumArena = modal.get_active_arena()
 	_check(arena != null, "ColiseumModal.get_active_arena() != null")
@@ -230,9 +1043,58 @@ func _run_all() -> void:
 			anc = anc.get_parent()
 		_check(has_sub_vp, "ColiseumArena ancestor includes SubViewport (Camera2D isolated)")
 
-		var int_bolt: bool = arena.trigger_intervention("lightning", 1)
-		var int_beast: bool = arena.trigger_intervention("unleash_beast", 0)
-		_check(int_bolt or int_beast, "At least one God Intervention returned true", "lightning=%s beast=%s" % [str(int_bolt), str(int_beast)])
+		var arena_cam: Camera2D = arena.get_node_or_null("ArenaCamera") as Camera2D
+		_check(
+			arena_cam != null and arena_cam.is_current(),
+			"ArenaCamera exists and is_current() == true"
+		)
+
+		var units_var: Variant = arena.get("_units")
+		var fighters_ok: bool = false
+		var fighter_detail: String = ""
+		if units_var is Array and (units_var as Array).size() >= 2:
+			fighters_ok = true
+			var units_arr: Array = units_var as Array
+			for si in range(2):
+				var ud: Dictionary = units_arr[si] as Dictionary
+				var fx: float = float(ud.get("x", -1.0))
+				var pivot: Node2D = ud.get("pivot") as Node2D
+				var fy: float = pivot.position.y if pivot != null else -1.0
+				var spr: Sprite2D = ud.get("sprite") as Sprite2D
+				var has_tex: bool = (spr != null and spr.texture != null)
+				var in_bounds: bool = (fx >= 0.0 and fx <= 640.0 and fy >= 0.0 and fy <= 360.0)
+				if not in_bounds or not has_tex:
+					fighters_ok = false
+					fighter_detail += "u%d=(%.1f,%.1f,tex=%s) " % [si, fx, fy, str(has_tex)]
+		_check(fighters_ok, "Active fighters inside [0..640, 0..360] with non-null textures", fighter_detail)
+
+		# Test map_stage_touch_to_arena() at simulated 1600x720 rect size
+		var aim_rect_sz := Vector2(1600.0, 720.0)
+		var prev_stage_sz: Vector2 = stage_rect.size if stage_rect != null else Vector2.ZERO
+		if stage_rect != null:
+			stage_rect.set_deferred("size", aim_rect_sz)
+			await process_frame
+		var m_center: Vector2 = modal.map_stage_touch_to_arena(aim_rect_sz * 0.5)
+		var m_tl: Vector2 = modal.map_stage_touch_to_arena(Vector2.ZERO)
+		var m_br: Vector2 = modal.map_stage_touch_to_arena(aim_rect_sz)
+		var m_out: Vector2 = modal.map_stage_touch_to_arena(Vector2(-200.0, 999.0))
+		if stage_rect != null:
+			stage_rect.set_deferred("size", prev_stage_sz)
+		_check(
+			m_center.distance_to(Vector2(320.0, 180.0)) <= 1.0
+			and m_tl.x >= 0.0 and m_tl.x <= 640.0 and m_tl.y >= 0.0 and m_tl.y <= 360.0
+			and m_br.x >= 0.0 and m_br.x <= 640.0 and m_br.y >= 0.0 and m_br.y <= 360.0
+			and m_out.x >= 0.0 and m_out.x <= 640.0 and m_out.y >= 0.0 and m_out.y <= 360.0,
+			"map_stage_touch_to_arena() maps cleanly into [0..640, 0..360]",
+			"center=%s tl=%s br=%s out=%s" % [str(m_center), str(m_tl), str(m_br), str(m_out)]
+		)
+
+		var u1_x: float = 420.0
+		if units_var is Array and (units_var as Array).size() >= 2:
+			u1_x = float(((units_var as Array)[1] as Dictionary).get("x", 420.0))
+		var int_bolt: bool = arena.trigger_intervention("lightning", 1, Vector2(u1_x, 280.0))
+		var int_lava: bool = arena.trigger_intervention("lava_vent", 0, m_center)
+		_check(int_bolt and int_lava, "Aimed lightning & lava_vent interventions returned true", "lightning=%s lava_vent=%s" % [str(int_bolt), str(int_lava)])
 
 		arena.set_speed_mult(2.0)
 		var steps: int = 0
@@ -249,18 +1111,37 @@ func _run_all() -> void:
 	_check(not modal.is_open(), "ColiseumModal.is_open() == false after close")
 	_check(not modal.is_in_arena(), "ColiseumModal.is_in_arena() == false after close")
 	_check(modal.get_active_arena() == null, "ColiseumModal.get_active_arena() == null after close")
+	if sub_vp != null:
+		_check(
+			sub_vp.render_target_update_mode == SubViewport.UPDATE_DISABLED,
+			"ArenaSubViewport update mode == UPDATE_DISABLED after close_coliseum()",
+			"got %d" % sub_vp.render_target_update_mode
+		)
 	_check(atlas._arena_clip_cache.is_empty(), "AssetAtlas._arena_clip_cache empty after close_coliseum()")
 	_check(atlas._arena_portrait_cache.is_empty(), "AssetAtlas._arena_portrait_cache empty after close_coliseum()")
 
 	if modal.get_parent() != null:
 		modal.get_parent().remove_child(modal)
 	modal.free()
+	await process_frame
 
-	# 10. Save & reload v7 round-trip (AFTER Coliseum bout)
+	# 10. v15.1.0 Assertion 6: Compact v7 save round-trip & SaveManager slot3 size + boot.lock check
 	var save_data: Dictionary = sim.get_save_data()
 	_check(int(save_data.get("save_schema", -1)) == 7, "save_data['save_schema'] == 7", "got %s" % str(save_data.get("save_schema", null)))
-	for req_key: String in ["weather_state", "wind_vec", "relics", "ruins", "coliseum_history"]:
+	for req_key: String in ["world_size", "map_size", "chunks_per_side", "weather_state", "wind_vec", "relics", "ruins", "coliseum_history"]:
 		_check(save_data.has(req_key), "save_data has key '%s'" % req_key)
+	_check(bool(save_data.get("compact_grids", false)), "save_data['compact_grids'] == true")
+	_check(save_data.has("elevation_u16") and save_data["elevation_u16"] is PackedByteArray, "save_data has PackedByteArray 'elevation_u16'")
+	_check(save_data.has("road_paths_q16") and save_data["road_paths_q16"] is Array, "save_data has Array 'road_paths_q16'")
+	var max_kid: int = -1
+	for kv in sim.kingdoms:
+		var kd: Dictionary = kv as Dictionary
+		max_kid = maxi(max_kid, int(kd.get("id", -1)))
+	if max_kid < 254:
+		_check(
+			save_data.has("owner_u8") and save_data["owner_u8"] is PackedByteArray,
+			"save_data has PackedByteArray 'owner_u8' (max_kid=%d < 254)" % max_kid
+		)
 
 	var fresh: RealmWorldSim = RealmWorldSim.new()
 	var loaded_ok: bool = fresh.load_save_data(save_data)
@@ -270,17 +1151,108 @@ func _run_all() -> void:
 	var reloaded_hist: int = fresh.weather_creed.coliseum_history.size()
 	_check(reloaded_hist >= hist_after and reloaded_hist >= 2, "Reloaded coliseum_history survived round-trip", "expected>=%d got %d" % [hist_after, reloaded_hist])
 
-	# 11. Verify project.godot guardrails intact after --import
+	var sm: Node = root.get_node_or_null("SaveManager")
+	_check(sm != null, "SaveManager autoload node available")
+	var fresh_slot: RealmWorldSim = RealmWorldSim.new()
+	if sm != null:
+		var save_res: Dictionary = sm.call("save_realm_slot", "slot3", sim) as Dictionary
+		_check(bool(save_res.get("ok", false)), "SaveManager.save_realm_slot('slot3', sim) == ok", str(save_res))
+		var meta_dict: Dictionary = save_res.get("meta", {}) as Dictionary
+		var lrs_bytes: int = int(meta_dict.get("size_bytes", 0))
+		var lrs_path: String = str(sm.call("get_slot_path", "slot3"))
+		if lrs_bytes <= 0 and FileAccess.file_exists(lrs_path):
+			var rf_sz: FileAccess = FileAccess.open(lrs_path, FileAccess.READ)
+			if rf_sz != null:
+				lrs_bytes = int(rf_sz.get_length())
+				rf_sz.close()
+		var lrs_kb: float = float(lrs_bytes) / 1024.0
+		print("COMPACT_V7_SAVE_SIZE: %d bytes (%.2f KB)" % [lrs_bytes, lrs_kb])
+		_check(lrs_bytes > 0 and lrs_kb < 2000.0, "Compact v7 .lrs file created and smaller than legacy 2635 KB", "bytes=%d (%.2f KB)" % [lrs_bytes, lrs_kb])
+
+		var load_res: Dictionary = sm.call("load_realm_slot", "slot3", fresh_slot) as Dictionary
+		_check(bool(load_res.get("ok", false)), "SaveManager.load_realm_slot('slot3', fresh_slot) == ok", str(load_res))
+		_check(
+			fresh_slot.kingdoms.size() == sim.kingdoms.size()
+			and fresh_slot.cities.size() == sim.cities.size()
+			and fresh_slot.get_weather_state() == sim.get_weather_state()
+			and fresh_slot.weather_creed.coliseum_history.size() == sim.weather_creed.coliseum_history.size(),
+			"Slot3 compact v7 round-trip matches world state",
+			"k=%d/%d c=%d/%d w=%d/%d h=%d/%d" % [
+				fresh_slot.kingdoms.size(), sim.kingdoms.size(),
+				fresh_slot.cities.size(), sim.cities.size(),
+				fresh_slot.get_weather_state(), sim.get_weather_state(),
+				fresh_slot.weather_creed.coliseum_history.size(), sim.weather_creed.coliseum_history.size(),
+			]
+		)
+		sm.call("delete_realm_slot", "slot3")
+		_check(not bool(sm.call("has_realm_slot", "slot3")), "Deleted slot3 test save cleanly")
+
+	# 11. v15.1.0 Assertion 5: Zero orphan dead-end roads after razing a city
+	var cities_before_raze: int = fresh.cities.size()
+	_check(cities_before_raze > 0, "fresh.cities.size() > 0 before raze_city test", "got %d" % cities_before_raze)
+	if cities_before_raze > 0:
+		var target_cid: int = int((fresh.cities[0] as Dictionary)["id"])
+		var razed_ok: bool = fresh.raze_city(target_cid)
+		_check(razed_ok, "fresh.raze_city(%d) == true" % target_cid)
+		_check(
+			fresh.cities.size() == cities_before_raze - 1 and not fresh.city_map.has(target_cid),
+			"Razed city removed from cities & city_map",
+			"before=%d after=%d" % [cities_before_raze, fresh.cities.size()]
+		)
+		var orphan_pending: bool = bool(fresh.get("_road_prune_pending"))
+		# Advance past _road_prune_cooldown (0.25s) so deferred pruning fires as designed
+		for _rp in range(5):
+			fresh.step_fast(0.1, false)
+		var orphan_pruned: int = fresh.prune_orphan_roads()
+		print("INFO: raze_city() sets _road_prune_pending=%s (deferred 0.25s); post-tick prune_orphan_roads()=%d" % [str(orphan_pending), orphan_pruned])
+		_check(
+			orphan_pruned == 0,
+			"prune_orphan_roads() after raze_city() deferred prune returns 0",
+			"got %d" % orphan_pruned
+		)
+
+	# 12. Verify project.godot guardrails intact after --import
 	var pg_file: FileAccess = FileAccess.open("res://project.godot", FileAccess.READ)
 	var pg_text: String = pg_file.get_as_text() if pg_file != null else ""
 	if pg_file != null:
 		pg_file.close()
+	_check(pg_text.contains('config/version="15.2.0"'), 'project.godot preserves config/version="15.2.0"')
+	_check(pg_text.contains("boot_splash/stretch_mode=4"), "project.godot preserves boot_splash/stretch_mode=4")
 	_check(pg_text.contains("viewport/hdr_2d=false"), "project.godot preserves viewport/hdr_2d=false")
 	_check(pg_text.contains("gl_compatibility"), "project.godot preserves gl_compatibility")
 	_check(pg_text.contains("run/max_fps=60"), "project.godot preserves run/max_fps=60")
 
-	# 12. Release memory cleanly
+	# 12b. Standalone SplashLoadingOverlay warmup + reveal verification
+	await _verify_standalone_splash()
+
+	# 13. v15.1.0/v15.2.0 Assertions: Live WorldSimMain HUD cutouts, scroll rows, Grasp camera lock, & renderer checks
+	await _verify_hud_and_grasp_live()
+
+	# Verify user://boot.lock absent -> WorldLoader.recovered_from_crash == false
+	_check(not FileAccess.file_exists("user://boot.lock"), "user://boot.lock absent after clean WorldSimMain shutdown")
+	if FileAccess.file_exists("user://boot.lock"):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path("user://boot.lock"))
+	var wl_scr: GDScript = load("res://src/world/WorldLoader.gd") as GDScript
+	var test_loader: Node = wl_scr.new() as Node if wl_scr != null else null
+	_check(test_loader != null, "Loaded WorldLoader dynamically after autoload init")
+	if test_loader != null:
+		test_loader.call("setup", null, null, null, null)
+		_check(
+			not bool(test_loader.get("recovered_from_crash")),
+			"WorldLoader.recovered_from_crash == false when boot.lock absent"
+		)
+		test_loader.free()
+
+	# 14. Release memory cleanly & verify zero orphan nodes
 	sim.release_world_memory()
 	fresh.release_world_memory()
+	fresh_slot.release_world_memory()
 	atlas.release_arena_cache()
 	_check(true, "Released world and arena memory cleanly")
+
+	await process_frame
+	var orphan_count: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	print("ORPHAN_NODE_COUNT: %d" % orphan_count)
+	_check(orphan_count == 0, "OBJECT_ORPHAN_NODE_COUNT == 0", "got %d" % orphan_count)
+
+	_finish_and_quit()

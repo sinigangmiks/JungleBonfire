@@ -142,10 +142,99 @@ func reset() -> void:
 	_next_bout_id = 1
 
 
-func _sanitize_pos(p: Vector2) -> Vector2:
-	var max_w: float = float(RealmWorldGen.WORLD_PX) - 8.0
-	var sx: float = 3072.0 if (is_nan(p.x) or is_inf(p.x)) else p.x
-	var sy: float = 3072.0 if (is_nan(p.y) or is_inf(p.y)) else p.y
+static func build_weather_particle_image(kind: String) -> Image:
+	## Pure CPU procedural mini-textures for weather particles (zero exit leaks; caller caches ImageTexture).
+	if kind == "rain":
+		var im := Image.create(16, 4, false, Image.FORMAT_RGBA8)
+		for x in range(16):
+			var u: float = float(x) / 15.0
+			var core_a: float = clampf(pow(u, 0.72) * 0.96, 0.08, 1.0)
+			if x >= 12:
+				im.set_pixel(x, 1, Color(1.0, 1.0, 1.0, core_a))
+				im.set_pixel(x, 2, Color(0.88, 0.96, 1.0, core_a * 0.85))
+			elif x >= 4:
+				im.set_pixel(x, 1, Color(0.82, 0.93, 1.0, core_a * 0.78))
+				im.set_pixel(x, 2, Color(0.70, 0.86, 1.0, core_a * 0.36))
+			else:
+				im.set_pixel(x, 1, Color(0.72, 0.88, 1.0, core_a * 0.42))
+		return im
+	elif kind == "pollen":
+		var im := Image.create(8, 8, false, Image.FORMAT_RGBA8)
+		for y in range(8):
+			for x in range(8):
+				var dx: float = (float(x) - 3.5) / 3.5
+				var dy: float = (float(y) - 3.5) / 3.5
+				var d: float = sqrt(dx * dx + dy * dy)
+				if d <= 1.0:
+					var glow: float = pow(1.0 - d, 1.6)
+					var core: float = 1.0 if d < 0.38 else 0.0
+					im.set_pixel(x, y, Color(1.0, lerpf(0.92, 1.0, core), lerpf(0.62, 0.94, core), clampf(glow * 0.92 + core * 0.30, 0.0, 1.0)))
+		return im
+	elif kind == "leaf":
+		var im := Image.create(10, 6, false, Image.FORMAT_RGBA8)
+		for y in range(6):
+			for x in range(10):
+				var nx: float = (float(x) - 4.5) / 4.5
+				var ny: float = (float(y) - 2.5) / 2.5
+				var half_h: float = maxf(0.0, 1.0 - nx * nx * 0.92)
+				if absf(ny) <= half_h:
+					var vein: bool = (y == 2 or y == 3) and x >= 1 and x <= 8
+					var shade: float = 0.82 if ny > 0.2 else (1.08 if vein else 0.96)
+					im.set_pixel(x, y, Color(minf(1.0, shade), minf(1.0, shade * (0.94 if vein else 0.88)), minf(1.0, shade * 0.82), 0.95))
+		return im
+	elif kind == "ash":
+		var im := Image.create(8, 8, false, Image.FORMAT_RGBA8)
+		for y in range(8):
+			for x in range(8):
+				var dx: float = absf(float(x) - 3.5)
+				var dy: float = absf(float(y) - 3.5)
+				var manh: float = dx + dy
+				if manh <= 2.4:
+					var bright: float = 1.0 if manh < 1.3 else 0.72
+					im.set_pixel(x, y, Color(bright, bright, bright, 0.95 if manh < 1.6 else 0.62))
+				elif (x == 3 or x == 4) and (y == 0 or y == 7):
+					im.set_pixel(x, y, Color(0.86, 0.86, 0.86, 0.38))
+				elif (y == 3 or y == 4) and (x == 0 or x == 7):
+					im.set_pixel(x, y, Color(0.86, 0.86, 0.86, 0.38))
+		return im
+	elif kind == "ripple":
+		var im := Image.create(12, 8, false, Image.FORMAT_RGBA8)
+		for y in range(8):
+			for x in range(12):
+				var dx: float = (float(x) - 5.5) / 5.0
+				var dy: float = (float(y) - 3.5) / 3.0
+				var d: float = sqrt(dx * dx + dy * dy)
+				var ring: float = maxf(0.0, 1.0 - absf(d - 0.78) * 5.2)
+				if ring > 0.06:
+					im.set_pixel(x, y, Color(0.92, 0.98, 1.0, ring * 0.92))
+		return im
+	var fb := Image.create(4, 4, false, Image.FORMAT_RGBA8)
+	fb.fill(Color.WHITE)
+	return fb
+
+
+func _get_world_map_size(world_ref: RealmWorldGen) -> int:
+	if world_ref != null:
+		var v: Variant = world_ref.get("map_size")
+		if v is int and int(v) > 0:
+			return int(v)
+	return RealmWorldGen.MAP_SIZE
+
+
+func _get_world_px(world_ref: RealmWorldGen) -> float:
+	if world_ref != null:
+		var v: Variant = world_ref.get("world_px")
+		if (v is int or v is float) and float(v) > 0.0:
+			return float(v)
+	return float(RealmWorldGen.WORLD_PX)
+
+
+func _sanitize_pos(p: Vector2, world_ref: RealmWorldGen = null) -> Vector2:
+	var wpx: float = _get_world_px(world_ref)
+	var max_w: float = wpx - 8.0
+	var mid_w: float = wpx * 0.5
+	var sx: float = mid_w if (is_nan(p.x) or is_inf(p.x)) else p.x
+	var sy: float = mid_w if (is_nan(p.y) or is_inf(p.y)) else p.y
 	return Vector2(clampf(sx, 8.0, max_w), clampf(sy, 8.0, max_w))
 
 
@@ -535,7 +624,7 @@ func tick_ruins(sim: RefCounted, dt: float) -> void:
 	var world_ref: RealmWorldGen = sim.get("world") as RealmWorldGen
 	if world_ref == null:
 		return
-	var sz: int = RealmWorldGen.MAP_SIZE
+	var sz: int = _get_world_map_size(world_ref)
 	var owners: PackedInt32Array = world_ref.owner_grid
 	if owners.size() < sz * sz:
 		return
@@ -782,7 +871,7 @@ func release_divine_grasp(sim: RefCounted, world_pos: Vector2) -> Dictionary:
 			a["vel"] = Vector2.ZERO
 			a["flash"] = 0.45
 			if prev_kind == "agent" and world_ref != null:
-				var sz: int = RealmWorldGen.MAP_SIZE
+				var sz: int = _get_world_map_size(world_ref)
 				var owners: PackedInt32Array = world_ref.owner_grid
 				if owners.size() >= sz * sz and world_ref.in_bounds(dtile.x, dtile.y):
 					var tile_owner: int = owners[dtile.y * sz + dtile.x]
@@ -841,7 +930,7 @@ func update_power_charge(_power_id: String, charge_sec: float) -> float:
 func get_hover_cue(world_ref: RealmWorldGen, agents_arr: Array, cities_arr: Array, world_pos: Vector2) -> Dictionary:
 	if is_nan(world_pos.x) or is_nan(world_pos.y) or is_inf(world_pos.x) or is_inf(world_pos.y):
 		return _empty_hover
-	var max_w: float = float(RealmWorldGen.WORLD_PX)
+	var max_w: float = _get_world_px(world_ref)
 	if world_pos.x < 0.0 or world_pos.y < 0.0 or world_pos.x > max_w or world_pos.y > max_w:
 		return _empty_hover
 
@@ -1084,7 +1173,7 @@ func _apply_coliseum_injury(loser: Dictionary, injury_var: Variant, lethal: bool
 func _transfer_one_border_tile(sim: RefCounted, world_ref: RealmWorldGen, from_kid: int, to_kid: int) -> Vector2i:
 	if world_ref == null:
 		return Vector2i(-1, -1)
-	var sz: int = RealmWorldGen.MAP_SIZE
+	var sz: int = _get_world_map_size(world_ref)
 	var owners: PackedInt32Array = world_ref.owner_grid
 	if owners.size() < sz * sz:
 		return Vector2i(-1, -1)

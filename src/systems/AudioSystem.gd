@@ -1,41 +1,219 @@
 class_name AudioSystem
 extends RefCounted
 
-## Studio Procedural 16-bit Multi-Harmonic SFX Synthesizer (v12.0.0).
-## Generates filtered multi-harmonic AudioStreamWAV clips ONCE at init and plays
-## through a fixed pool of 6 AudioStreamPlayer nodes with pitch-scale jitter,
-## burst-debounce throttling, freed-node guards, and zero per-play allocations.
+## Curated File-Backed Audio Director (v15.2.0).
+## Replaces procedural AudioStreamWAV synthesis with 44.1kHz mono .ogg Vorbis assets:
+## - Dedicated Music / SFX / SFX_L / SFX_R buses + idempotent Master soft limiter
+## - Fixed 8-voice SFX pool with priority stealing, non-repeating variation pick,
+##   subtle pitch/volume jitter, burst-debounce throttling, and bus-routed panning
+## - Dual-deck crossfading music director (title, overworld, war, coliseum, victory)
+## - Zoom-reactive looping ambience (wind, ocean, town) with smooth ducking
 
-const SAMPLE_RATE: int = 22050
-const POOL_SIZE: int = 6
-const PATH_AMB_DAY: String = "res://assets/audio/jungle_day.wav"
-const PATH_AMB_NIGHT: String = "res://assets/audio/jungle_night.wav"
-const PATH_AMB_RAIN: String = "res://assets/audio/rain_loop.wav"
+const POOL_SIZE: int = 8
+
+const BUS_MUSIC: String = "Music"
+const BUS_SFX: String = "SFX"
+const BUS_SFX_L: String = "SFX_L"
+const BUS_SFX_R: String = "SFX_R"
+
+const PATH_MUSIC_PEACE_1: String = "res://assets/audio/music/overworld_peace_1.ogg"
+const PATH_MUSIC_PEACE_2: String = "res://assets/audio/music/overworld_peace_2.ogg"
+const PATH_MUSIC_WAR: String = "res://assets/audio/music/world_war.ogg"
+const PATH_MUSIC_COLISEUM: String = "res://assets/audio/music/coliseum_battle_1.ogg"
+const PATH_MUSIC_VICTORY: String = "res://assets/audio/music/coliseum_victory.ogg"
+
+const PATH_AMB_WIND: String = "res://assets/audio/ambience/amb_wind.ogg"
+const PATH_AMB_OCEAN: String = "res://assets/audio/ambience/amb_ocean.ogg"
+const PATH_AMB_TOWN: String = "res://assets/audio/ambience/amb_town.ogg"
+
+const OVERWORLD_ROTATE_SEC: float = 150.0
+const MUSIC_FADE_RATE: float = 0.75
+const AMBIENCE_THROTTLE_MS: int = 80
+const SILENT_DB: float = -60.0
+
+## Maps canonical SFX keys to arrays of curated .ogg resource paths.
+const SFX_MANIFEST: Dictionary = {
+	# UI SFX
+	"click": [
+		"res://assets/audio/sfx/ui/click_1.ogg",
+		"res://assets/audio/sfx/ui/click_2.ogg",
+	],
+	"hover": ["res://assets/audio/sfx/ui/hover.ogg"],
+	"drawer_open": ["res://assets/audio/sfx/ui/drawer_open.ogg"],
+	"drawer_close": ["res://assets/audio/sfx/ui/drawer_close.ogg"],
+	"tab": ["res://assets/audio/sfx/ui/tab.ogg"],
+	"coin": ["res://assets/audio/sfx/ui/coin.ogg"],
+	"save": ["res://assets/audio/sfx/ui/save.ogg"],
+	"era_chime": ["res://assets/audio/sfx/ui/era_chime.ogg"],
+	"grasp_pick": ["res://assets/audio/sfx/ui/grasp_pick.ogg"],
+	"grasp_drop": ["res://assets/audio/sfx/ui/grasp_drop.ogg"],
+	# World SFX
+	"meteor": ["res://assets/audio/sfx/world/meteor.ogg"],
+	"lightning": ["res://assets/audio/sfx/world/lightning.ogg"],
+	"quake": ["res://assets/audio/sfx/world/quake.ogg"],
+	"bless": ["res://assets/audio/sfx/world/bless.ogg"],
+	"war_horn": ["res://assets/audio/sfx/world/war_horn.ogg"],
+	"city_founded": ["res://assets/audio/sfx/world/city_founded.ogg"],
+	# Arena SFX
+	"sword_hit": [
+		"res://assets/audio/sfx/arena/sword_hit_1.ogg",
+		"res://assets/audio/sfx/arena/sword_hit_2.ogg",
+		"res://assets/audio/sfx/arena/sword_hit_3.ogg",
+	],
+	"heavy_hit": [
+		"res://assets/audio/sfx/arena/heavy_hit_1.ogg",
+		"res://assets/audio/sfx/arena/heavy_hit_2.ogg",
+	],
+	"parry_clang": [
+		"res://assets/audio/sfx/arena/parry_clang_1.ogg",
+		"res://assets/audio/sfx/arena/parry_clang_2.ogg",
+	],
+	"bow_release": [
+		"res://assets/audio/sfx/arena/bow_release_1.ogg",
+		"res://assets/audio/sfx/arena/bow_release_2.ogg",
+	],
+	"arrow_hit": [
+		"res://assets/audio/sfx/arena/arrow_hit_1.ogg",
+		"res://assets/audio/sfx/arena/arrow_hit_2.ogg",
+	],
+	"spell_cast": [
+		"res://assets/audio/sfx/arena/spell_cast_1.ogg",
+		"res://assets/audio/sfx/arena/spell_cast_2.ogg",
+	],
+	"spell_hit": [
+		"res://assets/audio/sfx/arena/spell_hit_1.ogg",
+		"res://assets/audio/sfx/arena/spell_hit_2.ogg",
+	],
+	"dodge_whoosh": ["res://assets/audio/sfx/arena/dodge_whoosh.ogg"],
+	"crit_impact": ["res://assets/audio/sfx/arena/crit_impact.ogg"],
+	"ko_boom": ["res://assets/audio/sfx/arena/ko_boom.ogg"],
+	"bout_horn": ["res://assets/audio/sfx/arena/bout_horn.ogg"],
+	"crowd_cheer": [
+		"res://assets/audio/sfx/arena/crowd_cheer_1.ogg",
+		"res://assets/audio/sfx/arena/crowd_cheer_2.ogg",
+	],
+	"crowd_gasp": ["res://assets/audio/sfx/arena/crowd_gasp.ogg"],
+	"lava_vent": ["res://assets/audio/sfx/arena/lava_vent.ogg"],
+}
+
+## Legacy and convenience aliases mapped to canonical keys.
+const SFX_ALIASES: Dictionary = {
+	"tap": "click",
+	"build": "city_founded",
+	"hit": "sword_hit",
+	"sword": "sword_hit",
+	"heavy": "heavy_hit",
+	"crit": "crit_impact",
+	"parry": "parry_clang",
+	"bow": "bow_release",
+	"arrow": "arrow_hit",
+	"spell": "spell_cast",
+	"dodge": "dodge_whoosh",
+	"ko": "ko_boom",
+	"horn": "bout_horn",
+	"cheer": "crowd_cheer",
+	"gasp": "crowd_gasp",
+	"lava": "lava_vent",
+	"thunder": "lightning",
+	"explosion": "meteor",
+	"meteor_whistle": "meteor",
+	"bloom": "bless",
+	"portal": "spell_cast",
+	"plague": "lava_vent",
+	"dawn": "era_chime",
+	"dusk": "era_chime",
+	"upgrade": "coin",
+	"victory": "coliseum_victory",
+	"gameover": "war_horn",
+	"alert": "war_horn",
+	"war": "war_horn",
+	"spore_burst": "lava_vent",
+	"boss_roar": "war_horn",
+}
+
+## Priority tiers for voice stealing (0 = low, 1 = normal, 2 = medium-high, 3 = high).
+const SFX_PRIORITY: Dictionary = {
+	"hover": 0,
+	"click": 0,
+	"tab": 0,
+	"drawer_open": 0,
+	"drawer_close": 0,
+	"grasp_pick": 0,
+	"grasp_drop": 0,
+	"sword_hit": 1,
+	"arrow_hit": 1,
+	"bow_release": 1,
+	"dodge_whoosh": 1,
+	"spell_cast": 1,
+	"spell_hit": 1,
+	"parry_clang": 1,
+	"heavy_hit": 1,
+	"lava_vent": 1,
+	"crowd_gasp": 1,
+	"coin": 1,
+	"save": 1,
+	"crit_impact": 2,
+	"crowd_cheer": 2,
+	"bless": 2,
+	"quake": 2,
+	"city_founded": 2,
+	"ko_boom": 3,
+	"bout_horn": 3,
+	"war_horn": 3,
+	"lightning": 3,
+	"meteor": 3,
+	"era_chime": 3,
+	"coliseum_victory": 3,
+}
 
 var muted: bool = false
+var music_enabled: bool = true
+var sfx_enabled: bool = true
+var music_volume: float = 0.75
+var sfx_volume: float = 0.85
 
-var _clips: Dictionary = {}
-var _players: Array[AudioStreamPlayer] = []
-var _amb_day: AudioStreamPlayer = null
-var _amb_night: AudioStreamPlayer = null
-var _amb_rain: AudioStreamPlayer = null
-var _next_player_idx: int = 0
-var _jitter_state: int = 987654321
-var _attached: bool = false
+var _sfx_groups: Dictionary = {}
+var _music_streams: Dictionary = {}
+var _last_variant_idx: Dictionary = {}
 var _last_play_ms: Dictionary = {}
+
+var _players: Array[AudioStreamPlayer] = []
+var _player_priorities: Array[int] = []
+var _player_start_ms: Array[int] = []
+
+var _music_a: AudioStreamPlayer = null
+var _music_b: AudioStreamPlayer = null
+var _music_active_is_a: bool = true
+var _music_gain_a: float = 0.0
+var _music_gain_b: float = 0.0
+var _music_target_a: float = 0.0
+var _music_target_b: float = 0.0
+var _music_context: String = ""
+var _last_overworld_idx: int = -1
+var _overworld_elapsed: float = 0.0
+
+var _amb_wind: AudioStreamPlayer = null
+var _amb_ocean: AudioStreamPlayer = null
+var _amb_town: AudioStreamPlayer = null
+var _amb_target_wind_db: float = SILENT_DB
+var _amb_target_ocean_db: float = SILENT_DB
+var _amb_target_town_db: float = SILENT_DB
+var _amb_last_update_ms: int = -1000
+var _amb_muted_override: bool = false
+
 var _dip_active: bool = false
 var _dip_db: float = 0.0
 var _dip_remaining: float = 0.0
 var _dip_end_msec: int = 0
-var _base_day_db: float = -16.0
-var _base_night_db: float = -40.0
-var _base_rain_db: float = -40.0
 
-static var _configured_wavs: Dictionary = {}
+var _rng_state: int = 987654321
+var _attached: bool = false
+
+static var _configured_loops: Dictionary = {}
 
 
 func _init() -> void:
-	_build_all_clips()
+	_load_all_streams()
 
 
 func attach(parent: Node) -> void:
@@ -43,18 +221,43 @@ func attach(parent: Node) -> void:
 		return
 	if _attached and not _players.is_empty() and is_instance_valid(_players[0]):
 		return
+	_ensure_audio_buses()
+	_apply_bus_states()
 	_attached = true
+
 	_players.clear()
+	_player_priorities.clear()
+	_player_start_ms.clear()
 	_last_play_ms.clear()
+
 	for i in range(POOL_SIZE):
 		var p: AudioStreamPlayer = AudioStreamPlayer.new()
 		p.name = "SfxPlayer%d" % i
-		p.bus = "Master"
+		p.bus = BUS_SFX
 		parent.add_child(p)
 		_players.append(p)
-	_amb_day = _create_amb_player(parent, "AmbDay", PATH_AMB_DAY, -16.0)
-	_amb_night = _create_amb_player(parent, "AmbNight", PATH_AMB_NIGHT, -40.0)
-	_amb_rain = _create_amb_player(parent, "AmbRain", PATH_AMB_RAIN, -40.0)
+		_player_priorities.append(0)
+		_player_start_ms.append(0)
+
+	_music_a = _create_music_player(parent, "MusicDeckA")
+	_music_b = _create_music_player(parent, "MusicDeckB")
+	_music_active_is_a = true
+	_music_gain_a = 0.0
+	_music_gain_b = 0.0
+	_music_target_a = 0.0
+	_music_target_b = 0.0
+
+	_amb_wind = _create_amb_player(parent, "AmbWind", PATH_AMB_WIND, SILENT_DB)
+	_amb_ocean = _create_amb_player(parent, "AmbOcean", PATH_AMB_OCEAN, SILENT_DB)
+	_amb_town = _create_amb_player(parent, "AmbTown", PATH_AMB_TOWN, SILENT_DB)
+	_amb_target_wind_db = SILENT_DB
+	_amb_target_ocean_db = SILENT_DB
+	_amb_target_town_db = SILENT_DB
+
+	if not _music_context.is_empty():
+		var saved_ctx: String = _music_context
+		_music_context = ""
+		set_music_context(saved_ctx)
 
 
 func shutdown() -> void:
@@ -63,57 +266,278 @@ func shutdown() -> void:
 			p.stop()
 			p.stream = null
 	_players.clear()
-	for ap: AudioStreamPlayer in [_amb_day, _amb_night, _amb_rain]:
+	_player_priorities.clear()
+	_player_start_ms.clear()
+
+	for mp: AudioStreamPlayer in [_music_a, _music_b]:
+		if mp != null and is_instance_valid(mp):
+			mp.stop()
+			mp.stream = null
+	_music_a = null
+	_music_b = null
+	_music_gain_a = 0.0
+	_music_gain_b = 0.0
+	_music_target_a = 0.0
+	_music_target_b = 0.0
+
+	for ap: AudioStreamPlayer in [_amb_wind, _amb_ocean, _amb_town]:
 		if ap != null and is_instance_valid(ap):
 			ap.stop()
 			ap.stream = null
-	_amb_day = null
-	_amb_night = null
-	_amb_rain = null
-	_clips.clear()
+	_amb_wind = null
+	_amb_ocean = null
+	_amb_town = null
+
+	_sfx_groups.clear()
+	_music_streams.clear()
+	_last_variant_idx.clear()
 	_last_play_ms.clear()
-	_configured_wavs.clear()
+	_configured_loops.clear()
 	_attached = false
 
 
-func _create_amb_player(parent: Node, n: String, path: String, vol_db: float) -> AudioStreamPlayer:
+static func _ensure_audio_buses() -> void:
+	var master_idx: int = AudioServer.get_bus_index("Master")
+	if master_idx >= 0:
+		var has_limiter: bool = false
+		var eff_count: int = AudioServer.get_bus_effect_count(master_idx)
+		for i in range(eff_count):
+			if AudioServer.get_bus_effect(master_idx, i) is AudioEffectLimiter:
+				has_limiter = true
+				break
+		if not has_limiter:
+			var limiter := AudioEffectLimiter.new()
+			limiter.ceiling_db = -1.0
+			limiter.threshold_db = -6.0
+			AudioServer.add_bus_effect(master_idx, limiter)
+
+	_ensure_bus(BUS_MUSIC, "Master")
+	_ensure_bus(BUS_SFX, "Master")
+	_ensure_panned_bus(BUS_SFX_L, BUS_SFX, -0.62)
+	_ensure_panned_bus(BUS_SFX_R, BUS_SFX, 0.62)
+
+
+static func _ensure_bus(bus_name: String, send_to: String) -> int:
+	var idx: int = AudioServer.get_bus_index(bus_name)
+	if idx == -1:
+		idx = AudioServer.bus_count
+		AudioServer.add_bus(idx)
+		AudioServer.set_bus_name(idx, bus_name)
+	AudioServer.set_bus_send(idx, send_to)
+	return idx
+
+
+static func _ensure_panned_bus(bus_name: String, send_to: String, pan_val: float) -> int:
+	var idx: int = _ensure_bus(bus_name, send_to)
+	var has_panner: bool = false
+	var eff_count: int = AudioServer.get_bus_effect_count(idx)
+	for i in range(eff_count):
+		if AudioServer.get_bus_effect(idx, i) is AudioEffectPanner:
+			has_panner = true
+			break
+	if not has_panner:
+		var panner := AudioEffectPanner.new()
+		panner.pan = clampf(pan_val, -1.0, 1.0)
+		AudioServer.add_bus_effect(idx, panner)
+	return idx
+
+
+func _apply_bus_states() -> void:
+	var music_idx: int = AudioServer.get_bus_index(BUS_MUSIC)
+	if music_idx >= 0:
+		AudioServer.set_bus_volume_db(music_idx, linear_to_db(maxf(music_volume, 0.0001)))
+		AudioServer.set_bus_mute(music_idx, muted or (not music_enabled) or music_volume <= 0.0001)
+	var sfx_idx: int = AudioServer.get_bus_index(BUS_SFX)
+	if sfx_idx >= 0:
+		AudioServer.set_bus_volume_db(sfx_idx, linear_to_db(maxf(sfx_volume, 0.0001)))
+		AudioServer.set_bus_mute(sfx_idx, muted or (not sfx_enabled) or sfx_volume <= 0.0001)
+
+
+func _load_all_streams() -> void:
+	_sfx_groups.clear()
+	_music_streams.clear()
+
+	for key_var in SFX_MANIFEST.keys():
+		var key: String = str(key_var)
+		var paths: Array = SFX_MANIFEST[key_var] as Array
+		var loaded: Array[AudioStream] = []
+		for path_var in paths:
+			var path: String = str(path_var)
+			var stream: AudioStream = _load_stream_safe(path, false)
+			if stream != null:
+				loaded.append(stream)
+		if not loaded.is_empty():
+			_sfx_groups[key] = loaded
+
+	_music_streams["overworld_peace_1"] = _load_stream_safe(PATH_MUSIC_PEACE_1, true)
+	_music_streams["overworld_peace_2"] = _load_stream_safe(PATH_MUSIC_PEACE_2, true)
+	_music_streams["world_war"] = _load_stream_safe(PATH_MUSIC_WAR, true)
+	_music_streams["coliseum_battle_1"] = _load_stream_safe(PATH_MUSIC_COLISEUM, true)
+	_music_streams["coliseum_victory"] = _load_stream_safe(PATH_MUSIC_VICTORY, true)
+
+	# Provide a non-looping one-shot copy for SFX cue "victory" -> "coliseum_victory"
+	var vic_music: AudioStream = _music_streams.get("coliseum_victory", null) as AudioStream
+	if vic_music is AudioStreamOggVorbis:
+		var vic_sfx: AudioStreamOggVorbis = vic_music.duplicate() as AudioStreamOggVorbis
+		if vic_sfx != null:
+			vic_sfx.loop = false
+			var vic_arr: Array[AudioStream] = [vic_sfx]
+			_sfx_groups["coliseum_victory"] = vic_arr
+
+
+func _load_stream_safe(path: String, loop_enabled: bool) -> AudioStream:
+	if path.is_empty() or not ResourceLoader.exists(path):
+		return null
+	var res: AudioStream = load(path) as AudioStream
+	if res == null:
+		return null
+	if loop_enabled and (res is AudioStreamOggVorbis):
+		# Configure loop ONCE — avoid mutating a shared Resource while a player reads it.
+		if not _configured_loops.has(path):
+			_configured_loops[path] = true
+			(res as AudioStreamOggVorbis).loop = true
+	return res
+
+
+func _create_music_player(parent: Node, node_name: String) -> AudioStreamPlayer:
 	var p := AudioStreamPlayer.new()
-	p.name = n
-	p.bus = "Master"
-	p.volume_db = vol_db
-	if ResourceLoader.exists(path):
-		var s: AudioStream = load(path) as AudioStream
-		if s is AudioStreamWAV:
-			var wav := s as AudioStreamWAV
-			# Configure loop ONCE — never mutate a shared Resource while another AudioStreamPlayer reads it!
-			if not _configured_wavs.has(path):
-				_configured_wavs[path] = true
-				wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
-				wav.loop_end = maxi(1, int(wav.get_length() * float(wav.mix_rate)))
-		p.stream = s
-		parent.add_child(p)
-		p.play()
-	else:
-		parent.add_child(p)
+	p.name = node_name
+	p.bus = BUS_MUSIC
+	p.volume_db = SILENT_DB
+	parent.add_child(p)
 	return p
 
 
+func _create_amb_player(parent: Node, node_name: String, path: String, vol_db: float) -> AudioStreamPlayer:
+	var p := AudioStreamPlayer.new()
+	p.name = node_name
+	p.bus = BUS_SFX
+	p.volume_db = vol_db
+	var s: AudioStream = _load_stream_safe(path, true)
+	p.stream = s
+	parent.add_child(p)
+	# Lazy-start inside _step_ambience_players() only when target volume rises above silence.
+	return p
+
+
+func set_music_context(ctx: String) -> void:
+	var norm: String = ctx.strip_edges().to_lower()
+	if norm.is_empty():
+		return
+	var same_ctx: bool = (norm == _music_context)
+	if same_ctx and norm != "overworld":
+		return
+	if same_ctx and norm == "overworld" and _overworld_elapsed < OVERWORLD_ROTATE_SEC:
+		return
+
+	var target_key: String = ""
+	match norm:
+		"title":
+			target_key = "overworld_peace_1"
+		"overworld":
+			_overworld_elapsed = 0.0
+			var next_idx: int = 0 if _last_overworld_idx != 0 else 1
+			if _last_overworld_idx == -1:
+				next_idx = 0 if _rand01() < 0.5 else 1
+			var candidate: String = "overworld_peace_1" if next_idx == 0 else "overworld_peace_2"
+			if _music_streams.get(candidate, null) == null:
+				next_idx = 1 - next_idx
+				candidate = "overworld_peace_1" if next_idx == 0 else "overworld_peace_2"
+			_last_overworld_idx = next_idx
+			target_key = candidate
+		"war":
+			target_key = "world_war"
+		"coliseum":
+			target_key = "coliseum_battle_1"
+		"victory":
+			target_key = "coliseum_victory"
+		_:
+			return
+
+	_music_context = norm
+	var next_stream: AudioStream = _music_streams.get(target_key, null) as AudioStream
+	if next_stream == null:
+		return
+	if _music_a == null or _music_b == null:
+		return
+	if not is_instance_valid(_music_a) or not is_instance_valid(_music_b):
+		return
+
+	var cur_player: AudioStreamPlayer = _music_a if _music_active_is_a else _music_b
+	if cur_player.stream == next_stream and cur_player.playing:
+		if _music_active_is_a:
+			_music_target_a = 1.0
+			_music_target_b = 0.0
+		else:
+			_music_target_a = 0.0
+			_music_target_b = 1.0
+		return
+
+	_music_active_is_a = not _music_active_is_a
+	var incoming: AudioStreamPlayer = _music_a if _music_active_is_a else _music_b
+	incoming.stream = next_stream
+	incoming.volume_db = SILENT_DB
+	if _music_active_is_a:
+		_music_gain_a = 0.0
+		_music_target_a = 1.0
+		_music_target_b = 0.0
+	else:
+		_music_gain_b = 0.0
+		_music_target_a = 0.0
+		_music_target_b = 1.0
+
+	if not muted and music_enabled:
+		incoming.stream_paused = false
+		incoming.play()
+
+
+func update_world_ambience(zoom_tier: float, water_ratio: float, city_proximity: float, is_muted: bool = false) -> void:
+	var now_ms: int = Time.get_ticks_msec()
+	if is_muted == _amb_muted_override and (now_ms - _amb_last_update_ms) < AMBIENCE_THROTTLE_MS:
+		return
+	_amb_last_update_ms = now_ms
+	_amb_muted_override = is_muted
+
+	if is_muted or muted or not sfx_enabled:
+		_amb_target_wind_db = SILENT_DB
+		_amb_target_ocean_db = SILENT_DB
+		_amb_target_town_db = SILENT_DB
+		return
+
+	var z: float = clampf(zoom_tier, 0.0, 2.5)
+	var wr: float = clampf(water_ratio, 0.0, 1.0)
+	var cp: float = clampf(city_proximity, 0.0, 1.0)
+
+	# Soft wind prominent at Atlas zoom (zoom_tier < 0.75)
+	var wind_amt: float = clampf((0.85 - z) / 0.55, 0.12, 1.0) if z < 0.75 else 0.10
+	_amb_target_wind_db = lerpf(-34.0, -17.0, wind_amt)
+
+	# Ocean surf proportional to visible water ratio
+	if wr > 0.04:
+		_amb_target_ocean_db = lerpf(-36.0, -16.5, pow(wr, 0.72))
+	else:
+		_amb_target_ocean_db = SILENT_DB
+
+	# Faint town murmur when zoomed into cities
+	var close_factor: float = clampf((z - 0.65) / 0.75, 0.0, 1.0)
+	var town_amt: float = cp * close_factor
+	if town_amt > 0.04:
+		_amb_target_town_db = lerpf(-38.0, -18.5, town_amt)
+	else:
+		_amb_target_town_db = SILENT_DB
+
+
 func update_ambience(phase: int, weather: int, dt: float) -> void:
-	if muted:
+	if muted or not sfx_enabled:
 		return
 	var is_night: bool = (phase == GameConstants.DayPhase.NIGHT)
-	var is_dusk: bool = (phase == GameConstants.DayPhase.DUSK)
 	var rain_on: bool = (weather != GameConstants.Weather.CLEAR)
-	var target_day: float = -40.0 if is_night else (-20.0 if is_dusk else -15.0)
-	var target_night: float = -13.0 if is_night else (-20.0 if is_dusk else -40.0)
-	var target_rain: float = -11.0 if weather == GameConstants.Weather.MONSOON else (-17.0 if rain_on else -40.0)
+	_amb_target_wind_db = -15.0 if weather == GameConstants.Weather.MONSOON else (-19.0 if rain_on else (-26.0 if is_night else -29.0))
+	if _amb_target_ocean_db < -34.0:
+		_amb_target_ocean_db = -30.0 if rain_on else SILENT_DB
+	_amb_target_town_db = -31.0 if is_night else -26.0
 	var step: float = clampf(maxf(0.0, dt) * 2.0, 0.0, 1.0)
-	if _amb_day != null and is_instance_valid(_amb_day):
-		_amb_day.volume_db = lerpf(_amb_day.volume_db, target_day, step)
-	if _amb_night != null and is_instance_valid(_amb_night):
-		_amb_night.volume_db = lerpf(_amb_night.volume_db, target_night, step)
-	if _amb_rain != null and is_instance_valid(_amb_rain):
-		_amb_rain.volume_db = lerpf(_amb_rain.volume_db, target_rain, step)
+	_step_ambience_players(step, _dip_db if _dip_active else 0.0)
 
 
 func update_weather_mix(weather_state: int, camera_zoom: float, is_night: bool) -> void:
@@ -121,30 +545,15 @@ func update_weather_mix(weather_state: int, camera_zoom: float, is_night: bool) 
 		_dip_active = false
 		_dip_db = 0.0
 		_dip_remaining = 0.0
-	if muted:
+	if muted or not sfx_enabled:
 		return
-	var z_norm: float = clampf((camera_zoom - 0.35) / 1.45, 0.0, 1.0)
-	var zoom_db: float = lerpf(-4.5, 1.0, z_norm)
 	var st: int = clampi(weather_state, 0, 5)
-	var weather_duck: float = -4.0 if st == 1 else (-2.5 if st == 4 else (-1.5 if st == 2 else 0.0))
-	var drought_boost: float = 1.0 if st == 5 else 0.0
-	_base_day_db = (-42.0 if is_night else (-15.0 + weather_duck + drought_boost)) + zoom_db
-	_base_night_db = ((-13.0 + weather_duck) if is_night else -42.0) + zoom_db
-	if st == 1:
-		_base_rain_db = -10.5 + zoom_db
-	elif st == 2:
-		_base_rain_db = -21.5 + zoom_db
-	elif st == 4:
-		_base_rain_db = -31.0 + zoom_db
-	else:
-		_base_rain_db = -42.0
-	var dip_off: float = _dip_db if _dip_active else 0.0
-	if _amb_day != null and is_instance_valid(_amb_day):
-		_amb_day.volume_db = lerpf(_amb_day.volume_db, clampf(_base_day_db + dip_off, -60.0, 6.0), 0.14)
-	if _amb_night != null and is_instance_valid(_amb_night):
-		_amb_night.volume_db = lerpf(_amb_night.volume_db, clampf(_base_night_db + dip_off, -60.0, 6.0), 0.14)
-	if _amb_rain != null and is_instance_valid(_amb_rain):
-		_amb_rain.volume_db = lerpf(_amb_rain.volume_db, clampf(_base_rain_db + dip_off, -60.0, 6.0), 0.14)
+	var z_norm: float = clampf((camera_zoom - 0.35) / 1.45, 0.0, 1.0)
+	var atlas_wind_boost: float = lerpf(4.0, -5.0, z_norm)
+	var storm_boost: float = 5.5 if st == 1 else (3.0 if st == 2 else (1.5 if st == 4 else 0.0))
+	var night_soft: float = -2.0 if is_night else 0.0
+	_amb_target_wind_db = clampf(-24.0 + atlas_wind_boost + storm_boost + night_soft, SILENT_DB, -11.0)
+	_step_ambience_players(0.14, _dip_db if _dip_active else 0.0)
 
 
 func trigger_impact_dip(duration_sec: float = 0.28, dip_db: float = -8.0) -> void:
@@ -153,50 +562,140 @@ func trigger_impact_dip(duration_sec: float = 0.28, dip_db: float = -8.0) -> voi
 	_dip_remaining = dur
 	_dip_db = clampf(dip_db, -24.0, 0.0)
 	_dip_end_msec = Time.get_ticks_msec() + int(round(dur * 1000.0))
-	if muted:
+	if muted or not sfx_enabled:
 		return
-	if _amb_day != null and is_instance_valid(_amb_day):
-		_amb_day.volume_db = clampf(_base_day_db + _dip_db, -60.0, 6.0)
-	if _amb_night != null and is_instance_valid(_amb_night):
-		_amb_night.volume_db = clampf(_base_night_db + _dip_db, -60.0, 6.0)
-	if _amb_rain != null and is_instance_valid(_amb_rain):
-		_amb_rain.volume_db = clampf(_base_rain_db + _dip_db, -60.0, 6.0)
+	_step_ambience_players(1.0, _dip_db)
 
 
 func tick_audio(dt: float) -> void:
+	var cdt: float = maxf(0.0, dt)
 	if _dip_active:
-		_dip_remaining = maxf(0.0, _dip_remaining - maxf(0.0, dt))
+		_dip_remaining = maxf(0.0, _dip_remaining - cdt)
 		if _dip_remaining <= 0.0 or Time.get_ticks_msec() >= _dip_end_msec:
 			_dip_active = false
 			_dip_db = 0.0
 			_dip_remaining = 0.0
-	if muted:
+
+	if not muted and music_enabled:
+		if _music_context == "overworld":
+			_overworld_elapsed += cdt
+			if _overworld_elapsed >= OVERWORLD_ROTATE_SEC:
+				set_music_context("overworld")
+
+		var fade_step: float = cdt * MUSIC_FADE_RATE
+		_music_gain_a = move_toward(_music_gain_a, _music_target_a, fade_step)
+		_music_gain_b = move_toward(_music_gain_b, _music_target_b, fade_step)
+		var music_dip_db: float = (_dip_db * 0.65) if _dip_active else 0.0
+		_apply_music_deck(_music_a, _music_gain_a, music_dip_db)
+		_apply_music_deck(_music_b, _music_gain_b, music_dip_db)
+
+	if not muted and sfx_enabled:
+		var amb_step: float = clampf(cdt * 3.5, 0.0, 1.0)
+		_step_ambience_players(amb_step, _dip_db if _dip_active else 0.0)
+
+
+func _apply_music_deck(player: AudioStreamPlayer, gain: float, dip_db: float) -> void:
+	if player == null or not is_instance_valid(player):
 		return
-	var dip_off: float = _dip_db if _dip_active else 0.0
-	var step: float = clampf(maxf(0.0, dt) * 6.0, 0.0, 1.0)
-	if _amb_day != null and is_instance_valid(_amb_day):
-		_amb_day.volume_db = lerpf(_amb_day.volume_db, clampf(_base_day_db + dip_off, -60.0, 6.0), step)
-	if _amb_night != null and is_instance_valid(_amb_night):
-		_amb_night.volume_db = lerpf(_amb_night.volume_db, clampf(_base_night_db + dip_off, -60.0, 6.0), step)
-	if _amb_rain != null and is_instance_valid(_amb_rain):
-		_amb_rain.volume_db = lerpf(_amb_rain.volume_db, clampf(_base_rain_db + dip_off, -60.0, 6.0), step)
+	if gain <= 0.001:
+		player.volume_db = SILENT_DB
+		if player.playing:
+			player.stop()
+		return
+	if player.stream != null and not player.playing:
+		player.stream_paused = false
+		player.play()
+	player.volume_db = clampf(linear_to_db(maxf(gain, 0.0001)) + dip_db, SILENT_DB, 6.0)
+
+
+func _step_ambience_players(step: float, dip_off: float) -> void:
+	var targets: Array[float] = [_amb_target_wind_db, _amb_target_ocean_db, _amb_target_town_db]
+	var nodes: Array[AudioStreamPlayer] = [_amb_wind, _amb_ocean, _amb_town]
+	for i in range(3):
+		var ap: AudioStreamPlayer = nodes[i]
+		if ap == null or not is_instance_valid(ap) or ap.stream == null:
+			continue
+		var tgt: float = clampf(targets[i] + dip_off, SILENT_DB, 6.0)
+		if tgt <= SILENT_DB + 1.0 and ap.volume_db <= SILENT_DB + 1.5:
+			ap.volume_db = SILENT_DB
+			if ap.playing:
+				ap.stop()
+			continue
+		if not ap.playing:
+			ap.stream_paused = false
+			ap.play()
+		ap.volume_db = lerpf(ap.volume_db, tgt, step)
+
+
+func set_music_enabled(enabled: bool) -> void:
+	music_enabled = enabled
+	_apply_bus_states()
+	if not music_enabled:
+		for mp: AudioStreamPlayer in [_music_a, _music_b]:
+			if mp != null and is_instance_valid(mp):
+				mp.stream_paused = true
+	elif not muted:
+		var active: AudioStreamPlayer = _music_a if _music_active_is_a else _music_b
+		if active != null and is_instance_valid(active) and active.stream != null:
+			active.stream_paused = false
+			if not active.playing:
+				active.play()
+
+
+func set_sfx_enabled(enabled: bool) -> void:
+	sfx_enabled = enabled
+	_apply_bus_states()
+	if not sfx_enabled:
+		for p: AudioStreamPlayer in _players:
+			if p != null and is_instance_valid(p) and p.playing:
+				p.stop()
+		for ap: AudioStreamPlayer in [_amb_wind, _amb_ocean, _amb_town]:
+			if ap != null and is_instance_valid(ap):
+				ap.stream_paused = true
+	elif not muted:
+		for ap: AudioStreamPlayer in [_amb_wind, _amb_ocean, _amb_town]:
+			if ap != null and is_instance_valid(ap) and ap.stream != null:
+				ap.stream_paused = false
+				if not ap.playing:
+					ap.play()
+
+
+func set_music_volume(v: float) -> void:
+	music_volume = clampf(v, 0.0, 1.0)
+	_apply_bus_states()
+
+
+func set_sfx_volume(v: float) -> void:
+	sfx_volume = clampf(v, 0.0, 1.0)
+	_apply_bus_states()
 
 
 func set_muted(m: bool) -> void:
 	muted = m
+	_apply_bus_states()
 	if muted:
-		for p in _players:
+		for p: AudioStreamPlayer in _players:
 			if p != null and is_instance_valid(p) and p.playing:
 				p.stop()
-		for ap in [_amb_day, _amb_night, _amb_rain]:
+		for mp: AudioStreamPlayer in [_music_a, _music_b]:
+			if mp != null and is_instance_valid(mp):
+				mp.stream_paused = true
+		for ap: AudioStreamPlayer in [_amb_wind, _amb_ocean, _amb_town]:
 			if ap != null and is_instance_valid(ap):
 				ap.stream_paused = true
 	else:
-		for ap in [_amb_day, _amb_night, _amb_rain]:
-			if ap != null and is_instance_valid(ap):
-				ap.stream_paused = false
-				if ap.stream != null and not ap.playing:
-					ap.play()
+		if music_enabled:
+			var active: AudioStreamPlayer = _music_a if _music_active_is_a else _music_b
+			if active != null and is_instance_valid(active) and active.stream != null:
+				active.stream_paused = false
+				if not active.playing:
+					active.play()
+		if sfx_enabled:
+			for ap: AudioStreamPlayer in [_amb_wind, _amb_ocean, _amb_town]:
+				if ap != null and is_instance_valid(ap) and ap.stream != null:
+					ap.stream_paused = false
+					if not ap.playing:
+						ap.play()
 
 
 func toggle_mute() -> bool:
@@ -205,435 +704,90 @@ func toggle_mute() -> bool:
 
 
 func play(sfx_name: String, vol_db: float = -8.0) -> void:
-	if muted or sfx_name.is_empty() or _players.is_empty():
+	play_sfx(sfx_name, 0.0, vol_db)
+
+
+func play_sfx(id: String, pan: float = 0.0, vol_db: float = 0.0) -> void:
+	if muted or not sfx_enabled or id.is_empty() or _players.is_empty():
 		return
-	if not _clips.has(sfx_name):
+	var canon: String = str(SFX_ALIASES.get(id, id))
+	if not _sfx_groups.has(canon):
 		return
-	var stream: AudioStreamWAV = _clips[sfx_name] as AudioStreamWAV
-	if stream == null:
+	var group: Array = _sfx_groups[canon] as Array
+	if group.is_empty():
 		return
+
 	var now_ms: int = Time.get_ticks_msec()
-	if _last_play_ms.has(sfx_name) and (now_ms - int(_last_play_ms[sfx_name])) < 35:
+	var debounce_ms: int = 55 if canon == "hover" else (15 if (canon == "ko_boom" or canon == "era_chime") else 35)
+	if _last_play_ms.has(canon) and (now_ms - int(_last_play_ms[canon])) < debounce_ms:
 		return
-	_last_play_ms[sfx_name] = now_ms
-	var chosen: AudioStreamPlayer = _players[posmod(_next_player_idx, _players.size())]
-	_next_player_idx = (_next_player_idx + 1) % _players.size()
+
+	var priority: int = int(SFX_PRIORITY.get(canon, 1))
+	var slot_idx: int = _pick_voice_slot(priority)
+	if slot_idx < 0:
+		return
+	var chosen: AudioStreamPlayer = _players[slot_idx]
 	if chosen == null or not is_instance_valid(chosen):
 		return
-	var pitch: float = 1.0
-	if sfx_name == "tap" or sfx_name == "hit" or sfx_name == "build" or sfx_name == "crit":
-		_jitter_state = int((_jitter_state * 1103515245 + 12345) & 0x7FFFFFFF)
-		var r01: float = float(_jitter_state) / 2147483647.0
-		pitch = lerpf(0.94, 1.06, r01)
-	elif sfx_name == "meteor_whistle" or sfx_name == "explosion" or sfx_name == "thunder" or sfx_name == "quake" or sfx_name == "portal" or sfx_name == "plague":
-		_jitter_state = int((_jitter_state * 1103515245 + 12345) & 0x7FFFFFFF)
-		var r02: float = float(_jitter_state) / 2147483647.0
-		pitch = lerpf(0.93, 1.07, r02)
-	elif sfx_name == "bless" or sfx_name == "bloom":
-		_jitter_state = int((_jitter_state * 1103515245 + 12345) & 0x7FFFFFFF)
-		var r03: float = float(_jitter_state) / 2147483647.0
-		pitch = lerpf(0.97, 1.03, r03)
+
+	var stream: AudioStream = _pick_variation(canon, group)
+	if stream == null:
+		return
+
+	_last_play_ms[canon] = now_ms
+	_player_priorities[slot_idx] = priority
+	_player_start_ms[slot_idx] = now_ms
+
+	var p_clamped: float = clampf(pan, -1.0, 1.0)
+	if p_clamped < -0.25:
+		chosen.bus = BUS_SFX_L
+	elif p_clamped > 0.25:
+		chosen.bus = BUS_SFX_R
+	else:
+		chosen.bus = BUS_SFX
+
+	var pitch: float = lerpf(0.93, 1.07, _rand01())
+	var vol_jitter: float = lerpf(-1.5, 0.8, _rand01())
 	chosen.stream = stream
-	chosen.volume_db = clampf(vol_db, -48.0, 6.0)
 	chosen.pitch_scale = pitch
+	chosen.volume_db = clampf(vol_db + vol_jitter, SILENT_DB, 6.0)
 	chosen.play()
 
 
-func _build_all_clips() -> void:
-	# Tactile wood/parchment click
-	_clips["tap"] = _make_wood_click(0.055, 0.34)
-	# Warm wooden frame + iron anvil hammer tap
-	_clips["build"] = _make_anvil_build(0.24, 0.36)
-	# Resonant war-drum impacts + steel crit ring
-	_clips["hit"] = _make_war_drum(162.0, 56.0, 0.17, 0.42, 0.28, false)
-	_clips["crit"] = _make_war_drum(185.0, 52.0, 0.22, 0.46, 0.34, true)
-	# Deep organic spore puff + sub rumble
-	_clips["spore_burst"] = _make_filtered_burst(145.0, 48.0, 0.34, 0.36, 0.62)
-	# Guttural brassy monster roar
-	_clips["boss_roar"] = _make_boss_roar(0.56, 0.44)
-	# Warm medieval brass/horn + harp triad swells
-	_clips["dawn"] = _make_horn_harp_swell([261.63, 329.63, 392.00, 523.25], 0.13, 0.48, 0.29, false)
-	_clips["dusk"] = _make_horn_harp_swell([220.00, 261.63, 329.63], 0.16, 0.50, 0.27, true)
-	_clips["upgrade"] = _make_harp_arpeggio([392.00, 493.88, 587.33, 783.99], 0.085, 0.32)
-	_clips["victory"] = _make_horn_harp_swell([261.63, 329.63, 392.00, 523.25, 659.25], 0.12, 0.60, 0.34, false)
-	_clips["gameover"] = _make_horn_harp_swell([261.63, 233.08, 196.00, 146.83], 0.18, 0.55, 0.32, true)
-	_clips["alert"] = _make_brass_call([587.33, 880.00, 587.33], 0.085, 0.28)
-	# v7.0.0 Power VFX multi-harmonic sound cues
-	_clips["meteor_whistle"] = _make_meteor_whistle(0.62, 0.28)
-	_clips["explosion"] = _make_explosion_boom(0.58, 0.48)
-	_clips["thunder"] = _make_thunder_crack(0.88, 0.46)
-	_clips["quake"] = _make_quake_rumble(0.92, 0.44)
-	_clips["bless"] = _make_horn_harp_swell([293.66, 369.99, 440.00, 587.33, 739.99], 0.08, 0.56, 0.30, false)
-	_clips["bloom"] = _make_harp_arpeggio([329.63, 392.00, 493.88, 659.25, 783.99], 0.065, 0.26)
-	_clips["portal"] = _make_portal_rift(0.64, 0.38)
-	_clips["plague"] = _make_plague_cloud(0.46, 0.34)
-
-
-func _finish_wav(data: PackedByteArray) -> AudioStreamWAV:
-	var wav: AudioStreamWAV = AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = SAMPLE_RATE
-	wav.stereo = false
-	wav.data = data
-	return wav
-
-
-func _make_wood_click(duration: float, amp: float) -> AudioStreamWAV:
-	var count: int = maxi(64, int(round(duration * float(SAMPLE_RATE))))
-	var data := PackedByteArray()
-	data.resize(count * 2)
-	var phase: float = 0.0
-	var rng_s: int = 246813
-	var lp: float = 0.0
-	var inv_c: float = 1.0 / float(count)
+func _pick_voice_slot(new_priority: int) -> int:
+	var best_idx: int = -1
+	var best_prio: int = 0
+	var best_start: int = 0
+	var count: int = _players.size()
 	for i in range(count):
-		var t: float = float(i) * inv_c
-		var freq: float = lerpf(420.0, 175.0, t)
-		phase += TAU * freq / float(SAMPLE_RATE)
-		rng_s = int((rng_s * 1103515245 + 12345) & 0x7FFFFFFF)
-		var nz: float = (float(rng_s) / 1073741824.0) - 1.0
-		lp = lerpf(lp, nz, 0.32) # crisp damped parchment rustle
-		var body: float = (sin(phase) * 0.72 + sin(phase * 2.18) * 0.28) * pow(1.0 - t, 2.8)
-		var snap: float = lp * pow(1.0 - t, 5.2) * 0.65
-		var env_in: float = clampf(t / 0.04, 0.0, 1.0)
-		var sig: float = (body + snap) * env_in * amp
-		data.encode_s16(i * 2, clampi(int(round(sig * 32767.0)), -32767, 32767))
-	return _finish_wav(data)
+		var p: AudioStreamPlayer = _players[i]
+		if p == null or not is_instance_valid(p):
+			continue
+		if not p.playing:
+			return i
+		var prio: int = _player_priorities[i]
+		var started: int = _player_start_ms[i]
+		if best_idx == -1 or prio < best_prio or (prio == best_prio and started < best_start):
+			best_prio = prio
+			best_start = started
+			best_idx = i
+	if best_idx >= 0 and new_priority >= best_prio:
+		return best_idx
+	return -1
 
 
-func _make_anvil_build(duration: float, amp: float) -> AudioStreamWAV:
-	var count: int = maxi(64, int(round(duration * float(SAMPLE_RATE))))
-	var data := PackedByteArray()
-	data.resize(count * 2)
-	var p_low: float = 0.0
-	var p1: float = 0.0
-	var p2: float = 0.0
-	var p3: float = 0.0
-	var rng_s: int = 77315
-	var lp: float = 0.0
-	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
-	var inv_c: float = 1.0 / float(count)
-	for i in range(count):
-		var t: float = float(i) * inv_c
-		p_low += TAU * lerpf(155.0, 72.0, minf(t * 2.5, 1.0)) * inv_sr
-		p1 += TAU * 620.0 * inv_sr
-		p2 += TAU * 948.0 * inv_sr
-		p3 += TAU * 1492.0 * inv_sr
-		rng_s = int((rng_s * 1103515245 + 12345) & 0x7FFFFFFF)
-		var nz: float = (float(rng_s) / 1073741824.0) - 1.0
-		lp = lerpf(lp, nz, 0.25)
-		var wood: float = sin(p_low) * pow(1.0 - t, 2.4) * 0.65
-		var ring: float = (sin(p1) * 0.45 + sin(p2) * 0.32 + sin(p3) * 0.23) * pow(1.0 - t, 3.2) * 0.58
-		var transient: float = lp * pow(1.0 - t, 8.0) * 0.45
-		var sig: float = (wood + ring + transient) * clampf(t / 0.015, 0.0, 1.0) * amp
-		data.encode_s16(i * 2, clampi(int(round(sig * 32767.0)), -32767, 32767))
-	return _finish_wav(data)
+func _pick_variation(canon: String, group: Array) -> AudioStream:
+	var n: int = group.size()
+	if n == 1:
+		return group[0] as AudioStream
+	var last_i: int = int(_last_variant_idx.get(canon, -1))
+	var idx: int = int(floor(_rand01() * float(n))) % n
+	if idx == last_i:
+		idx = (idx + 1 + (int(floor(_rand01() * float(n - 1))) % (n - 1))) % n
+	_last_variant_idx[canon] = idx
+	return group[idx] as AudioStream
 
 
-func _make_war_drum(f0: float, f1: float, duration: float, amp: float, noise_mix: float, add_steel: bool) -> AudioStreamWAV:
-	var count: int = maxi(64, int(round(duration * float(SAMPLE_RATE))))
-	var data := PackedByteArray()
-	data.resize(count * 2)
-	var ph: float = 0.0
-	var ph2: float = 0.0
-	var ps: float = 0.0
-	var rng_s: int = 335577
-	var lp: float = 0.0
-	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
-	var inv_c: float = 1.0 / float(count)
-	for i in range(count):
-		var t: float = float(i) * inv_c
-		var freq: float = lerpf(f0, f1, pow(t, 0.45))
-		ph += TAU * freq * inv_sr
-		ph2 += TAU * (freq * 1.58) * inv_sr
-		ps += TAU * 1240.0 * inv_sr
-		rng_s = int((rng_s * 1103515245 + 12345) & 0x7FFFFFFF)
-		var nz: float = (float(rng_s) / 1073741824.0) - 1.0
-		lp = lerpf(lp, nz, lerpf(0.38, 0.08, t))
-		var skin: float = (sin(ph) * 0.78 + sin(ph2) * 0.22) * pow(1.0 - t, 1.85)
-		var thump: float = lp * noise_mix * pow(1.0 - t, 4.2)
-		var steel: float = (sin(ps) * 0.30 + sin(ps * 1.41) * 0.16) * pow(1.0 - t, 3.6) if add_steel else 0.0
-		var sig: float = (skin + thump + steel) * clampf(t / 0.02, 0.0, 1.0) * amp
-		data.encode_s16(i * 2, clampi(int(round(sig * 32767.0)), -32767, 32767))
-	return _finish_wav(data)
-
-
-func _make_filtered_burst(f0: float, f1: float, duration: float, amp: float, noise_mix: float) -> AudioStreamWAV:
-	var count: int = maxi(64, int(round(duration * float(SAMPLE_RATE))))
-	var data := PackedByteArray()
-	data.resize(count * 2)
-	var ph: float = 0.0
-	var rng_s: int = 881122
-	var lp: float = 0.0
-	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
-	var inv_c: float = 1.0 / float(count)
-	for i in range(count):
-		var t: float = float(i) * inv_c
-		var freq: float = lerpf(f0, f1, t)
-		ph += TAU * freq * inv_sr
-		rng_s = int((rng_s * 1103515245 + 12345) & 0x7FFFFFFF)
-		var nz: float = (float(rng_s) / 1073741824.0) - 1.0
-		lp = lerpf(lp, nz, lerpf(0.28, 0.05, t))
-		var env: float = clampf(t / 0.06, 0.0, 1.0) * pow(1.0 - t, 1.45)
-		var sig: float = lerpf(sin(ph) * 0.8 + sin(ph * 1.5) * 0.2, lp, noise_mix) * env * amp
-		data.encode_s16(i * 2, clampi(int(round(sig * 32767.0)), -32767, 32767))
-	return _finish_wav(data)
-
-
-func _make_boss_roar(duration: float, amp: float) -> AudioStreamWAV:
-	var count: int = maxi(64, int(round(duration * float(SAMPLE_RATE))))
-	var data := PackedByteArray()
-	data.resize(count * 2)
-	var ph: float = 0.0
-	var rng_s: int = 551923
-	var lp: float = 0.0
-	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
-	var inv_c: float = 1.0 / float(count)
-	for i in range(count):
-		var t: float = float(i) * inv_c
-		var wob: float = sin(t * TAU * 9.5) * 6.0
-		var freq: float = lerpf(112.0, 42.0, t) + wob
-		ph += TAU * freq * inv_sr
-		rng_s = int((rng_s * 1103515245 + 12345) & 0x7FFFFFFF)
-		var nz: float = (float(rng_s) / 1073741824.0) - 1.0
-		lp = lerpf(lp, nz, lerpf(0.18, 0.06, t))
-		var brass: float = tanh((sin(ph) * 0.72 + sin(ph * 2.0) * 0.34 + sin(ph * 3.0) * 0.18) * 1.65)
-		var env: float = clampf(t / 0.09, 0.0, 1.0) * pow(1.0 - t, 1.15)
-		var sig: float = (brass * 0.62 + lp * 0.38) * env * amp
-		data.encode_s16(i * 2, clampi(int(round(sig * 32767.0)), -32767, 32767))
-	return _finish_wav(data)
-
-
-func _make_harp_arpeggio(freqs: Array, note_dur: float, amp: float) -> AudioStreamWAV:
-	var note_samples: int = maxi(64, int(round(note_dur * float(SAMPLE_RATE))))
-	var tail_samples: int = maxi(256, int(round(0.28 * float(SAMPLE_RATE))))
-	var total: int = note_samples * freqs.size() + tail_samples
-	var data := PackedByteArray()
-	data.resize(total * 2)
-	var acc := PackedFloat32Array()
-	acc.resize(total)
-	acc.fill(0.0)
-	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
-	var ring_dur: int = note_samples + tail_samples
-	for n_idx in range(freqs.size()):
-		var f: float = float(freqs[n_idx])
-		var start: int = n_idx * note_samples
-		var p1: float = 0.0
-		var p2: float = 0.0
-		var p3: float = 0.0
-		for j in range(ring_dur):
-			var dst: int = start + j
-			if dst >= total:
-				break
-			var t: float = float(j) / float(ring_dur)
-			p1 += TAU * f * inv_sr
-			p2 += TAU * (f * 2.0) * inv_sr
-			p3 += TAU * (f * 3.0) * inv_sr
-			var env: float = clampf(t / 0.025, 0.0, 1.0) * pow(1.0 - t, 2.2)
-			var tone: float = (sin(p1) * 0.68 + sin(p2) * 0.24 + sin(p3) * 0.08) * env
-			acc[dst] = acc[dst] + tone * amp * 0.68
-	for i in range(total):
-		data.encode_s16(i * 2, clampi(int(round(clampf(acc[i], -0.98, 0.98) * 32767.0)), -32767, 32767))
-	return _finish_wav(data)
-
-
-func _make_horn_harp_swell(freqs: Array, stagger: float, sustain: float, amp: float, dark: bool) -> AudioStreamWAV:
-	var stag_n: int = maxi(64, int(round(stagger * float(SAMPLE_RATE))))
-	var sus_n: int = maxi(256, int(round(sustain * float(SAMPLE_RATE))))
-	var total: int = stag_n * maxi(0, freqs.size() - 1) + sus_n
-	var data := PackedByteArray()
-	data.resize(total * 2)
-	var acc := PackedFloat32Array()
-	acc.resize(total)
-	acc.fill(0.0)
-	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
-	var inv_voices: float = 1.0 / maxf(1.0, float(freqs.size()) * 0.65)
-	for n_idx in range(freqs.size()):
-		var f: float = float(freqs[n_idx])
-		var start: int = n_idx * stag_n
-		var p1: float = 0.0
-		var p_det: float = 0.0
-		var p2: float = 0.0
-		var p3: float = 0.0
-		var lp: float = 0.0
-		for j in range(sus_n):
-			var dst: int = start + j
-			if dst >= total:
-				break
-			var t: float = float(j) / float(sus_n)
-			p1 += TAU * f * inv_sr
-			p_det += TAU * (f * 1.0035) * inv_sr # subtle warm brass ensemble detune
-			p2 += TAU * (f * 2.0) * inv_sr
-			p3 += TAU * (f * 3.0) * inv_sr
-			var raw: float = sin(p1) * 0.56 + sin(p_det) * 0.24 + sin(p2) * 0.16 + sin(p3) * (0.04 if dark else 0.09)
-			lp = lerpf(lp, raw, 0.22 if dark else 0.34)
-			var env: float = clampf(t / 0.18, 0.0, 1.0) * pow(1.0 - t, 1.35)
-			acc[dst] = acc[dst] + lp * env * amp * inv_voices
-	for i in range(total):
-		data.encode_s16(i * 2, clampi(int(round(clampf(acc[i], -0.98, 0.98) * 32767.0)), -32767, 32767))
-	return _finish_wav(data)
-
-
-func _make_brass_call(freqs: Array, note_dur: float, amp: float) -> AudioStreamWAV:
-	var per_note: int = maxi(64, int(round(note_dur * float(SAMPLE_RATE))))
-	var total: int = per_note * freqs.size()
-	var data := PackedByteArray()
-	data.resize(total * 2)
-	var lp: float = 0.0
-	var ph: float = 0.0
-	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
-	var inv_note: float = 1.0 / float(per_note)
-	for n_idx in range(freqs.size()):
-		var f: float = float(freqs[n_idx])
-		var base_i: int = n_idx * per_note
-		for j in range(per_note):
-			var t: float = float(j) * inv_note
-			ph += TAU * f * inv_sr
-			var raw: float = sin(ph) * 0.62 + sin(ph * 2.0) * 0.25 + sin(ph * 3.0) * 0.13
-			lp = lerpf(lp, raw, 0.36)
-			var env: float = clampf(t / 0.08, 0.0, 1.0) * pow(1.0 - t, 1.15)
-			var sig: float = lp * env * amp
-			data.encode_s16((base_i + j) * 2, clampi(int(round(sig * 32767.0)), -32767, 32767))
-	return _finish_wav(data)
-
-
-func _make_meteor_whistle(duration: float, amp: float) -> AudioStreamWAV:
-	var count: int = maxi(64, int(round(duration * float(SAMPLE_RATE))))
-	var data := PackedByteArray()
-	data.resize(count * 2)
-	var ph: float = 0.0
-	var rng_s: int = 1122334
-	var lp: float = 0.0
-	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
-	var inv_c: float = 1.0 / float(count)
-	for i in range(count):
-		var t: float = float(i) * inv_c
-		var freq: float = lerpf(1420.0, 260.0, pow(t, 0.72))
-		ph += TAU * freq * inv_sr
-		rng_s = int((rng_s * 1103515245 + 12345) & 0x7FFFFFFF)
-		var nz: float = (float(rng_s) / 1073741824.0) - 1.0
-		lp = lerpf(lp, nz, lerpf(0.08, 0.30, t))
-		var env: float = clampf(t / 0.16, 0.0, 1.0) * pow(1.0 - maxf(0.0, (t - 0.65) / 0.35), 1.4)
-		var tone: float = (sin(ph) * 0.45 + sin(ph * 1.5) * 0.15 + lp * 0.55) * env * amp
-		data.encode_s16(i * 2, clampi(int(round(clampf(tone, -0.98, 0.98) * 32767.0)), -32767, 32767))
-	return _finish_wav(data)
-
-
-func _make_explosion_boom(duration: float, amp: float) -> AudioStreamWAV:
-	var count: int = maxi(64, int(round(duration * float(SAMPLE_RATE))))
-	var data := PackedByteArray()
-	data.resize(count * 2)
-	var ph: float = 0.0
-	var rng_s: int = 4455667
-	var lp1: float = 0.0
-	var lp2: float = 0.0
-	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
-	var inv_c: float = 1.0 / float(count)
-	for i in range(count):
-		var t: float = float(i) * inv_c
-		var freq: float = lerpf(135.0, 34.0, pow(t, 0.42))
-		ph += TAU * freq * inv_sr
-		rng_s = int((rng_s * 1103515245 + 12345) & 0x7FFFFFFF)
-		var nz: float = (float(rng_s) / 1073741824.0) - 1.0
-		lp1 = lerpf(lp1, nz, lerpf(0.45, 0.05, t))
-		lp2 = lerpf(lp2, lp1, 0.16)
-		var sub: float = sin(ph) * pow(1.0 - t, 1.8) * 0.72
-		var crack: float = lp1 * pow(1.0 - t, 3.6) * 0.55
-		var tail: float = lp2 * pow(1.0 - t, 1.3) * 0.48
-		var env_in: float = clampf(t / 0.012, 0.0, 1.0)
-		var sig: float = tanh((sub + crack + tail) * 1.35) * env_in * amp
-		data.encode_s16(i * 2, clampi(int(round(sig * 32767.0)), -32767, 32767))
-	return _finish_wav(data)
-
-
-func _make_thunder_crack(duration: float, amp: float) -> AudioStreamWAV:
-	var count: int = maxi(64, int(round(duration * float(SAMPLE_RATE))))
-	var data := PackedByteArray()
-	data.resize(count * 2)
-	var ph: float = 0.0
-	var rng_s: int = 9988771
-	var lp: float = 0.0
-	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
-	var inv_c: float = 1.0 / float(count)
-	for i in range(count):
-		var t: float = float(i) * inv_c
-		ph += TAU * lerpf(92.0, 30.0, t) * inv_sr
-		rng_s = int((rng_s * 1103515245 + 12345) & 0x7FFFFFFF)
-		var nz: float = (float(rng_s) / 1073741824.0) - 1.0
-		lp = lerpf(lp, nz, lerpf(0.75, 0.04, pow(t, 0.55)))
-		var snap: float = nz * pow(1.0 - minf(t * 9.0, 1.0), 2.5) * 0.65
-		var swell: float = (0.72 + 0.28 * sin(t * TAU * 4.5)) * lp * pow(1.0 - t, 1.35) * 0.78
-		var rumble: float = sin(ph) * pow(1.0 - t, 1.6) * 0.35
-		var sig: float = tanh((snap + swell + rumble) * 1.25) * clampf(t / 0.008, 0.0, 1.0) * amp
-		data.encode_s16(i * 2, clampi(int(round(sig * 32767.0)), -32767, 32767))
-	return _finish_wav(data)
-
-
-func _make_quake_rumble(duration: float, amp: float) -> AudioStreamWAV:
-	var count: int = maxi(64, int(round(duration * float(SAMPLE_RATE))))
-	var data := PackedByteArray()
-	data.resize(count * 2)
-	var ph: float = 0.0
-	var rng_s: int = 6611442
-	var lp: float = 0.0
-	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
-	var inv_c: float = 1.0 / float(count)
-	for i in range(count):
-		var t: float = float(i) * inv_c
-		var freq: float = lerpf(68.0, 28.0, t) + sin(t * TAU * 11.0) * 8.0
-		ph += TAU * freq * inv_sr
-		rng_s = int((rng_s * 1103515245 + 12345) & 0x7FFFFFFF)
-		var nz: float = (float(rng_s) / 1073741824.0) - 1.0
-		lp = lerpf(lp, nz, 0.09)
-		var trem: float = 0.75 + 0.25 * sin(t * TAU * 6.5)
-		var env: float = clampf(t / 0.08, 0.0, 1.0) * pow(1.0 - t, 1.2)
-		var sig: float = tanh((sin(ph) * 0.65 + lp * 0.70) * trem * 1.4) * env * amp
-		data.encode_s16(i * 2, clampi(int(round(sig * 32767.0)), -32767, 32767))
-	return _finish_wav(data)
-
-
-func _make_portal_rift(duration: float, amp: float) -> AudioStreamWAV:
-	var count: int = maxi(64, int(round(duration * float(SAMPLE_RATE))))
-	var data := PackedByteArray()
-	data.resize(count * 2)
-	var p1: float = 0.0
-	var p2: float = 0.0
-	var rng_s: int = 5152531
-	var lp: float = 0.0
-	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
-	var inv_c: float = 1.0 / float(count)
-	for i in range(count):
-		var t: float = float(i) * inv_c
-		var f: float = 98.0 + sin(t * PI) * 58.0 - t * 24.0
-		p1 += TAU * f * inv_sr
-		p2 += TAU * (f * 1.498) * inv_sr # eerie resonant fifth
-		rng_s = int((rng_s * 1103515245 + 12345) & 0x7FFFFFFF)
-		var nz: float = (float(rng_s) / 1073741824.0) - 1.0
-		lp = lerpf(lp, nz, 0.14)
-		var env: float = clampf(t / 0.12, 0.0, 1.0) * pow(1.0 - t, 1.35)
-		var drone: float = tanh((sin(p1) * 0.55 + sin(p2) * 0.38 + sin(p1 * 2.0) * 0.18) * 1.4)
-		var sig: float = (drone * 0.72 + lp * 0.28) * env * amp
-		data.encode_s16(i * 2, clampi(int(round(sig * 32767.0)), -32767, 32767))
-	return _finish_wav(data)
-
-
-func _make_plague_cloud(duration: float, amp: float) -> AudioStreamWAV:
-	var count: int = maxi(64, int(round(duration * float(SAMPLE_RATE))))
-	var data := PackedByteArray()
-	data.resize(count * 2)
-	var ph: float = 0.0
-	var rng_s: int = 3141592
-	var lp: float = 0.0
-	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
-	var inv_c: float = 1.0 / float(count)
-	for i in range(count):
-		var t: float = float(i) * inv_c
-		var bub: float = 110.0 + sin(t * TAU * 15.0) * 35.0
-		ph += TAU * bub * inv_sr
-		rng_s = int((rng_s * 1103515245 + 12345) & 0x7FFFFFFF)
-		var nz: float = (float(rng_s) / 1073741824.0) - 1.0
-		lp = lerpf(lp, nz, lerpf(0.24, 0.07, t))
-		var env: float = clampf(t / 0.06, 0.0, 1.0) * pow(1.0 - t, 1.35)
-		var sig: float = (sin(ph) * 0.38 + lp * 0.62) * env * amp
-		data.encode_s16(i * 2, clampi(int(round(sig * 32767.0)), -32767, 32767))
-	return _finish_wav(data)
+func _rand01() -> float:
+	_rng_state = int((_rng_state * 1103515245 + 12345) & 0x7FFFFFFF)
+	return float(_rng_state) / 2147483647.0

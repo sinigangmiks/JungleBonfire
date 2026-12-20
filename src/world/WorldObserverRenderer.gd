@@ -792,7 +792,9 @@ func release_world_textures() -> void:
 	_hide_from(_ghost_pool, 0)
 	_hide_from(_bird_pool, 0)
 	_hide_from(_cat_pool, 0)
-	_hide_from(_badge_pool, 0)
+	_hide_from(_banner_pool, 0)
+	_hide_from(_crown_pool, 0)
+	_hide_from(_siege_pool, 0)
 	selected_city_id = -1
 	selected_agent_id = -1
 	follow_kingdom_id = -1

@@ -31,6 +31,13 @@ var _last_city_count: int = -1
 var lens_mode: int = 0 # 0=Pol, 1=Bio, 2=War
 var _dragging: bool = false
 var _last_war_sig: int = -1
+var _input_blocked: bool = false
+
+
+func set_input_blocked(blocked: bool) -> void:
+	_input_blocked = blocked
+	if blocked:
+		_dragging = false
 
 
 func _ready() -> void:
@@ -259,14 +266,14 @@ func _draw() -> void:
 
 
 func _gui_input(event: InputEvent) -> void:
-	if not is_instance_valid(sim) or sim.is_generating or sim.world == null:
+	if _input_blocked or not is_visible_in_tree() or not is_instance_valid(sim) or sim.is_generating or sim.world == null:
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
 				var mr: Rect2 = _get_map_rect()
-				if mr.size.x >= 2.0 and mr.size.y >= 2.0 and mr.has_point(mb.position):
+				if mr.size.x >= 48.0 and mr.size.y >= 48.0 and Rect2(Vector2.ZERO, size).has_point(mb.position):
 					_dragging = true
 					_emit_pos(mb.position)
 					accept_event()

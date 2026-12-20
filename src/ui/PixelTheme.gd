@@ -103,6 +103,13 @@ const V14_ICON_MAP: Dictionary = {
 	"daynight": "ic_sunmoon.png",
 	"perf": "ic_gauge.png",
 	"lens_bio": "ic_bio.png",
+	"coliseum": "ic_trophy.png",
+	"grasp": "ic_target.png",
+	"search": "ic_eye.png",
+	"relic": "ic_trophy.png",
+	"weather_cloudy": "ic_sky.png",
+	"weather_overcast": "ic_sky.png",
+	"weather_drought": "ic_flame.png",
 }
 
 const FALLBACK_ICON_MAP: Dictionary = {
@@ -379,6 +386,18 @@ static func build_atlas_theme() -> Theme:
 	t.set_stylebox("background", "ProgressBar", make_bar_bg())
 	t.set_stylebox("fill", "ProgressBar", make_bar_fill(COL_GOLD))
 
+	# LineEdit (oak/gold search bars in DiploDrawer & ChronicleDrawer)
+	var le_n: StyleBox = make_9p("frame_subcard_9p.png", 9.0, 10.0, 6.0, COL_GLASS_DEEP, COL_BORDER_SUBTLE)
+	var le_f: StyleBox = make_9p("btn_tab_active_9p.png", 9.0, 10.0, 6.0, COL_BTN_GOLD_BG, COL_BORDER_GOLD)
+	t.set_font("font", "LineEdit", body_f)
+	t.set_stylebox("normal", "LineEdit", le_n)
+	t.set_stylebox("focus", "LineEdit", le_f)
+	t.set_stylebox("read_only", "LineEdit", le_n)
+	t.set_color("font_color", "LineEdit", COL_TEXT)
+	t.set_color("font_placeholder_color", "LineEdit", COL_MUTED)
+	t.set_color("caret_color", "LineEdit", COL_GOLD)
+	t.set_color("selection_color", "LineEdit", Color(0.816, 0.612, 0.243, 0.35))
+
 	_cached = t
 	return t
 
@@ -503,6 +522,22 @@ static func make_bar_bg() -> StyleBoxFlat:
 	sf.set_border_width_all(1)
 	sf.set_corner_radius_all(3)
 	return sf
+
+
+static func apply_responsive_label(lbl: Label, max_w: float = -1.0, wrap: bool = false) -> void:
+	if lbl == null:
+		return
+	lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	if wrap:
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lbl.clip_text = false
+		if max_w > 0.0:
+			lbl.custom_maximum_size = Vector2(max_w, 0.0)
+	else:
+		lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+		lbl.clip_text = true
+		if max_w > 0.0:
+			lbl.custom_maximum_size = Vector2(max_w, 0.0)
 
 
 static func _load_font(path: String) -> Font:

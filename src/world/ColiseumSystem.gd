@@ -1,0 +1,585 @@
+class_name ColiseumSystem
+extends RefCounted
+
+## Living Realms v15.0.0 — Pure Coliseum Logic, Roster Nomination, Bracket & Fallout.
+## Zero Node instantiation or queue_free calls so audit_project.py stays strictly clean.
+
+const ALL_FIGHTER_IDS: Array[String] = [
+	"hero_knight_1",
+	"medieval_king_2",
+	"medieval_warrior_2",
+	"medieval_warrior_3",
+	"martial_hero_1",
+	"martial_hero_2",
+	"huntress_1",
+	"huntress_2",
+	"wizard",
+	"evil_wizard_1",
+	"evil_wizard_2",
+	"slime",
+	"mimic",
+	"bat",
+	"imp_red",
+	"demon_axe_red",
+]
+
+const BEAST_IDS: Array[String] = ["demon_axe_red", "imp_red", "slime", "mimic", "bat"]
+
+const STAKE_ORDER: Array[String] = [
+	"relic_trophy",
+	"border_cession",
+	"forced_truce",
+	"blood_feud",
+	"divine_blessing",
+]
+
+const STAKES: Dictionary = {
+	"relic_trophy": {
+		"id": "relic_trophy",
+		"label": "Relic Trophy",
+		"desc": "Non-lethal. Winner takes gold wager and any carried relic.",
+		"lethal": false,
+		"wager_gold": 60,
+		"morale_swing": 14.0,
+		"devotion_delta": 6.0,
+		"dread_delta": 0.0,
+		"diplomacy_outcome": "",
+		"injury": 0.22,
+	},
+	"border_cession": {
+		"id": "border_cession",
+		"label": "Border Cession",
+		"desc": "Non-lethal. Loser cedes one frontier tile to the victor.",
+		"lethal": false,
+		"wager_gold": 45,
+		"morale_swing": 12.0,
+		"devotion_delta": 4.0,
+		"dread_delta": 4.0,
+		"diplomacy_outcome": "border_cession",
+		"injury": 0.25,
+	},
+	"forced_truce": {
+		"id": "forced_truce",
+		"label": "Forced Truce",
+		"desc": "Non-lethal. Seals a 4-year divine truce between the empires.",
+		"lethal": false,
+		"wager_gold": 20,
+		"morale_swing": 10.0,
+		"devotion_delta": 10.0,
+		"dread_delta": -2.0,
+		"diplomacy_outcome": "truce",
+		"injury": 0.15,
+	},
+	"blood_feud": {
+		"id": "blood_feud",
+		"label": "Blood Feud",
+		"desc": "Lethal duel. Ignites war, dread and sworn nemesis rivalry.",
+		"lethal": true,
+		"wager_gold": 100,
+		"morale_swing": 22.0,
+		"devotion_delta": -4.0,
+		"dread_delta": 14.0,
+		"diplomacy_outcome": "blood_feud",
+		"injury": 0.55,
+	},
+	"divine_blessing": {
+		"id": "divine_blessing",
+		"label": "Divine Blessing",
+		"desc": "Ceremonial bout. Zero bloodshed, high devotion and morale.",
+		"lethal": false,
+		"wager_gold": 0,
+		"morale_swing": 18.0,
+		"devotion_delta": 14.0,
+		"dread_delta": -4.0,
+		"diplomacy_outcome": "",
+		"injury": 0.0,
+	},
+}
+
+const SYNTHETIC_RIVALS: Array[Dictionary] = [
+	{"name": "Aurelius the Ash-Bound", "kingdom": "Solar Remnant", "race": 0, "color": Color(0.95, 0.78, 0.28), "weapon": "sword", "fighter": "hero_knight_1"},
+	{"name": "Sylvara Wind-Spear", "kingdom": "Elder Glade", "race": 1, "color": Color(0.28, 0.86, 0.52), "weapon": "bow", "fighter": "huntress_2"},
+	{"name": "Malakor Hex-Weaver", "kingdom": "Void Conclave", "race": 2, "color": Color(0.76, 0.36, 0.96), "weapon": "staff", "fighter": "evil_wizard_2"},
+	{"name": "Thrain Iron-Oath", "kingdom": "Basalt Hold", "race": 3, "color": Color(0.38, 0.68, 0.96), "weapon": "halberd", "fighter": "martial_hero_1"},
+	{"name": "Gloom-Cap Devourer", "kingdom": "Deep Mycelium", "race": 4, "color": Color(0.48, 0.94, 0.24), "weapon": "claws", "fighter": "slime"},
+	{"name": "Krag Blood-Axe", "kingdom": "Cinder Horde", "race": 5, "color": Color(0.90, 0.28, 0.22), "weapon": "axe", "fighter": "demon_axe_red"},
+	{"name": "Alden Crown-Guard", "kingdom": "High Citadel", "race": 0, "color": Color(0.88, 0.56, 0.26), "weapon": "sword", "fighter": "medieval_king_2"},
+	{"name": "Vespera Night-Fang", "kingdom": "Dusk Spire", "race": 2, "color": Color(0.92, 0.36, 0.72), "weapon": "dagger", "fighter": "evil_wizard_1"},
+]
+
+
+static func get_stake_ids() -> Array[String]:
+	return STAKE_ORDER.duplicate()
+
+
+static func get_stake_def(stake_id: String) -> Dictionary:
+	if STAKES.has(stake_id):
+		return (STAKES[stake_id] as Dictionary).duplicate(true)
+	return (STAKES["relic_trophy"] as Dictionary).duplicate(true)
+
+
+static func pick_fighter_id(agent: Dictionary, manifest: Dictionary = {}) -> String:
+	var aid: int = abs(int(agent.get("id", 0)))
+	var race: int = posmod(int(agent.get("race", 0)), 6)
+	var role: String = str(agent.get("role", "citizen")).strip_edges().to_lower()
+	var species: String = str(agent.get("species", "")).strip_edges().to_lower()
+	var title_lc: String = str(agent.get("title", "")).strip_edges().to_lower()
+	var weapon: String = str(agent.get("weapon_id", "")).strip_edges().to_lower()
+	var is_hero: bool = bool(agent.get("is_hero", false))
+	var is_cap: bool = bool(agent.get("is_captain", false))
+
+	var chosen: String = "hero_knight_1"
+	if not species.is_empty():
+		if species.contains("slime"):
+			chosen = "slime"
+		elif species.contains("bat") or species.contains("vamp_bat"):
+			chosen = "bat"
+		elif species.contains("mimic"):
+			chosen = "mimic"
+		elif species.contains("apex_alpha") or species.contains("demon"):
+			chosen = "demon_axe_red"
+		elif species.contains("imp") or species.contains("spore_boar"):
+			chosen = "imp_red"
+		elif species.begins_with("cult"):
+			chosen = "evil_wizard_2" if (is_hero or is_cap) else "evil_wizard_1"
+		else:
+			chosen = _pick_from_archetype(race, role, title_lc, weapon, is_hero, is_cap, aid)
+	else:
+		chosen = _pick_from_archetype(race, role, title_lc, weapon, is_hero, is_cap, aid)
+
+	if not manifest.is_empty():
+		if manifest.has(chosen):
+			return chosen
+		for fid: String in ALL_FIGHTER_IDS:
+			if manifest.has(fid):
+				return fid
+		for k_var in manifest.keys():
+			return str(k_var)
+		return "hero_knight_1"
+	if ALL_FIGHTER_IDS.has(chosen):
+		return chosen
+	return "hero_knight_1"
+
+
+static func _pick_from_archetype(race: int, role: String, title_lc: String, weapon: String, is_hero: bool, is_cap: bool, aid: int) -> String:
+	if role == "wildlife" or role == "farm":
+		return BEAST_IDS[posmod(aid * 3 + race, BEAST_IDS.size())]
+	if role == "leader" or title_lc.contains("king") or title_lc.contains("queen") or title_lc.contains("monarch"):
+		match race:
+			0, 3:
+				return "medieval_king_2"
+			1:
+				return "huntress_2"
+			2:
+				return "evil_wizard_2"
+			4:
+				return "evil_wizard_1"
+			5:
+				return "demon_axe_red"
+	if role == "mage" or weapon == "staff":
+		if race == 2 or race == 4:
+			return "evil_wizard_2" if (is_hero or is_cap or (aid % 2 == 0)) else "evil_wizard_1"
+		return "wizard"
+	if role == "archer" or weapon == "bow" or weapon == "crossbow":
+		return "huntress_1" if ((aid + race) % 2 == 0) else "huntress_2"
+
+	var elite: bool = is_hero or is_cap
+	var pick_idx: int = posmod(aid, 2)
+	match race:
+		0: # HUMANS
+			if is_hero:
+				return "hero_knight_1" if pick_idx == 0 else "medieval_king_2"
+			if role == "soldier" or elite:
+				return "medieval_warrior_2" if pick_idx == 0 else "hero_knight_1"
+			return "medieval_warrior_3" if pick_idx == 0 else "medieval_warrior_2"
+		1: # SYLVAN
+			if is_hero:
+				return "huntress_2" if pick_idx == 0 else "martial_hero_1"
+			if role == "soldier" or elite:
+				return "huntress_1" if pick_idx == 0 else "huntress_2"
+			return "huntress_1" if pick_idx == 0 else "martial_hero_2"
+		2: # ASHVEIL
+			if is_hero:
+				return "evil_wizard_2" if pick_idx == 0 else "wizard"
+			if role == "soldier" or elite:
+				return "evil_wizard_1" if pick_idx == 0 else "martial_hero_2"
+			return "evil_wizard_1" if pick_idx == 0 else "bat"
+		3: # IRONKIN
+			if is_hero:
+				return "martial_hero_1" if pick_idx == 0 else "hero_knight_1"
+			if role == "soldier" or elite:
+				return "medieval_warrior_2" if pick_idx == 0 else "martial_hero_2"
+			return "medieval_warrior_3" if pick_idx == 0 else "mimic"
+		4: # BLIGHT
+			if is_hero:
+				return "evil_wizard_2" if pick_idx == 0 else "demon_axe_red"
+			if role == "soldier" or elite:
+				return "imp_red" if pick_idx == 0 else "slime"
+			return "slime" if pick_idx == 0 else "bat"
+		5: # ORCS
+			if is_hero:
+				return "demon_axe_red" if pick_idx == 0 else "martial_hero_2"
+			if role == "soldier" or elite:
+				return "imp_red" if pick_idx == 0 else "medieval_warrior_2"
+			return "imp_red" if pick_idx == 0 else "mimic"
+	return "hero_knight_1"
+
+
+static func nominate_champion(sim: RealmWorldSim, kid: int) -> Dictionary:
+	var k_dict: Dictionary = {}
+	var k_name: String = "Independent"
+	var k_race: int = 0
+	var k_col := Color(0.86, 0.70, 0.34)
+	if sim != null and kid >= 0:
+		k_dict = sim.get_kingdom(kid)
+		if not k_dict.is_empty():
+			k_name = str(k_dict.get("name", "Empire %d" % kid))
+			k_race = posmod(int(k_dict.get("race", 0)), 6)
+			if k_dict.has("color") and k_dict["color"] is Color:
+				k_col = k_dict["color"] as Color
+
+	if sim == null or kid < 0:
+		return _make_synthetic_champion(kid, k_name, k_race, k_col, abs(kid))
+
+	var best_agent: Dictionary = {}
+	var best_score: float = -1.0
+	for a: Dictionary in sim.agents:
+		if int(a.get("kingdom_id", -1)) != kid:
+			continue
+		if float(a.get("hp", 0.0)) <= 0.0:
+			continue
+		var role: String = str(a.get("role", "citizen"))
+		if role == "farm" or role == "wildlife":
+			continue
+		var sc: float = 0.0
+		if bool(a.get("is_hero", false)):
+			sc += 500.0
+		var title_lc: String = str(a.get("title", "")).to_lower()
+		if title_lc.contains("legend") or title_lc.contains("immortal"):
+			sc += 260.0
+		elif title_lc.contains("champion") or title_lc.contains("king"):
+			sc += 180.0
+		if bool(a.get("is_captain", false)) or role == "leader":
+			sc += 140.0
+		elif role == "soldier":
+			sc += 90.0
+		var traits_var: Variant = a.get("traits", null)
+		if traits_var is Array:
+			for tv in (traits_var as Array):
+				var ts: String = str(tv)
+				if ts == "BLESSED" or ts == "BERSERKER" or ts == "GIANT" or ts == "VETERAN":
+					sc += 45.0
+		sc += float(a.get("level", 1)) * 35.0
+		sc += float(a.get("kills", 0)) * 24.0
+		sc += float(a.get("dmg", 6.0)) * 4.0
+		sc += float(a.get("max_hp", 30.0)) * 0.45
+		if int(a.get("relic_id", -1)) >= 0:
+			sc += 55.0
+		if sc > best_score:
+			best_score = sc
+			best_agent = a
+
+	if best_agent.is_empty():
+		return _make_synthetic_champion(kid, k_name, k_race, k_col, abs(kid))
+
+	var aid: int = int(best_agent.get("id", -1))
+	var relic_id: int = int(best_agent.get("relic_id", -1))
+	if relic_id < 0 and sim.weather_creed != null:
+		for r: Dictionary in sim.weather_creed.relics:
+			if int(r.get("carrier_id", -1)) == aid:
+				relic_id = int(r.get("id", -1))
+				break
+
+	var stats_dict: Dictionary = {}
+	var stats_var: Variant = best_agent.get("stats", null)
+	if stats_var is Dictionary:
+		stats_dict = (stats_var as Dictionary).duplicate(true)
+	else:
+		stats_dict = {"str": 10, "agi": 10, "int": 10, "vit": 10, "mor": 75}
+
+	var fid: String = pick_fighter_id(best_agent)
+	return {
+		"id": aid,
+		"kingdom_id": kid,
+		"kingdom_name": k_name,
+		"name": str(best_agent.get("name", "Champion")),
+		"title": str(best_agent.get("title", "Champion")),
+		"race": posmod(int(best_agent.get("race", k_race)), 6),
+		"role": str(best_agent.get("role", "soldier")),
+		"level": maxi(1, int(best_agent.get("level", 1))),
+		"kills": maxi(0, int(best_agent.get("kills", 0))),
+		"hp": maxf(1.0, float(best_agent.get("hp", 60.0))),
+		"max_hp": maxf(25.0, float(best_agent.get("max_hp", 60.0))),
+		"dmg": maxf(4.0, float(best_agent.get("dmg", 8.0))),
+		"weapon_id": str(best_agent.get("weapon_id", "sword")),
+		"relic_id": relic_id,
+		"fighter_id": fid,
+		"stats": stats_dict,
+		"color": k_col,
+		"arena_wins": maxi(0, int(best_agent.get("arena_wins", 0))),
+		"arena_losses": maxi(0, int(best_agent.get("arena_losses", 0))),
+		"is_synthetic": false,
+	}
+
+
+static func _make_synthetic_champion(kid: int, k_name: String, race: int, col: Color, slot_idx: int) -> Dictionary:
+	var tmpl: Dictionary = SYNTHETIC_RIVALS[posmod(slot_idx, SYNTHETIC_RIVALS.size())]
+	var use_kid_name: bool = (kid >= 0 and not k_name.is_empty() and k_name != "Independent")
+	var disp_name: String = ("%s Champion" % k_name) if use_kid_name else str(tmpl["name"])
+	var disp_kingdom: String = k_name if use_kid_name else str(tmpl["kingdom"])
+	var disp_race: int = race if use_kid_name else int(tmpl["race"])
+	var disp_col: Color = col if use_kid_name else (tmpl["color"] as Color)
+	var disp_wpn: String = str(tmpl["weapon"])
+	var fid: String = str(tmpl["fighter"])
+	if use_kid_name:
+		var pseudo_agent: Dictionary = {
+			"id": kid * 17 + slot_idx * 5 + 1,
+			"race": disp_race,
+			"role": "hero",
+			"is_hero": true,
+			"weapon_id": disp_wpn,
+		}
+		fid = pick_fighter_id(pseudo_agent)
+	return {
+		"id": -1,
+		"kingdom_id": kid,
+		"kingdom_name": disp_kingdom,
+		"name": disp_name,
+		"title": "Pit Champion",
+		"race": disp_race,
+		"role": "hero",
+		"level": 3,
+		"kills": 0,
+		"hp": 110.0,
+		"max_hp": 110.0,
+		"dmg": 14.0,
+		"weapon_id": disp_wpn,
+		"relic_id": -1,
+		"fighter_id": fid,
+		"stats": {"str": 13, "agi": 12, "int": 11, "vit": 13, "mor": 80},
+		"color": disp_col,
+		"arena_wins": 0,
+		"arena_losses": 0,
+		"is_synthetic": true,
+	}
+
+
+static func build_bracket(
+	sim: RealmWorldSim,
+	mode: String,
+	kingdom_ids: Array[int],
+	stake_id: String,
+	explicit_a: int = -1,
+	explicit_b: int = -1
+) -> Dictionary:
+	var norm_mode: String = mode.strip_edges().to_lower()
+	var slots: int = 2
+	var total_rounds: int = 1
+	if norm_mode == "4emp" or norm_mode == "4":
+		norm_mode = "4emp"
+		slots = 4
+		total_rounds = 2
+	elif norm_mode == "8emp" or norm_mode == "8":
+		norm_mode = "8emp"
+		slots = 8
+		total_rounds = 3
+	else:
+		norm_mode = "1v1"
+		slots = 2
+		total_rounds = 1
+
+	var clean_stake: String = stake_id if STAKES.has(stake_id) else "relic_trophy"
+	var chosen_kids: Array[int] = []
+
+	if norm_mode == "1v1" and (explicit_a >= 0 or explicit_b >= 0):
+		if explicit_a >= 0:
+			chosen_kids.append(explicit_a)
+		if explicit_b >= 0 and explicit_b != explicit_a:
+			chosen_kids.append(explicit_b)
+	for kid: int in kingdom_ids:
+		if chosen_kids.size() >= slots:
+			break
+		if kid >= 0 and not chosen_kids.has(kid):
+			chosen_kids.append(kid)
+
+	if sim != null:
+		for k: Dictionary in sim.kingdoms:
+			if chosen_kids.size() >= slots:
+				break
+			if bool(k.get("alive", false)):
+				var lk_id: int = int(k.get("id", -1))
+				if lk_id >= 0 and not chosen_kids.has(lk_id):
+					chosen_kids.append(lk_id)
+
+	var entrants: Array[Dictionary] = []
+	for kid: int in chosen_kids:
+		entrants.append(nominate_champion(sim, kid))
+
+	var pad_idx: int = 0
+	while entrants.size() < slots:
+		var syn_kid: int = -100 - pad_idx
+		var tmpl: Dictionary = SYNTHETIC_RIVALS[posmod(pad_idx, SYNTHETIC_RIVALS.size())]
+		entrants.append(_make_synthetic_champion(syn_kid, str(tmpl["kingdom"]), int(tmpl["race"]), tmpl["color"] as Color, pad_idx))
+		pad_idx += 1
+
+	var matches: Array[Dictionary] = []
+	var pair_count: int = slots / 2
+	for i in range(pair_count):
+		matches.append({
+			"match_id": i,
+			"round": 0,
+			"fighter_a": entrants[i * 2],
+			"fighter_b": entrants[i * 2 + 1],
+			"winner_side": -1,
+			"stake_id": clean_stake,
+		})
+
+	return {
+		"mode": norm_mode,
+		"stake_id": clean_stake,
+		"current_round": 0,
+		"current_match_idx": 0,
+		"rounds": total_rounds,
+		"matches": matches,
+		"champion": {},
+		"completed": false,
+	}
+
+
+static func advance_bracket(bracket: Dictionary, winner_side: int) -> Dictionary:
+	if bracket.is_empty() or bool(bracket.get("completed", false)):
+		return bracket
+	var matches: Array = bracket.get("matches", []) as Array
+	var cur_idx: int = int(bracket.get("current_match_idx", 0))
+	if cur_idx < 0 or cur_idx >= matches.size():
+		bracket["completed"] = true
+		return bracket
+
+	var side: int = 0 if winner_side == 0 else 1
+	var cur_match: Dictionary = matches[cur_idx] as Dictionary
+	cur_match["winner_side"] = side
+	matches[cur_idx] = cur_match
+
+	var cur_round: int = int(bracket.get("current_round", 0))
+	var total_rounds: int = maxi(1, int(bracket.get("rounds", 1)))
+	var next_idx: int = cur_idx + 1
+
+	# Check if another unplayed match exists in the current round
+	if next_idx < matches.size():
+		var nxt_m: Dictionary = matches[next_idx] as Dictionary
+		if int(nxt_m.get("round", -1)) == cur_round:
+			bracket["current_match_idx"] = next_idx
+			bracket["matches"] = matches
+			return bracket
+
+	# Current round complete — collect round winners in bracket order
+	var winners: Array[Dictionary] = []
+	for mv in matches:
+		var md: Dictionary = mv as Dictionary
+		if int(md.get("round", -1)) != cur_round:
+			continue
+		var ws: int = int(md.get("winner_side", -1))
+		if ws == 0:
+			winners.append(md["fighter_a"] as Dictionary)
+		elif ws == 1:
+			winners.append(md["fighter_b"] as Dictionary)
+
+	if winners.size() <= 1 or cur_round + 1 >= total_rounds:
+		if not winners.is_empty():
+			bracket["champion"] = winners[0]
+		bracket["completed"] = true
+		bracket["matches"] = matches
+		return bracket
+
+	var new_round: int = cur_round + 1
+	var first_new_idx: int = matches.size()
+	var stake_id: String = str(bracket.get("stake_id", "relic_trophy"))
+	var next_id: int = matches.size()
+	var pair_idx: int = 0
+	while pair_idx * 2 + 1 < winners.size():
+		matches.append({
+			"match_id": next_id,
+			"round": new_round,
+			"fighter_a": winners[pair_idx * 2],
+			"fighter_b": winners[pair_idx * 2 + 1],
+			"winner_side": -1,
+			"stake_id": stake_id,
+		})
+		next_id += 1
+		pair_idx += 1
+
+	bracket["current_round"] = new_round
+	bracket["current_match_idx"] = first_new_idx
+	bracket["matches"] = matches
+	return bracket
+
+
+static func build_result_payload(
+	match_data: Dictionary,
+	stake_id: String,
+	winner_side: int,
+	sim: RealmWorldSim
+) -> Dictionary:
+	var stake: Dictionary = get_stake_def(stake_id)
+	var fa: Dictionary = match_data.get("fighter_a", {}) as Dictionary
+	var fb: Dictionary = match_data.get("fighter_b", {}) as Dictionary
+	var winner: Dictionary = fa if winner_side == 0 else fb
+	var loser: Dictionary = fb if winner_side == 0 else fa
+
+	var winner_id: int = int(winner.get("id", -1))
+	var loser_id: int = int(loser.get("id", -1))
+	var winner_kid: int = int(winner.get("kingdom_id", -1))
+	var loser_kid: int = int(loser.get("kingdom_id", -1))
+
+	var relic_stake_id: int = -1
+	if str(stake["id"]) == "relic_trophy":
+		relic_stake_id = int(loser.get("relic_id", -1))
+		if relic_stake_id < 0 and sim != null and loser_id >= 0:
+			var la: Dictionary = sim.get_agent_by_id(loser_id)
+			if not la.is_empty():
+				relic_stake_id = int(la.get("relic_id", -1))
+		if relic_stake_id < 0 and sim != null and loser_id >= 0 and sim.weather_creed != null:
+			for r: Dictionary in sim.weather_creed.relics:
+				if int(r.get("carrier_id", -1)) == loser_id:
+					relic_stake_id = int(r.get("id", -1))
+					break
+
+	return {
+		"winner_id": winner_id,
+		"loser_id": loser_id,
+		"winner_kid": winner_kid,
+		"loser_kid": loser_kid,
+		"lethal": bool(stake.get("lethal", false)),
+		"wager_gold": int(stake.get("wager_gold", 0)),
+		"morale_swing": float(stake.get("morale_swing", 12.0)),
+		"relic_stake_id": relic_stake_id,
+		"mode": str(match_data.get("mode", stake["id"])),
+		"devotion_delta": float(stake.get("devotion_delta", 0.0)),
+		"dread_delta": float(stake.get("dread_delta", 0.0)),
+		"injury": float(stake.get("injury", 0.0)),
+		"diplomacy_outcome": str(stake.get("diplomacy_outcome", "")),
+	}
+
+
+static func apply_match_fallout(sim: RealmWorldSim, payload: Dictionary) -> Dictionary:
+	if sim == null:
+		return {
+			"ok": false,
+			"bout_id": -1,
+			"winner_id": int(payload.get("winner_id", -1)),
+			"loser_id": int(payload.get("loser_id", -1)),
+			"diplomacy_outcome": str(payload.get("diplomacy_outcome", "")),
+		}
+
+	var result: Dictionary = sim.apply_coliseum_result(payload)
+	var winner_id: int = int(payload.get("winner_id", -1))
+	var loser_id: int = int(payload.get("loser_id", -1))
+	if winner_id >= 0:
+		var w_agent: Dictionary = sim.get_agent_by_id(winner_id)
+		if not w_agent.is_empty():
+			w_agent["arena_wins"] = int(w_agent.get("arena_wins", 0)) + 1
+	if loser_id >= 0:
+		var l_agent: Dictionary = sim.get_agent_by_id(loser_id)
+		if not l_agent.is_empty():
+			l_agent["arena_losses"] = int(l_agent.get("arena_losses", 0)) + 1
+	return result

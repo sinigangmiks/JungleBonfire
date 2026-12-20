@@ -158,7 +158,105 @@ func _run_all() -> void:
 		var hist_sz: int = sim.weather_creed.coliseum_history.size()
 		_check(hist_sz >= 1, "coliseum_history.size() >= 1", "got %d" % hist_sz)
 
-	# 8. Save & reload v7 round-trip
+	# 8. Wave 2 checks: ColiseumSystem.pick_fighter_id, FuzzySearch, AutoDirector
+	var sample_agent: Dictionary = first_agent if not first_agent.is_empty() else {"id": 1, "race": 0, "role": "soldier"}
+	var picked_fid: String = ColiseumSystem.pick_fighter_id(sample_agent, manifest)
+	_check(
+		not picked_fid.is_empty() and manifest.has(picked_fid),
+		"ColiseumSystem.pick_fighter_id() returns valid manifest key",
+		"got '%s'" % picked_fid
+	)
+
+	var has_fuzzy: bool = ClassDB.class_exists("FuzzySearch")
+	_check(has_fuzzy, "ClassDB.class_exists('FuzzySearch') == true")
+	if has_fuzzy:
+		var fs := FuzzySearch.new()
+		var targets := PackedStringArray(["Solar Remnant declares war", "Elder Glade forged truce", "Grand Coliseum champion"])
+		var f_matches: Array[FuzzySearchMatch] = fs.search_all("coliseum", targets)
+		_check(
+			not f_matches.is_empty() and f_matches[0].original_index == 2,
+			"FuzzySearch.new().search_all() matches target",
+			"matches=%d" % f_matches.size()
+		)
+
+	var director := AutoDirector.new()
+	_check(
+		AutoDirector.Mode.DRIFT == 0 and AutoDirector.Mode.DIRECTOR == 1,
+		"AutoDirector Mode.DRIFT / Mode.DIRECTOR constants present"
+	)
+	var cyc1: int = director.cycle_mode()
+	_check(director.enabled and cyc1 == AutoDirector.Mode.DRIFT and director.get_mode() == AutoDirector.Mode.DRIFT, "AutoDirector cycle_mode() enters DRIFT", "got %d enabled=%s" % [cyc1, str(director.enabled)])
+	var cyc2: int = director.cycle_mode()
+	_check(director.enabled and cyc2 == AutoDirector.Mode.DIRECTOR and director.get_mode() == AutoDirector.Mode.DIRECTOR, "AutoDirector cycle_mode() enters DIRECTOR", "got %d enabled=%s" % [cyc2, str(director.enabled)])
+	director.yield_to_user(8.0)
+	_check(director.is_yielding(), "AutoDirector.yield_to_user(8.0) sets is_yielding() == true")
+	var cyc3: int = director.cycle_mode()
+	_check(not director.enabled and cyc3 == -1, "AutoDirector cycle_mode() disables cleanly", "got %d enabled=%s" % [cyc3, str(director.enabled)])
+
+	# 9. Wave 2 isolated ColiseumModal + SubViewport + God Interventions + cache cleanup
+	var alive_kids: Array[int] = []
+	for kv in sim.kingdoms:
+		var kd: Dictionary = kv as Dictionary
+		if bool(kd.get("alive", false)):
+			var kid_val: int = int(kd.get("id", -1))
+			if kid_val >= 0 and not alive_kids.has(kid_val):
+				alive_kids.append(kid_val)
+	var kid_a: int = alive_kids[0] if alive_kids.size() >= 1 else 0
+	var kid_b: int = alive_kids[1] if alive_kids.size() >= 2 else (1 if kid_a != 1 else 0)
+
+	var modal := ColiseumModal.new()
+	root.add_child(modal)
+	modal.setup(sim, atlas, null)
+	var fired := {"count": 0, "last": {}}
+	modal.fallout_applied.connect(func(res: Dictionary) -> void:
+		fired["count"] = int(fired["count"]) + 1
+		fired["last"] = res.duplicate(true)
+	)
+
+	var hist_before: int = sim.weather_creed.coliseum_history.size()
+	var launched: bool = modal.launch_bout("1v1", kid_a, kid_b, "blood_feud")
+	_check(launched, "ColiseumModal.launch_bout('1v1', %d, %d, 'blood_feud') == true" % [kid_a, kid_b])
+	_check(modal.is_in_arena(), "ColiseumModal.is_in_arena() == true after launch")
+
+	var arena: ColiseumArena = modal.get_active_arena()
+	_check(arena != null, "ColiseumModal.get_active_arena() != null")
+	if arena != null:
+		var has_sub_vp: bool = false
+		var anc: Node = arena.get_parent()
+		while anc != null:
+			if anc is SubViewport:
+				has_sub_vp = true
+				break
+			anc = anc.get_parent()
+		_check(has_sub_vp, "ColiseumArena ancestor includes SubViewport (Camera2D isolated)")
+
+		var int_bolt: bool = arena.trigger_intervention("lightning", 1)
+		var int_beast: bool = arena.trigger_intervention("unleash_beast", 0)
+		_check(int_bolt or int_beast, "At least one God Intervention returned true", "lightning=%s beast=%s" % [str(int_bolt), str(int_beast)])
+
+		arena.set_speed_mult(2.0)
+		var steps: int = 0
+		while not arena.is_match_done() and steps < 2000:
+			arena.step_sim(0.05)
+			steps += 1
+		_check(arena.is_match_done(), "ColiseumArena finished within 2000 steps", "steps=%d" % steps)
+
+	var hist_after: int = sim.weather_creed.coliseum_history.size()
+	_check(hist_after > hist_before, "coliseum_history grew after Coliseum bout", "before=%d after=%d" % [hist_before, hist_after])
+	_check(int(fired["count"]) >= 1, "ColiseumModal fallout_applied signal fired", "count=%d" % int(fired["count"]))
+
+	modal.close_coliseum()
+	_check(not modal.is_open(), "ColiseumModal.is_open() == false after close")
+	_check(not modal.is_in_arena(), "ColiseumModal.is_in_arena() == false after close")
+	_check(modal.get_active_arena() == null, "ColiseumModal.get_active_arena() == null after close")
+	_check(atlas._arena_clip_cache.is_empty(), "AssetAtlas._arena_clip_cache empty after close_coliseum()")
+	_check(atlas._arena_portrait_cache.is_empty(), "AssetAtlas._arena_portrait_cache empty after close_coliseum()")
+
+	if modal.get_parent() != null:
+		modal.get_parent().remove_child(modal)
+	modal.free()
+
+	# 10. Save & reload v7 round-trip (AFTER Coliseum bout)
 	var save_data: Dictionary = sim.get_save_data()
 	_check(int(save_data.get("save_schema", -1)) == 7, "save_data['save_schema'] == 7", "got %s" % str(save_data.get("save_schema", null)))
 	for req_key: String in ["weather_state", "wind_vec", "relics", "ruins", "coliseum_history"]:
@@ -170,9 +268,18 @@ func _run_all() -> void:
 	_check(fresh.kingdoms.size() > 0, "Reloaded kingdoms.size() > 0", "got %d" % fresh.kingdoms.size())
 	_check(fresh.get_weather_state() == 5, "Reloaded weather_state == 5", "got %d" % fresh.get_weather_state())
 	var reloaded_hist: int = fresh.weather_creed.coliseum_history.size()
-	_check(reloaded_hist >= 1, "Reloaded coliseum_history.size() >= 1", "got %d" % reloaded_hist)
+	_check(reloaded_hist >= hist_after and reloaded_hist >= 2, "Reloaded coliseum_history survived round-trip", "expected>=%d got %d" % [hist_after, reloaded_hist])
 
-	# 9. Release memory cleanly
+	# 11. Verify project.godot guardrails intact after --import
+	var pg_file: FileAccess = FileAccess.open("res://project.godot", FileAccess.READ)
+	var pg_text: String = pg_file.get_as_text() if pg_file != null else ""
+	if pg_file != null:
+		pg_file.close()
+	_check(pg_text.contains("viewport/hdr_2d=false"), "project.godot preserves viewport/hdr_2d=false")
+	_check(pg_text.contains("gl_compatibility"), "project.godot preserves gl_compatibility")
+	_check(pg_text.contains("run/max_fps=60"), "project.godot preserves run/max_fps=60")
+
+	# 12. Release memory cleanly
 	sim.release_world_memory()
 	fresh.release_world_memory()
 	atlas.release_arena_cache()

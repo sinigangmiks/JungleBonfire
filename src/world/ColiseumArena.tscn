@@ -1,0 +1,37 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://src/world/ColiseumArena.gd" id="1_arena"]
+
+[node name="ColiseumArena" type="Node2D"]
+texture_filter = 1
+script = ExtResource("1_arena")
+
+[node name="BackdropLayer" type="Node2D" parent="."]
+texture_filter = 1
+
+[node name="CrowdLayer" type="Node2D" parent="."]
+texture_filter = 1
+
+[node name="PitLayer" type="Node2D" parent="."]
+texture_filter = 1
+
+[node name="DecalLayer" type="Node2D" parent="."]
+texture_filter = 1
+
+[node name="FighterLayer" type="Node2D" parent="."]
+texture_filter = 1
+
+[node name="FxLayer" type="Node2D" parent="."]
+texture_filter = 1
+
+[node name="OverlayLayer" type="Node2D" parent="."]
+texture_filter = 1
+
+[node name="ArenaCamera" type="Camera2D" parent="."]
+position = Vector2(320, 180)
+position_smoothing_enabled = false
+limit_left = 0
+limit_top = 0
+limit_right = 640
+limit_bottom = 360
+limit_smoothed = false

@@ -50,6 +50,7 @@ ACTIVE_EXPLICIT_FILES = [
     "src/autoload/ArtFactory.gd",
     "src/systems/AudioSystem.gd",
     "src/ui/PixelTheme.gd",
+    "src/ui/ColiseumModal.gd",
     "src/ui/UpdateModal.gd",
     "src/ui/UpdateModal.tscn",
 ]

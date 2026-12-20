@@ -697,7 +697,7 @@ func attach_sim(world_sim: RealmWorldSim) -> void:
 			_fx_mm.texture = _atlas.white_tex
 			_dots_mm.texture = _atlas.white_tex
 			_shadow_mm.texture = _atlas.white_tex
-			if _water_sprite != null and _atlas.white_tex != null:
+		if _water_sprite != null and _atlas.white_tex != null:
 			_water_sprite.texture = _atlas.white_tex
 		if _water_mat != null and _atlas.white_tex != null:
 			_water_mat.set_shader_parameter("water_mask_tex", _atlas.white_tex)

@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="Living Realms"
-config/version="14.0.0"
+config/version="14.0.1"
 config/icon="res://icon.png"
 run/max_fps=60
 run/main_scene="res://src/world/WorldSimMain.tscn"

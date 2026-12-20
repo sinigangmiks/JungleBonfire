@@ -173,6 +173,20 @@ jobs:
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
           echo "Decoded keystore to $RUNNER_TEMP/release.keystore"
 
+      - name: Godot 4.8 headless parse gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          PARSE_LOG="$RUNNER_TEMP/godot_parse_check.log"
+          godot --headless --path . --import 2>&1 | tee "$PARSE_LOG"
+          godot --headless --path . --quit-after 1 --check-only 2>&1 | tee -a "$PARSE_LOG"
+          if grep -Eq "SCRIPT ERROR:|Parse Error:|Failed to load script" "$PARSE_LOG"; then
+            echo "::error::Godot 4.8 headless parse gate failed! See errors above."
+            grep -En "SCRIPT ERROR:|Parse Error:|Failed to load script" "$PARSE_LOG" || true
+            exit 1
+          fi
+          echo "Godot 4.8 headless parse gate PASSED (0 parse/script errors)."
+
       - name: Export signed ARM64-v8a APK
         env:
           GODOT_ANDROID_KEYSTORE_RELEASE_PATH: ${{ runner.temp }}/release.keystore

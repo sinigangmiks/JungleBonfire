@@ -216,6 +216,7 @@ var _ghost_btn_sb: StyleBox = null
 @onready var _watch_btn: Button = $HUDLayer/Root/TitleOverlay/CenterHero/BtnRow/WatchBtn
 @onready var _title_new_btn: Button = $HUDLayer/Root/TitleOverlay/CenterHero/BtnRow/TitleNewBtn
 @onready var _title_upd_btn: Button = $HUDLayer/Root/TitleOverlay/CenterHero/BtnRow/TitleUpdBtn
+@onready var _version_mark: Label = $HUDLayer/Root/TitleOverlay/VersionMark
 @onready var _update_modal: UpdateModal = $HUDLayer/UpdateModal
 
 
@@ -790,6 +791,8 @@ func _apply_v13_styling() -> void:
 	_title_new_btn.icon = PixelTheme.get_hud_icon("world_new")
 	_title_upd_btn.add_theme_stylebox_override("normal", _ghost_btn_sb)
 	_title_upd_btn.icon = PixelTheme.get_hud_icon("update")
+	if _version_mark != null:
+		_version_mark.text = "v" + GameConstants.APP_VERSION
 
 
 func _make_vertical_scrim(top_col: Color, bot_col: Color) -> GradientTexture2D:
@@ -806,15 +809,18 @@ func _make_vertical_scrim(top_col: Color, bot_col: Color) -> GradientTexture2D:
 
 
 func _set_hud_chrome_visible(shown: bool) -> void:
-	_realm_ribbon.visible = shown
-	_top_center_pill.visible = shown
-	_top_right_pill.visible = shown
-	_lens_pill.visible = shown
-	_minimap.visible = shown
-	_chronicle_vbox.get_parent().visible = shown
+	var allow: bool = shown and not _boot_loading and (_loader == null or not _loader.busy)
+	_realm_ribbon.visible = allow
+	_top_center_pill.visible = allow
+	_top_right_pill.visible = allow
+	_lens_pill.visible = allow
+	_minimap.visible = allow
+	_chronicle_vbox.get_parent().visible = allow
 
 
 func _dismiss_title_overlay() -> void:
+	if _boot_loading or (_loader != null and _loader.busy):
+		return
 	_set_hud_chrome_visible(true)
 	if _title_fade_tw != null and is_instance_valid(_title_fade_tw):
 		_title_fade_tw.kill()

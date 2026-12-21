@@ -16,7 +16,8 @@ Never touch any other directory under `MyApps`.
 - **Modularity:** Keep new features in small focused helper scripts with thin, surgical hooks into `WorldSim.gd` and `WorldObserverRenderer.gd`.
 
 ## Media Budget, Typography & Audio Standards
-- **`<= 10 MB` New-Media Budget:** Total newly added files across `assets/fonts/` and `assets/audio/` MUST stay `<= 10 MB` per release. Never bulk-copy source folders or commit `.psd`, `.ase`, `.gif`, `.mp3`, `.xml`, or raw multi-MB `.wav` duplicates. Prune superseded legacy media files when replacing them.
+- **Soft `20 MB` New-Media Budget:** Total newly added curated files across `assets/fonts/`, `assets/audio/`, and packed sprite atlases should stay within a **soft `20 MB` budget** per release, prioritizing actual runtime cost (VRAM/draw calls) over compressed disk size. Trim transparent padding, skip giant unused sheets, and pack approved sprites into compact shared atlases with `2px` border extrusion instead of loose PNGs. Never bulk-copy source folders or commit `.psd`, `.ase`, `.gif`, `.mp3`, `.xml`, or raw multi-MB `.wav` duplicates. Prune superseded legacy media files when replacing them.
+- **External Staging Vault:** Curated external packs live outside the repo at `C:\Users\Neian\Downloads\MyApps\asset_vault\01_shortlist\`. Do not bulk-import unvetted folders.
 - **Static `.ttf` Typography:** Prefer lightweight static `.ttf` weights (`assets/fonts/display_bold.ttf`, `body_regular.ttf`, `body_bold.ttf`, `pixel_combat.ttf`) over variable fonts for crisp, low-cost mobile text shaping.
 - **Compact `.ogg` Audio:** Prefer 44.1 kHz mono `.ogg` Vorbis for all music (~56–60 kbps), ambience (~48 kbps), and SFX (~56–64 kbps), using `imageio-ffmpeg` if system `ffmpeg` is absent. Use CC0 / commercial-free packs only and update `CREDITS.txt` whenever adding fonts or audio.
 

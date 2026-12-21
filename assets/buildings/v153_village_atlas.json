@@ -1,0 +1,316 @@
+{
+  "cell_size": [
+    80,
+    80
+  ],
+  "pad": 2,
+  "entries": {
+    "abandoned_house": {
+      "x": 2,
+      "y": 2,
+      "w": 80,
+      "h": 80,
+      "category": "ruin",
+      "polished_outline": false
+    },
+    "abandoned_house_2": {
+      "x": 86,
+      "y": 2,
+      "w": 80,
+      "h": 80,
+      "category": "ruin",
+      "polished_outline": false
+    },
+    "barracks": {
+      "x": 170,
+      "y": 2,
+      "w": 80,
+      "h": 80,
+      "category": "civic",
+      "polished_outline": false
+    },
+    "beekeepers_hut": {
+      "x": 254,
+      "y": 2,
+      "w": 80,
+      "h": 80,
+      "category": "workshop",
+      "polished_outline": false
+    },
+    "bookbinders_house": {
+      "x": 338,
+      "y": 2,
+      "w": 80,
+      "h": 80,
+      "category": "workshop",
+      "polished_outline": false
+    },
+    "butcher_shop": {
+      "x": 422,
+      "y": 2,
+      "w": 80,
+      "h": 80,
+      "category": "workshop",
+      "polished_outline": false
+    },
+    "carpenters_house": {
+      "x": 2,
+      "y": 86,
+      "w": 80,
+      "h": 80,
+      "category": "workshop",
+      "polished_outline": false
+    },
+    "cheese_makers_house": {
+      "x": 86,
+      "y": 86,
+      "w": 80,
+      "h": 80,
+      "category": "workshop",
+      "polished_outline": false
+    },
+    "church": {
+      "x": 170,
+      "y": 86,
+      "w": 80,
+      "h": 80,
+      "category": "civic",
+      "polished_outline": true
+    },
+    "florists_house": {
+      "x": 254,
+      "y": 86,
+      "w": 80,
+      "h": 80,
+      "category": "workshop",
+      "polished_outline": false
+    },
+    "fortune_tellers_tent": {
+      "x": 338,
+      "y": 86,
+      "w": 80,
+      "h": 80,
+      "category": "civic",
+      "polished_outline": false
+    },
+    "glassmakers_house": {
+      "x": 422,
+      "y": 86,
+      "w": 80,
+      "h": 80,
+      "category": "workshop",
+      "polished_outline": false
+    },
+    "jewelers_house": {
+      "x": 2,
+      "y": 170,
+      "w": 80,
+      "h": 80,
+      "category": "workshop",
+      "polished_outline": false
+    },
+    "library": {
+      "x": 86,
+      "y": 170,
+      "w": 80,
+      "h": 80,
+      "category": "civic",
+      "polished_outline": false
+    },
+    "mansion": {
+      "x": 170,
+      "y": 170,
+      "w": 80,
+      "h": 80,
+      "category": "civic",
+      "polished_outline": true
+    },
+    "mapmakers_house": {
+      "x": 254,
+      "y": 170,
+      "w": 80,
+      "h": 80,
+      "category": "civic",
+      "polished_outline": false
+    },
+    "merchant_house": {
+      "x": 338,
+      "y": 170,
+      "w": 80,
+      "h": 80,
+      "category": "civic",
+      "polished_outline": false
+    },
+    "mine": {
+      "x": 422,
+      "y": 170,
+      "w": 80,
+      "h": 80,
+      "category": "workshop",
+      "polished_outline": false
+    },
+    "musicians_house": {
+      "x": 2,
+      "y": 254,
+      "w": 80,
+      "h": 80,
+      "category": "civic",
+      "polished_outline": false
+    },
+    "noble_house": {
+      "x": 86,
+      "y": 254,
+      "w": 80,
+      "h": 80,
+      "category": "civic",
+      "polished_outline": true
+    },
+    "orphanage": {
+      "x": 170,
+      "y": 254,
+      "w": 80,
+      "h": 80,
+      "category": "civic",
+      "polished_outline": false
+    },
+    "painters_house": {
+      "x": 254,
+      "y": 254,
+      "w": 80,
+      "h": 80,
+      "category": "workshop",
+      "polished_outline": false
+    },
+    "perfumers_house": {
+      "x": 338,
+      "y": 254,
+      "w": 80,
+      "h": 80,
+      "category": "workshop",
+      "polished_outline": false
+    },
+    "post_house": {
+      "x": 422,
+      "y": 254,
+      "w": 80,
+      "h": 80,
+      "category": "civic",
+      "polished_outline": false
+    },
+    "potters_house": {
+      "x": 2,
+      "y": 338,
+      "w": 80,
+      "h": 80,
+      "category": "workshop",
+      "polished_outline": false
+    },
+    "school_house": {
+      "x": 86,
+      "y": 338,
+      "w": 80,
+      "h": 80,
+      "category": "civic",
+      "polished_outline": true
+    },
+    "scribes_house": {
+      "x": 170,
+      "y": 338,
+      "w": 80,
+      "h": 80,
+      "category": "workshop",
+      "polished_outline": false
+    },
+    "stone_house": {
+      "x": 254,
+      "y": 338,
+      "w": 80,
+      "h": 80,
+      "category": "residential",
+      "polished_outline": false
+    },
+    "tailors_house": {
+      "x": 338,
+      "y": 338,
+      "w": 80,
+      "h": 80,
+      "category": "workshop",
+      "polished_outline": false
+    },
+    "thieves_hideout": {
+      "x": 422,
+      "y": 338,
+      "w": 80,
+      "h": 80,
+      "category": "civic",
+      "polished_outline": false
+    },
+    "town_house": {
+      "x": 2,
+      "y": 422,
+      "w": 80,
+      "h": 80,
+      "category": "residential",
+      "polished_outline": false
+    },
+    "toy_makers_house": {
+      "x": 86,
+      "y": 422,
+      "w": 80,
+      "h": 80,
+      "category": "workshop",
+      "polished_outline": false
+    },
+    "watchmakers_house": {
+      "x": 170,
+      "y": 422,
+      "w": 80,
+      "h": 80,
+      "category": "workshop",
+      "polished_outline": false
+    }
+  },
+  "pools": {
+    "residential": [
+      "stone_house",
+      "town_house"
+    ],
+    "workshop": [
+      "beekeepers_hut",
+      "bookbinders_house",
+      "butcher_shop",
+      "carpenters_house",
+      "cheese_makers_house",
+      "florists_house",
+      "glassmakers_house",
+      "jewelers_house",
+      "mine",
+      "painters_house",
+      "perfumers_house",
+      "potters_house",
+      "scribes_house",
+      "tailors_house",
+      "toy_makers_house",
+      "watchmakers_house"
+    ],
+    "civic": [
+      "barracks",
+      "church",
+      "fortune_tellers_tent",
+      "library",
+      "mansion",
+      "mapmakers_house",
+      "merchant_house",
+      "musicians_house",
+      "noble_house",
+      "orphanage",
+      "post_house",
+      "school_house",
+      "thieves_hideout"
+    ],
+    "ruin": [
+      "abandoned_house",
+      "abandoned_house_2"
+    ]
+  }
+}

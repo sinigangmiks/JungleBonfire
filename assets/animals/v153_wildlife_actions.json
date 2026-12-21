@@ -1,0 +1,202 @@
+{
+  "pad": 2,
+  "frame_size": [
+    32,
+    32
+  ],
+  "rows": 4,
+  "entries": {
+    "grouse_death": {
+      "species": "grouse",
+      "action": "death",
+      "x": 2,
+      "y": 2,
+      "w": 192,
+      "h": 128,
+      "cols": 6,
+      "rows": 4,
+      "cw": 32,
+      "ch": 32
+    },
+    "grouse_hurt": {
+      "species": "grouse",
+      "action": "hurt",
+      "x": 2,
+      "y": 134,
+      "w": 128,
+      "h": 128,
+      "cols": 4,
+      "rows": 4,
+      "cw": 32,
+      "ch": 32
+    },
+    "grouse_idle": {
+      "species": "grouse",
+      "action": "idle",
+      "x": 2,
+      "y": 266,
+      "w": 128,
+      "h": 128,
+      "cols": 4,
+      "rows": 4,
+      "cw": 32,
+      "ch": 32
+    },
+    "boar_attack": {
+      "species": "boar",
+      "action": "attack",
+      "x": 2,
+      "y": 398,
+      "w": 160,
+      "h": 128,
+      "cols": 5,
+      "rows": 4,
+      "cw": 32,
+      "ch": 32
+    },
+    "boar_death": {
+      "species": "boar",
+      "action": "death",
+      "x": 2,
+      "y": 530,
+      "w": 192,
+      "h": 128,
+      "cols": 6,
+      "rows": 4,
+      "cw": 32,
+      "ch": 32
+    },
+    "boar_hurt": {
+      "species": "boar",
+      "action": "hurt",
+      "x": 2,
+      "y": 662,
+      "w": 128,
+      "h": 128,
+      "cols": 4,
+      "rows": 4,
+      "cw": 32,
+      "ch": 32
+    },
+    "boar_idle": {
+      "species": "boar",
+      "action": "idle",
+      "x": 2,
+      "y": 794,
+      "w": 128,
+      "h": 128,
+      "cols": 4,
+      "rows": 4,
+      "cw": 32,
+      "ch": 32
+    },
+    "deer_death": {
+      "species": "deer",
+      "action": "death",
+      "x": 2,
+      "y": 926,
+      "w": 224,
+      "h": 128,
+      "cols": 7,
+      "rows": 4,
+      "cw": 32,
+      "ch": 32
+    },
+    "deer_hurt": {
+      "species": "deer",
+      "action": "hurt",
+      "x": 2,
+      "y": 1058,
+      "w": 128,
+      "h": 128,
+      "cols": 4,
+      "rows": 4,
+      "cw": 32,
+      "ch": 32
+    },
+    "deer_idle": {
+      "species": "deer",
+      "action": "idle",
+      "x": 2,
+      "y": 1190,
+      "w": 128,
+      "h": 128,
+      "cols": 4,
+      "rows": 4,
+      "cw": 32,
+      "ch": 32
+    },
+    "fox_death": {
+      "species": "fox",
+      "action": "death",
+      "x": 2,
+      "y": 1322,
+      "w": 192,
+      "h": 128,
+      "cols": 6,
+      "rows": 4,
+      "cw": 32,
+      "ch": 32
+    },
+    "fox_hurt": {
+      "species": "fox",
+      "action": "hurt",
+      "x": 2,
+      "y": 1454,
+      "w": 128,
+      "h": 128,
+      "cols": 4,
+      "rows": 4,
+      "cw": 32,
+      "ch": 32
+    },
+    "fox_idle": {
+      "species": "fox",
+      "action": "idle",
+      "x": 2,
+      "y": 1586,
+      "w": 128,
+      "h": 128,
+      "cols": 4,
+      "rows": 4,
+      "cw": 32,
+      "ch": 32
+    },
+    "hare_death": {
+      "species": "hare",
+      "action": "death",
+      "x": 2,
+      "y": 1718,
+      "w": 192,
+      "h": 128,
+      "cols": 6,
+      "rows": 4,
+      "cw": 32,
+      "ch": 32
+    },
+    "hare_hurt": {
+      "species": "hare",
+      "action": "hurt",
+      "x": 2,
+      "y": 1850,
+      "w": 128,
+      "h": 128,
+      "cols": 4,
+      "rows": 4,
+      "cw": 32,
+      "ch": 32
+    },
+    "hare_idle": {
+      "species": "hare",
+      "action": "idle",
+      "x": 2,
+      "y": 1982,
+      "w": 128,
+      "h": 128,
+      "cols": 4,
+      "rows": 4,
+      "cw": 32,
+      "ch": 32
+    }
+  }
+}

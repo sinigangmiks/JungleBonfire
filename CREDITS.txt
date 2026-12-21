@@ -1,7 +1,7 @@
 # Living Realms (jungle-bonfire) — Asset Credits & Licenses
 
 ## Typography (`assets/fonts/`)
-- **Cinzel** (`display_bold.ttf`, `Cinzel-Variable.ttf`) — SIL Open Font License 1.1 (`Cinzel-OFL.txt`)
+- **Cinzel** (`display_bold.ttf`) — SIL Open Font License 1.1 (`Cinzel-OFL.txt`)
 - **Crimson Pro** (`body_regular.ttf`, `body_bold.ttf`) — SIL Open Font License 1.1 (`CrimsonPro-OFL.txt`)
 - **Inter** (`Inter-Variable.ttf`) — SIL Open Font License 1.1 (`Inter-OFL.txt`)
 - **Alagard** (`pixel_combat.ttf`) — Hewett Tsoi, free for personal & commercial use (with credit)
@@ -24,3 +24,8 @@
 - **RPG Essentials Free** (Leohpaz) — `meteor.ogg`, `lightning.ogg`, `quake.ogg`, `bless.ogg`, `arrow_hit_1..2.ogg`, `spell_hit_1..2.ogg`, `lava_vent.ogg`
 - **Shapeforms Audio Free Sound Effects** — `heavy_hit_1..2.ogg`, `spell_cast_1..2.ogg`, `dodge_whoosh.ogg`, `crit_impact.ogg`, `ko_boom.ogg`
 - **Sonniss GDC 2026 GameAudio Bundle** (royalty-free commercial license: Jake Fielding, Ivo Vicic, Sonik Sound Library, Epic Stock Media) — `war_horn.ogg`, `city_founded.ogg`, `bout_horn.ogg`, `crowd_cheer_1..2.ogg`, `crowd_gasp.ogg`
+
+## Packed Top-Down Sprite Atlases (`v15.3.0`)
+- **Tiny Top-Down Village** — 33 unique building sprites harmonized & packed into `assets/buildings/v153_village_atlas.png` (2px border extrusion)
+- **CraftPix Free Top-Down Hunt Animals Pixel Sprite Pack** — `Without_shadow` Idle/Attack/Death/Hurt action strips packed into `assets/animals/v153_wildlife_actions.png` (2px border extrusion)
+- **CraftPix Free Rocks and Stones Top-Down Pixel Art** — 22 unique `no_shadow` rock variants packed into `assets/rocks/v153_rocks_strip.png` (2px border extrusion)

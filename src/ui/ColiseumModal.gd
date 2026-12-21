@@ -86,11 +86,14 @@ var _hud_a_name: Label = null
 var _hud_a_empire: Label = null
 var _hud_a_hp: ProgressBar = null
 var _hud_a_hp_lbl: Label = null
+var _hud_a_fury: ProgressBar = null
 var _hud_b_port: TextureRect = null
 var _hud_b_name: Label = null
 var _hud_b_empire: Label = null
 var _hud_b_hp: ProgressBar = null
 var _hud_b_hp_lbl: Label = null
+var _hud_b_fury: ProgressBar = null
+var _graphics_quality: int = 1
 var _round_lbl: Label = null
 var _timer_lbl: Label = null
 var _speed_btn: Button = null
@@ -109,7 +112,15 @@ var _fallout_details_lbl: Label = null
 var _fallout_bracket_lbl: Label = null
 var _fallout_ladder_wrap: VBoxContainer = null
 var _fallout_ladder_pool: Dictionary = {}
+var _fallout_stats_lbl: Label = null
+var _fallout_countdown_lbl: Label = null
+var _pause_stats_btn: Button = null
 var _next_bout_btn: Button = null
+var _auto_next_active: bool = false
+var _auto_next_paused: bool = false
+var _auto_next_remaining: float = 0.0
+var _stats_expanded: bool = false
+const AUTO_NEXT_SECONDS: float = 4.5
 
 
 func _ready() -> void:
@@ -120,9 +131,15 @@ func _ready() -> void:
 	_ensure_built()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if _in_arena and _arena_node != null and is_instance_valid(_arena_node):
 		_refresh_arena_hud()
+	elif _auto_next_active and not _auto_next_paused and _fallout_view != null and _fallout_view.visible:
+		_auto_next_remaining = maxf(0.0, _auto_next_remaining - maxf(0.0, delta))
+		_refresh_countdown_label()
+		if _auto_next_remaining <= 0.0:
+			_auto_next_active = false
+			_launch_auto_next_bout()
 
 
 func _notification(what: int) -> void:
@@ -144,6 +161,12 @@ func setup(sim: RealmWorldSim, atlas: AssetAtlas, audio: AudioSystem) -> void:
 	_audio = audio
 	_ensure_built()
 	_refresh_kingdom_choices()
+
+
+func set_graphics_quality(q: int) -> void:
+	_graphics_quality = clampi(q, 0, 2)
+	if _arena_node != null and is_instance_valid(_arena_node):
+		_arena_node.set_graphics_quality(_graphics_quality)
 
 
 func is_open() -> bool:
@@ -191,6 +214,8 @@ func open_lobby() -> void:
 	_ensure_built()
 	_enforce_full_rect()
 	_refresh_kingdom_choices()
+	_auto_next_active = false
+	_auto_next_paused = false
 	_teardown_arena()
 	_apply_safe_margins()
 
@@ -206,6 +231,8 @@ func open_lobby() -> void:
 
 
 func close_coliseum() -> void:
+	_auto_next_active = false
+	_auto_next_paused = false
 	_teardown_arena()
 	_arena_scene_res = null
 	if _atlas != null:
@@ -289,15 +316,21 @@ func _start_current_bracket_match() -> bool:
 	_arena_node.match_finished.connect(_on_arena_match_finished)
 	_arena_node.intervention_triggered.connect(_on_arena_intervention)
 	_arena_node.arena_log_event.connect(_on_arena_log_event)
+	_arena_node.arena_sfx_event.connect(_on_arena_sfx_event)
+	_arena_node.set_graphics_quality(_graphics_quality)
+	var cur_r_gf: int = int(_bracket.get("current_round", 0)) + 1
+	var tot_r_gf: int = maxi(1, int(_bracket.get("rounds", 1)))
+	_arena_node.set_is_grand_final(tot_r_gf > 1 and cur_r_gf == tot_r_gf)
 	_arena_node.set_speed_mult(_speed_mult)
 	_arena_node.setup_match(_active_match, _atlas, str(_active_match.get("stake_id", _selected_stake)))
 
+	_auto_next_active = false
+	_auto_next_paused = false
 	_in_arena = true
 	_show_view("arena")
 	_prepare_arena_hud()
 	_refresh_arena_hud()
 	_apply_safe_margins()
-	_play_sfx("alert")
 	return true
 
 
@@ -312,6 +345,8 @@ func _teardown_arena() -> void:
 			_arena_node.intervention_triggered.disconnect(_on_arena_intervention)
 		if _arena_node.arena_log_event.is_connected(_on_arena_log_event):
 			_arena_node.arena_log_event.disconnect(_on_arena_log_event)
+		if _arena_node.arena_sfx_event.is_connected(_on_arena_sfx_event):
+			_arena_node.arena_sfx_event.disconnect(_on_arena_sfx_event)
 		_arena_node.cleanup_arena()
 		if _arena_node.get_parent() != null:
 			_arena_node.get_parent().remove_child(_arena_node)
@@ -527,6 +562,7 @@ func _build_arena_view() -> void:
 	_hud_a_empire = hud_a["empire"] as Label
 	_hud_a_hp = hud_a["bar"] as ProgressBar
 	_hud_a_hp_lbl = hud_a["hp_lbl"] as Label
+	_hud_a_fury = hud_a["fury_bar"] as ProgressBar
 
 	# Generous center Round / Timer pill (zero "ROU" truncation)
 	var mid_box := PanelContainer.new()
@@ -566,6 +602,7 @@ func _build_arena_view() -> void:
 	_hud_b_empire = hud_b["empire"] as Label
 	_hud_b_hp = hud_b["bar"] as ProgressBar
 	_hud_b_hp_lbl = hud_b["hp_lbl"] as Label
+	_hud_b_fury = hud_b["fury_bar"] as ProgressBar
 
 	# Open middle spacer (MOUSE_FILTER_IGNORE so tap-to-aim goes straight to ArenaStageRect!)
 	var mid_spacer := Control.new()
@@ -715,6 +752,17 @@ func _build_fighter_hud(parent: HBoxContainer, is_left: bool) -> Dictionary:
 	hp_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hp_bar.add_child(hp_lbl)
 
+	var fury_bar := ProgressBar.new()
+	fury_bar.custom_minimum_size = Vector2(0, 6.0)
+	fury_bar.show_percentage = false
+	fury_bar.min_value = 0.0
+	fury_bar.max_value = 100.0
+	fury_bar.value = 0.0
+	fury_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fury_bar.add_theme_stylebox_override("background", PixelTheme.make_bar_bg())
+	fury_bar.add_theme_stylebox_override("fill", PixelTheme.make_bar_fill(PixelTheme.COL_GOLD))
+	vb.add_child(fury_bar)
+
 	if is_left:
 		row.add_child(port)
 		row.add_child(vb)
@@ -722,7 +770,7 @@ func _build_fighter_hud(parent: HBoxContainer, is_left: bool) -> Dictionary:
 		row.add_child(vb)
 		row.add_child(port)
 
-	return {"port": port, "name": name_lbl, "empire": empire_lbl, "bar": hp_bar, "hp_lbl": hp_lbl}
+	return {"port": port, "name": name_lbl, "empire": empire_lbl, "bar": hp_bar, "hp_lbl": hp_lbl, "fury_bar": fury_bar}
 
 
 # ------------------------------------------------------------------------------
@@ -1222,20 +1270,39 @@ func _build_fallout_view() -> void:
 	_fallout_ladder_wrap = fallout_ladder["wrap"] as VBoxContainer
 	_fallout_ladder_pool = fallout_ladder
 
+	_fallout_stats_lbl = Label.new()
+	_fallout_stats_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_fallout_stats_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_fallout_stats_lbl.add_theme_font_size_override("font_size", 11)
+	_fallout_stats_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT)
+	_fallout_stats_lbl.visible = false
+	cv.add_child(_fallout_stats_lbl)
+
+	_fallout_countdown_lbl = Label.new()
+	_fallout_countdown_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_fallout_countdown_lbl.add_theme_font_override("font", PixelTheme.get_body_font_semi())
+	_fallout_countdown_lbl.add_theme_font_size_override("font_size", 12)
+	_fallout_countdown_lbl.add_theme_color_override("font_color", PixelTheme.COL_AMBER)
+	fv.add_child(_fallout_countdown_lbl)
+
 	var btn_row := HBoxContainer.new()
 	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	btn_row.add_theme_constant_override("separation", 10)
+	btn_row.add_theme_constant_override("separation", 8)
 	fv.add_child(btn_row)
 
-	_next_bout_btn = _make_btn("NEXT BOUT", 152.0, 48.0, true, 13)
+	_next_bout_btn = _make_btn("Next Bout Now", 152.0, 48.0, true, 13)
 	_next_bout_btn.pressed.connect(_on_next_bout_pressed)
 	btn_row.add_child(_next_bout_btn)
 
-	var lobby_btn: Button = _make_btn("New Match", 128.0, 48.0)
+	_pause_stats_btn = _make_btn("Pause / Fight Stats", 156.0, 48.0, false, 12)
+	_pause_stats_btn.pressed.connect(_on_pause_stats_pressed)
+	btn_row.add_child(_pause_stats_btn)
+
+	var lobby_btn: Button = _make_btn("New Match", 112.0, 48.0)
 	lobby_btn.pressed.connect(open_lobby)
 	btn_row.add_child(lobby_btn)
 
-	var ret_btn: Button = _make_btn("Return to Realm", 156.0, 48.0)
+	var ret_btn: Button = _make_btn("Return to Realm", 142.0, 48.0)
 	ret_btn.pressed.connect(close_coliseum)
 	btn_row.add_child(ret_btn)
 
@@ -1405,6 +1472,10 @@ func _refresh_arena_hud() -> void:
 	_hud_b_hp_lbl.text = "%d / %d" % [int(ceilf(b_hp)), int(roundf(b_max))]
 	_hud_a_hp.add_theme_stylebox_override("fill", PixelTheme.make_bar_fill(_hp_color(a_hp / a_max)))
 	_hud_b_hp.add_theme_stylebox_override("fill", PixelTheme.make_bar_fill(_hp_color(b_hp / b_max)))
+	if _hud_a_fury != null:
+		_hud_a_fury.value = float(st.get("a_fury", 0.0))
+	if _hud_b_fury != null:
+		_hud_b_fury.value = float(st.get("b_fury", 0.0))
 
 	var secs: int = maxi(0, int(floor(float(st.get("timer", 0.0)))))
 	_timer_lbl.text = "%02d:%02d" % [secs / 60, secs % 60]
@@ -1552,6 +1623,16 @@ func _on_arena_log_event(text: String, color: Color) -> void:
 		_ticker_lbl.add_theme_color_override("font_color", color)
 
 
+func _on_arena_sfx_event(sfx_key: String, world_x: float, vol_db: float) -> void:
+	if _audio == null:
+		return
+	var pan: float = clampf((world_x - 320.0) / 260.0, -0.85, 0.85)
+	if _audio.has_method("play_sfx"):
+		_audio.play_sfx(sfx_key, pan, vol_db)
+	else:
+		_audio.play(sfx_key)
+
+
 func _on_arena_match_finished(summary: Dictionary) -> void:
 	var w_side: int = int(summary.get("winner_side", 0))
 	var stake_id: String = str(_active_match.get("stake_id", _selected_stake))
@@ -1610,7 +1691,7 @@ func _populate_fallout_view(summary: Dictionary, payload: Dictionary, result: Di
 	]
 
 	var completed: bool = bool(_bracket.get("completed", true))
-	_next_bout_btn.visible = not completed
+	_next_bout_btn.visible = true
 	if completed:
 		var champ: Dictionary = _bracket.get("champion", winner) as Dictionary
 		if str(_bracket.get("mode", "1v1")) != "1v1":
@@ -1635,12 +1716,89 @@ func _populate_fallout_view(summary: Dictionary, payload: Dictionary, result: Di
 		else:
 			_fallout_bracket_lbl.text = "Ready for the next bout."
 
+	_populate_stats_breakdown(summary)
 	_populate_ladder_widget(_fallout_ladder_pool, _bracket)
+
+	# Start 4.5s auto-next countdown for continuous Coliseum spectacle
+	_stats_expanded = false
+	if _fallout_stats_lbl != null:
+		_fallout_stats_lbl.visible = false
+	_auto_next_active = true
+	_auto_next_paused = false
+	_auto_next_remaining = AUTO_NEXT_SECONDS
+	if _pause_stats_btn != null:
+		_pause_stats_btn.text = "Pause / Fight Stats"
+	_refresh_countdown_label()
+
+
+func _populate_stats_breakdown(summary: Dictionary) -> void:
+	if _fallout_stats_lbl == null:
+		return
+	var sa: Dictionary = summary.get("stats_a", {}) as Dictionary
+	var sb: Dictionary = summary.get("stats_b", {}) as Dictionary
+	_fallout_stats_lbl.text = (
+		"FIGHT STATS BREAKDOWN\n"
+		+ "%s — DMG %d · Crits %d · Dodges %d · Parries %d · Specials %d\n" % [
+			str(sa.get("name", "Fighter A")),
+			int(sa.get("dmg", 0)),
+			int(sa.get("crits", 0)),
+			int(sa.get("dodges", 0)),
+			int(sa.get("parries", 0)),
+			int(sa.get("specials", 0)),
+		]
+		+ "%s — DMG %d · Crits %d · Dodges %d · Parries %d · Specials %d" % [
+			str(sb.get("name", "Fighter B")),
+			int(sb.get("dmg", 0)),
+			int(sb.get("crits", 0)),
+			int(sb.get("dodges", 0)),
+			int(sb.get("parries", 0)),
+			int(sb.get("specials", 0)),
+		]
+	)
+
+
+func _refresh_countdown_label() -> void:
+	if _fallout_countdown_lbl == null:
+		return
+	if _auto_next_paused:
+		_fallout_countdown_lbl.text = "Countdown paused — inspect stats or tap Next Bout Now"
+	elif _auto_next_active:
+		var lbl: String = "next duel" if bool(_bracket.get("completed", true)) else "next bout"
+		_fallout_countdown_lbl.text = "Auto-starting %s in %.1fs..." % [lbl, _auto_next_remaining]
+	else:
+		_fallout_countdown_lbl.text = ""
+
+
+func _on_pause_stats_pressed() -> void:
+	_play_sfx("tap")
+	_auto_next_paused = true
+	_stats_expanded = not _stats_expanded
+	if _fallout_stats_lbl != null:
+		_fallout_stats_lbl.visible = _stats_expanded
+	if _pause_stats_btn != null:
+		_pause_stats_btn.text = "Hide Stats" if _stats_expanded else "Show Fight Stats"
+	_refresh_countdown_label()
+
+
+func _launch_auto_next_bout() -> void:
+	if not bool(_bracket.get("completed", true)):
+		_start_current_bracket_match()
+		return
+	# Cycle to a fresh matchup for continuous 1v1 / post-cup arena spectacle
+	if _kingdom_choices.size() >= 2:
+		_pick_idx_b = posmod(_pick_idx_b + 1, _kingdom_choices.size())
+		if _pick_idx_b == _pick_idx_a:
+			_pick_idx_b = posmod(_pick_idx_b + 1, _kingdom_choices.size())
+	var kid_a: int = _kingdom_choices[posmod(_pick_idx_a, maxi(1, _kingdom_choices.size()))]
+	var kid_b: int = _kingdom_choices[posmod(_pick_idx_b, maxi(1, _kingdom_choices.size()))]
+	launch_bout(_selected_mode, kid_a, kid_b, _selected_stake, _hero_offset_a, _hero_offset_b)
 
 
 func _on_next_bout_pressed() -> void:
 	_play_sfx("tap")
-	_start_current_bracket_match()
+	_auto_next_active = false
+	_auto_next_paused = false
+	_launch_auto_next_bout()
 
 
 func _play_sfx(cue: String) -> void:

@@ -2202,16 +2202,6 @@ func _update_farm_props(vp: Rect2, z: float) -> void:
 	var t_idx: int = 0
 	if z >= ZOOM_REGIONAL_MIN and _w_trees > 0.02:
 		var padded: Rect2 = vp
-		var season_tint: Color
-		if sim.month >= 10 or sim.month <= 2:
-			season_tint = Color(0.84, 0.92, 1.0, 0.17)
-		elif sim.month >= 7 and sim.month <= 9:
-			season_tint = Color(0.96, 0.68, 0.28, 0.15)
-		elif sim.month >= 4 and sim.month <= 6:
-			season_tint = Color(0.98, 0.88, 0.42, 0.11)
-		else:
-			season_tint = Color(0.68, 0.92, 0.52, 0.09)
-		season_tint.a *= _w_trees
 		var prop_mod := Color(1.0, 1.0, 1.0, _w_trees)
 
 		var mw: int = _map_w
@@ -2244,21 +2234,25 @@ func _update_farm_props(vp: Rect2, z: float) -> void:
 					var br_wp: Vector2 = sim.world.tile_to_world(max_x, max_y)
 					var fcenter: Vector2 = (tl_wp + br_wp) * 0.5
 					var fsize: Vector2 = (br_wp - tl_wp) + Vector2(float(RealmWorldGen.TILE_PX), float(RealmWorldGen.TILE_PX))
-					var items: Array[Dictionary] = [
+					var cand_items: Array[Dictionary] = [
 						{"key": "v11_farm_fence", "pos": Vector2(fcenter.x - fsize.x * 0.22, tl_wp.y - 3.0), "sc": 0.95},
 						{"key": "v11_farm_fence", "pos": Vector2(fcenter.x + fsize.x * 0.22, tl_wp.y - 3.0), "sc": 0.95},
 						{"key": "v11_farm_hay", "pos": Vector2(br_wp.x - 6.0, tl_wp.y + 10.0), "sc": 0.85},
 						{"key": "v11_farm_scarecrow", "pos": Vector2(fcenter.x, fcenter.y), "sc": 0.92},
 					]
+					# Skip decorative farm props that overlap buildings/wells on same or adjacent tiles
+					var items: Array[Dictionary] = []
+					for ci_d: Dictionary in cand_items:
+						var cpt: Vector2i = sim.world.world_to_tile(ci_d["pos"] as Vector2)
+						if sim._is_tile_clear_of_buildings(cpt.x, cpt.y, 2.2):
+							items.append(ci_d)
 					_farm_cache[cid] = {"center": fcenter, "size": fsize, "items": items}
 				else:
 					_farm_cache[cid] = {}
 			var info: Dictionary = _farm_cache[cid] as Dictionary
 			if info.is_empty():
 				continue
-			if t_idx < _farm_tint_pool.size() and _atlas.white_tex != null:
-				_apply_sp(_farm_tint_pool[t_idx], _atlas.white_tex, info["center"] as Vector2, info["size"] as Vector2, Vector2.ZERO, season_tint)
-				t_idx += 1
+			# Removed translucent winter square white_tex farm patch (_farm_tint_pool) to eliminate box artifact
 			var items_arr: Array = info["items"] as Array
 			for it_var in items_arr:
 				if p_idx >= _farm_prop_pool.size():
@@ -2968,6 +2962,16 @@ func _update_atlas_labels(z: float, wa: float) -> void:
 	for emp_c: Dictionary in _atlas_empires:
 		var cp: Vector2 = emp_c["cap_pos"] as Vector2
 		placed.append(Rect2(cp.x - cr_pad, cp.y - cr_pad, cr_pad * 2.0, cr_pad * 2.0))
+	# Exclude wonder diamonds and visible city nameplates so empire titles never collide
+	var w_pad: float = 12.0 * inv_z
+	for wwp: Vector2 in _atlas_wonders:
+		placed.append(Rect2(wwp.x - w_pad, wwp.y - w_pad, w_pad * 2.0, w_pad * 2.0))
+	for cl: Label in _city_label_pool:
+		if cl.visible:
+			var csz: Vector2 = cl.size * cl.scale
+			if csz.x < 1.0:
+				csz = Vector2(72.0 * cl.scale.x, 20.0 * cl.scale.y)
+			placed.append(Rect2(cl.position, csz))
 
 	var lbl_idx: int = 0
 	var pad_h: float = 6.0 * inv_z
@@ -3229,7 +3233,8 @@ func _update_weather_particles(vp: Rect2, z: float) -> void:
 			idx += 1
 	elif graphics_quality >= 1:
 		# CLEAR (0), PARTLY_CLOUDY (3), OVERCAST (4): crisp golden spring pollen / soft mist motes
-		var count_m: int = mini(w_cap, 44 if ws == 3 else (32 if ws == 4 else 38))
+		var q_mult: float = 0.65 if graphics_quality == 1 else 1.0
+		var count_m: int = mini(w_cap, int(round(float(44 if ws == 3 else (32 if ws == 4 else 38)) * q_mult)))
 		var mote_vel := wv * (32.0 if ws == 4 else 20.0)
 		var is_spring: bool = (sim.month >= 3 and sim.month <= 6)
 		var base_c := Color(0.84, 0.89, 0.96, 0.30 * z_fade) if ws == 4 else (Color(1.0, 0.92, 0.48, 0.56 * z_fade) if is_spring else Color(1.0, 0.94, 0.64, 0.42 * z_fade))
@@ -3248,7 +3253,7 @@ func _update_weather_particles(vp: Rect2, z: float) -> void:
 			if _last_ambient_tex_kind != "leaf":
 				_last_ambient_tex_kind = "leaf"
 				_ambient_mm.texture = _weather_tex_leaf
-			var l_count: int = mini(a_cap, 30)
+			var l_count: int = mini(a_cap, 16 if graphics_quality == 1 else 30)
 			for lv in range(l_count):
 				var lx: float = vp.position.x + fposmod(float(lv * 211 + 19) + _anim_time * (22.0 + wv.x * 18.0) + sin(_anim_time * 1.7 + float(lv)) * 14.0, vw)
 				var ly: float = vp.position.y + fposmod(float(lv * 157 + 41) + _anim_time * 17.0, vh)
@@ -4350,7 +4355,7 @@ func _update_props(vp: Rect2, z: float) -> void:
 		var w_ref: RealmWorldGen = _world_obj()
 		var t_min_raw: Vector2i = w_ref.world_to_tile(vp.position)
 		var t_max_raw: Vector2i = w_ref.world_to_tile(vp.position + vp.size)
-		var step: int = 1 if z >= 1.55 else 2
+		var step: int = (2 if graphics_quality == 0 else 1) if z >= 1.55 else (3 if graphics_quality == 0 else 2)
 		var x0: int = maxi(0, (maxi(t_min_raw.x, 0) / step) * step)
 		var y0: int = maxi(0, (maxi(t_min_raw.y, 0) / step) * step)
 		var x1: int = clampi(t_max_raw.x, 0, max_tx)
@@ -4365,8 +4370,8 @@ func _update_props(vp: Rect2, z: float) -> void:
 				var pid: int = w_ref.prop_grid[row + tx]
 				if pid == 0:
 					continue
-				# Small ground clutter/rocks fade smoothly in Mid band (0.95..1.35)
-				if pid >= 100 and _w_critters <= 0.02:
+				# Small ground clutter/rocks fade smoothly in Mid band (0.95..1.35) and skip on Low quality
+				if pid >= 100 and (_w_critters <= 0.02 or (graphics_quality == 0 and ((tx + ty) & 1) == 1)):
 					continue
 				var tex: Texture2D = _atlas.get_rock_tex(pid - 100) if pid >= 100 else _atlas.get_prop_tex(pid)
 				if tex == null:
@@ -4830,8 +4835,20 @@ func _resolve_agent_tex(sp_id: String, state: String, facing: Vector2, aid: int)
 	# v10.0.0 Animated biome-matched wildlife (13 species; grouse uses flight!)
 	if _is_wildlife_species(sp_id):
 		var is_grouse: bool = sp_id.ends_with("grouse")
-		var wsuf: String = "idle" if state == "idle" else (("flight" if is_grouse else "run") if (state == "run" or state == "attack" or state == "flight") else "walk")
+		var wsuf: String = "idle"
+		if state == "death":
+			wsuf = "death"
+		elif state == "hurt":
+			wsuf = "hurt"
+		elif state == "attack":
+			wsuf = "attack"
+		elif state == "run" or state == "flight":
+			wsuf = "flight" if is_grouse else "run"
+		elif state != "idle":
+			wsuf = "walk"
 		var wtex: Texture2D = _atlas.get_anim_frame("%s_%s" % [sp_id, wsuf], facing, _anim_time, aid)
+		if wtex == null and (wsuf == "attack" or wsuf == "hurt" or wsuf == "death"):
+			wtex = _atlas.get_anim_frame("%s_%s" % [sp_id, "flight" if is_grouse else "run"], facing, _anim_time, aid)
 		if wtex != null:
 			return wtex
 	# v6.0.0 / v7.3.0 Hakon Frostwatch & Ember-Forged Ironkin heroes (56x56, dir_mode=2)

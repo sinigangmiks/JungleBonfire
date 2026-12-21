@@ -824,7 +824,7 @@ func generate_terrain_passes() -> void:
 						prop_grid[idx] = hl_ids[h % hl_ids.size()]
 				Biome.MOUNTAIN:
 					if h % 36 == 0:
-						prop_grid[idx] = 100 + (h % 16)
+						prop_grid[idx] = 100 + (h % 38)
 				Biome.SNOW_PEAK:
 					if h % 56 == 0:
 						prop_grid[idx] = 65 if (h % 3 == 0) else (11 if (h % 2 == 0) else 12)
@@ -1473,7 +1473,7 @@ func _place_flora_clustered_async(progress: Callable) -> void:
 						prop_grid[idx] = 87 if (h % 2 == 0) else 86
 				Biome.MOUNTAIN:
 					if h % 36 == 0:
-						prop_grid[idx] = 100 + (h % 16)
+						prop_grid[idx] = 100 + (h % 38)
 				Biome.SNOW_PEAK:
 					if h % 56 == 0:
 						prop_grid[idx] = 65 if (h % 3 == 0) else (11 if (h % 2 == 0) else 12)
@@ -1887,8 +1887,13 @@ func _place_landmarks(rng: RandomNumberGenerator) -> void:
 				landmarks.append({"kind": "mermaid_house", "name": "Mermaid Shell Shrine", "tile": Vector2i(x, y), "owner": -1, "bonus": "Trade"})
 				placed_mermaid += 1
 			elif placed_boats < max_boats:
-				landmarks.append({"kind": "boat", "name": "Coastal Skiff", "tile": Vector2i(x, y), "owner": -1, "bonus": ""})
-				placed_boats += 1
+				var water_clear: bool = (
+					is_water(x - 1, y) and is_water(x + 1, y)
+					and is_water(x, y - 1) and is_water(x, y + 1)
+				)
+				if water_clear:
+					landmarks.append({"kind": "boat", "name": "Coastal Skiff", "tile": Vector2i(x, y), "owner": -1, "bonus": ""})
+					placed_boats += 1
 			elif placed_reefs < max_reefs:
 				var rk: String = reef_keys[rng.randi() % reef_keys.size()]
 				landmarks.append({"kind": rk, "name": "Coral Reef", "tile": Vector2i(x, y), "owner": -1, "bonus": ""})

@@ -2360,6 +2360,8 @@ func _open_coliseum() -> void:
 		_setup_coliseum_modal()
 	if _coliseum_modal == null or _coliseum_modal.is_open():
 		return
+	if _renderer != null:
+		_coliseum_modal.set_graphics_quality(_renderer.graphics_quality)
 	_coliseum_modal.open_lobby()
 
 

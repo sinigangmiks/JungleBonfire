@@ -33,6 +33,10 @@ var _arena_manifest_loaded: bool = false
 var _arena_manifest: Dictionary = {}
 var _arena_portrait_cache: Dictionary = {} # fighter_id -> Texture2D
 var _arena_clip_cache: Dictionary = {}     # "fighter_id:clip" -> Texture2D
+var _v153_village_tex: Texture2D = null
+var _v153_village_pools: Dictionary = {"residential": [], "workshop": [], "civic": [], "ruin": []}
+var _v153_wildlife_tex: Texture2D = null
+var _v153_rocks_tex: Texture2D = null
 
 var crown_tex: ImageTexture = null
 var swords_tex: ImageTexture = null
@@ -420,6 +424,7 @@ func bake_all() -> void:
 	_load_fx_strips()
 	_load_v15_macro()
 	_prewarm_v9_buildings()
+	_load_v153_atlases()
 
 
 func _load_tex(rel: String) -> Texture2D:
@@ -1242,6 +1247,104 @@ func get_arena_clip_tex(fighter_id: String, clip_name: String) -> Texture2D:
 	if tex != null:
 		_arena_clip_cache[ckey] = tex
 	return tex
+
+
+func _load_v153_atlases() -> void:
+	# 1) Packed v15.3.0 village buildings atlas (33 unique buildings, 2px extrusion)
+	var v_tex: Texture2D = _load_tex("buildings/v153_village_atlas.png")
+	if v_tex != null and FileAccess.file_exists("res://assets/buildings/v153_village_atlas.json"):
+		_v153_village_tex = v_tex
+		var v_data: Dictionary = _read_json_dict("res://assets/buildings/v153_village_atlas.json")
+		var entries: Dictionary = v_data.get("entries", {}) as Dictionary
+		for k_var in entries.keys():
+			var key: String = str(k_var)
+			var ed: Dictionary = entries[k_var] as Dictionary
+			var at := AtlasTexture.new()
+			at.atlas = v_tex
+			at.region = Rect2(float(ed["x"]), float(ed["y"]), float(ed["w"]), float(ed["h"]))
+			at.filter_clip = true
+			_bld_cache[key + ".png"] = at
+			_bld_cache[key] = at
+		var pools_var: Variant = v_data.get("pools", null)
+		if pools_var is Dictionary:
+			var pd: Dictionary = pools_var as Dictionary
+			for cat in ["residential", "workshop", "civic", "ruin"]:
+				var arr: Array[String] = []
+				var raw_a: Variant = pd.get(cat, [])
+				if raw_a is Array:
+					for item in (raw_a as Array):
+						arr.append(str(item) + ".png")
+				_v153_village_pools[cat] = arr
+
+	# 2) Packed v15.3.0 wildlife action strips (Idle/Attack/Death/Hurt, 2px extrusion)
+	var w_tex: Texture2D = _load_tex("animals/v153_wildlife_actions.png")
+	if w_tex != null and FileAccess.file_exists("res://assets/animals/v153_wildlife_actions.json"):
+		_v153_wildlife_tex = w_tex
+		var w_data: Dictionary = _read_json_dict("res://assets/animals/v153_wildlife_actions.json")
+		var w_entries: Dictionary = w_data.get("entries", {}) as Dictionary
+		for wk_var in w_entries.keys():
+			var wkey: String = str(wk_var)
+			var wed: Dictionary = w_entries[wk_var] as Dictionary
+			var wx0: float = float(wed["x"])
+			var wy0: float = float(wed["y"])
+			var w_cols: int = maxi(1, int(wed.get("cols", 4)))
+			var w_rows: int = maxi(1, int(wed.get("rows", 4)))
+			var cw: float = float(wed.get("cw", 32))
+			var ch: float = float(wed.get("ch", 32))
+			var rows_arr: Array = []
+			for r in range(w_rows):
+				var f_arr: Array = []
+				for c in range(w_cols):
+					var fat := AtlasTexture.new()
+					fat.atlas = w_tex
+					fat.region = Rect2(wx0 + float(c) * cw, wy0 + float(r) * ch, cw, ch)
+					fat.filter_clip = true
+					f_arr.append(fat)
+				rows_arr.append(f_arr)
+			_anims[wkey] = {
+				"rows": rows_arr,
+				"fps": 6.0 if wkey.ends_with("_idle") else 9.0,
+				"size": Vector2(cw, ch),
+				"row_count": w_rows,
+				"dir_mode": 2,
+			}
+
+	# 3) Packed v15.3.0 rock variants strip (22 unique rocks, 2px extrusion)
+	var r_tex: Texture2D = _load_tex("rocks/v153_rocks_strip.png")
+	if r_tex != null and FileAccess.file_exists("res://assets/rocks/v153_rocks_strip.json"):
+		_v153_rocks_tex = r_tex
+		var r_data: Dictionary = _read_json_dict("res://assets/rocks/v153_rocks_strip.json")
+		var r_entries: Variant = r_data.get("entries", [])
+		if r_entries is Array:
+			for red_var in (r_entries as Array):
+				var red: Dictionary = red_var as Dictionary
+				var rat := AtlasTexture.new()
+				rat.atlas = r_tex
+				rat.region = Rect2(float(red["x"]), float(red["y"]), float(red["w"]), float(red["h"]))
+				rat.filter_clip = true
+				_rock_cache.append(rat)
+
+
+func _read_json_dict(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {}
+	var f: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return {}
+	var raw: String = f.get_as_text()
+	f.close()
+	var parser := JSON.new()
+	if parser.parse(raw) == OK and parser.data is Dictionary:
+		return parser.data as Dictionary
+	return {}
+
+
+func get_v153_building_pool(category: String) -> Array[String]:
+	var out: Array[String] = []
+	if _v153_village_pools.has(category):
+		for item in (_v153_village_pools[category] as Array):
+			out.append(str(item))
+	return out
 
 
 func release_arena_cache() -> void:

@@ -160,7 +160,10 @@ const TRAIT_LABELS := {
 const MAX_KINGDOMS: int = 20
 const MAX_CITIES: int = 60
 const MAX_BUILDINGS: int = 440
-const MAX_AGENTS: int = 520
+const MAX_AGENTS: int = 520 # Hard ceiling including reserved priority hero/legend/king slots
+const AGENT_CAP_COMPACT: int = 220
+const AGENT_CAP_STANDARD: int = 320
+const AGENT_CAP_GRAND: int = 420
 const MAX_CARAVANS: int = 24
 const MAX_BIRDS: int = 16
 const MAX_GHOSTS: int = 16
@@ -329,7 +332,7 @@ var atlas_dirty: bool = true
 var diplo_dirty: bool = true
 
 var max_sim_ms_per_frame: float = 6.5
-var max_substeps_per_frame: int = 8
+var max_substeps_per_frame: int = 4
 var last_sim_ms: float = 0.0
 
 const _SLIDE_ANGLES_POS: Array[float] = [0.785, -0.785, 1.57, -1.57]
@@ -352,6 +355,9 @@ var _rr_parity: int = 0
 var _tick_parity: int = 0
 var _sim_tick_counter: int = 0
 var _dead_indices: Array[int] = []
+var _agent_tick_cursor: int = 0
+var _agent_slice_deadline_usec: int = 0
+var _agent_slice_in_progress: bool = false
 var _agent_idx_by_id: Dictionary = {}
 var _hash_buckets: Array = []
 var _dirty_buckets: Array[int] = []
@@ -416,6 +422,24 @@ func _max_cities_for_size() -> int:
 	if world.map_w <= 544:
 		return 22
 	return 36
+
+
+func _max_agents_for_size() -> int:
+	if world.map_w <= 400:
+		return AGENT_CAP_COMPACT
+	if world.map_w <= 544:
+		return AGENT_CAP_STANDARD
+	return AGENT_CAP_GRAND
+
+
+func _is_priority_agent_spec(role: String, is_hero: bool, is_captain: bool) -> bool:
+	return is_hero or is_captain or role == "leader" or role == "hero"
+
+
+func _reset_agent_cursor() -> void:
+	_agent_tick_cursor = 0
+	_agent_slice_in_progress = false
+	_agent_slice_deadline_usec = 0
 
 
 func _max_buildings_for_size() -> int:
@@ -528,6 +552,7 @@ func release_world_memory() -> void:
 	truce_years.clear()
 	_agent_idx_by_id.clear()
 	_dead_indices.clear()
+	_reset_agent_cursor()
 	for bi in range(_hash_buckets.size()):
 		(_hash_buckets[bi] as Array).clear()
 	_dirty_buckets.clear()
@@ -535,6 +560,7 @@ func release_world_memory() -> void:
 	_astar_hn.clear()
 	weather_creed.reset()
 	_sim_tick_counter = 0
+	_reset_agent_cursor()
 	_road_prune_pending = false
 	_road_prune_cooldown = 0.0
 	_sim_frame_accum = 0.0
@@ -578,6 +604,7 @@ func prepare_world_boot() -> void:
 	world.set_atlas(atlas)
 	weather_creed.reset()
 	_sim_tick_counter = 0
+	_reset_agent_cursor()
 
 
 func generate_terrain_step(seed_val: int = -1) -> void:
@@ -616,6 +643,7 @@ func _reset_sim_state() -> void:
 	_sim_tick_counter = 0
 	weather_creed.reset()
 	_dead_indices.clear()
+	_reset_agent_cursor()
 	for bi in range(_hash_buckets.size()):
 		(_hash_buckets[bi] as Array).clear()
 	_dirty_buckets.clear()
@@ -1024,6 +1052,15 @@ func _place_city_building(c: Dictionary, tile: Vector2i, is_center: bool) -> boo
 			if not bpool.is_empty():
 				sprite_name = str(bpool[rng.randi() % bpool.size()])
 				used_biome_override = true
+		elif (race == Race.HUMANS or race == Race.IRONKIN or race == Race.SYLVAN or race == Race.ASHVEIL) and rng.randf() < 0.42:
+			var c_tier: int = int(c.get("tier", 0))
+			var v153_cat: String = "civic" if (c_tier >= 2 and rng.randf() < 0.45) else ("workshop" if (c_tier >= 1 and rng.randf() < 0.65) else "residential")
+			var v153_pool: Array[String] = atlas.get_v153_building_pool(v153_cat)
+			if v153_pool.is_empty():
+				v153_pool = atlas.get_v153_building_pool("workshop")
+			if not v153_pool.is_empty():
+				var det_idx: int = posmod(tile.x * 73 + tile.y * 41 + int(c["id"]) * 17, v153_pool.size())
+				sprite_name = v153_pool[det_idx]
 	var tex_ref: Texture2D = atlas.get_building_tex(sprite_name)
 	if tex_ref == null and used_biome_override:
 		var race_pick: String = str(pool[rng.randi() % pool.size()])
@@ -1247,8 +1284,13 @@ func _hero_aura_for_race(race: int) -> String:
 
 
 func _spawn_agent(kingdom_id: int, city_id: int, race: int, role: String, wpos: Vector2, is_hero: bool, is_captain: bool = false) -> Dictionary:
-	if agents.size() >= MAX_AGENTS:
-		return {}
+	var is_prio: bool = _is_priority_agent_spec(role, is_hero, is_captain)
+	if is_prio:
+		if agents.size() >= MAX_AGENTS:
+			return {}
+	else:
+		if agents.size() >= _max_agents_for_size():
+			return {}
 	var aid: int = _next_agent_id
 	_next_agent_id += 1
 	var max_hp: float = 120.0 if is_hero else (58.0 if role == "soldier" else 30.0)
@@ -1656,7 +1698,7 @@ func _apply_wildlife_stats(a: Dictionary, sp: String) -> void:
 
 
 func _spawn_wildlife() -> void:
-	if agents.size() >= MAX_AGENTS:
+	if agents.size() >= _max_agents_for_size():
 		return
 	var margin: int = maxi(8, int(round(12.0 * _size_scale())))
 	for _i in range(64):
@@ -1690,16 +1732,19 @@ func step_budgeted(dt: float, speed_mult: float = 1.0, fixed_dt: float = 0.1) ->
 	_sim_frame_accum = minf(_sim_frame_accum + clamped_dt * speed_mult, fixed_dt * float(cap_steps))
 	var is_fast: bool = speed_mult >= 4.0
 	var steps_done: int = 0
+	var deadline_usec: int = t0_usec + int(max_sim_ms_per_frame * 1000.0)
+	_agent_slice_deadline_usec = deadline_usec
 	while _sim_frame_accum >= fixed_dt and steps_done < cap_steps:
 		_sim_frame_accum -= fixed_dt
 		_step_fast_internal(fixed_dt, is_fast)
 		steps_done += 1
 		var elapsed_ms: float = float(Time.get_ticks_usec() - t0_usec) * 0.001
-		if steps_done >= 1 and elapsed_ms >= max_sim_ms_per_frame:
+		if _agent_slice_in_progress or (steps_done >= 1 and elapsed_ms >= max_sim_ms_per_frame):
 			# Break the 8x spiral of death: discard runaway backlog when over CPU budget.
 			if _sim_frame_accum > fixed_dt * 2.0:
 				_sim_frame_accum = fixed_dt * 2.0
 			break
+	_agent_slice_deadline_usec = 0
 	if border_dirty or _border_slice_active:
 		var rem_ms: float = max_sim_ms_per_frame - float(Time.get_ticks_usec() - t0_usec) * 0.001
 		var slice_rows: int = 48 if rem_ms >= 2.0 else (24 if rem_ms >= 0.5 else 12)
@@ -2748,18 +2793,39 @@ func _try_spawn_caravan() -> void:
 			water_hits += 1
 	var mid_t: Vector2i = world.world_to_tile((pa + pb) * 0.5)
 	var is_boat: bool = (water_hits >= 4) or (water_hits >= 3 and world.is_water(mid_t.x, mid_t.y))
+	var spawn_pos: Vector2 = pa
+	if is_boat:
+		var found_w: Vector2 = _find_nearest_water_pos(pa, 12)
+		if found_w.x < 0.0:
+			is_boat = false
+		else:
+			spawn_pos = found_w
 	var k: Dictionary = get_kingdom(ka)
 	caravans.append({
-		"pos": pa,
-		"prev_pos": pa,
+		"pos": spawn_pos,
+		"prev_pos": spawn_pos,
 		"dest": pb,
 		"dest_kid": kb,
 		"kid": ka,
 		"kind": "boat" if is_boat else "cart",
 		"color": k["color"] as Color if not k.is_empty() else Color.GOLD,
 		"speed": 46.0 if is_boat else 32.0,
-		"facing": (pb - pa).normalized(),
+		"facing": (pb - spawn_pos).normalized(),
 	})
+
+
+func _find_nearest_water_pos(world_pos: Vector2, max_r: int) -> Vector2:
+	var ct: Vector2i = world.world_to_tile(world_pos)
+	for r in range(1, max_r + 1):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if abs(dx) != r and abs(dy) != r:
+					continue
+				var tx: int = ct.x + dx
+				var ty: int = ct.y + dy
+				if world.in_bounds(tx, ty) and world.is_water(tx, ty):
+					return world.tile_to_world(tx, ty)
+	return Vector2(-1.0, -1.0)
 
 
 func _tick_caravans(dt: float) -> void:
@@ -2803,6 +2869,32 @@ func _tick_caravans(dt: float) -> void:
 				elif r_ok:
 					steer_dir = (t_r * 0.72 + dir * 0.28).normalized()
 			var fpos: Vector2 = pos + steer_dir * spd * dt
+			var ft: Vector2i = world.world_to_tile(fpos)
+			if is_boat and not world.is_water(ft.x, ft.y):
+				# Keep boats strictly inside water tiles; avoid clipping shorelines.
+				if diff.length() <= 72.0:
+					var k1_b: Dictionary = get_kingdom(int(cv["kid"]))
+					var k2_b: Dictionary = get_kingdom(int(cv["dest_kid"]))
+					if not k1_b.is_empty():
+						k1_b["gold"] = float(k1_b["gold"]) + 18.0
+					if not k2_b.is_empty():
+						k2_b["gold"] = float(k2_b["gold"]) + 14.0
+						k2_b["food"] = float(k2_b["food"]) + 10.0
+					caravans.remove_at(i)
+					continue
+				else:
+					var t_l2 := Vector2(-dir.y, dir.x)
+					var alt_ok: bool = false
+					for cand_d in [t_l2, -t_l2, -dir]:
+						var ap: Vector2 = pos + (cand_d as Vector2) * spd * dt
+						var at: Vector2i = world.world_to_tile(ap)
+						if world.is_water(at.x, at.y):
+							fpos = ap
+							steer_dir = cand_d as Vector2
+							alt_ok = true
+							break
+					if not alt_ok:
+						fpos = pos
 			cv["pos"] = Vector2(
 				clampf(fpos.x, 8.0, float(world.world_w_px) - 8.0),
 				clampf(fpos.y, 8.0, float(world.world_h_px) - 8.0)
@@ -3702,22 +3794,40 @@ func _are_agents_hostile(my_kid: int, my_race: int, my_species: String, other: D
 func _tick_agents(dt: float, is_fast: bool) -> void:
 	_dead_indices.clear()
 	var agent_count: int = agents.size()
-	_rebuild_spatial_hash(agent_count)
+	if agent_count == 0:
+		_reset_agent_cursor()
+		return
+	var start_idx: int = clampi(_agent_tick_cursor, 0, agent_count - 1)
+	if start_idx == 0:
+		_rebuild_spatial_hash(agent_count)
+	var has_deadline: bool = (_agent_slice_deadline_usec > 0)
+	var processed: int = 0
+	var next_cursor: int = 0
+	var sliced_early: bool = false
 
-	for i in range(agent_count):
+	for i in range(start_idx, agent_count):
+		if has_deadline and processed >= 32 and (processed & 31) == 0:
+			if Time.get_ticks_usec() >= _agent_slice_deadline_usec:
+				next_cursor = i
+				sliced_early = true
+				break
+		processed += 1
 		var a: Dictionary = agents[i]
 		if float(a["hp"]) <= 0.0:
 			_dead_indices.append(i)
 			continue
+		var last_t: float = float(a.get("last_tick_t", total_sim_time - dt))
+		var eff_dt: float = clampf(total_sim_time - last_t, dt, 0.50)
+		a["last_tick_t"] = total_sim_time
 		a["prev_pos"] = a["pos"]
 		if float(a["cooldown"]) > 0.0:
-			a["cooldown"] = maxf(0.0, float(a["cooldown"]) - dt)
+			a["cooldown"] = maxf(0.0, float(a["cooldown"]) - eff_dt)
 		if float(a["atk_timer"]) > 0.0:
-			a["atk_timer"] = maxf(0.0, float(a["atk_timer"]) - dt)
+			a["atk_timer"] = maxf(0.0, float(a["atk_timer"]) - eff_dt)
 		if float(a["flash"]) > 0.0:
-			a["flash"] = maxf(0.0, float(a["flash"]) - dt * 3.0)
+			a["flash"] = maxf(0.0, float(a["flash"]) - eff_dt * 3.0)
 		if float(a.get("rally_cd", 0.0)) > 0.0:
-			a["rally_cd"] = maxf(0.0, float(a["rally_cd"]) - dt)
+			a["rally_cd"] = maxf(0.0, float(a["rally_cd"]) - eff_dt)
 
 		var pos: Vector2 = a["pos"] as Vector2
 		var role: String = str(a["role"])
@@ -3729,26 +3839,26 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 		var slow_mult: float = 1.0
 		var burn_t: float = float(a.get("burn_t", 0.0))
 		if burn_t > 0.0:
-			burn_t = maxf(0.0, burn_t - dt)
+			burn_t = maxf(0.0, burn_t - eff_dt)
 			a["burn_t"] = burn_t
-			a["hp"] = float(a["hp"]) - 3.6 * dt
+			a["hp"] = float(a["hp"]) - 3.6 * eff_dt
 			if (not is_fast) and (_tick_parity & 7) == (i & 7):
 				visual_fx_cue.emit("burn", pos + Vector2(0.0, -8.0), Color(1.0, 0.52, 0.14))
 		var poison_t: float = float(a.get("poison_t", 0.0))
 		if poison_t > 0.0:
-			poison_t = maxf(0.0, poison_t - dt)
+			poison_t = maxf(0.0, poison_t - eff_dt)
 			a["poison_t"] = poison_t
-			a["hp"] = float(a["hp"]) - 2.6 * dt
+			a["hp"] = float(a["hp"]) - 2.6 * eff_dt
 			if (not is_fast) and (_tick_parity & 7) == (i & 7):
 				visual_fx_cue.emit("poison", pos + Vector2(0.0, -8.0), Color(0.58, 0.96, 0.28))
 		var slow_t: float = float(a.get("slow_t", 0.0))
 		if slow_t > 0.0:
-			slow_t = maxf(0.0, slow_t - dt)
+			slow_t = maxf(0.0, slow_t - eff_dt)
 			a["slow_t"] = slow_t
 			slow_mult = 0.62
 		var stagger_t: float = float(a.get("stagger_t", 0.0))
 		if stagger_t > 0.0:
-			a["stagger_t"] = maxf(0.0, stagger_t - dt)
+			a["stagger_t"] = maxf(0.0, stagger_t - eff_dt)
 		if float(a["hp"]) <= 0.0:
 			weather_creed.on_agent_death(self, a)
 			_dead_indices.append(i)
@@ -3764,7 +3874,7 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 		# Thermal optimization: stagger idle wildlife on 4x/8x fast-forward frames!
 		if is_fast and role == "wildlife" and int(a["combat_target_id"]) < 0 and float(a["flash"]) <= 0.0 and ((i & 1) != (_tick_parity & 1)):
 			continue
-		var step_dt: float = (dt * 2.0) if (is_fast and role == "wildlife" and int(a["combat_target_id"]) < 0 and float(a["flash"]) <= 0.0) else dt
+		var step_dt: float = (eff_dt * 2.0) if (is_fast and role == "wildlife" and int(a["combat_target_id"]) < 0 and float(a["flash"]) <= 0.0) else eff_dt
 		var eval_ai: bool = (not is_fast) or ((i & 1) == _rr_parity)
 		var traits: Array = a.get("traits", []) as Array
 		var is_pacifist: bool = traits.has("PACIFIST")
@@ -3962,7 +4072,7 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 					a["goal"] = "RAID"
 					a["goal_label"] = "Besieging %s" % str(near_ec["name"])
 					_siege_city(near_ec, my_kid, float(a["dmg"]) * float(wpn.get("dmg_mult", 1.0)) * 1.15)
-			var think_step: float = dt * 2.0 if is_fast else dt
+			var think_step: float = eff_dt * 2.0 if is_fast else eff_dt
 			a["think_timer"] = float(a["think_timer"]) - think_step
 			if float(a["think_timer"]) <= 0.0:
 				_evaluate_agent_goal(a, pos, role, my_kid, my_race, traits, nem_id)
@@ -3970,7 +4080,17 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 		_steer_agent_smooth(a, pos, i, agent_count, my_species, my_race, role, slow_mult, step_dt)
 
 	for di in range(_dead_indices.size() - 1, -1, -1):
-		agents.remove_at(_dead_indices[di])
+		var rem_i: int = _dead_indices[di]
+		if rem_i >= 0 and rem_i < agents.size():
+			agents.remove_at(rem_i)
+			if rem_i < next_cursor:
+				next_cursor -= 1
+	if sliced_early and agents.size() > 0:
+		_agent_tick_cursor = clampi(next_cursor, 0, agents.size() - 1)
+		_agent_slice_in_progress = true
+	else:
+		_agent_tick_cursor = 0
+		_agent_slice_in_progress = false
 
 
 func _execute_weapon_attack(a: Dictionary, foe: Dictionary, wpn: Dictionary, wpn_id: String, self_idx: int, agent_count: int) -> void:
@@ -6089,6 +6209,7 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 	tornadoes.clear()
 	ghosts.clear()
 	_dead_indices.clear()
+	_reset_agent_cursor()
 	for bi in range(_hash_buckets.size()):
 		(_hash_buckets[bi] as Array).clear()
 	_dirty_buckets.clear()
@@ -6555,6 +6676,7 @@ func load_save_data(d: Dictionary) -> bool:
 	tornadoes.clear()
 	ghosts.clear()
 	_dead_indices.clear()
+	_reset_agent_cursor()
 	for bi in range(_hash_buckets.size()):
 		(_hash_buckets[bi] as Array).clear()
 	_dirty_buckets.clear()

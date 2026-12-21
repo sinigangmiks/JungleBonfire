@@ -403,12 +403,12 @@ func _apply_layout() -> void:
 
 	if _strip_panel != null:
 		var sx: float = pad_l if _arena_mode else _anchor_rect.position.x
-		var sy: float = (pad_t + 66.0) if _arena_mode else (_anchor_rect.position.y + _anchor_rect.size.y + 4.0)
-		var sw: float = 286.0 if _arena_mode else maxf(268.0, _anchor_rect.size.x)
+		var sy: float = (pad_t + 68.0) if _arena_mode else (_anchor_rect.position.y + _anchor_rect.size.y + 4.0)
+		var sw: float = 304.0 if _arena_mode else maxf(284.0, _anchor_rect.size.x)
 		if _err_banner != null and _err_banner.visible and sy < _err_banner.position.y + _err_banner.size.y + 4.0:
 			sy = _err_banner.position.y + _err_banner.size.y + 4.0
 		_strip_panel.position = Vector2(clampf(sx, pad_l, maxf(pad_l, vp_size.x - pad_r - sw)), sy)
-		_strip_panel.size = Vector2(sw, 22.0)
+		_strip_panel.size = Vector2(sw, 24.0)
 
 
 func _make_box_style(bg: Color, border: Color) -> StyleBoxFlat:
@@ -491,7 +491,7 @@ func _build_ui() -> void:
 	_strip_panel = PanelContainer.new()
 	_strip_panel.visible = false
 	_strip_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_strip_panel.add_theme_stylebox_override("panel", _make_box_style(Color(0.06, 0.05, 0.04, 0.86), Color(0.55, 0.44, 0.24, 0.72)))
+	_strip_panel.add_theme_stylebox_override("panel", _make_box_style(Color(0.05, 0.04, 0.03, 0.92), Color(0.72, 0.56, 0.30, 0.86)))
 	var srow := HBoxContainer.new()
 	srow.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	srow.add_theme_constant_override("separation", 5)
@@ -506,8 +506,8 @@ func _build_ui() -> void:
 	_strip_lbl.clip_text = true
 	_strip_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_strip_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_strip_lbl.add_theme_font_size_override("font_size", 9)
-	_strip_lbl.add_theme_color_override("font_color", Color(0.92, 0.89, 0.78))
+	_strip_lbl.add_theme_font_size_override("font_size", 11)
+	_strip_lbl.add_theme_color_override("font_color", Color(0.96, 0.94, 0.86))
 	if body_font != null:
 		_strip_lbl.add_theme_font_override("font", body_font)
 	_strip_lbl.text = "WORLD Y0 | P0 | Sub 0 | Swim 0"

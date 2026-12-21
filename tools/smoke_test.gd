@@ -1,6 +1,6 @@
 extends SceneTree
 
-## Living Realms v15.3.2 — Headless Smoke Test.
+## Living Realms v15.3.3 — Headless Smoke Test.
 ## Validates version constants, export_presets.cfg & project.godot guardrails, curated
 ## assets/fonts & assets/audio manifests, AudioSystem lifecycle/cooldowns/throttling,
 ## rectangular 2:1 WorldGen Compact/Standard/Grand presets, RealmWorldSim step_budgeted()
@@ -922,14 +922,14 @@ func _verify_standalone_splash() -> void:
 
 
 func _run_all() -> void:
-	print("=== Living Realms v15.3.2 Headless Smoke Test ===")
+	print("=== Living Realms v15.3.3 Headless Smoke Test ===")
 
 	# 1. Version & save schema constants
 	var app_ver_var: Variant = _read_script_const("res://src/autoload/GameConstants.gd", "GameConstants", "APP_VERSION")
 	var schema_var: Variant = _read_script_const("res://src/autoload/SaveManager.gd", "SaveManager", "SAVE_SCHEMA_VERSION")
 	var app_ver: String = str(app_ver_var) if app_ver_var != null else ""
 	var save_schema: int = int(schema_var) if schema_var != null else -1
-	_check(app_ver == "15.3.2", "GameConstants.APP_VERSION == 15.3.2", "got '%s'" % app_ver)
+	_check(app_ver == "15.3.3", "GameConstants.APP_VERSION == 15.3.3", "got '%s'" % app_ver)
 	_check(save_schema == 7, "SaveManager.SAVE_SCHEMA_VERSION == 7", "got %d" % save_schema)
 
 	# 1b. v15.2.0 Fonts, Audio assets & AudioSystem lifecycle
@@ -1360,7 +1360,7 @@ func _run_all() -> void:
 	var pg_text: String = pg_file.get_as_text() if pg_file != null else ""
 	if pg_file != null:
 		pg_file.close()
-	_check(pg_text.contains('config/version="15.3.2"'), 'project.godot preserves config/version="15.3.2"')
+	_check(pg_text.contains('config/version="15.3.3"'), 'project.godot preserves config/version="15.3.3"')
 	_check(pg_text.contains("boot_splash/stretch_mode=4"), "project.godot preserves boot_splash/stretch_mode=4")
 	_check(not pg_text.contains("boot_splash/fullsize"), "project.godot omits boot_splash/fullsize")
 	_check(pg_text.contains("viewport/hdr_2d=false"), "project.godot preserves viewport/hdr_2d=false")
@@ -1373,7 +1373,7 @@ func _run_all() -> void:
 	var ep_text: String = ep_file.get_as_text() if ep_file != null else ""
 	if ep_file != null:
 		ep_file.close()
-	_check(ep_text.contains('version/name="15.3.2"'), 'export_presets.cfg has version/name="15.3.2"')
+	_check(ep_text.contains('version/name="15.3.3"'), 'export_presets.cfg has version/name="15.3.3"')
 	_check(ep_text.contains('exclude_filter="addons/*'), 'export_presets.cfg exclude_filter includes "addons/*"')
 	_check(ep_text.contains('include_filter="*.json"'), 'export_presets.cfg has include_filter="*.json"')
 
@@ -1625,4 +1625,92 @@ func _verify_v1532_live_arena(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	m2.close_coliseum()
 	m2.get_parent().remove_child(m2)
 	m2.queue_free()
+	await process_frame
+
+	await _verify_v1533_polish(sim_w, atlas)
+
+
+func _verify_v1533_polish(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
+	# 1. Explicit v1531_rpg_icons getters return non-null textures for archetype & Chronicle slots
+	for arch_id: String in ["arcanist", "marksman", "berserker", "cleric_knight", "shadow_lurker", "warden", "spellblade"]:
+		_check(atlas.get_archetype_icon(arch_id) != null, "v15.3.3 get_archetype_icon(%s) non-null" % arch_id)
+	for ck: String in ["book", "relic", "sword", "bow", "shield", "build", "mine", "food", "magic"]:
+		_check(atlas.get_chronicle_rpg_icon(ck) != null, "v15.3.3 get_chronicle_rpg_icon(%s) non-null" % ck)
+
+	# 2. Crowd roar & grunt/special_charge cooldowns hold across rapid back-to-back triggers
+	_check(int(AudioSystem.SFX_COOLDOWN_MS.get("crowd_cheer", 0)) >= 4000, "v15.3.3 AudioSystem crowd_cheer cooldown >= 4000ms")
+	_check(int(AudioSystem.SFX_COOLDOWN_MS.get("special_charge", 0)) >= 3000, "v15.3.3 AudioSystem special_charge cooldown >= 3000ms")
+
+	var m3 := ColiseumModal.new()
+	root.add_child(m3)
+	m3.setup(sim_w, atlas, null)
+	m3.launch_bout("1v1", 0, 1, "relic_trophy")
+	m3.call("_finish_curtain_to_arena")
+	var an3: ColiseumArena = m3.get("_arena_node") as ColiseumArena
+
+	# 3. CrowdCanvas points stay within curved tier bounds & outside foreground column exclusion boxes
+	var cc: Node = an3.get("_crowd_canvas") as Node
+	var specs: Array = cc.get("specs") as Array
+	_check(specs.size() >= ColiseumArena.CROWD_HIGH - 8, "v15.3.3 CrowdCanvas populated %d spectators" % specs.size())
+	var bad_tier: int = 0
+	var bad_col: int = 0
+	for sd_v in specs:
+		var sd: Dictionary = sd_v as Dictionary
+		var px: float = float(sd["x"])
+		var py: float = float(sd["y"])
+		var tier: int = int(sd.get("tier", 0))
+		var ts: Dictionary = ColiseumArena.get_crowd_tier_spec(tier)
+		var nx: float = (px - ColiseumArena.OVAL_CX) / float(ts["rx"])
+		var ny: float = (py - float(ts["cy"])) / float(ts["ry"])
+		if absf(sqrt(nx * nx + ny * ny) - 1.0) > 0.08:
+			bad_tier += 1
+		if ColiseumArena.is_point_behind_fg_column(px, py):
+			bad_col += 1
+	_check(bad_tier == 0, "v15.3.3 all CrowdCanvas spectators aligned to curved tier rows", "bad=%d" % bad_tier)
+	_check(bad_col == 0, "v15.3.3 no CrowdCanvas spectators overlap foreground columns", "bad=%d" % bad_col)
+
+	# Verify SFX cooldown suppression inside ColiseumArena
+	var blocked0: int = int(an3.get_debug_info().get("sfx_blocked", 0))
+	an3.call("_emit_sfx", "crowd_cheer", ColiseumArena.OVAL_CX, -4.0)
+	an3.call("_emit_sfx", "crowd_cheer", ColiseumArena.OVAL_CX, -4.0)
+	an3.call("_emit_sfx", "special_charge", ColiseumArena.OVAL_CX, -5.0)
+	an3.call("_emit_sfx", "special_charge", ColiseumArena.OVAL_CX, -5.0)
+	var blocked1: int = int(an3.get_debug_info().get("sfx_blocked", 0))
+	_check(blocked1 >= blocked0 + 2, "v15.3.3 rapid crowd_cheer & special_charge triggers suppressed by cooldown", "b0=%d b1=%d" % [blocked0, blocked1])
+
+	# Verify K.O. cheer bypasses crowd_cheer 4500ms cooldown via ko_cheer
+	var ko_keys: Array[String] = []
+	var ko_cb := func(k: String, _wx: float, _v: float) -> void:
+		ko_keys.append(k)
+	an3.arena_sfx_event.connect(ko_cb)
+	an3.call("_emit_sfx", "crowd_cheer", ColiseumArena.OVAL_CX, -1.5, true)
+	an3.arena_sfx_event.disconnect(ko_cb)
+	_check(ko_keys.has("ko_cheer"), "v15.3.3 K.O. cheer bypasses 4500ms crowd_cheer cooldown")
+
+	# 4. Sudden Death activates cleanly past threshold without breaking bout_finished or VFX cleanup
+	an3.skip_walkout()
+	an3.set("_elapsed", ColiseumArena.SUDDEN_DEATH_TIME + 0.2)
+	an3.step_sim(0.05)
+	_check(an3.is_sudden_death(), "v15.3.3 Sudden Death activates past %.0fs threshold" % ColiseumArena.SUDDEN_DEATH_TIME)
+	_check(an3.get_active_oval_margin() > 18.0, "v15.3.3 Sudden Death shrinks effective oval range")
+	m3.call("_refresh_arena_hud")
+	var r_lbl: Label = m3.get("_round_lbl") as Label
+	_check(r_lbl != null and r_lbl.text == "SUDDEN DEATH", "v15.3.3 Sudden Death updates HUD round label")
+	var g3: int = 0
+	while not an3.is_match_done() and g3 < 2000:
+		an3.step_sim(0.05)
+		g3 += 1
+	_check(an3.is_match_done(), "v15.3.3 Sudden Death bout finishes cleanly")
+	_check(int(an3.get_debug_info().get("vfx", 1)) == 0, "v15.3.3 Sudden Death victory clears all VFX")
+
+	# Verify next bout resets Sudden Death label, vignette, and flag
+	an3.setup_match(m3.get("_active_match") as Dictionary, atlas, "relic_trophy")
+	m3.call("_prepare_arena_hud")
+	m3.call("_refresh_arena_hud")
+	_check(not an3.is_sudden_death(), "v15.3.3 next bout resets sudden_death flag")
+	_check(r_lbl != null and r_lbl.text != "SUDDEN DEATH", "v15.3.3 next bout restores HUD round label")
+
+	m3.close_coliseum()
+	m3.get_parent().remove_child(m3)
+	m3.queue_free()
 	await process_frame

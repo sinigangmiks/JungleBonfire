@@ -57,20 +57,20 @@ const SFX_COOLDOWN_MS: Dictionary = {
 	"quake": 380,
 	"lightning": 350,
 	"meteor": 350,
-	"sword_hit": 260,
-	"arrow_hit": 260,
-	"bow_release": 260,
-	"spell_cast": 280,
-	"spell_hit": 260,
-	"parry_clang": 280,
-	"heavy_hit": 300,
+	"sword_hit": 320,
+	"arrow_hit": 280,
+	"bow_release": 300,
+	"spell_cast": 300,
+	"spell_hit": 320,
+	"parry_clang": 350,
+	"heavy_hit": 420,
 	"lava_vent": 350,
-	"crowd_cheer": 380,
-	"crowd_gasp": 350,
-	"crit_impact": 300,
-	"dodge_whoosh": 260,
-	"special_charge": 3000,
-	"body_thud": 450,
+	"crowd_cheer": 4500,
+	"crowd_gasp": 3800,
+	"crit_impact": 380,
+	"dodge_whoosh": 350,
+	"special_charge": 3500,
+	"body_thud": 850,
 	"walkout_confirm": 160,
 	"ui_back": 100,
 	"bout_horn": 350,
@@ -810,7 +810,7 @@ func play(sfx_name: String, vol_db: float = -8.0) -> void:
 	play_sfx(sfx_name, 0.0, vol_db)
 
 
-func play_sfx(id: String, pan: float = 0.0, vol_db: float = 0.0) -> void:
+func play_sfx(id: String, pan: float = 0.0, vol_db: float = 0.0, force: bool = false) -> void:
 	if muted or not sfx_enabled or id.is_empty() or _players.is_empty():
 		return
 	var canon: String = str(SFX_ALIASES.get(id, id))
@@ -822,7 +822,7 @@ func play_sfx(id: String, pan: float = 0.0, vol_db: float = 0.0) -> void:
 
 	var now_ms: int = Time.get_ticks_msec()
 	var cooldown_ms: int = int(SFX_COOLDOWN_MS.get(canon, 250))
-	if _last_play_ms.has(canon) and (now_ms - int(_last_play_ms[canon])) < cooldown_ms:
+	if (not force) and _last_play_ms.has(canon) and (now_ms - int(_last_play_ms[canon])) < cooldown_ms:
 		cooldown_blocked_count += 1
 		return
 
@@ -872,7 +872,7 @@ func play_sfx(id: String, pan: float = 0.0, vol_db: float = 0.0) -> void:
 	else:
 		chosen.bus = BUS_SFX
 
-	var pitch: float = lerpf(0.93, 1.07, _rand01())
+	var pitch: float = lerpf(0.88, 1.12, _rand01())
 	var vol_jitter: float = lerpf(-1.5, 0.8, _rand01())
 	chosen.stream = stream
 	chosen.pitch_scale = pitch

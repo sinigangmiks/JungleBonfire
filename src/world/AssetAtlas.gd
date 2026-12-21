@@ -1427,6 +1427,60 @@ func get_rpg_icon(key: String) -> Texture2D:
 	return null
 
 
+func get_archetype_icon(arch_id: String) -> Texture2D:
+	var icon_key: String = "sword"
+	match arch_id.to_lower():
+		"arcanist":
+			icon_key = "staff"
+		"marksman":
+			icon_key = "bow"
+		"berserker":
+			icon_key = "axe"
+		"cleric_knight":
+			icon_key = "large_full_flask"
+		"shadow_lurker":
+			icon_key = "scissors"
+		"warden":
+			icon_key = "wooden_shield"
+		"spellblade":
+			icon_key = "sword"
+	return get_rpg_icon(icon_key)
+
+
+func get_chronicle_rpg_icon(icon_key: String) -> Texture2D:
+	match icon_key.to_lower():
+		"book", "chronicle", "era", "age":
+			return get_rpg_icon("book")
+		"relic", "treasure", "loot":
+			return get_rpg_icon("key")
+		"sword", "war", "battle":
+			return get_rpg_icon("sword")
+		"bow", "raid":
+			return get_rpg_icon("bow")
+		"shield", "defense", "alliance", "peace":
+			return get_rpg_icon("wooden_shield")
+		"armor", "iron", "forge":
+			return get_rpg_icon("iron_armor")
+		"helm", "king", "leader", "hero":
+			return get_rpg_icon("iron_helmet")
+		"mine", "ore", "quarry":
+			return get_rpg_icon("pickaxe")
+		"build", "city", "wonder":
+			return get_rpg_icon("hammer")
+		"food", "feast", "harvest":
+			return get_rpg_icon("raw_steak")
+		"wood", "lumber", "forest":
+			return get_rpg_icon("log")
+		"magic", "spell", "curse":
+			return get_rpg_icon("staff")
+		"fire", "flame", "eruption", "plague":
+			return get_rpg_icon("torch")
+		"axe":
+			return get_rpg_icon("axe")
+		_:
+			return get_rpg_icon(icon_key)
+
+
 func release_arena_cache() -> void:
 	_arena_portrait_cache.clear()
 	_arena_clip_cache.clear()

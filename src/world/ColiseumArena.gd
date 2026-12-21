@@ -38,6 +38,35 @@ const PORTAL_FH: int = 56
 const CROWD_LOW: int = 56
 const CROWD_MED: int = 108
 const CROWD_HIGH: int = 168
+const SUDDEN_DEATH_TIME: float = 28.0
+
+## Exact foreground stone-column exclusion boxes so spectators never clip through columns.
+const CROWD_COLUMN_EXCLUSIONS: Array[Rect2] = [
+	Rect2(30.0, 99.0, 64.0, 108.0),   # col_0 (62, 152, sc 0.56)
+	Rect2(128.0, 88.0, 56.0, 94.0),   # col_1 (156, 134, sc 0.48)
+	Rect2(456.0, 88.0, 56.0, 94.0),   # col_2 (484, 134, sc 0.48)
+	Rect2(546.0, 99.0, 64.0, 108.0),  # col_3 (578, 152, sc 0.56)
+]
+
+
+static func get_crowd_tier_spec(tier: int) -> Dictionary:
+	var t: int = clampi(tier, 0, 3)
+	return {
+		"rx": OVAL_RX + 96.0 - float(t) * 19.0 - 8.0,
+		"ry": OVAL_RY + 82.0 - float(t) * 14.0 - 5.0,
+		"cy": OVAL_CY - 20.0 + float(t) * 5.0,
+	}
+
+
+static func get_crowd_column_exclusions() -> Array[Rect2]:
+	return CROWD_COLUMN_EXCLUSIONS
+
+
+static func is_point_behind_fg_column(px: float, py: float) -> bool:
+	for r: Rect2 in CROWD_COLUMN_EXCLUSIONS:
+		if r.has_point(Vector2(px, py)):
+			return true
+	return false
 
 const VFX_POOL_SIZE: int = 24
 const SPARK_POOL_SIZE: int = 44
@@ -205,6 +234,7 @@ var _interventions_used: int = 0
 var _beast_spawned: bool = false
 var _beast_toggle: int = 0
 var _winner_side: int = -1
+var _sudden_death: bool = false
 var _is_grand_final: bool = false
 var _rng_state: int = 133791
 var _summary: Dictionary = {}
@@ -299,6 +329,7 @@ func get_debug_info() -> Dictionary:
 		"frame": _live_frame_count,
 		"vfx": vfx_cnt,
 		"sfx_blocked": _sfx_blocked_count,
+		"sudden_death": _sudden_death,
 	}
 
 
@@ -350,6 +381,16 @@ func get_unit_state(side: int) -> Dictionary:
 		"pref_range": float(u["pref_range"]),
 		"dead": bool(u["dead"]),
 	}
+
+
+func is_sudden_death() -> bool:
+	return _sudden_death
+
+
+func get_active_oval_margin() -> float:
+	if not _sudden_death or _phase != 2:
+		return 18.0
+	return 18.0 + minf(78.0, maxf(0.0, _elapsed - SUDDEN_DEATH_TIME) * 2.8)
 
 
 func get_last_vignette_pulse() -> String:
@@ -481,6 +522,8 @@ func _build_amphitheater_backdrop() -> void:
 	_backdrop_layer.add_child(wall_face)
 
 	# Gothicvania stone colonnade columns flanking the amphitheater!
+	# Drawn at z_index = 12 so CrowdLayer (z=0) stays strictly BEHIND foreground stone faces
+	# while Fighters (y ~ 210..320) and OverlayLayer (z=600) remain cleanly in front.
 	for col_spec in [
 		["col_0", 62.0, 152.0, 0.56],
 		["col_1", 156.0, 134.0, 0.48],
@@ -492,6 +535,7 @@ func _build_amphitheater_backdrop() -> void:
 		csp.scale = Vector2(float(col_spec[3]), float(col_spec[3]))
 		csp.modulate = Color(0.95, 0.86, 0.72, 0.96)
 		csp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		csp.z_index = 12
 		csp.visible = false
 		_backdrop_layer.add_child(csp)
 		_stage_sprites[str(col_spec[0])] = csp
@@ -504,6 +548,7 @@ func _build_amphitheater_backdrop() -> void:
 		psp.position = Vector2(px, py)
 		psp.scale = Vector2(0.72, 0.72)
 		psp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		psp.z_index = 10
 		psp.visible = false
 		_backdrop_layer.add_child(psp)
 		_stage_sprites["pc_prop_%d" % pr_idx] = psp
@@ -513,6 +558,7 @@ func _build_amphitheater_backdrop() -> void:
 	_portal_glow.polygon = _make_ellipse_pts(36.0, 26.0, 20)
 	_portal_glow.position = Vector2(PORTAL_X, PORTAL_Y)
 	_portal_glow.color = Color(0.95, 0.24, 0.18, 0.0)
+	_portal_glow.z_index = 10
 	_backdrop_layer.add_child(_portal_glow)
 
 	_portal_sprite = Sprite2D.new()
@@ -521,6 +567,7 @@ func _build_amphitheater_backdrop() -> void:
 	_portal_sprite.region_enabled = true
 	_portal_sprite.region_rect = Rect2(0, 0, PORTAL_FW, PORTAL_FH)
 	_portal_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_portal_sprite.z_index = 11
 	_portal_sprite.visible = false
 	_backdrop_layer.add_child(_portal_sprite)
 
@@ -532,6 +579,7 @@ func _build_amphitheater_backdrop() -> void:
 		bp.polygon = PackedVector2Array([Vector2(-9, 0), Vector2(9, 0), Vector2(9, 26), Vector2(0, 34), Vector2(-9, 26)])
 		bp.position = Vector2(bx, 186.0 if (bx < 150.0 or bx > 490.0) else 174.0)
 		bp.color = Color(0.82, 0.22, 0.18) if bx < OVAL_CX else Color(0.22, 0.56, 0.90)
+		bp.z_index = 13
 		_backdrop_layer.add_child(bp)
 		var trim := Line2D.new()
 		trim.points = PackedVector2Array([Vector2(-9, 0), Vector2(9, 0), Vector2(9, 26), Vector2(0, 34), Vector2(-9, 26), Vector2(-9, 0)])
@@ -552,17 +600,20 @@ func _build_amphitheater_backdrop() -> void:
 		stand.size = Vector2(10.0, 14.0)
 		stand.position = Vector2(br_x - 5.0, br_y - 2.0)
 		stand.color = Color(0.20, 0.15, 0.12)
+		stand.z_index = 14
 		_backdrop_layer.add_child(stand)
 		var halo := Polygon2D.new()
 		halo.polygon = _make_ellipse_pts(26.0, 16.0, 16)
 		halo.position = Vector2(br_x, br_y - 8.0)
 		halo.color = Color(1.0, 0.62, 0.18, 0.16)
+		halo.z_index = 14
 		_backdrop_layer.add_child(halo)
 		var fsp := Sprite2D.new()
 		fsp.position = Vector2(br_x, br_y - 12.0)
 		fsp.scale = Vector2(1.05, 1.05)
 		fsp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		fsp.region_enabled = true
+		fsp.z_index = 15
 		fsp.visible = false
 		_backdrop_layer.add_child(fsp)
 		_brazier_sprites.append({"sprite": fsp, "halo": halo, "phase": float(bi) * 1.4, "clip": "brazier_fire_1" if (bi % 2 == 0) else "brazier_fire_2"})
@@ -648,38 +699,59 @@ func _populate_crowd_specs() -> void:
 	var entries: Dictionary = meta.get("entries", {}) as Dictionary
 	var specs: Array[Dictionary] = []
 	if tex != null and not roles.is_empty():
-		var rc: int = 817291
-		for i in range(CROWD_HIGH):
-			var tier: int = i % 4
-			rc = int((rc * 1103515245 + 12345) & 0x7FFFFFFF)
-			var u_f: float = float(rc % 1000) / 1000.0
-			var ang: float = lerpf(-PI * 0.96, -PI * 0.04, u_f)
-			if absf(ang + PI * 0.5) < 0.15:
-				ang += (-0.17 if (i % 2 == 0) else 0.17)
-			var rx_s: float = 264.0 + float(tier) * 20.0
-			var ry_s: float = 70.0 + float(tier) * 14.0
-			var bx: float = OVAL_CX + cos(ang) * rx_s
-			var by: float = (OVAL_CY - 12.0 - float(tier) * 5.0) + sin(ang) * ry_s
-			var role_d: Dictionary = roles[i % roles.size()] as Dictionary
-			var b_ent: Dictionary = entries.get(str(role_d["base"]), {}) as Dictionary
-			var m_ent: Dictionary = entries.get(str(role_d["mask"]), {}) as Dictionary
-			var side: int = 0 if bx < OVAL_CX else 1
-			var shade: float = 0.78 + float(3 - tier) * 0.07
-			specs.append({
-				"x": bx, "y": by, "ang": ang, "side": side,
-				"phase": float(i) * 0.53,
-				"shade": shade,
-				"neutral_mix": float(i % 5) * 0.10,
-				"sc": 1.0 + float(3 - tier) * 0.06,
-				"flip": (bx > OVAL_CX),
-				"bx": float(b_ent.get("x", 0)),
-				"by": float(b_ent.get("y", 0)),
-				"mx": float(m_ent.get("x", 0)),
-				"my": float(m_ent.get("y", 0)),
-				"cw": float(role_d.get("cw", 16)),
-				"ch": float(role_d.get("ch", 16)),
-				"frames": int(role_d.get("frames", 4)),
-			})
+		# Snap spectators evenly onto the 4 curved amphitheater step rows (top/back -> front/low),
+		# strictly excluding foreground stone columns and the center portal archway.
+		var tier_counts: Array[int] = [44, 42, 42, 40] # sums to CROWD_HIGH (168)
+		var seat_idx: int = 0
+		for tier in range(4):
+			var ts: Dictionary = get_crowd_tier_spec(tier)
+			var rx_s: float = float(ts["rx"])
+			var ry_s: float = float(ts["ry"])
+			var cy_s: float = float(ts["cy"])
+			var row_cap: int = tier_counts[tier]
+			var valid_angles: Array[float] = []
+			var sample_steps: int = row_cap * 3
+			for s in range(sample_steps):
+				var u_f: float = (float(s) + 0.5) / float(sample_steps)
+				var ang: float = lerpf(-PI * 0.94, -PI * 0.06, u_f)
+				if absf(ang + PI * 0.5) < 0.16:
+					continue
+				var tx: float = OVAL_CX + cos(ang) * rx_s
+				var ty: float = cy_s + sin(ang) * ry_s
+				if tx < 10.0 or tx > STAGE_W - 10.0 or ty < 86.0:
+					continue
+				if is_point_behind_fg_column(tx, ty):
+					continue
+				valid_angles.append(ang)
+			if valid_angles.is_empty():
+				continue
+			for r_i in range(row_cap):
+				var pick_f: float = (float(r_i) + 0.5) / float(row_cap)
+				var vi: int = clampi(int(floor(pick_f * float(valid_angles.size()))), 0, valid_angles.size() - 1)
+				var ang: float = valid_angles[vi]
+				var bx: float = roundf(OVAL_CX + cos(ang) * rx_s)
+				var by: float = roundf(cy_s + sin(ang) * ry_s)
+				var role_d: Dictionary = roles[seat_idx % roles.size()] as Dictionary
+				var b_ent: Dictionary = entries.get(str(role_d["base"]), {}) as Dictionary
+				var m_ent: Dictionary = entries.get(str(role_d["mask"]), {}) as Dictionary
+				var side: int = 0 if bx < OVAL_CX else 1
+				var shade: float = 0.72 + float(tier) * 0.08
+				specs.append({
+					"x": bx, "y": by, "ang": ang, "side": side, "tier": tier,
+					"phase": float(seat_idx) * 0.53,
+					"shade": shade,
+					"neutral_mix": float(seat_idx % 5) * 0.10,
+					"sc": 0.92 + float(tier) * 0.05,
+					"flip": (bx > OVAL_CX),
+					"bx": float(b_ent.get("x", 0)),
+					"by": float(b_ent.get("y", 0)),
+					"mx": float(m_ent.get("x", 0)),
+					"my": float(m_ent.get("y", 0)),
+					"cw": float(role_d.get("cw", 16)),
+					"ch": float(role_d.get("ch", 16)),
+					"frames": int(role_d.get("frames", 4)),
+				})
+				seat_idx += 1
 	_crowd_canvas.specs = specs
 	_crowd_canvas.active_count = _active_crowd_count
 	_crowd_canvas.queue_redraw()
@@ -770,9 +842,10 @@ func _apply_stage_atlas() -> void:
 			_stage_sprites[str(ds_pair[0])] = dsp
 
 
-func _clamp_to_oval(px: float, py: float, margin: float = 18.0) -> Vector2:
-	var rx: float = maxf(24.0, OVAL_RX - margin)
-	var ry: float = maxf(16.0, OVAL_RY - margin * 0.45)
+func _clamp_to_oval(px: float, py: float, margin: float = -1.0) -> Vector2:
+	var eff_m: float = get_active_oval_margin() if margin < 0.0 else margin
+	var rx: float = maxf(48.0, OVAL_RX - eff_m)
+	var ry: float = maxf(24.0, OVAL_RY - eff_m * 0.45)
 	var dx: float = (px - OVAL_CX) / rx
 	var dy: float = (py - OVAL_CY) / ry
 	var d2: float = dx * dx + dy * dy
@@ -997,14 +1070,29 @@ func _rand_range(lo: float, hi: float) -> float:
 	return lerpf(lo, hi, _randf())
 
 
-func _emit_sfx(key: String, wx: float, vol_db: float = -4.0) -> void:
+func _emit_sfx(key: String, wx: float, vol_db: float = -4.0, force: bool = false) -> void:
 	var now_ms: int = Time.get_ticks_msec()
-	var cd_ms: int = 3000 if key == "special_charge" else (450 if key == "body_thud" else 180)
-	if _last_sfx_ms.has(key) and (now_ms - int(_last_sfx_ms[key])) < cd_ms:
+	var cd_ms: int = 220
+	match key:
+		"crowd_cheer":
+			cd_ms = 4500
+		"crowd_gasp":
+			cd_ms = 3800
+		"special_charge":
+			cd_ms = 3500
+		"body_thud":
+			cd_ms = 850
+		"heavy_hit":
+			cd_ms = 420
+		"sword_hit", "spell_hit", "bow_release", "spell_cast":
+			cd_ms = 300
+		"dodge_whoosh", "parry_clang":
+			cd_ms = 350
+	if (not force) and _last_sfx_ms.has(key) and (now_ms - int(_last_sfx_ms[key])) < cd_ms:
 		_sfx_blocked_count += 1
 		return
 	_last_sfx_ms[key] = now_ms
-	arena_sfx_event.emit(key, wx, vol_db)
+	arena_sfx_event.emit("ko_cheer" if (force and key == "crowd_cheer") else key, wx, vol_db)
 
 
 func _pulse_vignette(col: Color, alpha: float, kind: String) -> void:
@@ -1062,6 +1150,7 @@ func setup_match(match_data: Dictionary, atlas: AssetAtlas, stake_id: String) ->
 	_beast_spawned = false
 	_beast_toggle = 0
 	_winner_side = -1
+	_sudden_death = false
 	_summary = {}
 	_elapsed = 0.0
 	_live_frame_count = 0
@@ -1271,6 +1360,7 @@ func get_hud_state() -> Dictionary:
 		"phase": _phase,
 		"interventions_used": _interventions_used,
 		"beast_active": bool(beast["active"]) and not bool(beast["dead"]),
+		"sudden_death": _sudden_death,
 		"done": (_phase == 4),
 	}
 
@@ -1462,6 +1552,12 @@ func step_sim(dt: float) -> void:
 		if bool(_units[2]["active"]) and not bool(_units[2]["dead"]):
 			_step_combat_ai(2, s_dt)
 		_step_projectiles(s_dt)
+		if not _sudden_death and _elapsed >= SUDDEN_DEATH_TIME:
+			_sudden_death = true
+			_spawn_popup(OVAL_CX, 140.0, "SUDDEN DEATH!", Color(1.0, 0.28, 0.22))
+			_pulse_vignette(Color(0.92, 0.12, 0.10), 0.34, "sudden_death")
+			_emit_sfx("crowd_gasp", OVAL_CX, -3.0)
+			arena_log_event.emit("SUDDEN DEATH! Damage rising & ring closing!", Color(1.0, 0.36, 0.28))
 		if _elapsed >= 75.0:
 			var hp_a_r: float = float(_units[0]["hp"]) / maxf(1.0, float(_units[0]["max_hp"]))
 			var hp_b_r: float = float(_units[1]["hp"]) / maxf(1.0, float(_units[1]["max_hp"]))
@@ -1815,7 +1911,8 @@ func _resolve_hit(attacker_side: int, target_side: int, base_dmg: float, is_spec
 
 	var bless_mult: float = 1.30 if float(att["bless_t"]) > 0.0 else 1.0
 	var sp_mult: float = 1.75 if is_special else 1.0
-	var dmg: float = base_dmg * bless_mult * sp_mult * _rand_range(0.86, 1.14)
+	var sd_mult: float = 1.0 + clampf((_elapsed - SUDDEN_DEATH_TIME) * 0.05, 0.0, 1.5) if _sudden_death else 1.0
+	var dmg: float = base_dmg * bless_mult * sp_mult * sd_mult * _rand_range(0.86, 1.14)
 	var parry_ch: float = clampf(0.08 + float(tgt["agi"]) * 0.003 + float(tgt["parry_bonus"]), 0.06, 0.26)
 	var crit_ch: float = clampf(0.12 + float(att["agi"]) * 0.004 + float(att["crit_bonus"]) + (0.10 if float(att["bless_t"]) > 0.0 else 0.0), 0.10, 0.38)
 	var roll: float = _randf()
@@ -1918,7 +2015,7 @@ func _end_bout(winner_side: int) -> void:
 	_trigger_shockwave(float(w["x"]), float(w["y"]), Color(1.0, 0.88, 0.32, 0.96))
 	_launch_confetti(float(w["x"]), float(w["y"]) - 52.0, w["color"] as Color)
 	_spawn_popup(float(w["x"]), float(w["y"]) - 74.0, "K.O.!", Color(1.0, 0.88, 0.30))
-	_emit_sfx("crowd_cheer", OVAL_CX, -1.5)
+	_emit_sfx("crowd_cheer", OVAL_CX, -1.5, true)
 
 
 func _launch_confetti(ox: float, oy: float, team_col: Color) -> void:
@@ -2045,6 +2142,13 @@ func _step_atmosphere(dt: float) -> void:
 		_crowd_canvas.hype = _crowd_hype
 		_crowd_canvas.crowd_state = _crowd_state
 		_crowd_canvas.queue_redraw()
+
+	if _sudden_death and _phase == 2 and _vignette_node != null:
+		var sd_a: float = 0.10 + 0.08 * (0.5 + 0.5 * sin(_elapsed * 5.0))
+		if _vignette_node.pulse_alpha < sd_a:
+			_vignette_node.pulse_col = Color(0.88, 0.10, 0.10)
+			_vignette_node.pulse_alpha = sd_a
+			_vignette_node.queue_redraw()
 
 	if _portal_active and _portal_sprite != null and _portal_sprite.texture != null:
 		_portal_anim_t += dt * 11.0
@@ -2363,6 +2467,7 @@ func _reset_pools() -> void:
 func park_arena() -> void:
 	_active = false
 	_phase = 0
+	_sudden_death = false
 	_slowmo_t = 0.0
 	_hitstop_t = 0.0
 	_shake_mag = 0.0

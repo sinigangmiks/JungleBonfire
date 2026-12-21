@@ -1212,10 +1212,10 @@ func _layout_fps_chip() -> void:
 	if _era_popover != null and _era_popover.visible:
 		fx = _era_popover.position.x
 		fy = _era_popover.position.y + _era_popover.size.y + 6.0
-	_set_ctrl_rect(_fps_chip, fx, fy, 268.0, 26.0)
+	_set_ctrl_rect(_fps_chip, fx, fy, 284.0, 28.0)
 	var dh_l: Node = _dbg_hud()
 	if dh_l != null:
-		dh_l.call("set_anchor_rect", Rect2(fx, fy, 268.0, 26.0))
+		dh_l.call("set_anchor_rect", Rect2(fx, fy, 284.0, 28.0))
 
 
 func _layout_toast_pill() -> void:
@@ -1473,7 +1473,8 @@ func _apply_v13_styling() -> void:
 	_pop_lbl.add_theme_color_override("font_color", PixelTheme.COL_EMERALD)
 	_war_lbl.add_theme_font_override("font", body_semi)
 	_war_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
-	_fps_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
+	_fps_lbl.add_theme_font_size_override("font_size", 11)
+	_fps_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
 	_insp_title.add_theme_font_override("font", disp_f)
 	PixelTheme.apply_responsive_label(_insp_title)
 	PixelTheme.apply_responsive_label(_insp_body, 286.0, true)
@@ -3685,6 +3686,8 @@ func _refresh_chronicle_search() -> void:
 		var icon_key: String = str(entry.get("icon", "chronicle"))
 		var itex: Texture2D = PixelTheme.get_hud_icon(icon_key)
 		if itex == null and sim.atlas != null:
+			itex = sim.atlas.get_chronicle_rpg_icon(icon_key)
+		if itex == null and sim.atlas != null:
 			itex = sim.atlas.get_ui_icon(icon_key)
 		(slot["sb"] as StyleBoxFlat).border_color = accent
 		var badge: TextureRect = slot["badge"] as TextureRect
@@ -3754,6 +3757,8 @@ func _on_chronicle_added(entry: Dictionary) -> void:
 		var e_acc: Color = (e_acc_raw as Color) if (e_acc_raw is Color) else PixelTheme.COL_GOLD
 		var e_icon: String = str(ed.get("icon", "chronicle"))
 		var itex: Texture2D = PixelTheme.get_hud_icon(e_icon)
+		if itex == null and sim.atlas != null:
+			itex = sim.atlas.get_chronicle_rpg_icon(e_icon)
 		if itex == null and sim.atlas != null:
 			itex = sim.atlas.get_ui_icon(e_icon)
 		(slot["sb"] as StyleBoxFlat).border_color = e_acc

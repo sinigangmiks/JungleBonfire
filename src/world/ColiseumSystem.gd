@@ -726,7 +726,8 @@ static func build_team_match(
 	kid_b: int,
 	stake_id: String,
 	hero_off_a: int = 0,
-	hero_off_b: int = 0
+	hero_off_b: int = 0,
+	used_names: Dictionary = {}
 ) -> Dictionary:
 	var norm_mode: String = mode.strip_edges().to_lower()
 	var team_sz: int = 2
@@ -734,8 +735,10 @@ static func build_team_match(
 		team_sz = 3
 	elif norm_mode == "4v4" or norm_mode == "emp_clash":
 		team_sz = 4
-	var team_a: Array[Dictionary] = _build_weighted_squad(sim, kid_a, team_sz, hero_off_a, 0)
-	var team_b: Array[Dictionary] = _build_weighted_squad(sim, kid_b, team_sz, hero_off_b, 1)
+	var team_a: Array[Dictionary] = _build_weighted_squad(sim, kid_a, team_sz, hero_off_a, 0, used_names)
+	var team_b: Array[Dictionary] = _build_weighted_squad(sim, kid_b, team_sz, hero_off_b, 1, used_names)
+	var t_name_a: String = NameGenerator.make_squad_name(str(team_a[0]["kingdom_name"]), str(team_a[0]["tradition_id"]), abs(kid_a * 3 + hero_off_a), used_names)
+	var t_name_b: String = NameGenerator.make_squad_name(str(team_b[0]["kingdom_name"]), str(team_b[0]["tradition_id"]), abs(kid_b * 5 + hero_off_b + 7), used_names)
 	var clean_stake: String = stake_id if STAKES.has(stake_id) else "relic_trophy"
 	return {
 		"match_id": abs(kid_a * 31 + kid_b * 17 + team_sz * 101 + hero_off_a * 7 + hero_off_b * 13),
@@ -746,6 +749,8 @@ static func build_team_match(
 		"fighter_b": team_b[0],
 		"team_a": team_a,
 		"team_b": team_b,
+		"team_name_a": t_name_a,
+		"team_name_b": t_name_b,
 		"synergy_a": compute_team_synergy_tag(team_a),
 		"synergy_b": compute_team_synergy_tag(team_b),
 		"winner_side": -1,
@@ -753,13 +758,85 @@ static func build_team_match(
 	}
 
 
-static func _build_weighted_squad(sim: RealmWorldSim, kid: int, team_sz: int, base_off: int, side: int) -> Array[Dictionary]:
+static func build_team_bracket(
+	sim: RealmWorldSim,
+	team_size: int,
+	cup_slots: int,
+	kingdom_ids: Array[int],
+	stake_id: String,
+	seed_offset: int = 0
+) -> Dictionary:
+	var t_sz: int = clampi(team_size, 2, 4)
+	var slots: int = 8 if cup_slots >= 8 else 4
+	var total_rounds: int = 3 if slots == 8 else 2
+	var clean_stake: String = stake_id if STAKES.has(stake_id) else "relic_trophy"
+	var mode_tag: String = "%dv%d_%d" % [t_sz, t_sz, slots]
+	var used_names: Dictionary = {}
+
+	var kids_pool: Array[int] = []
+	for kid: int in kingdom_ids:
+		if kid >= 0 and not kids_pool.has(kid):
+			kids_pool.append(kid)
+	if sim != null:
+		for k: Dictionary in sim.kingdoms:
+			if bool(k.get("alive", false)):
+				var lk_id: int = int(k.get("id", -1))
+				if lk_id >= 0 and not kids_pool.has(lk_id):
+					kids_pool.append(lk_id)
+
+	var entries: Array[Dictionary] = []
+	for ei in range(slots):
+		var kid: int = kids_pool[ei] if ei < kids_pool.size() else (-100 - ei)
+		var squad: Array[Dictionary] = _build_weighted_squad(sim, kid, t_sz, seed_offset + ei * 3, ei % 2, used_names)
+		var t_name: String = NameGenerator.make_squad_name(str(squad[0]["kingdom_name"]), str(squad[0]["tradition_id"]), seed_offset + ei * 11, used_names)
+		entries.append({
+			"team": squad,
+			"team_name": t_name,
+			"synergy": compute_team_synergy_tag(squad),
+			"leader": squad[0],
+		})
+
+	var matches: Array[Dictionary] = []
+	for i in range(slots / 2):
+		var ea: Dictionary = entries[i * 2]
+		var eb: Dictionary = entries[i * 2 + 1]
+		matches.append({
+			"match_id": i,
+			"round": 0,
+			"team_size": t_sz,
+			"fighter_a": ea["leader"],
+			"fighter_b": eb["leader"],
+			"team_a": ea["team"],
+			"team_b": eb["team"],
+			"team_name_a": ea["team_name"],
+			"team_name_b": eb["team_name"],
+			"synergy_a": ea["synergy"],
+			"synergy_b": eb["synergy"],
+			"winner_side": -1,
+			"stake_id": clean_stake,
+		})
+
+	return {
+		"mode": mode_tag,
+		"team_size": t_sz,
+		"stake_id": clean_stake,
+		"current_round": 0,
+		"current_match_idx": 0,
+		"rounds": total_rounds,
+		"matches": matches,
+		"champion": {},
+		"champion_team_name": "",
+		"completed": false,
+	}
+
+
+static func _build_weighted_squad(sim: RealmWorldSim, kid: int, team_sz: int, base_off: int, side: int, used_names: Dictionary = {}) -> Array[Dictionary]:
 	var squad: Array[Dictionary] = []
 	var k_dict: Dictionary = sim.get_kingdom(kid) if (sim != null and kid >= 0) else {}
 	var trad: Dictionary = get_empire_martial_tradition(k_dict, kid + side)
 	var roster: Array[Dictionary] = get_empire_fighters(sim, kid)
-	var k_name: String = str(k_dict.get("name", "Empire %d" % (side + 1))) if not k_dict.is_empty() else ("Solar Remnant" if side == 0 else "Void Conclave")
-	var k_col: Color = (k_dict["color"] as Color) if (k_dict.has("color") and k_dict["color"] is Color) else (Color(0.88, 0.64, 0.24) if side == 0 else Color(0.32, 0.66, 0.94))
+	var k_name: String = str(k_dict.get("name", "Empire %d" % (side + 1))) if not k_dict.is_empty() else str(SYNTHETIC_RIVALS[posmod(abs(kid) + side, SYNTHETIC_RIVALS.size())]["kingdom"])
+	var k_col: Color = (k_dict["color"] as Color) if (k_dict.has("color") and k_dict["color"] is Color) else (SYNTHETIC_RIVALS[posmod(abs(kid) + side, SYNTHETIC_RIVALS.size())]["color"] as Color)
 	var k_race: int = posmod(int(k_dict.get("race", side * 2)), 6)
 	var crest_idx: int = posmod(abs(kid + side * 3), 6)
 	var seed_v: int = maxi(1, abs(kid * 97 + base_off * 31 + side * 53 + 17))
@@ -767,12 +844,15 @@ static func _build_weighted_squad(sim: RealmWorldSim, kid: int, team_sz: int, ba
 		seed_v = int((seed_v * 1103515245 + 12345) & 0x7FFFFFFF)
 		var roll01: float = float(seed_v % 1000) / 1000.0
 		var base_e: Dictionary = roster[posmod(base_off + si, roster.size())].duplicate(true) if not roster.is_empty() else _make_synthetic_champion(kid, k_name, k_race, k_col, si + side * 4)
-		# Keep leader slot authentic; apply martial-tradition weighted fighter variety to squad slots
+		# Keep authentic hero names; flavor squad fillers & synthetic fighters via NameGenerator
 		if si > 0 or bool(base_e.get("is_synthetic", false)):
 			var w_fid: String = pick_weighted_fighter_for_tradition(str(trad["id"]), roll01, si + base_off + side * 5)
 			base_e["fighter_id"] = w_fid
-			if bool(base_e.get("is_synthetic", false)) or str(base_e.get("name", "")).contains("Champion"):
-				base_e["name"] = "%s %s" % [k_name.split(" ")[0], str(pick_archetype(base_e)["label"]).capitalize()]
+			var arch_id: String = str(pick_archetype(base_e)["id"])
+			if bool(base_e.get("is_synthetic", false)) or str(base_e.get("name", "")).contains("Champion") or used_names.has(str(base_e.get("name", ""))):
+				base_e["name"] = NameGenerator.make_gladiator_name(str(trad["id"]), arch_id, abs(kid * 7 + si * 13 + base_off + side * 19), used_names)
+		else:
+			used_names[str(base_e.get("name", ""))] = true
 		base_e["size_tier"] = str(get_fighter_size_profile(str(base_e["fighter_id"]))["tier"])
 		base_e["tradition_id"] = str(trad["id"])
 		base_e["tradition_label"] = str(trad["label"])
@@ -899,21 +979,32 @@ static func advance_bracket(bracket: Dictionary, winner_side: int) -> Dictionary
 			bracket["matches"] = matches
 			return bracket
 
-	# Current round complete — collect round winners in bracket order
-	var winners: Array[Dictionary] = []
+	# Current round complete — collect round winners (preserving full team squad arrays!)
+	var winner_packs: Array[Dictionary] = []
 	for mv in matches:
 		var md: Dictionary = mv as Dictionary
 		if int(md.get("round", -1)) != cur_round:
 			continue
 		var ws: int = int(md.get("winner_side", -1))
 		if ws == 0:
-			winners.append(md["fighter_a"] as Dictionary)
+			winner_packs.append({
+				"leader": md["fighter_a"] as Dictionary,
+				"team": md.get("team_a", []),
+				"team_name": str(md.get("team_name_a", "")),
+				"synergy": str(md.get("synergy_a", "")),
+			})
 		elif ws == 1:
-			winners.append(md["fighter_b"] as Dictionary)
+			winner_packs.append({
+				"leader": md["fighter_b"] as Dictionary,
+				"team": md.get("team_b", []),
+				"team_name": str(md.get("team_name_b", "")),
+				"synergy": str(md.get("synergy_b", "")),
+			})
 
-	if winners.size() <= 1 or cur_round + 1 >= total_rounds:
-		if not winners.is_empty():
-			bracket["champion"] = winners[0]
+	if winner_packs.size() <= 1 or cur_round + 1 >= total_rounds:
+		if not winner_packs.is_empty():
+			bracket["champion"] = winner_packs[0]["leader"]
+			bracket["champion_team_name"] = str(winner_packs[0]["team_name"])
 		bracket["completed"] = true
 		bracket["matches"] = matches
 		return bracket
@@ -921,14 +1012,24 @@ static func advance_bracket(bracket: Dictionary, winner_side: int) -> Dictionary
 	var new_round: int = cur_round + 1
 	var first_new_idx: int = matches.size()
 	var stake_id: String = str(bracket.get("stake_id", "relic_trophy"))
+	var b_team_sz: int = int(bracket.get("team_size", 1))
 	var next_id: int = matches.size()
 	var pair_idx: int = 0
-	while pair_idx * 2 + 1 < winners.size():
+	while pair_idx * 2 + 1 < winner_packs.size():
+		var wa: Dictionary = winner_packs[pair_idx * 2]
+		var wb: Dictionary = winner_packs[pair_idx * 2 + 1]
 		matches.append({
 			"match_id": next_id,
 			"round": new_round,
-			"fighter_a": winners[pair_idx * 2],
-			"fighter_b": winners[pair_idx * 2 + 1],
+			"team_size": b_team_sz,
+			"fighter_a": wa["leader"],
+			"fighter_b": wb["leader"],
+			"team_a": wa["team"],
+			"team_b": wb["team"],
+			"team_name_a": wa["team_name"],
+			"team_name_b": wb["team_name"],
+			"synergy_a": wa["synergy"],
+			"synergy_b": wb["synergy"],
 			"winner_side": -1,
 			"stake_id": stake_id,
 		})
@@ -1037,12 +1138,18 @@ static func get_bracket_ladder_rows(bracket: Dictionary) -> Array[Dictionary]:
 				r_label = "QF"
 			else:
 				r_label = "R%d" % (r_idx + 1)
+		var disp_a: String = str(md.get("team_name_a", ""))
+		if disp_a.is_empty():
+			disp_a = str(fa.get("name", "TBD"))
+		var disp_b: String = str(md.get("team_name_b", ""))
+		if disp_b.is_empty():
+			disp_b = str(fb.get("name", "TBD"))
 		rows.append({
 			"round": r_idx,
 			"match_index": i,
 			"round_label": r_label,
-			"name_a": str(fa.get("name", "TBD")),
-			"name_b": str(fb.get("name", "TBD")),
+			"name_a": disp_a,
+			"name_b": disp_b,
 			"kingdom_a": str(fa.get("kingdom_name", "")),
 			"kingdom_b": str(fb.get("kingdom_name", "")),
 			"winner_side": int(md.get("winner_side", -1)),

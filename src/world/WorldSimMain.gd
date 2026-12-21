@@ -190,6 +190,9 @@ var _powers_log_btn: Button = null
 
 var _perf_mode: int = 0 # 0=60 FPS, 1=30 Cool, 2=Max
 var _graphics_quality: int = 1 # 0=Low, 1=Balanced, 2=High
+var _shake_level: int = 1 # 0=Off (0.0), 1=Low (0.4), 2=Normal (1.0)
+var _coliseum_draft_mode: String = "auto" # "auto" | "manual"
+var _shake_btn: Button = null
 var _world_size_preset: String = "standard" # "compact" | "standard" | "grand"
 var _music_enabled: bool = true
 var _sfx_enabled: bool = true
@@ -452,6 +455,7 @@ func _ready() -> void:
 		dh.call("set_overlay_enabled", _show_perf_overlay)
 	_apply_perf_mode(_perf_mode, false)
 	_apply_graphics_quality(_graphics_quality, false)
+	_apply_shake_level(_shake_level, false)
 	_update_world_size_btns()
 	_update_audio_btns()
 	_update_hud_edge_btn()
@@ -475,6 +479,7 @@ func _ready() -> void:
 		_play_sfx("click", -11.0)
 		_show_toast(_get_quality_label(_graphics_quality))
 	)
+	_setup_shake_setting_btn()
 	_saves_btn.pressed.connect(func() -> void:
 		if _is_busy() or _coliseum_open:
 			return
@@ -2142,6 +2147,52 @@ func _get_quality_label(q: int) -> String:
 			return "Quality: Bal"
 
 
+func _get_shake_mult() -> float:
+	return 0.0 if _shake_level == 0 else (0.4 if _shake_level == 1 else 1.0)
+
+
+func _get_shake_label(lvl: int) -> String:
+	match clampi(lvl, 0, 2):
+		0: return "Shake: Off (0.0)"
+		2: return "Shake: Normal (1.0)"
+		_: return "Shake: Low (0.4)"
+
+
+func _setup_shake_setting_btn() -> void:
+	if _quality_btn == null or _shake_btn != null:
+		return
+	var parent_box: Node = _quality_btn.get_parent()
+	if parent_box == null:
+		return
+	_shake_btn = Button.new()
+	_shake_btn.name = "ScreenShakeBtn"
+	_shake_btn.custom_minimum_size = _quality_btn.custom_minimum_size
+	_shake_btn.size_flags_horizontal = _quality_btn.size_flags_horizontal
+	_shake_btn.focus_mode = Control.FOCUS_NONE
+	_shake_btn.text = _get_shake_label(_shake_level)
+	_shake_btn.pressed.connect(func() -> void:
+		_bounce_btn(_shake_btn)
+		_apply_shake_level((_shake_level + 1) % 3, true)
+		_play_sfx("click", -11.0)
+		_show_toast(_get_shake_label(_shake_level))
+	)
+	parent_box.add_child(_shake_btn)
+	parent_box.move_child(_shake_btn, _quality_btn.get_index() + 1)
+
+
+func _apply_shake_level(lvl: int, persist: bool) -> void:
+	_shake_level = clampi(lvl, 0, 2)
+	var mult: float = _get_shake_mult()
+	if _shake_btn != null:
+		_shake_btn.text = _get_shake_label(_shake_level)
+	if _renderer != null:
+		_renderer.shake_mult = mult
+	if _coliseum_modal != null and _coliseum_modal.has_method("set_shake_mult"):
+		_coliseum_modal.set_shake_mult(mult)
+	if persist:
+		_save_prefs()
+
+
 func _apply_graphics_quality(q: int, persist: bool) -> void:
 	_graphics_quality = clampi(q, 0, 2)
 	if _quality_btn != null:
@@ -2238,6 +2289,9 @@ func _load_prefs() -> void:
 
 		var ws: String = str(cfg.get_value("world", "size_preset", "standard")).strip_edges().to_lower()
 		_world_size_preset = ws if WORLD_SIZE_PRESETS.has(ws) else "standard"
+		_shake_level = clampi(int(cfg.get_value("display", "shake_level", 1)), 0, 2)
+		var dm: String = str(cfg.get_value("coliseum", "draft_mode", "auto")).strip_edges().to_lower()
+		_coliseum_draft_mode = "manual" if dm == "manual" else "auto"
 
 		# Audio prefs with backward compatibility for legacy audio_muted key
 		var legacy_muted: bool = bool(cfg.get_value("audio", "audio_muted", false))
@@ -2250,6 +2304,8 @@ func _load_prefs() -> void:
 	else:
 		_perf_mode = 0
 		_graphics_quality = 1
+		_shake_level = 1
+		_coliseum_draft_mode = "auto"
 		_hud_edge_mode = "smart"
 		_world_size_preset = "standard"
 		_music_enabled = true
@@ -2263,7 +2319,9 @@ func _save_prefs() -> void:
 	cfg.load(PREFS_PATH)
 	cfg.set_value("display", "perf_mode", _perf_mode)
 	cfg.set_value("display", "graphics_quality", _graphics_quality)
+	cfg.set_value("display", "shake_level", _shake_level)
 	cfg.set_value("display", "hud_edge_mode", _hud_edge_mode)
+	cfg.set_value("coliseum", "draft_mode", _coliseum_draft_mode)
 	cfg.set_value("display", "perf_migrated_v151", true)
 	cfg.set_value("display", "quality_migrated_v152", true)
 	cfg.set_value("world", "size_preset", _world_size_preset)
@@ -2367,6 +2425,11 @@ func _dbg_hud() -> Node:
 	return tree.root.get_node_or_null("DebugHUD")
 
 
+func _on_coliseum_draft_mode_changed(mode: String) -> void:
+	_coliseum_draft_mode = "manual" if mode == "manual" else "auto"
+	_save_prefs()
+
+
 func _setup_coliseum_modal() -> void:
 	if _coliseum_modal != null or _hud_layer == null:
 		return
@@ -2376,6 +2439,10 @@ func _setup_coliseum_modal() -> void:
 	_coliseum_modal.name = "ColiseumModal"
 	_hud_layer.add_child(_coliseum_modal)
 	_coliseum_modal.setup(sim, sim.atlas, audio)
+	_coliseum_modal.set_shake_mult(_get_shake_mult())
+	_coliseum_modal.set_draft_mode(_coliseum_draft_mode)
+	if not _coliseum_modal.draft_mode_changed.is_connected(_on_coliseum_draft_mode_changed):
+		_coliseum_modal.draft_mode_changed.connect(_on_coliseum_draft_mode_changed)
 	if not _coliseum_modal.coliseum_opened.is_connected(_on_coliseum_opened):
 		_coliseum_modal.coliseum_opened.connect(_on_coliseum_opened)
 	if not _coliseum_modal.coliseum_closed.is_connected(_on_coliseum_closed):

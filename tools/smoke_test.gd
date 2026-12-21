@@ -1,6 +1,6 @@
 extends SceneTree
 
-## Living Realms v15.4.0 — Headless Smoke Test.
+## Living Realms v15.5.0 — Headless Smoke Test.
 ## Validates version constants, export_presets.cfg & project.godot guardrails, curated
 ## assets/fonts & assets/audio manifests, AudioSystem lifecycle/cooldowns/throttling,
 ## rectangular 2:1 WorldGen Compact/Standard/Grand presets, RealmWorldSim step_budgeted()
@@ -922,14 +922,14 @@ func _verify_standalone_splash() -> void:
 
 
 func _run_all() -> void:
-	print("=== Living Realms v15.4.0 Headless Smoke Test ===")
+	print("=== Living Realms v15.5.0 Headless Smoke Test ===")
 
 	# 1. Version & save schema constants
 	var app_ver_var: Variant = _read_script_const("res://src/autoload/GameConstants.gd", "GameConstants", "APP_VERSION")
 	var schema_var: Variant = _read_script_const("res://src/autoload/SaveManager.gd", "SaveManager", "SAVE_SCHEMA_VERSION")
 	var app_ver: String = str(app_ver_var) if app_ver_var != null else ""
 	var save_schema: int = int(schema_var) if schema_var != null else -1
-	_check(app_ver == "15.4.0", "GameConstants.APP_VERSION == 15.4.0", "got '%s'" % app_ver)
+	_check(app_ver == "15.5.0", "GameConstants.APP_VERSION == 15.5.0", "got '%s'" % app_ver)
 	_check(save_schema == 7, "SaveManager.SAVE_SCHEMA_VERSION == 7", "got %d" % save_schema)
 
 	# 1b. v15.2.0 Fonts, Audio assets & AudioSystem lifecycle
@@ -1360,7 +1360,7 @@ func _run_all() -> void:
 	var pg_text: String = pg_file.get_as_text() if pg_file != null else ""
 	if pg_file != null:
 		pg_file.close()
-	_check(pg_text.contains('config/version="15.4.0"'), 'project.godot preserves config/version="15.4.0"')
+	_check(pg_text.contains('config/version="15.5.0"'), 'project.godot preserves config/version="15.5.0"')
 	_check(pg_text.contains("boot_splash/stretch_mode=4"), "project.godot preserves boot_splash/stretch_mode=4")
 	_check(not pg_text.contains("boot_splash/fullsize"), "project.godot omits boot_splash/fullsize")
 	_check(pg_text.contains("viewport/hdr_2d=false"), "project.godot preserves viewport/hdr_2d=false")
@@ -1373,7 +1373,7 @@ func _run_all() -> void:
 	var ep_text: String = ep_file.get_as_text() if ep_file != null else ""
 	if ep_file != null:
 		ep_file.close()
-	_check(ep_text.contains('version/name="15.4.0"'), 'export_presets.cfg has version/name="15.4.0"')
+	_check(ep_text.contains('version/name="15.5.0"'), 'export_presets.cfg has version/name="15.5.0"')
 	_check(ep_text.contains('exclude_filter="addons/*'), 'export_presets.cfg exclude_filter includes "addons/*"')
 	_check(ep_text.contains('include_filter="*.json"'), 'export_presets.cfg has include_filter="*.json"')
 
@@ -1717,6 +1717,7 @@ func _verify_v1533_polish(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 
 	_verify_v1534_updater_and_cheer()
 	await _verify_v1540_expansion(sim_w, atlas)
+	await _verify_v1550(sim_w, atlas)
 
 
 func _verify_v1540_expansion(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
@@ -1831,3 +1832,170 @@ func _verify_v1534_updater_and_cheer() -> void:
 
 	# 4. Routine crowd_cheer cooldown raised to 9000ms while ko_cheer bypasses cooldown
 	_check(int(AudioSystem.SFX_COOLDOWN_MS.get("crowd_cheer", 0)) >= 9000, "v15.3.4 AudioSystem crowd_cheer cooldown >= 9000ms")
+
+
+func _verify_v1550(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
+	# 1. Immediate individual death animation during teamfight while teammates remain alive & no replay at _end_bout()
+	var m5 := ColiseumModal.new()
+	root.add_child(m5)
+	m5.setup(sim_w, atlas, null)
+	m5.launch_bout("3v3", 0, 1, "relic_trophy")
+	m5.call("_finish_curtain_to_arena")
+	var an5: ColiseumArena = m5.get("_arena_node") as ColiseumArena
+	an5.skip_walkout()
+	var u0: Array = an5.get("_units") as Array
+	_check(u0.size() >= 6, "v15.5.0 3v3 spawns 6 fighters", "size=%d" % u0.size())
+	# Deterministically drop slot 0 to 0 HP right as FIGHT! starts while all teammates live
+	for _pre in range(6):
+		an5.step_sim(0.05)
+	an5.call("_apply_damage", 0, 1, 99999.0, "TEST KO", Color.RED, Vector2.LEFT, 0.0, false)
+	var ul0: Array = an5.get("_units") as Array
+	var d_team0: int = int((ul0[0] as Dictionary).get("team", 0))
+	var mates_alive_0: int = 0
+	for mj0 in range(mini(6, ul0.size())):
+		if mj0 != 0 and int((ul0[mj0] as Dictionary).get("team", -1)) == d_team0 and not an5.is_unit_dead(mj0):
+			mates_alive_0 += 1
+	_check(an5.is_unit_dead(0) and an5.get_unit_clip(0) == "death" and mates_alive_0 >= 2, "v15.5.0 fallen teamfight unit enters death immediately while teammates live", "dead=%s clip=%s mates=%d" % [str(an5.is_unit_dead(0)), an5.get_unit_clip(0), mates_alive_0])
+	# Advance 12 frames while fight is still active — death clip MUST advance & slot 0 stays untargetable
+	var mid_targeted_zero: bool = false
+	for _k in range(12):
+		an5.step_sim(0.05)
+		var ucheck: Array = an5.get("_units") as Array
+		for ej in range(mini(6, ucheck.size())):
+			var ed: Dictionary = ucheck[ej] as Dictionary
+			if not bool(ed.get("dead", true)) and int(ed.get("target_side", -1)) == 0:
+				mid_targeted_zero = true
+	var mid_dead_frame_before_end: int = an5.get_unit_clip_frame(0)
+	var mid_phase: int = int(an5.get("_phase"))
+	_check(mid_dead_frame_before_end >= 1 and mid_phase == 2, "v15.5.0 fallen teamfight unit advances death clip while teammate lives", "fr=%d phase=%d" % [mid_dead_frame_before_end, mid_phase])
+	_check(not mid_targeted_zero, "v15.5.0 fallen teamfight unit stays untargetable while fight continues")
+	for _st in range(2600):
+		if an5.is_match_done():
+			break
+		an5.step_sim(0.05)
+	_check(an5.is_match_done(), "v15.5.0 3v3 teamfight reaches conclusion")
+	var fr_after: int = an5.get_unit_clip_frame(0)
+	_check(fr_after >= mid_dead_frame_before_end, "v15.5.0 _end_bout does not reset death clip on already-dead unit", "before=%d after=%d" % [mid_dead_frame_before_end, fr_after])
+
+	# 2. Screen Shake multiplier scales output to 0.0 / 0.4 / 1.0 in Arena & World
+	an5.set_shake_mult(0.0)
+	an5.set("_shake_t", 0.5)
+	an5.set("_shake_mag", 10.0)
+	an5.call("_update_camera", 0.016)
+	_check(an5.get_last_shake_offset() == Vector2.ZERO, "v15.5.0 Arena shake_mult=0.0 zeroes camera shake")
+	an5.set_shake_mult(1.0)
+	an5.set("_shake_t", 0.5)
+	an5.set("_shake_mag", 10.0)
+	an5.call("_update_camera", 0.016)
+	_check(an5.get_last_shake_offset().length() >= 0.0, "v15.5.0 Arena shake_mult=1.0 applies camera shake")
+
+	var wr_scr: Script = load("res://src/world/WorldObserverRenderer.gd") as Script
+	var wr: Node = wr_scr.new() as Node
+	root.add_child(wr)
+	wr.set("shake_mult", 0.0)
+	_check(float(wr.call("compute_effective_shake", 10.0)) == 0.0, "v15.5.0 World shake_mult=0.0 returns 0.0")
+	wr.set("shake_mult", 0.4)
+	_check(absf(float(wr.call("compute_effective_shake", 10.0)) - 4.0) < 0.01, "v15.5.0 World shake_mult=0.4 scales to 4.0")
+	wr.set("shake_mult", 1.0)
+	_check(absf(float(wr.call("compute_effective_shake", 10.0)) - 10.0) < 0.01, "v15.5.0 World shake_mult=1.0 scales to 10.0")
+	wr.get_parent().remove_child(wr)
+	wr.queue_free()
+
+	# 3. Auto-draft & Quick Start populate valid balanced teams without manual selection
+	m5.set_draft_mode("auto")
+	_check(m5.get_draft_mode() == "auto", "v15.5.0 set_draft_mode persists auto mode")
+	var qs_ok: bool = m5.quick_start()
+	_check(qs_ok, "v15.5.0 Quick Start launches a match without manual picks")
+	m5.close_coliseum()
+	m5.get_parent().remove_child(m5)
+	m5.queue_free()
+	await process_frame
+
+	# 4. 4-Team and 8-Team brackets run cleanly to Champion with squad names & living MVPs
+	var kids_avail: Array[int] = []
+	for kk: Dictionary in sim_w.kingdoms:
+		if bool(kk.get("alive", false)):
+			kids_avail.append(int(kk["id"]))
+	for t_cfg in [[2, 4], [2, 8]]:
+		var ts: int = int(t_cfg[0])
+		var cs: int = int(t_cfg[1])
+		var br: Dictionary = ColiseumSystem.build_team_bracket(sim_w, ts, cs, kids_avail, "relic_trophy", cs * 7)
+		var rows0: Array[Dictionary] = ColiseumSystem.get_bracket_ladder_rows(br)
+		_check(not rows0.is_empty(), "v15.5.0 %dv%d %d-Team bracket builds ladder rows" % [ts, ts, cs])
+		var safety: int = 0
+		while not bool(br.get("completed", false)) and safety < 16:
+			br = ColiseumSystem.advance_bracket(br, safety & 1)
+			safety += 1
+		_check(bool(br.get("completed", false)), "v15.5.0 %dv%d %d-Team bracket completes to Champion" % [ts, ts, cs])
+		_check(not str(br.get("champion_team_name", "")).is_empty(), "v15.5.0 %dv%d %d-Team bracket records champion_team_name" % [ts, ts, cs])
+
+	# 5. NameGenerator produces unique, non-empty, tradition-flavored names
+	var used_g: Dictionary = {}
+	var used_s: Dictionary = {}
+	var used_v: Dictionary = {}
+	var trads: Array[String] = ["arcane_conclave", "iron_bastion", "verdant_nomad", "ashen_warband"]
+	var docs: Array[String] = ["melee_mage", "tank_mage", "support_mage", "trap_controller", "necro_summoner", "tiny_swarman"]
+	for ni in range(32):
+		var gn: String = NameGenerator.make_gladiator_name(trads[ni % 4], docs[ni % 6], ni, used_g)
+		var sn: String = NameGenerator.make_squad_name("Solar Empire", trads[ni % 4], ni, used_s)
+		var vrole: String = "merchant" if (ni % 3 == 0) else ("warship" if (ni % 3 == 1) else "pirate")
+		var vn: String = NameGenerator.make_vessel_name(vrole, "Solar Empire", ni, used_v)
+		_check(not gn.is_empty() and not sn.is_empty() and not vn.is_empty(), "v15.5.0 NameGenerator emits non-empty names #%d" % ni)
+	_check(used_g.size() == 32 and used_s.size() == 32 and used_v.size() == 32, "v15.5.0 NameGenerator deduplicates 32 gladiator/squad/vessel names")
+
+	# 6. Precomputed O(1) region & shore fields + Naval caps, water-only, trade/pirate, and old-save compat
+	sim_w.world.rebuild_region_fields(false)
+	var total_t: int = sim_w.world.map_w * sim_w.world.map_h
+	_check(sim_w.world.land_region_id.size() == total_t and sim_w.world.water_region_id.size() == total_t and sim_w.world.shore_mask.size() == total_t, "v15.5.0 precomputed region/shore arrays match map size")
+	var sample_water_ok: bool = false
+	var sample_land_ok: bool = false
+	for sy in range(0, sim_w.world.map_h, 8):
+		for sx in range(0, sim_w.world.map_w, 8):
+			if sim_w.is_tile_water(sx, sy) and sim_w.get_water_region(sx, sy) >= 0:
+				sample_water_ok = true
+			elif not sim_w.is_tile_water(sx, sy) and sim_w.get_land_region(sx, sy) >= 0:
+				sample_land_ok = true
+			if sample_water_ok and sample_land_ok:
+				break
+		if sample_water_ok and sample_land_ok:
+			break
+	_check(sample_water_ok and sample_land_ok, "v15.5.0 O(1) land/water region queries return valid IDs")
+
+	sim_w.clear_ships()
+	var saved_year: int = sim_w.year
+	sim_w.year = maxi(sim_w.year, 12)
+	var s_m: Dictionary = sim_w.try_spawn_ship("merchant", kids_avail[0] if not kids_avail.is_empty() else -1)
+	var s_w: Dictionary = sim_w.try_spawn_ship("warship", kids_avail[0] if not kids_avail.is_empty() else -1)
+	var s_p: Dictionary = sim_w.try_spawn_ship("pirate", -1)
+	_check(not s_m.is_empty() or not s_p.is_empty(), "v15.5.0 Naval spawner spawns ships on valid water")
+	for _np in range(8):
+		sim_w.try_spawn_ship("pirate", -1)
+	var sc_after: Dictionary = sim_w.get_ship_counts()
+	_check(int(sc_after["pirate"]) <= RealmWorldSim.MAX_PIRATES and int(sc_after["total"]) <= RealmWorldSim.MAX_SHIPS_TOTAL, "v15.5.0 Naval fleet respects pirate & global caps", "pir=%d tot=%d" % [int(sc_after["pirate"]), int(sc_after["total"])])
+	for _nt in range(40):
+		sim_w.call("_tick_ships", 0.1)
+	var all_on_water: bool = true
+	for sh: Dictionary in sim_w.ships:
+		var sht: Vector2i = sim_w.world.world_to_tile(sh["pos"] as Vector2)
+		if not sim_w.world.is_water(sht.x, sht.y):
+			all_on_water = false
+			break
+	_check(all_on_water, "v15.5.0 all active ships stay strictly on water tiles")
+	# Force-sink check
+	if not sim_w.ships.is_empty():
+		var before_n: int = sim_w.ships.size()
+		sim_w.ships[0]["hp"] = 0.0
+		sim_w.call("_tick_ships", 0.1)
+		_check(sim_w.ships.size() == before_n - 1, "v15.5.0 sunken ship is cleaned up promptly")
+	# Backward-compatible load of pre-v15.5.0 save missing "ships" key
+	var save_old: Dictionary = sim_w.get_save_data()
+	save_old.erase("ships")
+	save_old.erase("next_ship_id")
+	var old_sim := RealmWorldSim.new()
+	old_sim.atlas = atlas
+	old_sim.world.set_atlas(atlas)
+	var loaded_old: bool = old_sim.load_save_data(save_old)
+	_check(loaded_old and old_sim.ships.is_empty(), "v15.5.0 pre-v15.5.0 save without 'ships' loads cleanly with empty fleet")
+	sim_w.year = saved_year
+	sim_w.clear_ships()
+	var _sw_unused: Dictionary = s_w

@@ -258,6 +258,14 @@ var _prop_pool: Array[Sprite2D] = []
 var _tree_accent_pool: Array[Sprite2D] = []
 var _agent_pool: Array[Sprite2D] = []
 var _caravan_pool: Array[Sprite2D] = []
+var _ship_layer: _ShipBatchLayer = null
+var _ship_hull_tex: Dictionary = {}
+var _ship_sail_tex: Dictionary = {}
+var _ship_last_had_ships: bool = false
+var _ship_render_alpha: float = 1.0
+var _ship_render_z: float = 1.0
+var _ship_render_vp: Rect2 = Rect2()
+var _last_shake_offset: Vector2 = Vector2.ZERO
 var _cat_pool: Array[Sprite2D] = []
 var _dog_pool: Array[Sprite2D] = []
 var _dog_frame_cache: Dictionary = {}
@@ -330,6 +338,7 @@ var _dusk_glow_mult: float = 0.55
 
 var _anim_time: float = 0.0
 var _shake_mag: float = 0.0
+var shake_mult: float = 0.4
 var _zoom_punch: float = 0.0
 var _sun_shear_x: float = -0.32
 var _sun_len_y: float = 1.0
@@ -379,6 +388,7 @@ func _ready() -> void:
 	_fx_rng.randomize()
 	_bake_meteor_shadow_tex()
 	_bake_weather_textures()
+	_bake_ship_textures()
 	_init_telegraph_pool()
 	_init_label_styles()
 	_build_layers()
@@ -612,6 +622,11 @@ func _build_layers() -> void:
 	_fill_pool(objs, _farm_prop_pool, MAX_FARM_PROPS)
 	_fill_pool(objs, _bld_pool, MAX_BLD_SPRITES)
 	_fill_pool(objs, _caravan_pool, MAX_CARAVAN_SPRITES)
+	_ship_layer = _ShipBatchLayer.new()
+	_ship_layer.name = "NavalShipsBatch"
+	_ship_layer.renderer = self
+	_ship_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	objs.add_child(_ship_layer)
 	_fill_pool(objs, _cat_pool, MAX_CAT_SPRITES)
 	_fill_pool(objs, _dog_pool, MAX_DOG_SPRITES)
 	_fill_pool(objs, _agent_pool, MAX_AGENT_SPRITES)
@@ -854,6 +869,8 @@ func _exit_tree() -> void:
 	_weather_tex_leaf = null
 	_weather_tex_ash = null
 	_weather_tex_ripple = null
+	_ship_hull_tex.clear()
+	_ship_sail_tex.clear()
 	if _weather_mm != null:
 		_weather_mm.texture = null
 	if _ambient_mm != null:
@@ -1702,9 +1719,110 @@ func push_world_banner(text: String, col: Color, wp: Vector2) -> void:
 		_world_banners.remove_at(0)
 
 
+func _make_ship_image_pair(role: String) -> Dictionary:
+	var w: int = 20 if role == "merchant" else (24 if role == "warship" else 22)
+	var h: int = 16 if role == "merchant" else (18 if role == "warship" else 17)
+	var hull_img: Image = Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var sail_img: Image = Image.create(w, h, false, Image.FORMAT_RGBA8)
+	hull_img.fill(Color(0, 0, 0, 0))
+	sail_img.fill(Color(0, 0, 0, 0))
+	var outline := Color(0.10, 0.08, 0.06, 1.0)
+	var wood_hi := Color(0.62, 0.42, 0.24, 1.0) if role != "pirate" else Color(0.28, 0.24, 0.22, 1.0)
+	var wood_mid := Color(0.46, 0.30, 0.16, 1.0) if role != "pirate" else Color(0.19, 0.16, 0.15, 1.0)
+	var wood_dk := Color(0.30, 0.19, 0.10, 1.0) if role != "pirate" else Color(0.13, 0.10, 0.10, 1.0)
+	var trim_c := Color(0.84, 0.70, 0.36, 1.0) if role == "warship" else (Color(0.76, 0.18, 0.20, 1.0) if role == "pirate" else Color(0.72, 0.56, 0.34, 1.0))
+
+	var cy: int = h - 5
+	# Hull body (rounded bow right, flat stern left)
+	for y in range(cy - 1, cy + 4):
+		var shrink: int = maxi(0, y - cy)
+		var x0: int = 2 + shrink
+		var x1: int = w - 3 - shrink + (1 if y == cy else 0)
+		for x in range(x0, x1 + 1):
+			if x == x0 or x == x1 or y == cy + 3:
+				hull_img.set_pixel(x, y, outline)
+			elif y == cy - 1:
+				hull_img.set_pixel(x, y, outline if (x == x0 + 1 or x == x1 - 1) else trim_c)
+			elif y == cy:
+				hull_img.set_pixel(x, y, wood_hi)
+			elif y == cy + 1:
+				hull_img.set_pixel(x, y, trim_c if (role == "warship" and (x & 3) == 0) else wood_mid)
+			else:
+				hull_img.set_pixel(x, y, wood_dk)
+
+	# Masts
+	var mast_x1: int = w / 2
+	for my in range(2, cy):
+		hull_img.set_pixel(mast_x1, my, outline)
+		if mast_x1 + 1 < w:
+			hull_img.set_pixel(mast_x1 + 1, my, wood_mid)
+	if role != "merchant":
+		var mast_x2: int = w / 2 - 4
+		for my in range(5, cy):
+			hull_img.set_pixel(mast_x2, my, outline)
+
+	# Sail silhouettes (white/grey neutral so draw_texture_rect tints cleanly with empire color!)
+	var sail_top: int = 3
+	var sail_bot: int = cy - 2
+	for sy in range(sail_top, sail_bot + 1):
+		var belly: int = 1 if (sy > sail_top and sy < sail_bot) else 0
+		var sx0: int = mast_x1 - 3 - belly
+		var sx1: int = mast_x1 + 4 + belly
+		for sx in range(sx0, sx1 + 1):
+			if sx < 0 or sx >= w:
+				continue
+			if sx == sx0 or sx == sx1 or sy == sail_top or sy == sail_bot:
+				hull_img.set_pixel(sx, sy, outline)
+			else:
+				var shade: float = 0.96 if (sx > mast_x1 and sy < sail_bot - 1) else 0.78
+				sail_img.set_pixel(sx, sy, Color(shade, shade, shade, 1.0))
+	if role != "merchant":
+		var mx2: int = w / 2 - 4
+		for sy2 in range(6, cy - 2):
+			for sx2 in range(mx2 - 2, mx2 + 3):
+				if sx2 < 0 or sx2 >= w:
+					continue
+				if sx2 == mx2 - 2 or sx2 == mx2 + 2 or sy2 == 6:
+					hull_img.set_pixel(sx2, sy2, outline)
+				else:
+					sail_img.set_pixel(sx2, sy2, Color(0.84, 0.84, 0.84, 1.0))
+
+	return {
+		"hull": ImageTexture.create_from_image(hull_img),
+		"sail": ImageTexture.create_from_image(sail_img),
+	}
+
+
+func _bake_ship_textures() -> void:
+	_ship_hull_tex.clear()
+	_ship_sail_tex.clear()
+	for r_id: String in ["merchant", "warship", "pirate"]:
+		var pair: Dictionary = _make_ship_image_pair(r_id)
+		_ship_hull_tex[r_id] = pair["hull"]
+		_ship_sail_tex[r_id] = pair["sail"]
+
+
+func get_last_shake_offset() -> Vector2:
+	return _last_shake_offset
+
+
+func compute_effective_shake(raw_mag: float) -> float:
+	return maxf(0.0, raw_mag) * clampf(shake_mult, 0.0, 1.0)
+
+
 func _on_event_fx(kind: String, pos: Vector2, col: Color) -> void:
 	if kind == "meteor" or kind == "siege":
 		_shake_mag = maxf(_shake_mag, 4.8 if kind == "meteor" else 2.6)
+	elif kind == "naval_hit":
+		_shake_mag = maxf(_shake_mag, 1.4)
+		if is_finite(pos.x) and is_finite(pos.y) and _get_view_rect().grow(CULL_PAD_PX).has_point(pos):
+			_spawn_ring(pos, 18.0, Color(1.0, 0.88, 0.56, 0.72), 0.22)
+			_burst_particles(pos, 3 if cool_mode else 5, 28.0, Color(0.95, 0.96, 0.98, 0.80), 2.4, 0.34, 8.0)
+	elif kind == "ship_sunk":
+		_shake_mag = maxf(_shake_mag, 2.8)
+		if is_finite(pos.x) and is_finite(pos.y) and _get_view_rect().grow(CULL_PAD_PX).has_point(pos):
+			_spawn_ring(pos, 28.0, Color(0.88, 0.96, 1.0, 0.85), 0.36)
+			_burst_particles(pos, 5 if cool_mode else 9, 44.0, Color(0.86, 0.94, 1.0, 0.86), 2.8, 0.48, 12.0)
 	if kind == "meteor":
 		push_world_banner("Meteor Strike!", col, pos)
 	elif kind == "golden_age":
@@ -2344,13 +2462,20 @@ func render_frame(delta: float, alpha: float) -> void:
 		var eff_shake: float = _shake_mag
 		if _quake_t > 0.0:
 			eff_shake = maxf(eff_shake, _quake_mag * (_quake_t / maxf(_quake_dur, 0.01)))
+		eff_shake *= clampf(shake_mult, 0.0, 1.0)
 		if eff_shake > 0.15:
-			camera.offset = Vector2(_rng.randf_range(-eff_shake, eff_shake), _rng.randf_range(-eff_shake, eff_shake))
+			var so := Vector2(_rng.randf_range(-eff_shake, eff_shake), _rng.randf_range(-eff_shake, eff_shake))
+			camera.offset = so
+			_last_shake_offset = so
 			_shake_mag = lerpf(_shake_mag, 0.0, clampf(delta * 8.0, 0.0, 1.0))
 		else:
-			_shake_mag = 0.0
+			if shake_mult <= 0.001:
+				_shake_mag = 0.0
+			else:
+				_shake_mag = lerpf(_shake_mag, 0.0, clampf(delta * 8.0, 0.0, 1.0))
 			if camera.offset != Vector2.ZERO:
 				camera.offset = Vector2.ZERO
+			_last_shake_offset = Vector2.ZERO
 		if _zoom_punch > 0.001:
 			_zoom_punch = lerpf(_zoom_punch, 0.0, clampf(delta * 7.5, 0.0, 1.0))
 		else:
@@ -2552,6 +2677,14 @@ func render_frame(delta: float, alpha: float) -> void:
 	_update_props(vp, z)
 	_update_tree_accents(cull_vp, z, delta)
 	sh_idx = _update_caravans(cull_vp, alpha, z, sh_idx)
+	if _ship_layer != null:
+		var has_ships: bool = (sim != null and not sim.ships.is_empty())
+		if has_ships or _ship_last_had_ships:
+			_ship_render_alpha = alpha
+			_ship_render_z = z
+			_ship_render_vp = cull_vp
+			_ship_layer.queue_redraw()
+			_ship_last_had_ships = has_ships
 	_update_cats(cull_vp, z)
 	sh_idx = _update_dogs(cull_vp, z, sh_idx)
 	var ag_res: Vector2i = _update_agents(cull_vp, alpha, z, sh_idx, gl_idx)
@@ -5756,3 +5889,59 @@ class _AtlasOverlay extends Node2D:
 				draw_line(sp + Vector2(-sw, sw), sp + Vector2(sw, -sw), ink_c, 4.0 * inv_z, false)
 				draw_line(sp + Vector2(-sw, -sw), sp + Vector2(sw, sw), blade_c, 2.0 * inv_z, false)
 				draw_line(sp + Vector2(-sw, sw), sp + Vector2(sw, -sw), blade_c, 2.0 * inv_z, false)
+
+
+class _ShipBatchLayer extends Node2D:
+	var renderer: WorldObserverRenderer = null
+
+	func _draw() -> void:
+		if renderer == null or renderer.sim == null:
+			return
+		var ships: Array = renderer.sim.ships
+		if ships.is_empty():
+			return
+		var vp: Rect2 = renderer._ship_render_vp
+		var alpha: float = renderer._ship_render_alpha
+		var z: float = maxf(renderer._ship_render_z, 0.55)
+		var sc: float = clampf(1.05 / z, 0.72, 1.38)
+		var t_anim: float = renderer._anim_time
+		var ship_alpha: float = clampf(1.0 - renderer._w_atlas * 0.85, 0.0, 1.0)
+		if ship_alpha <= 0.04:
+			return
+		for si in range(ships.size()):
+			var s: Dictionary = ships[si]
+			var prev_p: Vector2 = s.get("prev_pos", s.get("pos", Vector2.ZERO)) as Vector2
+			var cur_p: Vector2 = s.get("pos", Vector2.ZERO) as Vector2
+			var pos: Vector2 = prev_p.lerp(cur_p, alpha)
+			if vp.has_area() and not vp.has_point(pos):
+				continue
+			var role: String = str(s.get("role", "merchant"))
+			var hull: Texture2D = renderer._ship_hull_tex.get(role, null) as Texture2D
+			var sail: Texture2D = renderer._ship_sail_tex.get(role, null) as Texture2D
+			if hull == null or sail == null:
+				continue
+			var facing: Vector2 = s.get("facing", Vector2.RIGHT) as Vector2
+			var flp: bool = facing.x < -0.05
+			var bob: float = sin(t_anim * 2.8 + float(si) * 1.7) * 1.35
+			var draw_p: Vector2 = pos + Vector2(0.0, bob)
+			# Crisp foam wake dashes behind hull
+			var back_d: Vector2 = -facing.normalized() if facing.length_squared() > 0.01 else Vector2.LEFT
+			var wp0: Vector2 = pos + back_d * (9.0 * sc) + Vector2(0.0, 2.0)
+			var wp1: Vector2 = pos + back_d * (16.0 * sc) + Vector2(0.0, 3.0)
+			draw_line(wp0, wp1, Color(0.92, 0.98, 1.0, 0.42 * ship_alpha), 1.6 * sc)
+			var tw: float = float(hull.get_width()) * sc
+			var th: float = float(hull.get_height()) * sc
+			var rx: float = -tw if flp else tw
+			var dst := Rect2(draw_p.x - (tw * 0.5 if not flp else -tw * 0.5), draw_p.y - th * 0.72, rx, th)
+			# Subtle sail tint by empire banner color; pirate wears black/crimson
+			var col_raw: Color = s.get("color", Color.WHITE) as Color
+			var sail_col: Color = Color(0.20, 0.14, 0.14, ship_alpha) if role == "pirate" else Color(col_raw.r, col_raw.g, col_raw.b, ship_alpha).lightened(0.22)
+			draw_texture_rect(hull, dst, false, Color(1.0, 1.0, 1.0, ship_alpha))
+			draw_texture_rect(sail, dst, false, sail_col)
+			# Waving top pennant flag (crimson for pirate, empire color otherwise)
+			var fx_top: float = draw_p.x + (0.0 if not flp else 0.0)
+			var fy_top: float = draw_p.y - th * 0.66
+			var wave: float = sin(t_anim * 7.5 + float(si) * 2.1) * 1.4
+			var fdir: float = -5.5 * sc if not flp else 5.5 * sc
+			var flag_col: Color = Color(0.90, 0.18, 0.20, ship_alpha) if role == "pirate" else Color(col_raw.r, col_raw.g, col_raw.b, ship_alpha)
+			draw_line(Vector2(fx_top, fy_top), Vector2(fx_top + fdir, fy_top + wave), flag_col, 2.2 * sc)

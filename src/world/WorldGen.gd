@@ -73,6 +73,18 @@ var owner_grid: PackedInt32Array = PackedInt32Array()
 var road_grid: PackedByteArray = PackedByteArray()   # 0 none, 1..5 race roads (walkability), 6 farm soil
 var prop_grid: PackedByteArray = PackedByteArray()   # 0 none, 1..74 AssetAtlas.PROP_FILES ID, 100+ rock
 var bridge_walk: PackedByteArray = PackedByteArray() # 1 if a full-span bridge crosses this water tile
+# v15.5.0 Precomputed O(1) region & shore fields (updated on terrain change)
+const SHORE_N: int = 1
+const SHORE_E: int = 2
+const SHORE_S: int = 4
+const SHORE_W: int = 8
+const SHORE_EDGE: int = 16
+const SHORE_OPEN_WATER: int = 32
+var land_region_id: PackedInt32Array = PackedInt32Array()
+var water_region_id: PackedInt32Array = PackedInt32Array()
+var water_region_sizes: PackedInt32Array = PackedInt32Array()
+var shore_mask: PackedByteArray = PackedByteArray()
+var _region_bfs_q: PackedInt32Array = PackedInt32Array()
 var volcanoes: Array[Vector2i] = []                  # Caldera centers (0-4 active volcanoes per seed)
 
 var chunk_images: Array[Image] = []                  # size total_chunks, each 256x256 RGBA8
@@ -122,6 +134,7 @@ func release_memory() -> void:
 	_btex_dims.clear()
 	_bake_ready = false
 	_bake_tuft_cnt = 0
+	_region_bfs_q.clear()
 
 
 func set_world_size(preset: String) -> void:
@@ -268,6 +281,13 @@ func prepare_generate(seed_val: int = -1) -> void:
 	prop_grid.fill(0)
 	bridge_walk.resize(total)
 	bridge_walk.fill(0)
+	land_region_id.resize(total)
+	land_region_id.fill(-1)
+	water_region_id.resize(total)
+	water_region_id.fill(-1)
+	water_region_sizes.clear()
+	shore_mask.resize(total)
+	shore_mask.fill(0)
 	volcanoes.clear()
 	bridges.clear()
 	landmarks.clear()
@@ -275,6 +295,7 @@ func prepare_generate(seed_val: int = -1) -> void:
 	chunk_images.clear()
 	_bake_ready = false
 	_bake_tuft_cnt = 0
+	_region_bfs_q.clear()
 
 
 func _build_atlas_geometry(arch_id: int, rng: RandomNumberGenerator) -> Dictionary:
@@ -2130,6 +2151,7 @@ func set_tile_biome(x: int, y: int, biome_id: int) -> void:
 	_tile_r[idx] = clampi(int(bc.r * 255.0), 0, 255)
 	_tile_g[idx] = clampi(int(bc.g * 255.0), 0, 255)
 	_tile_b[idx] = clampi(int(bc.b * 255.0), 0, 255)
+	refresh_region_at_tile(x, y)
 	var ci: int = get_chunk_idx(x, y)
 	if ci >= 0 and ci < chunk_images.size() and chunk_images[ci] != null:
 		_paint_single_tile_on_chunk(chunk_images[ci], x, y)
@@ -2176,6 +2198,264 @@ func world_to_tile(wp: Vector2) -> Vector2i:
 		clampi(int(floor(wp.x / float(TILE_PX))), 0, map_w - 1),
 		clampi(int(floor(wp.y / float(TILE_PX))), 0, map_h - 1)
 	)
+
+
+func _is_idx_water(idx: int) -> bool:
+	var b: int = biomes[idx]
+	return b == Biome.DEEP_OCEAN or b == Biome.SHALLOW_WATER or b == Biome.RIVER
+
+
+func _is_idx_land(idx: int) -> bool:
+	var b: int = biomes[idx]
+	return b != Biome.DEEP_OCEAN and b != Biome.SHALLOW_WATER and b != Biome.RIVER and b != Biome.VOLCANO_LAVA
+
+
+func _compute_shore_byte(x: int, y: int) -> int:
+	var idx: int = y * map_w + x
+	var is_w: bool = _is_idx_water(idx)
+	var is_l: bool = _is_idx_land(idx)
+	if not is_w and not is_l:
+		return 0
+	var m: int = 0
+	if y > 0:
+		var nb: int = idx - map_w
+		if (is_w and _is_idx_land(nb)) or (is_l and _is_idx_water(nb)):
+			m |= SHORE_N | SHORE_EDGE
+	if x < map_w - 1:
+		var eb: int = idx + 1
+		if (is_w and _is_idx_land(eb)) or (is_l and _is_idx_water(eb)):
+			m |= SHORE_E | SHORE_EDGE
+	if y < map_h - 1:
+		var sb: int = idx + map_w
+		if (is_w and _is_idx_land(sb)) or (is_l and _is_idx_water(sb)):
+			m |= SHORE_S | SHORE_EDGE
+	if x > 0:
+		var wb: int = idx - 1
+		if (is_w and _is_idx_land(wb)) or (is_l and _is_idx_water(wb)):
+			m |= SHORE_W | SHORE_EDGE
+	if is_w and (m & SHORE_EDGE) == 0 and biomes[idx] == Biome.DEEP_OCEAN:
+		m |= SHORE_OPEN_WATER
+	return m
+
+
+func rebuild_region_fields(also_build_water_mask: bool = false) -> void:
+	var total: int = map_w * map_h
+	if total <= 0 or biomes.size() < total:
+		return
+	if land_region_id.size() != total:
+		land_region_id.resize(total)
+	if water_region_id.size() != total:
+		water_region_id.resize(total)
+	if shore_mask.size() != total:
+		shore_mask.resize(total)
+	if _region_bfs_q.size() < total:
+		_region_bfs_q.resize(total)
+	land_region_id.fill(-1)
+	water_region_id.fill(-1)
+	shore_mask.fill(0)
+	water_region_sizes.clear()
+	var wbuf := PackedByteArray()
+	if also_build_water_mask:
+		wbuf.resize(total * 4)
+
+	var next_land: int = 0
+	var next_water: int = 0
+	var mw: int = map_w
+	var w_max_x: int = mw - 1
+	var w_max_y: int = map_h - 1
+	var b_riv: int = Biome.RIVER
+	var b_shal: int = Biome.SHALLOW_WATER
+	var b_lava: int = Biome.VOLCANO_LAVA
+	var b_deep: int = Biome.DEEP_OCEAN
+	var s_edge: int = SHORE_EDGE
+	var s_n: int = SHORE_N | s_edge
+	var s_e: int = SHORE_E | s_edge
+	var s_s: int = SHORE_S | s_edge
+	var s_w: int = SHORE_W | s_edge
+	var s_open: int = SHORE_OPEN_WATER
+
+	for y in range(map_h):
+		var row: int = y * mw
+		var has_n: bool = y > 0
+		var has_s: bool = y < w_max_y
+		for x in range(mw):
+			var idx: int = row + x
+			var b: int = biomes[idx]
+			if b == b_lava:
+				continue
+			var is_w: bool = (b <= b_riv)
+			if is_w:
+				if water_region_id[idx] == -1:
+					var rid: int = next_water
+					next_water += 1
+					var head: int = 0
+					var tail: int = 1
+					water_region_id[idx] = rid
+					_region_bfs_q[0] = idx
+					while head < tail:
+						var cur: int = _region_bfs_q[head]
+						head += 1
+						var cy: int = cur / mw
+						var cx: int = cur - cy * mw
+						if cy > 0:
+							var n0: int = cur - mw
+							if water_region_id[n0] == -1 and biomes[n0] <= b_riv:
+								water_region_id[n0] = rid
+								_region_bfs_q[tail] = n0
+								tail += 1
+						if cx < w_max_x:
+							var n1: int = cur + 1
+							if water_region_id[n1] == -1 and biomes[n1] <= b_riv:
+								water_region_id[n1] = rid
+								_region_bfs_q[tail] = n1
+								tail += 1
+						if cy < w_max_y:
+							var n2: int = cur + mw
+							if water_region_id[n2] == -1 and biomes[n2] <= b_riv:
+								water_region_id[n2] = rid
+								_region_bfs_q[tail] = n2
+								tail += 1
+						if cx > 0:
+							var n3: int = cur - 1
+							if water_region_id[n3] == -1 and biomes[n3] <= b_riv:
+								water_region_id[n3] = rid
+								_region_bfs_q[tail] = n3
+								tail += 1
+					water_region_sizes.append(tail)
+				var wm: int = 0
+				if has_n and biomes[idx - mw] > b_riv and biomes[idx - mw] != b_lava:
+					wm |= s_n
+				if x < w_max_x and biomes[idx + 1] > b_riv and biomes[idx + 1] != b_lava:
+					wm |= s_e
+				if has_s and biomes[idx + mw] > b_riv and biomes[idx + mw] != b_lava:
+					wm |= s_s
+				if x > 0 and biomes[idx - 1] > b_riv and biomes[idx - 1] != b_lava:
+					wm |= s_w
+				if wm == 0 and b == b_deep:
+					wm = s_open
+				shore_mask[idx] = wm
+				if also_build_water_mask:
+					var woff: int = idx * 4
+					wbuf[woff] = 255 if (b == b_shal or b == b_riv) else 0
+					wbuf[woff + 1] = 255 if b == b_deep else clampi(int((0.31 - elevation[idx]) * 1800.0), 0, 120)
+					wbuf[woff + 2] = 255 if (wm & s_edge) != 0 else (110 if b == b_shal else 0)
+					wbuf[woff + 3] = 255
+			else:
+				if land_region_id[idx] == -1:
+					var lrid: int = next_land
+					next_land += 1
+					var lhead: int = 0
+					var ltail: int = 1
+					land_region_id[idx] = lrid
+					_region_bfs_q[0] = idx
+					while lhead < ltail:
+						var lcur: int = _region_bfs_q[lhead]
+						lhead += 1
+						var lcy: int = lcur / mw
+						var lcx: int = lcur - lcy * mw
+						if lcy > 0:
+							var ln0: int = lcur - mw
+							var lb0: int = biomes[ln0]
+							if land_region_id[ln0] == -1 and lb0 > b_riv and lb0 != b_lava:
+								land_region_id[ln0] = lrid
+								_region_bfs_q[ltail] = ln0
+								ltail += 1
+						if lcx < w_max_x:
+							var ln1: int = lcur + 1
+							var lb1: int = biomes[ln1]
+							if land_region_id[ln1] == -1 and lb1 > b_riv and lb1 != b_lava:
+								land_region_id[ln1] = lrid
+								_region_bfs_q[ltail] = ln1
+								ltail += 1
+						if lcy < w_max_y:
+							var ln2: int = lcur + mw
+							var lb2: int = biomes[ln2]
+							if land_region_id[ln2] == -1 and lb2 > b_riv and lb2 != b_lava:
+								land_region_id[ln2] = lrid
+								_region_bfs_q[ltail] = ln2
+								ltail += 1
+						if lcx > 0:
+							var ln3: int = lcur - 1
+							var lb3: int = biomes[ln3]
+							if land_region_id[ln3] == -1 and lb3 > b_riv and lb3 != b_lava:
+								land_region_id[ln3] = lrid
+								_region_bfs_q[ltail] = ln3
+								ltail += 1
+				var lm: int = 0
+				if has_n and biomes[idx - mw] <= b_riv:
+					lm |= s_n
+				if x < w_max_x and biomes[idx + 1] <= b_riv:
+					lm |= s_e
+				if has_s and biomes[idx + mw] <= b_riv:
+					lm |= s_s
+				if x > 0 and biomes[idx - 1] <= b_riv:
+					lm |= s_w
+				shore_mask[idx] = lm
+	if also_build_water_mask:
+		water_mask_img = Image.create_from_data(map_w, map_h, false, Image.FORMAT_RGBA8, wbuf)
+
+
+func refresh_region_at_tile(tx: int, ty: int) -> void:
+	if not in_bounds(tx, ty):
+		return
+	var total: int = map_w * map_h
+	if land_region_id.size() != total or water_region_id.size() != total or shore_mask.size() != total:
+		rebuild_region_fields()
+		return
+	var idx: int = ty * map_w + tx
+	var is_w: bool = _is_idx_water(idx)
+	var is_l: bool = _is_idx_land(idx)
+	var had_w: bool = (water_region_id[idx] >= 0)
+	var had_l: bool = (land_region_id[idx] >= 0)
+	if is_w != had_w or is_l != had_l:
+		rebuild_region_fields()
+		return
+	for oy in range(-1, 2):
+		var ny: int = ty + oy
+		if ny < 0 or ny >= map_h:
+			continue
+		var nrow: int = ny * map_w
+		for ox in range(-1, 2):
+			var nx: int = tx + ox
+			if nx >= 0 and nx < map_w:
+				shore_mask[nrow + nx] = _compute_shore_byte(nx, ny)
+
+
+func get_land_region(tx: int, ty: int) -> int:
+	if not in_bounds(tx, ty):
+		return -1
+	var idx: int = ty * map_w + tx
+	if idx >= land_region_id.size():
+		return -1
+	return land_region_id[idx]
+
+
+func get_water_region(tx: int, ty: int) -> int:
+	if not in_bounds(tx, ty):
+		return -1
+	var idx: int = ty * map_w + tx
+	if idx >= water_region_id.size():
+		return -1
+	return water_region_id[idx]
+
+
+func get_water_region_size(rid: int) -> int:
+	if rid < 0 or rid >= water_region_sizes.size():
+		return 0
+	return water_region_sizes[rid]
+
+
+func get_shore_mask(tx: int, ty: int) -> int:
+	if not in_bounds(tx, ty):
+		return 0
+	var idx: int = ty * map_w + tx
+	if idx >= shore_mask.size():
+		return 0
+	return shore_mask[idx]
+
+
+func is_open_water(tx: int, ty: int) -> bool:
+	return (get_shore_mask(tx, ty) & SHORE_OPEN_WATER) != 0
 
 
 func _build_water_mask() -> void:
@@ -2262,6 +2542,7 @@ func prepare_chunk_bake_async(progress: Callable = Callable()) -> void:
 	_slice_begin()
 	_emit_progress(progress, 0.42, "Building water currents...")
 	await _build_water_mask_async()
+	rebuild_region_fields()
 	_cache_biome_swatch_bytes()
 	var total: int = map_w * map_h
 	_tile_r.resize(total)
@@ -2322,7 +2603,7 @@ func bake_chunks_async(progress: Callable = Callable()) -> void:
 
 
 func _prepare_chunk_bake() -> void:
-	_build_water_mask()
+	rebuild_region_fields(true)
 	_cache_biome_swatch_bytes()
 	var total: int = map_w * map_h
 	_tile_r.resize(total)
@@ -2445,43 +2726,68 @@ func _get_biome_tex_spec(b: int, cd: int, h: int) -> Array:
 	return _pick_biome_tex_info(b, cd, h)
 
 
-func _pick_biome_tex_info(b: int, cd: int, h: int) -> Array:
+func _pick_biome_tex_key(b: int, cd: int, h: int) -> String:
 	match b:
 		Biome.GRASSLAND:
-			var gk: String = "grass_a" if (h & 3) == 0 else ("grass_b" if (h & 3) == 1 else "ground_grass_tex")
-			return [gk, 0.30]
+			return "grass_a" if (h & 3) == 0 else ("grass_b" if (h & 3) == 1 else "ground_grass_tex")
 		Biome.RAINFOREST:
-			return ["forest", 0.34]
+			return "forest"
 		Biome.SAND_BEACH:
-			return ["sand_fine" if cd <= 10 else "sand_dune", 0.28]
+			return "sand_fine" if cd <= 10 else "sand_dune"
 		Biome.DESERT:
-			return ["desert" if (h & 1) == 0 else "sand_terra", 0.34]
-		Biome.HIGHLAND:
-			return ["stone_granite", 0.24]
-		Biome.MOUNTAIN:
-			return ["stone_granite", 0.32]
+			return "desert" if (h & 1) == 0 else "sand_terra"
+		Biome.HIGHLAND, Biome.MOUNTAIN:
+			return "stone_granite"
 		Biome.ASH_SWAMP:
-			return ["dirt_peat" if (h & 1) == 0 else "dirt_loam", 0.32]
+			return "dirt_peat" if (h & 1) == 0 else "dirt_loam"
 		Biome.BLIGHT:
-			return ["dirt_peat", 0.28]
+			return "dirt_peat"
 		Biome.VOLCANO_LAVA:
-			return ["v9_lava", 0.45]
+			return "v9_lava"
 		Biome.VOLCANIC_ASH:
-			return ["v9_volcanic_ash", 0.38]
+			return "v9_volcanic_ash"
 		Biome.TUNDRA:
-			return ["v9_tundra", 0.34]
+			return "v9_tundra"
 		Biome.SAVANNA:
-			return ["v9_savanna", 0.34]
+			return "v9_savanna"
 		Biome.BADLANDS:
-			return ["v9_badlands", 0.36]
+			return "v9_badlands"
 		Biome.BLOSSOM_GROVE:
-			return ["v9_blossom", 0.36]
+			return "v9_blossom"
 		Biome.OASIS:
-			return ["v9_oasis_grass", 0.38]
+			return "v9_oasis_grass"
 		Biome.DEEP_OCEAN, Biome.SHALLOW_WATER, Biome.RIVER:
-			return ["water", 0.22]
+			return "water"
 		_:
-			return ["", 0.0]
+			return ""
+
+
+func _pick_biome_tex_blend(b: int) -> float:
+	match b:
+		Biome.GRASSLAND:
+			return 0.30
+		Biome.RAINFOREST, Biome.DESERT, Biome.TUNDRA, Biome.SAVANNA:
+			return 0.34
+		Biome.SAND_BEACH, Biome.BLIGHT:
+			return 0.28
+		Biome.HIGHLAND:
+			return 0.24
+		Biome.MOUNTAIN, Biome.ASH_SWAMP:
+			return 0.32
+		Biome.VOLCANO_LAVA:
+			return 0.45
+		Biome.VOLCANIC_ASH, Biome.OASIS:
+			return 0.38
+		Biome.BADLANDS, Biome.BLOSSOM_GROVE:
+			return 0.36
+		Biome.DEEP_OCEAN, Biome.SHALLOW_WATER, Biome.RIVER:
+			return 0.22
+		_:
+			return 0.0
+
+
+func _pick_biome_tex_info(b: int, cd: int, h: int) -> Array:
+	return [_pick_biome_tex_key(b, cd, h), _pick_biome_tex_blend(b)]
 
 
 func _is_farm_tile(tx: int, ty: int) -> bool:
@@ -2567,9 +2873,8 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 	var cd: int = coast_dist[idx]
 	var h: int = absi(tx * 374761393 + ty * 668265263 + world_seed)
 
-	var binfo: Array = _pick_biome_tex_info(b, cd, h)
-	var tkey: String = str(binfo[0])
-	var tblend: float = float(binfo[1])
+	var tkey: String = _pick_biome_tex_key(b, cd, h)
+	var tblend: float = _pick_biome_tex_blend(b)
 	var has_btex: bool = (not tkey.is_empty()) and _btex_bytes.has(tkey)
 	var tbytes: PackedByteArray = _btex_bytes[tkey] if has_btex else PackedByteArray()
 	var tdim: Vector2i = _btex_dims[tkey] if has_btex else Vector2i(32, 32)
@@ -2583,6 +2888,12 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 	var idx_w: int = ty * map_w + maxi(tx - 1, 0)
 	var idx_s: int = mini(ty + 1, map_h - 1) * map_w + tx
 	var idx_n: int = maxi(ty - 1, 0) * map_w + tx
+	var b_e: int = biomes[idx_e]
+	var b_w: int = biomes[idx_w]
+	var seam_n: bool = (not is_w) and b != Biome.VOLCANO_LAVA and b_n != b and b_n > Biome.RIVER and b_n != Biome.VOLCANO_LAVA
+	var seam_s: bool = (not is_w) and b != Biome.VOLCANO_LAVA and b_s != b and b_s > Biome.RIVER and b_s != Biome.VOLCANO_LAVA
+	var seam_e: bool = (not is_w) and b != Biome.VOLCANO_LAVA and b_e != b and b_e > Biome.RIVER and b_e != Biome.VOLCANO_LAVA
+	var seam_w: bool = (not is_w) and b != Biome.VOLCANO_LAVA and b_w != b and b_w > Biome.RIVER and b_w != Biome.VOLCANO_LAVA
 
 	# 2.5D depth cues: 2-6px south-edge cliff skirts on sharp elevation drops (seamless across chunks)
 	var elev_drop_s: float = (elevation[idx] - elevation[idx_s]) if (ty < map_h - 1 and not is_w and b != Biome.VOLCANO_LAVA) else 0.0
@@ -2619,23 +2930,44 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 			var pg: float = cg
 			var pb: float = cb
 
-			# Smooth edge feather across neighbor tiles (eliminates 4px blockiness!)
+			# Smooth edge feather + v15.5.0 dithered biome-seam fringes (breaks straight borders!)
+			var dith_bit: bool = (((wx_i ^ wy_i) + ((h >> ((px + py) & 7)) & 1)) & 1) == 0
 			if px == 0:
-				pr = pr * 0.72 + wr * 0.28
-				pg = pg * 0.72 + wg * 0.28
-				pb = pb * 0.72 + wb * 0.28
+				var mw: float = 0.44 if (seam_w and dith_bit) else (0.34 if seam_w else 0.28)
+				pr = pr * (1.0 - mw) + wr * mw
+				pg = pg * (1.0 - mw) + wg * mw
+				pb = pb * (1.0 - mw) + wb * mw
+			elif px == 1 and seam_w and dith_bit:
+				pr = pr * 0.80 + wr * 0.20
+				pg = pg * 0.80 + wg * 0.20
+				pb = pb * 0.80 + wb * 0.20
 			elif px == TEX_SCALE - 1:
-				pr = pr * 0.72 + er * 0.28
-				pg = pg * 0.72 + eg * 0.28
-				pb = pb * 0.72 + eb_c * 0.28
+				var me: float = 0.44 if (seam_e and dith_bit) else (0.34 if seam_e else 0.28)
+				pr = pr * (1.0 - me) + er * me
+				pg = pg * (1.0 - me) + eg * me
+				pb = pb * (1.0 - me) + eb_c * me
+			elif px == TEX_SCALE - 2 and seam_e and dith_bit:
+				pr = pr * 0.80 + er * 0.20
+				pg = pg * 0.80 + eg * 0.20
+				pb = pb * 0.80 + eb_c * 0.20
 			if py == 0:
-				pr = pr * 0.72 + nr * 0.28
-				pg = pg * 0.72 + ng * 0.28
-				pb = pb * 0.72 + nb * 0.28
+				var mn: float = 0.44 if (seam_n and dith_bit) else (0.34 if seam_n else 0.28)
+				pr = pr * (1.0 - mn) + nr * mn
+				pg = pg * (1.0 - mn) + ng * mn
+				pb = pb * (1.0 - mn) + nb * mn
+			elif py == 1 and seam_n and dith_bit:
+				pr = pr * 0.80 + nr * 0.20
+				pg = pg * 0.80 + ng * 0.20
+				pb = pb * 0.80 + nb * 0.20
 			elif py == TEX_SCALE - 1:
-				pr = pr * 0.72 + sr_c * 0.28
-				pg = pg * 0.72 + sg_c * 0.28
-				pb = pb * 0.72 + sb_c * 0.28
+				var ms: float = 0.44 if (seam_s and dith_bit) else (0.34 if seam_s else 0.28)
+				pr = pr * (1.0 - ms) + sr_c * ms
+				pg = pg * (1.0 - ms) + sg_c * ms
+				pb = pb * (1.0 - ms) + sb_c * ms
+			elif py == TEX_SCALE - 2 and seam_s and dith_bit:
+				pr = pr * 0.80 + sr_c * 0.20
+				pg = pg * 0.80 + sg_c * 0.20
+				pb = pb * 0.80 + sb_c * 0.20
 
 			if has_btex:
 				var boff: int = (t_row + (wx_i % tw)) * 4

@@ -165,6 +165,12 @@ const AGENT_CAP_COMPACT: int = 220
 const AGENT_CAP_STANDARD: int = 320
 const AGENT_CAP_GRAND: int = 420
 const MAX_CARAVANS: int = 24
+# v15.5.0 Naval Fleet caps (Android FPS-safe)
+const MAX_SHIPS_PER_EMPIRE: int = 4
+const MAX_SHIPS_TOTAL: int = 24
+const MAX_PIRATES: int = 4
+const MIN_OCEAN_REGION_SIZE: int = 36
+const PIRATE_MIN_YEAR: int = 8
 const MAX_BIRDS: int = 16
 const MAX_GHOSTS: int = 16
 const MAX_CATS: int = 18
@@ -239,6 +245,11 @@ var fertility_years: Dictionary = {} # "x_y" -> int years remaining (+35% food y
 var farm_meta: Dictionary = {} # city_id -> {"center": Vector2i, "tiles": int, "crop_kind": int}
 var agents: Array[Dictionary] = []
 var caravans: Array[Dictionary] = []
+var ships: Array[Dictionary] = []
+var _next_ship_id: int = 0
+var _ship_spawn_timer: float = 5.0
+var _ship_name_used: Dictionary = {}
+var _naval_fx_cooldown: float = 0.0
 var ghosts: Array[Dictionary] = []
 var birds: Array[Dictionary] = []
 var cats: Array[Dictionary] = []
@@ -539,6 +550,11 @@ func release_world_memory() -> void:
 	farm_meta.clear()
 	agents.clear()
 	caravans.clear()
+	ships.clear()
+	_ship_name_used.clear()
+	_next_ship_id = 0
+	_ship_spawn_timer = 5.0
+	_naval_fx_cooldown = 0.0
 	ghosts.clear()
 	birds.clear()
 	cats.clear()
@@ -670,6 +686,11 @@ func _reset_sim_state() -> void:
 	farm_meta.clear()
 	agents.clear()
 	caravans.clear()
+	ships.clear()
+	_ship_name_used.clear()
+	_next_ship_id = 0
+	_ship_spawn_timer = 5.0
+	_naval_fx_cooldown = 0.0
 	ghosts.clear()
 	birds.clear()
 	cats.clear()
@@ -1866,6 +1887,13 @@ func _step_fast_internal(dt: float, is_fast: bool) -> void:
 
 	_tick_agents(dt, is_fast)
 	_tick_caravans(dt)
+	if _naval_fx_cooldown > 0.0:
+		_naval_fx_cooldown = maxf(0.0, _naval_fx_cooldown - dt)
+	_ship_spawn_timer -= dt
+	if _ship_spawn_timer <= 0.0:
+		_ship_spawn_timer = 6.5
+		_try_spawn_ship_auto()
+	_tick_ships(dt)
 	_tick_ghosts(dt)
 	_tick_birds(dt)
 	_tick_cats(dt)
@@ -2864,6 +2892,537 @@ func _try_spawn_caravan() -> void:
 		"speed": 46.0 if is_boat else 32.0,
 		"facing": (pb - spawn_pos).normalized(),
 	})
+
+
+func get_land_region(tx: int, ty: int) -> int:
+	if world == null:
+		return -1
+	return world.get_land_region(tx, ty)
+
+
+func get_water_region(tx: int, ty: int) -> int:
+	if world == null:
+		return -1
+	return world.get_water_region(tx, ty)
+
+
+func get_shore_mask(tx: int, ty: int) -> int:
+	if world == null:
+		return 0
+	return world.get_shore_mask(tx, ty)
+
+
+func is_tile_water(tx: int, ty: int) -> bool:
+	if world == null:
+		return false
+	return world.is_water(tx, ty)
+
+
+func is_open_water(tx: int, ty: int) -> bool:
+	if world == null:
+		return false
+	return world.is_open_water(tx, ty)
+
+
+func _load_ships_from_dict(d: Dictionary, need_rescale: bool, world_scale: float) -> void:
+	ships.clear()
+	_ship_name_used.clear()
+	_next_ship_id = maxi(0, int(d.get("next_ship_id", 0)))
+	if not d.has("ships") or not (d["ships"] is Array):
+		return
+	var max_wx: float = float(world.world_w_px) - 8.0
+	var max_wy: float = float(world.world_h_px) - 8.0
+	for sv in (d["ships"] as Array):
+		if ships.size() >= MAX_SHIPS_TOTAL:
+			break
+		if not (sv is Dictionary):
+			continue
+		var sd: Dictionary = (sv as Dictionary).duplicate(true)
+		if not (sd.get("pos", null) is Vector2):
+			continue
+		var sc_s: float = world_scale if need_rescale else 1.0
+		for skey: String in ["pos", "prev_pos", "dest"]:
+			if sd.has(skey) and sd[skey] is Vector2:
+				var sp_n: Vector2 = (sd[skey] as Vector2) * sc_s
+				sd[skey] = Vector2(clampf(sp_n.x, 8.0, max_wx), clampf(sp_n.y, 8.0, max_wy))
+		var st_i: Vector2i = world.world_to_tile(sd["pos"] as Vector2)
+		if not world.is_water(st_i.x, st_i.y):
+			var rescue: Vector2 = _find_nearest_water_pos(sd["pos"] as Vector2, 12)
+			if rescue.x < 0.0:
+				continue
+			sd["pos"] = rescue
+			sd["prev_pos"] = rescue
+		var sname: String = str(sd.get("name", ""))
+		if not sname.is_empty():
+			_ship_name_used[sname] = true
+		_next_ship_id = maxi(_next_ship_id, int(sd.get("id", 0)) + 1)
+		ships.append(sd)
+
+
+func clear_ships() -> void:
+	ships.clear()
+	_ship_name_used.clear()
+
+
+func get_ship_counts() -> Dictionary:
+	var mc: int = 0
+	var wc: int = 0
+	var pc: int = 0
+	for s: Dictionary in ships:
+		var sr: String = str(s.get("role", "merchant"))
+		if sr == "warship":
+			wc += 1
+		elif sr == "pirate":
+			pc += 1
+		else:
+			mc += 1
+	return {"total": ships.size(), "merchant": mc, "warship": wc, "pirate": pc}
+
+
+func _count_empire_ships(kid: int) -> int:
+	var c: int = 0
+	for s: Dictionary in ships:
+		if int(s.get("kid", -1)) == kid:
+			c += 1
+	return c
+
+
+func _find_coastal_city_water(city: Dictionary, required_region: int = -1) -> Dictionary:
+	var ct: Vector2i = city.get("tile", Vector2i(-1, -1)) as Vector2i
+	if ct.x < 0 or world == null:
+		return {}
+	for r in range(1, 14):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if abs(dx) != r and abs(dy) != r:
+					continue
+				var tx: int = ct.x + dx
+				var ty: int = ct.y + dy
+				if not world.in_bounds(tx, ty) or not world.is_water(tx, ty):
+					continue
+				var wr: int = world.get_water_region(tx, ty)
+				if wr < 0:
+					continue
+				if required_region >= 0 and wr != required_region:
+					continue
+				if world.get_water_region_size(wr) < MIN_OCEAN_REGION_SIZE:
+					continue
+				return {"tile": Vector2i(tx, ty), "pos": world.tile_to_world(tx, ty), "water_region": wr}
+	return {}
+
+
+func _find_open_water_spawn() -> Dictionary:
+	if world == null:
+		return {}
+	for _att in range(48):
+		var tx: int = rng.randi_range(4, maxi(5, world.map_w - 5))
+		var ty: int = rng.randi_range(4, maxi(5, world.map_h - 5))
+		if not world.is_water(tx, ty):
+			continue
+		if not world.is_open_water(tx, ty):
+			continue
+		var wr: int = world.get_water_region(tx, ty)
+		if wr >= 0 and world.get_water_region_size(wr) >= MIN_OCEAN_REGION_SIZE * 2:
+			return {"tile": Vector2i(tx, ty), "pos": world.tile_to_world(tx, ty), "water_region": wr}
+	return {}
+
+
+func _try_spawn_ship_auto() -> void:
+	if ships.size() >= MAX_SHIPS_TOTAL or world == null:
+		return
+	var counts: Dictionary = get_ship_counts()
+	if year >= PIRATE_MIN_YEAR and int(counts["pirate"]) < MAX_PIRATES and rng.randf() < 0.24:
+		try_spawn_ship("pirate", -1)
+		if ships.size() >= MAX_SHIPS_TOTAL:
+			return
+	if cities.is_empty():
+		return
+	var alive_ks: Array[Dictionary] = []
+	for k: Dictionary in kingdoms:
+		if bool(k.get("alive", false)):
+			alive_ks.append(k)
+	if alive_ks.is_empty():
+		return
+	var pick_k: Dictionary = alive_ks[rng.randi_range(0, alive_ks.size() - 1)]
+	var kid: int = int(pick_k.get("id", -1))
+	if kid < 0 or _count_empire_ships(kid) >= MAX_SHIPS_PER_EMPIRE:
+		return
+	var want_war: bool = (int(counts["warship"]) < int(counts["merchant"]) and rng.randf() < 0.58)
+	try_spawn_ship("warship" if want_war else "merchant", kid)
+
+
+func try_spawn_ship(role: String = "merchant", kid: int = -1, force_pos: Vector2 = Vector2(-1.0, -1.0)) -> Dictionary:
+	if world == null or ships.size() >= MAX_SHIPS_TOTAL:
+		return {}
+	var r_id: String = role.strip_edges().to_lower()
+	if r_id != "merchant" and r_id != "warship" and r_id != "pirate":
+		r_id = "merchant"
+	if world.water_region_id.size() != world.map_w * world.map_h:
+		world.rebuild_region_fields()
+	var counts: Dictionary = get_ship_counts()
+	if r_id == "pirate":
+		if int(counts["pirate"]) >= MAX_PIRATES:
+			return {}
+		kid = -1
+	else:
+		if kid < 0:
+			for k: Dictionary in kingdoms:
+				if bool(k.get("alive", false)):
+					kid = int(k.get("id", -1))
+					break
+		if kid < 0 or _count_empire_ships(kid) >= MAX_SHIPS_PER_EMPIRE:
+			return {}
+
+	var spawn_pos: Vector2 = Vector2(-1.0, -1.0)
+	var dest_pos: Vector2 = Vector2(-1.0, -1.0)
+	var home_cid: int = -1
+	var dest_cid: int = -1
+	var water_reg: int = -1
+	var emp_name: String = ""
+	var emp_col: Color = Color(0.84, 0.18, 0.20, 1.0)
+
+	if r_id != "pirate":
+		var kd: Dictionary = get_kingdom(kid)
+		if kd.is_empty():
+			return {}
+		emp_name = str(kd.get("name", ""))
+		emp_col = kd.get("color", Color.GOLD) as Color
+
+	if force_pos.x >= 0.0 and force_pos.y >= 0.0:
+		var ft: Vector2i = world.world_to_tile(force_pos)
+		if not world.is_water(ft.x, ft.y):
+			var nw: Vector2 = _find_nearest_water_pos(force_pos, 16)
+			if nw.x < 0.0:
+				return {}
+			ft = world.world_to_tile(nw)
+		spawn_pos = world.tile_to_world(ft.x, ft.y)
+		water_reg = world.get_water_region(ft.x, ft.y)
+		dest_pos = spawn_pos + Vector2(64.0, 0.0)
+	elif r_id == "pirate":
+		var ow: Dictionary = _find_open_water_spawn()
+		if ow.is_empty():
+			return {}
+		spawn_pos = ow["pos"] as Vector2
+		water_reg = int(ow["water_region"])
+		dest_pos = spawn_pos + Vector2(rng.randf_range(-90.0, 90.0), rng.randf_range(-90.0, 90.0))
+	else:
+		var home_cities: Array[Dictionary] = []
+		for c: Dictionary in cities:
+			if int(c.get("kingdom_id", -1)) == kid:
+				home_cities.append(c)
+		if home_cities.is_empty():
+			return {}
+		var start_info: Dictionary = {}
+		var start_city: Dictionary = {}
+		for _h_att in range(mini(home_cities.size(), 6)):
+			var cand_c: Dictionary = home_cities[rng.randi_range(0, home_cities.size() - 1)]
+			var info: Dictionary = _find_coastal_city_water(cand_c, -1)
+			if not info.is_empty():
+				start_info = info
+				start_city = cand_c
+				break
+		if start_info.is_empty():
+			return {}
+		spawn_pos = start_info["pos"] as Vector2
+		water_reg = int(start_info["water_region"])
+		home_cid = int(start_city.get("id", -1))
+		dest_pos = spawn_pos + Vector2(rng.randf_range(-80.0, 80.0), rng.randf_range(-80.0, 80.0))
+		if r_id == "merchant" and cities.size() >= 2:
+			for _d_att in range(mini(cities.size(), 10)):
+				var dc: Dictionary = cities[rng.randi_range(0, cities.size() - 1)]
+				if int(dc.get("id", -1)) == home_cid:
+					continue
+				var dkid: int = int(dc.get("kingdom_id", -1))
+				if dkid != kid and get_relation(kid, dkid) == Relation.WAR:
+					continue
+				var d_info: Dictionary = _find_coastal_city_water(dc, water_reg)
+				if not d_info.is_empty():
+					dest_pos = d_info["pos"] as Vector2
+					dest_cid = int(dc.get("id", -1))
+					break
+
+	if spawn_pos.x < 0.0:
+		return {}
+	var sid: int = _next_ship_id
+	_next_ship_id += 1
+	var vname: String = NameGenerator.make_vessel_name(r_id, emp_name, sid, _ship_name_used)
+	var max_hp: float = 70.0 if r_id == "merchant" else (130.0 if r_id == "warship" else 105.0)
+	var spd: float = 36.0 if r_id == "merchant" else (46.0 if r_id == "warship" else 50.0)
+	var dvec: Vector2 = dest_pos - spawn_pos
+	var facing_v: Vector2 = dvec.normalized() if dvec.length_squared() > 1.0 else Vector2.RIGHT
+	var ship: Dictionary = {
+		"id": sid,
+		"name": vname,
+		"role": r_id,
+		"kid": kid,
+		"color": emp_col,
+		"pos": spawn_pos,
+		"prev_pos": spawn_pos,
+		"dest": dest_pos,
+		"dest_cid": dest_cid,
+		"home_cid": home_cid,
+		"water_region": water_reg,
+		"facing": facing_v,
+		"speed": spd,
+		"hp": max_hp,
+		"max_hp": max_hp,
+		"atk_cd": rng.randf_range(0.5, 1.4),
+		"wake_t": rng.randf_range(0.0, 0.3),
+		"age": 0.0,
+	}
+	ships.append(ship)
+	if r_id == "pirate":
+		_log("Pirate raider %s spotted in open waters!" % vname, Color(0.92, 0.34, 0.32), spawn_pos, "raid")
+	return ship
+
+
+func _step_ship_move_water_only(pos: Vector2, desired_dir: Vector2, spd: float, dt: float) -> Dictionary:
+	# O(1) shore repulsion using precomputed shore_mask cardinal bits — never scans the map!
+	var cur_t: Vector2i = world.world_to_tile(pos)
+	var sm: int = world.get_shore_mask(cur_t.x, cur_t.y)
+	var repel := Vector2.ZERO
+	if (sm & RealmWorldGen.SHORE_N) != 0:
+		repel.y += 0.42
+	if (sm & RealmWorldGen.SHORE_S) != 0:
+		repel.y -= 0.42
+	if (sm & RealmWorldGen.SHORE_E) != 0:
+		repel.x -= 0.42
+	if (sm & RealmWorldGen.SHORE_W) != 0:
+		repel.x += 0.42
+	var dir: Vector2 = (desired_dir + repel)
+	if dir.length_squared() < 0.001:
+		dir = desired_dir if desired_dir.length_squared() > 0.001 else Vector2.RIGHT
+	else:
+		dir = dir.normalized()
+	var step_d: float = spd * dt
+	var angles: Array[float] = [0.0, 0.65, -0.65, 1.35, -1.35, 2.2, -2.2, PI]
+	for ang: float in angles:
+		var cand_d: Vector2 = dir.rotated(ang)
+		var cand_p: Vector2 = Vector2(
+			clampf(pos.x + cand_d.x * step_d, 8.0, float(world.world_w_px) - 8.0),
+			clampf(pos.y + cand_d.y * step_d, 8.0, float(world.world_h_px) - 8.0)
+		)
+		var ct: Vector2i = world.world_to_tile(cand_p)
+		if world.is_water(ct.x, ct.y):
+			return {"pos": cand_p, "dir": cand_d, "moved": true}
+	return {"pos": pos, "dir": dir, "moved": false}
+
+
+func _naval_fire_shot(attacker: Dictionary, target: Dictionary, dt_dmg: float) -> void:
+	attacker["atk_cd"] = 1.65 if str(attacker["role"]) == "warship" else 1.85
+	target["hp"] = float(target["hp"]) - dt_dmg
+	var hit_p: Vector2 = target["pos"] as Vector2
+	if _naval_fx_cooldown <= 0.0:
+		_naval_fx_cooldown = 0.25
+		world_event_fx.emit("naval_hit", hit_p, attacker["color"] as Color)
+
+
+func _tick_ships(dt: float) -> void:
+	if ships.is_empty() or world == null:
+		return
+	var to_remove: Array[int] = []
+	for i in range(ships.size()):
+		var s: Dictionary = ships[i]
+		if float(s.get("hp", 0.0)) <= 0.0:
+			to_remove.append(i)
+			continue
+		var pos: Vector2 = s["pos"] as Vector2
+		s["prev_pos"] = pos
+		s["age"] = float(s.get("age", 0.0)) + dt
+		s["atk_cd"] = maxf(0.0, float(s.get("atk_cd", 0.0)) - dt)
+
+		# Safety: ensure ship stays strictly in water even after terrain mutations
+		var ct: Vector2i = world.world_to_tile(pos)
+		if not world.is_water(ct.x, ct.y):
+			var rescue: Vector2 = _find_nearest_water_pos(pos, 14)
+			if rescue.x < 0.0:
+				to_remove.append(i)
+				continue
+			pos = rescue
+			s["pos"] = pos
+			s["prev_pos"] = pos
+			ct = world.world_to_tile(pos)
+		var wr: int = world.get_water_region(ct.x, ct.y)
+		s["water_region"] = wr
+
+		var role: String = str(s.get("role", "merchant"))
+		var kid: int = int(s.get("kid", -1))
+		var dest: Vector2 = s.get("dest", pos) as Vector2
+		var spd: float = float(s.get("speed", 36.0))
+		var cur_facing: Vector2 = s.get("facing", Vector2.RIGHT) as Vector2
+
+		# Combat target acquisition for warships & pirates inside shared water region
+		var target_idx: int = -1
+		if role == "warship" or role == "pirate":
+			var best_d2: float = 175.0 * 175.0
+			for j in range(ships.size()):
+				if j == i:
+					continue
+				var o: Dictionary = ships[j]
+				if float(o.get("hp", 0.0)) <= 0.0:
+					continue
+				if int(o.get("water_region", -2)) != wr:
+					continue
+				var o_role: String = str(o.get("role", "merchant"))
+				var o_kid: int = int(o.get("kid", -1))
+				var hostile: bool = false
+				if role == "pirate":
+					hostile = (o_role != "pirate")
+				else:
+					hostile = (o_role == "pirate") or (o_kid != kid and o_kid >= 0 and get_relation(kid, o_kid) == Relation.WAR)
+				if not hostile:
+					continue
+				var d2: float = pos.distance_squared_to(o["pos"] as Vector2)
+				if d2 < best_d2:
+					best_d2 = d2
+					target_idx = j
+
+		if target_idx >= 0:
+			var tgt: Dictionary = ships[target_idx]
+			var tp: Vector2 = tgt["pos"] as Vector2
+			var diff_t: Vector2 = tp - pos
+			var dist_t: float = diff_t.length()
+			var want_d: Vector2 = diff_t.normalized() if dist_t > 1.0 else cur_facing
+			if dist_t < 72.0:
+				# Orbit broadside lightly
+				want_d = Vector2(-want_d.y, want_d.x) * 0.72 + want_d * 0.28
+			var mv_c: Dictionary = _step_ship_move_water_only(pos, want_d.normalized(), spd, dt)
+			s["pos"] = mv_c["pos"] as Vector2
+			s["facing"] = mv_c["dir"] as Vector2
+			if dist_t <= 115.0 and float(s["atk_cd"]) <= 0.0:
+				var dmg_s: float = 24.0 if role == "warship" else 19.0
+				_naval_fire_shot(s, tgt, dmg_s)
+				if float(tgt["hp"]) <= 0.0:
+					var sunk_name: String = str(tgt.get("name", "Vessel"))
+					var atk_name: String = str(s.get("name", "Raider"))
+					var sunk_role: String = str(tgt.get("role", "merchant"))
+					var sunk_p: Vector2 = tgt["pos"] as Vector2
+					world_event_fx.emit("ship_sunk", sunk_p, tgt["color"] as Color)
+					if role == "pirate":
+						_log("Pirate %s sank %s off the coast!" % [atk_name, sunk_name], Color(0.92, 0.36, 0.30), sunk_p, "sword")
+					elif sunk_role == "pirate":
+						var pk: Dictionary = get_kingdom(kid)
+						if not pk.is_empty():
+							pk["gold"] = float(pk.get("gold", 0.0)) + 28.0
+						_log("%s sank the pirate %s!" % [atk_name, sunk_name], Color(0.96, 0.80, 0.34), sunk_p, "shield")
+					else:
+						_log("%s sank enemy vessel %s!" % [atk_name, sunk_name], s["color"] as Color, sunk_p, "sword")
+			continue
+
+		# Non-combat navigation
+		var diff: Vector2 = dest - pos
+		var dist: float = diff.length()
+		if role == "merchant":
+			var cur_dest_cid: int = int(s.get("dest_cid", -1))
+			if cur_dest_cid >= 0 and get_city(cur_dest_cid).is_empty():
+				var retargeted: bool = false
+				for cand_c: Dictionary in cities:
+					var cc_id: int = int(cand_c.get("id", -1))
+					if cc_id == int(s.get("home_cid", -1)):
+						continue
+					var cc_info: Dictionary = _find_coastal_city_water(cand_c, wr)
+					if not cc_info.is_empty():
+						s["dest_cid"] = cc_id
+						dest = cc_info["pos"] as Vector2
+						s["dest"] = dest
+						retargeted = true
+						break
+				if not retargeted:
+					to_remove.append(i)
+					continue
+			if dist <= 32.0:
+				var k_home: Dictionary = get_kingdom(kid)
+				if not k_home.is_empty():
+					k_home["gold"] = float(k_home.get("gold", 0.0)) + 22.0
+					k_home["food"] = float(k_home.get("food", 0.0)) + 14.0
+				var dc: Dictionary = get_city(int(s.get("dest_cid", -1)))
+				var dkid2: int = int(dc.get("kingdom_id", -1)) if not dc.is_empty() else -1
+				if dkid2 >= 0 and dkid2 != kid:
+					var kd2: Dictionary = get_kingdom(dkid2)
+					if not kd2.is_empty():
+						kd2["gold"] = float(kd2.get("gold", 0.0)) + 14.0
+				if float(s["age"]) >= 240.0:
+					to_remove.append(i)
+					continue
+				# Swap route endpoints for looping coastal trade
+				var old_home: int = int(s.get("home_cid", -1))
+				var old_dest: int = int(s.get("dest_cid", -1))
+				s["home_cid"] = old_dest
+				s["dest_cid"] = old_home
+				var next_city: Dictionary = get_city(old_home)
+				if not next_city.is_empty():
+					var n_info: Dictionary = _find_coastal_city_water(next_city, wr)
+					if not n_info.is_empty():
+						dest = n_info["pos"] as Vector2
+						s["dest"] = dest
+				else:
+					dest = pos + Vector2(rng.randf_range(-140.0, 140.0), rng.randf_range(-140.0, 140.0))
+					s["dest"] = dest
+				diff = dest - pos
+				dist = diff.length()
+		elif role == "pirate":
+			# Rare coastal plunder if near undefended settlement
+			if float(s["atk_cd"]) <= 0.0:
+				for c: Dictionary in cities:
+					var cp_w: Vector2 = world.tile_to_world((c["tile"] as Vector2i).x, (c["tile"] as Vector2i).y)
+					if pos.distance_squared_to(cp_w) <= 96.0 * 96.0:
+						var ckid: int = int(c.get("kingdom_id", -1))
+						var ck: Dictionary = get_kingdom(ckid)
+						if not ck.is_empty() and float(ck.get("gold", 0.0)) > 10.0:
+							var stolen: float = minf(18.0, float(ck.get("gold", 0.0)))
+							ck["gold"] = maxf(0.0, float(ck.get("gold", 0.0)) - stolen)
+							s["atk_cd"] = 18.0
+							_log("Pirate %s raided %s for %d gold!" % [str(s["name"]), str(c.get("name", "port")), int(stolen)], Color(0.92, 0.36, 0.30), cp_w, "relic")
+							world_event_fx.emit("naval_hit", cp_w, Color(0.92, 0.28, 0.24))
+							break
+			if dist <= 28.0:
+				dest = pos + Vector2(rng.randf_range(-180.0, 180.0), rng.randf_range(-180.0, 180.0))
+				s["dest"] = dest
+				diff = dest - pos
+		else:
+			# Warship coastal patrol — retarget home port or retire if empire loses all coastal cities
+			var w_home_cid: int = int(s.get("home_cid", -1))
+			if w_home_cid >= 0 and get_city(w_home_cid).is_empty():
+				var found_new_home: bool = false
+				for hc_cand: Dictionary in cities:
+					if int(hc_cand.get("kingdom_id", -1)) != kid:
+						continue
+					var hc_new_info: Dictionary = _find_coastal_city_water(hc_cand, wr)
+					if not hc_new_info.is_empty():
+						s["home_cid"] = int(hc_cand.get("id", -1))
+						dest = hc_new_info["pos"] as Vector2
+						s["dest"] = dest
+						found_new_home = true
+						break
+				if not found_new_home:
+					to_remove.append(i)
+					continue
+			if dist <= 28.0:
+				var home_c: Dictionary = get_city(int(s.get("home_cid", -1)))
+				var base_p: Vector2 = pos
+				if not home_c.is_empty():
+					var hc_info: Dictionary = _find_coastal_city_water(home_c, wr)
+					if not hc_info.is_empty():
+						base_p = hc_info["pos"] as Vector2
+				dest = base_p + Vector2(rng.randf_range(-160.0, 160.0), rng.randf_range(-160.0, 160.0))
+				s["dest"] = dest
+				diff = dest - pos
+
+		var want_dir: Vector2 = diff.normalized() if diff.length_squared() > 1.0 else cur_facing
+		var mv: Dictionary = _step_ship_move_water_only(pos, want_dir, spd, dt)
+		s["pos"] = mv["pos"] as Vector2
+		s["facing"] = mv["dir"] as Vector2
+		if not bool(mv["moved"]):
+			s["dest"] = pos + cur_facing.rotated(rng.randf_range(1.2, 2.8)) * 120.0
+
+	if not to_remove.is_empty():
+		to_remove.sort()
+		for k in range(to_remove.size() - 1, -1, -1):
+			var ridx: int = to_remove[k]
+			if ridx >= 0 and ridx < ships.size():
+				var rm_name: String = str(ships[ridx].get("name", ""))
+				_ship_name_used.erase(rm_name)
+				ships.remove_at(ridx)
 
 
 func find_nearest_land_pos(world_pos: Vector2, max_r: int = 16) -> Vector2:
@@ -5956,6 +6515,8 @@ func get_save_data() -> Dictionary:
 		"buildings": bld_saved,
 		"agents": agents.duplicate(true),
 		"caravans": caravans.duplicate(true),
+		"ships": ships.duplicate(true),
+		"next_ship_id": _next_ship_id,
 		"birds": birds.duplicate(true),
 		"cats": cats.duplicate(true),
 		"dogs": dogs.duplicate(true),
@@ -6273,6 +6834,7 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 					var cp_n: Vector2 = (cvd[ckey] as Vector2) * (world_scale if need_rescale else 1.0)
 					cvd[ckey] = Vector2(clampf(cp_n.x, 8.0, max_w), clampf(cp_n.y, 8.0, max_w))
 			caravans.append(cvd)
+	_load_ships_from_dict(d, need_rescale, world_scale)
 	birds.clear()
 	if d.has("birds") and d["birds"] is Array:
 		for bv3 in (d["birds"] as Array):
@@ -6448,6 +7010,7 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 		await world.prepare_chunk_bake_async(bake_cb_prep)
 	else:
 		world._build_water_mask()
+		world.rebuild_region_fields()
 	if world.has_method("bake_chunks_async"):
 		await world.bake_chunks_async(bake_cb_chunks)
 	else:
@@ -6742,6 +7305,7 @@ func load_save_data(d: Dictionary) -> bool:
 					var cp_n: Vector2 = (cvd[ckey] as Vector2) * (world_scale if need_rescale else 1.0)
 					cvd[ckey] = Vector2(clampf(cp_n.x, 8.0, max_w), clampf(cp_n.y, 8.0, max_w))
 			caravans.append(cvd)
+	_load_ships_from_dict(d, need_rescale, world_scale)
 	birds.clear()
 	if d.has("birds") and d["birds"] is Array:
 		for bv3 in (d["birds"] as Array):
@@ -6903,7 +7467,7 @@ func load_save_data(d: Dictionary) -> bool:
 	prune_orphan_roads()
 	_rebuild_tree_accents()
 
-	world._build_water_mask()
+	world.rebuild_region_fields(true)
 	world._bake_all_chunks()
 	weather_creed.load_from_dict(d, weather, need_rescale, tile_scale, world_scale, target_sz, max_w)
 	weather = weather_creed.get_legacy_weather_code()

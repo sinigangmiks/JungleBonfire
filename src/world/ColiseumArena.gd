@@ -239,6 +239,7 @@ var _elapsed: float = 0.0
 var _hitstop_t: float = 0.0
 var _slowmo_t: float = 0.0
 var _shake_mag: float = 0.0
+var _shake_mult: float = 0.4
 var _cam_zoom_kick: float = 0.0
 var _flash_alpha: float = 0.0
 var _flash_color: Color = Color.WHITE
@@ -379,6 +380,34 @@ func set_is_grand_final(flag: bool) -> void:
 
 func set_speed_mult(mult: float) -> void:
 	_speed_mult = clampf(mult, 0.5, 4.0)
+
+
+func set_shake_mult(mult: float) -> void:
+	_shake_mult = clampf(mult, 0.0, 1.0)
+	if _shake_mult <= 0.001 and _camera != null:
+		_camera.offset = Vector2.ZERO
+
+
+func get_last_shake_offset() -> Vector2:
+	return _camera.offset if _camera != null else Vector2.ZERO
+
+
+func is_unit_dead(side: int) -> bool:
+	if side < 0 or side >= _units.size():
+		return true
+	return bool(_units[side]["dead"])
+
+
+func get_unit_clip(side: int) -> String:
+	if side < 0 or side >= _units.size():
+		return ""
+	return str(_units[side]["clip"])
+
+
+func get_unit_clip_frame(side: int) -> int:
+	if side < 0 or side >= _units.size():
+		return 0
+	return int(_units[side]["clip_frame"])
 
 
 func is_match_done() -> bool:
@@ -1450,6 +1479,9 @@ func _setup_unit(side: int, data: Dictionary, start_x: float, start_y: float, fa
 	u["stat_specials"] = 0
 
 	(u["fallback"] as ColorRect).color = col
+	(u["fallback"] as ColorRect).modulate = Color.WHITE
+	(u["sprite"] as Sprite2D).modulate = Color.WHITE
+	(u["root"] as Node2D).z_index = int(cl.y)
 	(u["root"] as Node2D).visible = true
 	(u["tele_ring"] as Line2D).visible = false
 	_play_clip(side, "run", true)
@@ -1459,8 +1491,13 @@ func _hide_unit(side: int) -> void:
 	var u: Dictionary = _units[side]
 	u["active"] = false
 	u["dead"] = true
-	(u["sprite"] as Sprite2D).texture = null
-	(u["root"] as Node2D).visible = false
+	var sp_h: Sprite2D = u["sprite"] as Sprite2D
+	sp_h.texture = null
+	sp_h.modulate = Color.WHITE
+	(u["fallback"] as ColorRect).modulate = Color.WHITE
+	var rt_h: Node2D = u["root"] as Node2D
+	rt_h.z_index = int(OVAL_CY)
+	rt_h.visible = false
 	for ag_d: Dictionary in (u["afterimgs"] as Array):
 		ag_d["life"] = 0.0
 		(ag_d["sprite"] as Sprite2D).visible = false
@@ -1491,6 +1528,8 @@ func _play_clip(side: int, clip_name: String, force: bool = false) -> void:
 			frames = maxi(1, int(cd.get("frames", 1)))
 			fps = maxf(4.0, float(cd.get("fps", 10.0)))
 			loop = bool(cd.get("loop", rname == "idle" or rname == "run"))
+	if rname == "death":
+		loop = false
 	u["clip"] = rname
 	u["clip_t"] = 0.0
 	u["clip_frame"] = 0
@@ -1735,14 +1774,33 @@ func step_sim(dt: float) -> void:
 	elif _phase == 2:
 		_step_snares(s_dt)
 		for si in range(MAX_UNITS):
-			if bool(_units[si]["active"]) and not bool(_units[si]["dead"]):
-				if bool(_units[si]["is_summon"]):
-					_units[si]["summon_life"] = float(_units[si]["summon_life"]) - s_dt
-					if float(_units[si]["summon_life"]) <= 0.0:
-						_units[si]["dead"] = true
-						_hide_unit(si)
-						continue
-				_step_combat_ai(si, s_dt)
+			if not bool(_units[si]["active"]):
+				continue
+			if bool(_units[si]["dead"]):
+				# Immediately advance death clip + settle corpse velocity on individual fall!
+				var du: Dictionary = _units[si]
+				var dnp: Vector2 = _clamp_to_oval(float(du["x"]) + float(du["vx"]) * s_dt, float(du["y"]) + float(du["vy"]) * s_dt)
+				du["x"] = dnp.x
+				du["y"] = dnp.y
+				du["vx"] = move_toward(float(du["vx"]), 0.0, 400.0 * s_dt)
+				du["vy"] = move_toward(float(du["vy"]), 0.0, 260.0 * s_dt)
+				if float(du["z"]) > 0.0 or float(du["vz"]) > 0.0:
+					du["z"] = maxf(0.0, float(du["z"]) + float(du["vz"]) * s_dt)
+					du["vz"] = float(du["vz"]) - 520.0 * s_dt
+					if float(du["z"]) <= 0.0:
+						du["vz"] = 0.0
+				_step_unit_anim(si, s_dt)
+				# Fade & despawn dead spirit_wisp summons quickly so they don't clutter the sand
+				if bool(du["is_summon"]) and int(du["clip_frame"]) >= maxi(1, int(du["clip_frames"])) - 1:
+					_hide_unit(si)
+				continue
+			if bool(_units[si]["is_summon"]):
+				_units[si]["summon_life"] = float(_units[si]["summon_life"]) - s_dt
+				if float(_units[si]["summon_life"]) <= 0.0:
+					_units[si]["dead"] = true
+					_play_clip(si, "death", true)
+					continue
+			_step_combat_ai(si, s_dt)
 		_apply_all_body_blocking(s_dt)
 		_step_projectiles(s_dt)
 		if not _sudden_death and _elapsed >= SUDDEN_DEATH_TIME:
@@ -2579,7 +2637,7 @@ func _sync_unit_visual(side: int) -> void:
 	var uz: float = roundf(float(u["z"]))
 	var root: Node2D = u["root"] as Node2D
 	root.position = Vector2(ux, uy)
-	root.z_index = int(uy)
+	root.z_index = (int(uy) - 3) if bool(u["dead"]) else int(uy)
 
 	var pivot: Node2D = u["pivot"] as Node2D
 	pivot.position = Vector2(0.0, -uz)
@@ -2612,7 +2670,7 @@ func _sync_unit_visual(side: int) -> void:
 	elif float(u["telegraph_t"]) > 0.0:
 		tint = Color(1.5, 1.28, 0.86, 1.0)
 	elif bool(u["dead"]):
-		tint = Color(0.68, 0.60, 0.56, 0.88)
+		tint = Color(0.56, 0.48, 0.44, 0.72)
 	sp.modulate = tint
 	(u["fallback"] as ColorRect).modulate = tint
 
@@ -2935,10 +2993,13 @@ func _update_camera(dt: float) -> void:
 	var cur_z: float = lerpf(_camera.zoom.x, target_zoom, lerp_a)
 	_camera.zoom = Vector2(cur_z, cur_z)
 
-	if _shake_mag > 0.05:
-		_camera.offset = Vector2(_rand_range(-_shake_mag, _shake_mag), _rand_range(-_shake_mag, _shake_mag))
+	if _shake_mag > 0.05 and _shake_mult > 0.001:
+		var eff_s: float = _shake_mag * _shake_mult
+		_camera.offset = Vector2(_rand_range(-eff_s, eff_s), _rand_range(-eff_s, eff_s))
 		_shake_mag = move_toward(_shake_mag, 0.0, dt * 28.0)
 	else:
+		if _shake_mult <= 0.001:
+			_shake_mag = 0.0
 		_camera.offset = Vector2.ZERO
 
 

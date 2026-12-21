@@ -10,6 +10,7 @@ extends Control
 signal coliseum_opened()
 signal coliseum_closed(last_results: Array)
 signal fallout_applied(result: Dictionary)
+signal draft_mode_changed(draft_mode: String)
 
 const ARENA_SCENE_PATH: String = "res://src/world/ColiseumArena.tscn"
 const STAGE_W: int = 640
@@ -29,6 +30,10 @@ var _target_side: int = 1 # Default god intervention targets Fighter B (rival)
 var _armed_tap_hazard: String = "lightning"
 var _selected_mode: String = "1v1"
 var _selected_stake: String = "relic_trophy"
+var _draft_mode: String = "auto" # "auto" or "manual"
+var _shake_mult: float = 0.4
+var _draft_toggle_btn: Button = null
+var _quick_start_btn: Button = null
 var _pick_idx_a: int = 0
 var _pick_idx_b: int = 1
 var _hero_offset_a: int = 0
@@ -211,6 +216,32 @@ func set_graphics_quality(q: int) -> void:
 		_arena_node.set_graphics_quality(_graphics_quality)
 
 
+func set_shake_mult(mult: float) -> void:
+	_shake_mult = clampf(mult, 0.0, 1.0)
+	if _arena_node != null and is_instance_valid(_arena_node):
+		_arena_node.set_shake_mult(_shake_mult)
+
+
+func set_draft_mode(mode: String) -> void:
+	_draft_mode = "manual" if mode.strip_edges().to_lower() == "manual" else "auto"
+	_update_draft_btn_label()
+
+
+func get_draft_mode() -> String:
+	return _draft_mode
+
+
+func quick_start() -> bool:
+	_ensure_built()
+	_refresh_kingdom_choices()
+	var modes: Array[String] = ["2v2", "3v3", "4v4", "2v2_4", "3v3_4", "1v1"]
+	var pick_idx: int = posmod(int(Time.get_ticks_msec() / 100), modes.size())
+	var m: String = modes[pick_idx]
+	var ka: int = _kingdom_choices[0] if _kingdom_choices.size() > 0 else 0
+	var kb: int = _kingdom_choices[1] if _kingdom_choices.size() > 1 else -100
+	return launch_bout(m, ka, kb, _selected_stake, posmod(pick_idx * 3, 8), posmod(pick_idx * 5 + 2, 8))
+
+
 func is_open() -> bool:
 	return _is_open
 
@@ -309,12 +340,23 @@ func launch_bout(mode: String, kid_a: int, kid_b: int, stake_id: String, hero_of
 	_apply_safe_margins()
 
 	var norm_mode: String = mode.strip_edges().to_lower()
-	if not (norm_mode in ["1v1", "2v2", "3v3", "4v4", "emp_clash", "4emp", "8emp"]):
+	var valid_modes: Array[String] = [
+		"1v1", "2v2", "3v3", "4v4", "emp_clash",
+		"4emp", "8emp",
+		"2v2_4", "2v2_8", "3v3_4", "3v3_8", "4v4_4", "4v4_8",
+	]
+	if not (norm_mode in valid_modes):
 		norm_mode = "1v1"
 	_selected_mode = norm_mode
 	_selected_stake = stake_id if ColiseumSystem.STAKES.has(stake_id) else "relic_trophy"
 
-	if norm_mode in ["2v2", "3v3", "4v4", "emp_clash"]:
+	var seeds: Array[int] = _build_seed_order(kid_a, kid_b)
+	if norm_mode in ["2v2_4", "2v2_8", "3v3_4", "3v3_8", "4v4_4", "4v4_8"]:
+		var parts: PackedStringArray = norm_mode.split("_")
+		var t_sz: int = int(parts[0].left(1))
+		var c_slots: int = int(parts[1])
+		_bracket = ColiseumSystem.build_team_bracket(_sim, t_sz, c_slots, seeds, _selected_stake, hero_off_a + hero_off_b)
+	elif norm_mode in ["2v2", "3v3", "4v4", "emp_clash"]:
 		var tm: Dictionary = ColiseumSystem.build_team_match(_sim, norm_mode, kid_a, kid_b, _selected_stake, hero_off_a, hero_off_b)
 		_bracket = {
 			"mode": norm_mode,
@@ -324,10 +366,10 @@ func launch_bout(mode: String, kid_a: int, kid_b: int, stake_id: String, hero_of
 			"rounds": 1,
 			"matches": [tm],
 			"champion": {},
+			"champion_team_name": "",
 			"completed": false,
 		}
 	else:
-		var seeds: Array[int] = _build_seed_order(kid_a, kid_b)
 		_bracket = ColiseumSystem.build_bracket(_sim, _selected_mode, seeds, _selected_stake, kid_a, kid_b, hero_off_a, hero_off_b)
 	_last_results.clear()
 
@@ -402,6 +444,7 @@ func _start_current_bracket_match() -> bool:
 		_sub_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 
 	_arena_node.set_graphics_quality(_graphics_quality)
+	_arena_node.set_shake_mult(_shake_mult)
 	var cur_r_gf: int = int(_bracket.get("current_round", 0)) + 1
 	var tot_r_gf: int = maxi(1, int(_bracket.get("rounds", 1)))
 	var is_gf: bool = (tot_r_gf > 1 and cur_r_gf == tot_r_gf)
@@ -1019,10 +1062,14 @@ func _build_lobby_view() -> void:
 	mode_row.add_theme_constant_override("v_separation", 6)
 	mode_row.alignment = FlowContainer.ALIGNMENT_CENTER
 	vb.add_child(mode_row)
-	for pair in [["1v1", "1v1 Duel"], ["2v2", "2v2"], ["3v3", "3v3"], ["4v4", "4v4"], ["emp_clash", "Emp Clash"], ["4emp", "4-Emp Cup"], ["8emp", "8-Emp Cup"]]:
+	for pair in [
+		["1v1", "1v1"], ["2v2", "2v2"], ["3v3", "3v3"], ["4v4", "4v4"], ["emp_clash", "Emp Clash"],
+		["4emp", "4-Emp Cup"], ["8emp", "8-Emp Cup"],
+		["2v2_4", "2v2 4T"], ["2v2_8", "2v2 8T"], ["3v3_4", "3v3 4T"], ["3v3_8", "3v3 8T"], ["4v4_4", "4v4 4T"], ["4v4_8", "4v4 8T"],
+	]:
 		var m_id: String = str(pair[0])
-		var min_bw: float = 74.0 if m_id in ["2v2", "3v3", "4v4"] else 104.0
-		var btn: Button = _make_btn(str(pair[1]), min_bw, 42.0, false, 12)
+		var min_bw: float = 68.0 if m_id.length() <= 3 else 88.0
+		var btn: Button = _make_btn(str(pair[1]), min_bw, 40.0, false, 11)
 		btn.pressed.connect(_on_select_mode.bind(m_id))
 		mode_row.add_child(btn)
 		_mode_btns[m_id] = btn
@@ -1107,12 +1154,23 @@ func _build_lobby_view() -> void:
 	cta_row.add_theme_constant_override("separation", 12)
 	vb.add_child(cta_row)
 
-	var enter_btn: Button = _make_btn("ENTER ARENA", 210.0, 50.0, true, 16)
+	_draft_toggle_btn = _make_btn("Draft: Auto", 132.0, 48.0, false, 13)
+	_draft_toggle_btn.pressed.connect(_on_toggle_draft_mode)
+	cta_row.add_child(_draft_toggle_btn)
+
+	_quick_start_btn = _make_btn("Quick Start", 136.0, 48.0, false, 13)
+	_quick_start_btn.pressed.connect(func() -> void:
+		_play_sfx("tap")
+		quick_start()
+	)
+	cta_row.add_child(_quick_start_btn)
+
+	var enter_btn: Button = _make_btn("ENTER ARENA", 196.0, 48.0, true, 15)
 	enter_btn.add_theme_font_override("font", PixelTheme.get_display_font_bold())
 	enter_btn.pressed.connect(_on_enter_arena_pressed)
 	cta_row.add_child(enter_btn)
 
-	var close_bot: Button = _make_btn("Cancel", 116.0, 50.0, false, 13)
+	var close_bot: Button = _make_btn("Cancel", 104.0, 48.0, false, 13)
 	close_bot.pressed.connect(close_coliseum)
 	cta_row.add_child(close_bot)
 
@@ -1656,8 +1714,10 @@ func _populate_walkout_card(is_gf: bool, cur_r: int, tot_r: int) -> void:
 		rlbl = "%dv%d %s" % [t_sz, t_sz, "EMPIRE CLASH" if str(_active_match.get("mode", "")) == "emp_clash" else "SQUAD BOUT"]
 		var syn_a: String = str(_active_match.get("synergy_a", "Warband"))
 		var syn_b: String = str(_active_match.get("synergy_b", "Warband"))
+		var tn_a: String = str(_active_match.get("team_name_a", fa.get("kingdom_name", "A")))
+		var tn_b: String = str(_active_match.get("team_name_b", fb.get("kingdom_name", "B")))
 		_walkout_round_lbl.text = rlbl
-		_walkout_vs_lbl.text = "%s (%s)  VS  %s (%s)" % [str(fa.get("kingdom_name", "A")), syn_a, str(fb.get("kingdom_name", "B")), syn_b]
+		_walkout_vs_lbl.text = "%s (%s)  VS  %s (%s)" % [tn_a, syn_a, tn_b, syn_b]
 	else:
 		_walkout_round_lbl.text = rlbl
 		_walkout_vs_lbl.text = "%s (%s)  VS  %s (%s)" % [str(fa.get("name", "A")), arch_a, str(fb.get("name", "B")), arch_b]
@@ -1740,6 +1800,12 @@ func _refresh_lobby() -> void:
 		_lobby_note_lbl.text = "%s · Weighted by each empire's Martial Tradition & banner crest." % lbl_m
 		if _lobby_ladder_wrap != null:
 			_lobby_ladder_wrap.visible = false
+	elif _selected_mode in ["2v2_4", "2v2_8", "3v3_4", "3v3_8", "4v4_4", "4v4_8"]:
+		var mp: PackedStringArray = _selected_mode.split("_")
+		_lobby_note_lbl.text = "%s %s-Team Knockout Cup · Named warbands & living MVP tracking." % [mp[0].to_upper(), mp[1]]
+		var tseeds: Array[int] = _build_seed_order(kid_a, kid_b)
+		var tpreview: Dictionary = ColiseumSystem.build_team_bracket(_sim, int(mp[0].left(1)), int(mp[1]), tseeds, _selected_stake, _hero_offset_a + _hero_offset_b)
+		_populate_ladder_widget(_lobby_ladder_pool, tpreview)
 	else:
 		if _selected_mode == "4emp":
 			_lobby_note_lbl.text = "4-Empire knockout cup: additional empires join automatically."
@@ -1748,6 +1814,7 @@ func _refresh_lobby() -> void:
 		var seeds: Array[int] = _build_seed_order(kid_a, kid_b)
 		var preview: Dictionary = ColiseumSystem.build_bracket(_sim, _selected_mode, seeds, _selected_stake, kid_a, kid_b, _hero_offset_a, _hero_offset_b)
 		_populate_ladder_widget(_lobby_ladder_pool, preview)
+	_update_draft_btn_label()
 
 
 func _populate_fighter_card(
@@ -1995,12 +2062,30 @@ func _on_cycle_hero(side: int, delta: int) -> void:
 	_refresh_lobby()
 
 
+func _update_draft_btn_label() -> void:
+	if _draft_toggle_btn != null:
+		_draft_toggle_btn.text = "Draft: Auto" if _draft_mode == "auto" else "Draft: Manual"
+
+
+func _on_toggle_draft_mode() -> void:
+	_draft_mode = "manual" if _draft_mode == "auto" else "auto"
+	_update_draft_btn_label()
+	draft_mode_changed.emit(_draft_mode)
+	_play_sfx("tap")
+
+
 func _on_enter_arena_pressed() -> void:
 	if _kingdom_choices.is_empty():
 		_refresh_kingdom_choices()
 	var kid_a: int = _kingdom_choices[posmod(_pick_idx_a, _kingdom_choices.size())]
 	var kid_b: int = _kingdom_choices[posmod(_pick_idx_b, _kingdom_choices.size())]
-	launch_bout(_selected_mode, kid_a, kid_b, _selected_stake, _hero_offset_a, _hero_offset_b)
+	var oa: int = _hero_offset_a
+	var ob: int = _hero_offset_b
+	if _draft_mode == "auto":
+		var tseed: int = int(Time.get_ticks_msec() / 50)
+		oa = posmod(tseed, maxi(1, 6))
+		ob = posmod(tseed * 3 + 1, maxi(1, 6))
+	launch_bout(_selected_mode, kid_a, kid_b, _selected_stake, oa, ob)
 
 
 func _on_toggle_target() -> void:
@@ -2180,11 +2265,19 @@ func _populate_fallout_view(summary: Dictionary, payload: Dictionary, result: Di
 		var champ: Dictionary = _bracket.get("champion", winner) as Dictionary
 		if str(_bracket.get("mode", "1v1")) != "1v1":
 			_fallout_title.text = "TOURNAMENT CHAMPION CROWNED"
-			_fallout_bracket_lbl.text = "%s of %s wins the %s!" % [
-				str(champ.get("name", "Champion")),
-				str(champ.get("kingdom_name", "Empire")),
-				str(_bracket.get("mode", "cup")).to_upper(),
-			]
+			var champ_team: String = str(_bracket.get("champion_team_name", ""))
+			if not champ_team.is_empty():
+				_fallout_bracket_lbl.text = "%s (MVP: %s) wins the %s!" % [
+					champ_team,
+					str(champ.get("name", "Champion")),
+					str(_bracket.get("mode", "cup")).to_upper(),
+				]
+			else:
+				_fallout_bracket_lbl.text = "%s of %s wins the %s!" % [
+					str(champ.get("name", "Champion")),
+					str(champ.get("kingdom_name", "Empire")),
+					str(_bracket.get("mode", "cup")).to_upper(),
+				]
 		else:
 			_fallout_title.text = "BOUT CONCLUDED"
 			_fallout_bracket_lbl.text = "Realm fallout applied and recorded in the Chronicle."

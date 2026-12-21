@@ -65,7 +65,7 @@ const SFX_COOLDOWN_MS: Dictionary = {
 	"parry_clang": 350,
 	"heavy_hit": 420,
 	"lava_vent": 350,
-	"crowd_cheer": 4500,
+	"crowd_cheer": 9000,
 	"crowd_gasp": 3800,
 	"crit_impact": 380,
 	"dodge_whoosh": 350,
@@ -872,7 +872,7 @@ func play_sfx(id: String, pan: float = 0.0, vol_db: float = 0.0, force: bool = f
 	else:
 		chosen.bus = BUS_SFX
 
-	var pitch: float = lerpf(0.88, 1.12, _rand01())
+	var pitch: float = lerpf(0.92, 1.04, _rand01()) if canon == "crowd_cheer" else lerpf(0.88, 1.12, _rand01())
 	var vol_jitter: float = lerpf(-1.5, 0.8, _rand01())
 	chosen.stream = stream
 	chosen.pitch_scale = pitch

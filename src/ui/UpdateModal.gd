@@ -66,7 +66,7 @@ func _on_check_started() -> void:
 	_status_badge.modulate = PixelTheme.COL_AMBER
 	_latest_version_label.text = "..."
 	_size_label.text = "..."
-	_status_label.text = "Contacting GitHub Releases API..."
+	_status_label.text = "Checking GitHub Releases..."
 	_status_label.modulate = PixelTheme.COL_MUTED
 	_release_notes_label.text = "Fetching release notes..."
 	_update_now_button.disabled = true

@@ -1075,7 +1075,7 @@ func _emit_sfx(key: String, wx: float, vol_db: float = -4.0, force: bool = false
 	var cd_ms: int = 220
 	match key:
 		"crowd_cheer":
-			cd_ms = 4500
+			cd_ms = 9000
 		"crowd_gasp":
 			cd_ms = 3800
 		"special_charge":
@@ -1933,7 +1933,7 @@ func _resolve_hit(attacker_side: int, target_side: int, base_dmg: float, is_spec
 		_cam_zoom_kick = maxf(_cam_zoom_kick, 0.055)
 		_emit_sfx("spell_hit" if from_projectile else "heavy_hit", tx, -2.0)
 		_emit_sfx("body_thud", tx, -4.5)
-		_emit_sfx("crowd_cheer", OVAL_CX, -4.5)
+		_emit_sfx("crowd_cheer", OVAL_CX, -9.5)
 		_set_crowd_reaction(1, 0.82, 1.5)
 	elif roll < parry_ch and target_side < 2:
 		var p_dmg: float = maxf(3.0, roundf(dmg * 0.24))
@@ -1952,7 +1952,7 @@ func _resolve_hit(attacker_side: int, target_side: int, base_dmg: float, is_spec
 		_shake_mag = maxf(_shake_mag, 5.8)
 		_cam_zoom_kick = maxf(_cam_zoom_kick, 0.04)
 		_emit_sfx("spell_hit" if from_projectile else "heavy_hit", tx, -2.5)
-		_emit_sfx("crowd_cheer", OVAL_CX, -5.0)
+		_emit_sfx("crowd_cheer", OVAL_CX, -10.0)
 		_set_crowd_reaction(1, 0.62, 1.2)
 	else:
 		var r_dmg: float = maxf(6.0, roundf(dmg))
@@ -2015,7 +2015,7 @@ func _end_bout(winner_side: int) -> void:
 	_trigger_shockwave(float(w["x"]), float(w["y"]), Color(1.0, 0.88, 0.32, 0.96))
 	_launch_confetti(float(w["x"]), float(w["y"]) - 52.0, w["color"] as Color)
 	_spawn_popup(float(w["x"]), float(w["y"]) - 74.0, "K.O.!", Color(1.0, 0.88, 0.30))
-	_emit_sfx("crowd_cheer", OVAL_CX, -1.5, true)
+	_emit_sfx("crowd_cheer", OVAL_CX, -4.0, true)
 
 
 func _launch_confetti(ox: float, oy: float, team_col: Color) -> void:

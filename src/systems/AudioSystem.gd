@@ -20,6 +20,8 @@ const PATH_MUSIC_PEACE_1: String = "res://assets/audio/music/overworld_peace_1.o
 const PATH_MUSIC_PEACE_2: String = "res://assets/audio/music/overworld_peace_2.ogg"
 const PATH_MUSIC_WAR: String = "res://assets/audio/music/world_war.ogg"
 const PATH_MUSIC_COLISEUM: String = "res://assets/audio/music/coliseum_battle_1.ogg"
+const PATH_MUSIC_COLISEUM_2: String = "res://assets/audio/music/coliseum_battle_2.ogg"
+const PATH_MUSIC_COLISEUM_FINAL: String = "res://assets/audio/music/coliseum_grand_final.ogg"
 const PATH_MUSIC_VICTORY: String = "res://assets/audio/music/coliseum_victory.ogg"
 
 const PATH_AMB_WIND: String = "res://assets/audio/ambience/amb_wind.ogg"
@@ -67,6 +69,10 @@ const SFX_COOLDOWN_MS: Dictionary = {
 	"crowd_gasp": 350,
 	"crit_impact": 300,
 	"dodge_whoosh": 260,
+	"special_charge": 350,
+	"body_thud": 260,
+	"walkout_confirm": 160,
+	"ui_back": 100,
 	"bout_horn": 350,
 	"coliseum_victory": 400,
 }
@@ -152,6 +158,10 @@ const SFX_MANIFEST: Dictionary = {
 	],
 	"crowd_gasp": ["res://assets/audio/sfx/arena/crowd_gasp.ogg"],
 	"lava_vent": ["res://assets/audio/sfx/arena/lava_vent.ogg"],
+	"special_charge": ["res://assets/audio/sfx/arena/special_charge.ogg"],
+	"body_thud": ["res://assets/audio/sfx/arena/body_thud.ogg"],
+	"walkout_confirm": ["res://assets/audio/sfx/ui/walkout_confirm.ogg"],
+	"ui_back": ["res://assets/audio/sfx/ui/ui_back.ogg"],
 }
 
 ## Legacy and convenience aliases mapped to canonical keys.
@@ -206,6 +216,10 @@ const SFX_PRIORITY: Dictionary = {
 	"spell_hit": 1,
 	"parry_clang": 1,
 	"heavy_hit": 1,
+	"body_thud": 1,
+	"special_charge": 2,
+	"walkout_confirm": 1,
+	"ui_back": 0,
 	"lava_vent": 1,
 	"crowd_gasp": 1,
 	"coin": 1,
@@ -438,6 +452,8 @@ func _load_all_streams() -> void:
 	_music_streams["overworld_peace_2"] = _load_stream_safe(PATH_MUSIC_PEACE_2, true)
 	_music_streams["world_war"] = _load_stream_safe(PATH_MUSIC_WAR, true)
 	_music_streams["coliseum_battle_1"] = _load_stream_safe(PATH_MUSIC_COLISEUM, true)
+	_music_streams["coliseum_battle_2"] = _load_stream_safe(PATH_MUSIC_COLISEUM_2, true)
+	_music_streams["coliseum_grand_final"] = _load_stream_safe(PATH_MUSIC_COLISEUM_FINAL, true)
 	_music_streams["coliseum_victory"] = _load_stream_safe(PATH_MUSIC_VICTORY, true)
 
 	# Provide a non-looping one-shot copy for SFX cue "victory" -> "coliseum_victory"
@@ -521,7 +537,11 @@ func set_music_context(ctx: String) -> void:
 		"war":
 			target_key = "world_war"
 		"coliseum":
-			target_key = "coliseum_battle_1"
+			target_key = "coliseum_battle_2" if (_rand01() < 0.5 and _music_streams.get("coliseum_battle_2", null) != null) else "coliseum_battle_1"
+		"coliseum_2":
+			target_key = "coliseum_battle_2" if _music_streams.get("coliseum_battle_2", null) != null else "coliseum_battle_1"
+		"coliseum_final":
+			target_key = "coliseum_grand_final" if _music_streams.get("coliseum_grand_final", null) != null else "coliseum_battle_1"
 		"victory":
 			target_key = "coliseum_victory"
 		_:
@@ -778,6 +798,10 @@ func set_sim_speed(spd: float) -> void:
 func toggle_mute() -> bool:
 	set_muted(not muted)
 	return muted
+
+
+func reset_cooldowns() -> void:
+	_last_play_ms.clear()
 
 
 func play(sfx_name: String, vol_db: float = -8.0) -> void:

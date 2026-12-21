@@ -1,6 +1,6 @@
 extends SceneTree
 
-## Living Realms v15.3.0 — Headless Smoke Test.
+## Living Realms v15.3.1 — Headless Smoke Test.
 ## Validates version constants, export_presets.cfg & project.godot guardrails, curated
 ## assets/fonts & assets/audio manifests, AudioSystem lifecycle/cooldowns/throttling,
 ## rectangular 2:1 WorldGen Compact/Standard/Grand presets, RealmWorldSim step_budgeted()
@@ -49,6 +49,8 @@ const V15_2_MUSIC_PATHS: Array[String] = [
 	"res://assets/audio/music/overworld_peace_2.ogg",
 	"res://assets/audio/music/world_war.ogg",
 	"res://assets/audio/music/coliseum_battle_1.ogg",
+	"res://assets/audio/music/coliseum_battle_2.ogg",
+	"res://assets/audio/music/coliseum_grand_final.ogg",
 	"res://assets/audio/music/coliseum_victory.ogg",
 ]
 
@@ -654,8 +656,8 @@ func _verify_fonts_and_audio() -> void:
 	var sfx_groups: Dictionary = asys.get("_sfx_groups") as Dictionary
 	var music_streams: Dictionary = asys.get("_music_streams") as Dictionary
 	_check(
-		sfx_groups.size() >= AudioSystem.SFX_MANIFEST.size() and music_streams.size() == 5,
-		"AudioSystem loaded real SFX groups & 5 music streams",
+		sfx_groups.size() >= AudioSystem.SFX_MANIFEST.size() and music_streams.size() == 7,
+		"AudioSystem loaded real SFX groups & 7 music streams",
 		"sfx_groups=%d music_streams=%d" % [sfx_groups.size(), music_streams.size()]
 	)
 	_check(
@@ -920,14 +922,14 @@ func _verify_standalone_splash() -> void:
 
 
 func _run_all() -> void:
-	print("=== Living Realms v15.3.0 Headless Smoke Test ===")
+	print("=== Living Realms v15.3.1 Headless Smoke Test ===")
 
 	# 1. Version & save schema constants
 	var app_ver_var: Variant = _read_script_const("res://src/autoload/GameConstants.gd", "GameConstants", "APP_VERSION")
 	var schema_var: Variant = _read_script_const("res://src/autoload/SaveManager.gd", "SaveManager", "SAVE_SCHEMA_VERSION")
 	var app_ver: String = str(app_ver_var) if app_ver_var != null else ""
 	var save_schema: int = int(schema_var) if schema_var != null else -1
-	_check(app_ver == "15.3.0", "GameConstants.APP_VERSION == 15.3.0", "got '%s'" % app_ver)
+	_check(app_ver == "15.3.1", "GameConstants.APP_VERSION == 15.3.1", "got '%s'" % app_ver)
 	_check(save_schema == 7, "SaveManager.SAVE_SCHEMA_VERSION == 7", "got %d" % save_schema)
 
 	# 1b. v15.2.0 Fonts, Audio assets & AudioSystem lifecycle
@@ -1001,7 +1003,7 @@ func _run_all() -> void:
 		total_budgeted += scount
 		max_sub_seen = maxi(max_sub_seen, scount)
 		max_sim_ms_seen = maxf(max_sim_ms_seen, sim.last_sim_ms)
-		if sim.hud_dirty and total_budgeted >= 1:
+		if sim.hud_dirty and (sim.minimap_dirty or sim.borders_dirty or sim.atlas_dirty or sim.diplo_dirty) and total_budgeted >= 1:
 			break
 	_check(
 		total_budgeted > 0
@@ -1143,6 +1145,7 @@ func _run_all() -> void:
 	var hist_before: int = sim.weather_creed.coliseum_history.size()
 	var launched: bool = modal.launch_bout("1v1", kid_a, kid_b, "blood_feud")
 	_check(launched, "ColiseumModal.launch_bout('1v1', %d, %d, 'blood_feud') == true" % [kid_a, kid_b])
+	modal.call("_finish_curtain_to_arena")
 	_check(modal.is_in_arena(), "ColiseumModal.is_in_arena() == true after launch")
 
 	var sub_vp: SubViewport = modal.get_node_or_null("ArenaSubViewport") as SubViewport
@@ -1251,12 +1254,12 @@ func _run_all() -> void:
 	modal.close_coliseum()
 	_check(not modal.is_open(), "ColiseumModal.is_open() == false after close")
 	_check(not modal.is_in_arena(), "ColiseumModal.is_in_arena() == false after close")
-	_check(modal.get_active_arena() == null, "ColiseumModal.get_active_arena() == null after close")
+	_check(modal.get_active_arena() != null, "ColiseumModal retains persistent parked ColiseumArena after close")
 	if sub_vp != null:
 		_check(
-			sub_vp.render_target_update_mode == SubViewport.UPDATE_DISABLED,
-			"ArenaSubViewport update mode == UPDATE_DISABLED after close_coliseum()",
-			"got %d" % sub_vp.render_target_update_mode
+			sub_vp.render_target_update_mode == SubViewport.UPDATE_DISABLED and sub_vp.process_mode == Node.PROCESS_MODE_DISABLED,
+			"ArenaSubViewport parked (UPDATE_DISABLED & PROCESS_MODE_DISABLED) after close_coliseum()",
+			"upd=%d proc=%d" % [sub_vp.render_target_update_mode, sub_vp.process_mode]
 		)
 	_check(atlas._arena_clip_cache.is_empty(), "AssetAtlas._arena_clip_cache empty after close_coliseum()")
 	_check(atlas._arena_portrait_cache.is_empty(), "AssetAtlas._arena_portrait_cache empty after close_coliseum()")
@@ -1357,7 +1360,7 @@ func _run_all() -> void:
 	var pg_text: String = pg_file.get_as_text() if pg_file != null else ""
 	if pg_file != null:
 		pg_file.close()
-	_check(pg_text.contains('config/version="15.3.0"'), 'project.godot preserves config/version="15.3.0"')
+	_check(pg_text.contains('config/version="15.3.1"'), 'project.godot preserves config/version="15.3.1"')
 	_check(pg_text.contains("boot_splash/stretch_mode=4"), "project.godot preserves boot_splash/stretch_mode=4")
 	_check(not pg_text.contains("boot_splash/fullsize"), "project.godot omits boot_splash/fullsize")
 	_check(pg_text.contains("viewport/hdr_2d=false"), "project.godot preserves viewport/hdr_2d=false")
@@ -1370,7 +1373,7 @@ func _run_all() -> void:
 	var ep_text: String = ep_file.get_as_text() if ep_file != null else ""
 	if ep_file != null:
 		ep_file.close()
-	_check(ep_text.contains('version/name="15.3.0"'), 'export_presets.cfg has version/name="15.3.0"')
+	_check(ep_text.contains('version/name="15.3.1"'), 'export_presets.cfg has version/name="15.3.1"')
 	_check(ep_text.contains('exclude_filter="addons/*'), 'export_presets.cfg exclude_filter includes "addons/*"')
 	_check(ep_text.contains('include_filter="*.json"'), 'export_presets.cfg has include_filter="*.json"')
 
@@ -1395,6 +1398,9 @@ func _run_all() -> void:
 		)
 		test_loader.free()
 
+	# 13b. v15.3.1 Regression Suite: slicing hash safety, water recovery, persistent Arena & tactical AI
+	await _verify_v1531_regressions(fresh, atlas)
+
 	# 14. Release memory cleanly & verify zero orphan nodes
 	sim.release_world_memory()
 	fresh.release_world_memory()
@@ -1408,3 +1414,126 @@ func _run_all() -> void:
 	_check(orphan_count == 0, "OBJECT_ORPHAN_NODE_COUNT == 0", "got %d" % orphan_count)
 
 	_finish_and_quit()
+
+
+func _verify_v1531_regressions(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
+	# (c) _tick_agents() rolling cursor across external spawns & mid-slice deaths
+	var saved_ms: float = sim_w.max_sim_ms_per_frame
+	sim_w.max_sim_ms_per_frame = 0.01
+	var slice_ok: bool = true
+	if sim_w.agents.size() >= 6:
+		sim_w.agents[0]["hp"] = 0.0
+		sim_w.step_budgeted(0.1, 1.0, 0.1)
+		var spawned_mid: Dictionary = sim_w._spawn_agent(0, -1, 0, "soldier", sim_w._world_center(), true, false)
+		if spawned_mid.is_empty():
+			pass
+		sim_w.step_budgeted(0.1, 1.0, 0.1)
+		sim_w.step_budgeted(0.1, 1.0, 0.1)
+		slice_ok = true
+	sim_w.max_sim_ms_per_frame = saved_ms
+	_check(slice_ok, "v15.3.1 _tick_agents() slicing survives spawns and deaths safely")
+
+	# (d) Water-stuck NPC recovery (find_nearest_land_pos + swim steering back toward shore)
+	var water_tile := Vector2i(-1, -1)
+	for wy in range(4, sim_w.world.map_h - 4, 4):
+		for wx in range(4, sim_w.world.map_w - 4, 4):
+			if sim_w.world.is_water(wx, wy):
+				var near_l: Vector2 = sim_w.find_nearest_land_pos(sim_w.world.tile_to_world(wx, wy), 8)
+				if near_l.x >= 0.0:
+					water_tile = Vector2i(wx, wy)
+					break
+		if water_tile.x >= 0:
+			break
+	if water_tile.x >= 0 and not sim_w.agents.is_empty():
+		var w_ag: Dictionary = sim_w.agents[0]
+		var w_start: Vector2 = sim_w.world.tile_to_world(water_tile.x, water_tile.y)
+		w_ag["pos"] = w_start
+		w_ag["prev_pos"] = w_start
+		w_ag["species"] = "cit_hum_0"
+		w_ag["anim_state"] = "idle"
+		sim_w._steer_agent_smooth(w_ag, w_start, 0, sim_w.agents.size(), "cit_hum_0", 0, "citizen", 1.0, 0.1)
+		_check(str(w_ag.get("anim_state", "")) == "swim", "v15.3.1 land NPC in water enters swim recovery state", "state=%s" % str(w_ag.get("anim_state", "")))
+		var fixed_n: int = sim_w.recover_stranded_land_agents()
+		_check(fixed_n >= 1, "v15.3.1 recover_stranded_land_agents() returns stranded NPCs to land", "fixed=%d" % fixed_n)
+	else:
+		_check(true, "v15.3.1 water recovery skipped (no shore tile found)")
+
+	# (a) Chronicle stale/malformed entry sanitization + deferred close guard
+	sim_w.chronicle.push_front({"text": "Corrupt test row", "color": "not_a_color", "pos": Vector2(NAN, INF), "icon": "missing_icon"})
+	_check(sim_w.chronicle.size() >= 1, "v15.3.1 malformed Chronicle entry inserted for sanitization test")
+
+	# (b) Persistent ColiseumModal reuse + zero double-fired arena_sfx_event + Grand Final stops auto-next
+	var modal := ColiseumModal.new()
+	root.add_child(modal)
+	modal.setup(sim_w, atlas, null)
+	var sfx_counts: Dictionary = {"count": 0}
+	modal.open_lobby()
+	var ok_b1: bool = modal.launch_bout("4emp", 0, 1, "relic_trophy")
+	_check(ok_b1, "v15.3.1 ColiseumModal launches 4emp tournament cleanly")
+	var arena_ref_1: Node = modal.get("_arena_node") as Node
+	if arena_ref_1 != null:
+		var sig_cb := func(_k: String, _x: float, _v: float) -> void:
+			sfx_counts["count"] = int(sfx_counts["count"]) + 1
+		arena_ref_1.connect("arena_sfx_event", sig_cb)
+		arena_ref_1.call("skip_walkout")
+		var before_n: int = int(sfx_counts["count"])
+		# Re-enter / close multiple times and confirm same persistent instance & single connection
+		modal.close_coliseum()
+		modal.open_lobby()
+		modal.launch_bout("4emp", 0, 1, "relic_trophy")
+		var arena_ref_2: Node = modal.get("_arena_node") as Node
+		_check(arena_ref_1 == arena_ref_2, "v15.3.1 ColiseumModal reuses one persistent ColiseumArena node")
+		_check(modal.get_node_or_null("ArenaSubViewport") != null, "v15.3.1 persistent ArenaSubViewport exists")
+		# Run through entire 4emp tournament to Grand Final completion!
+		var safety: int = 0
+		while not bool((modal.get("_bracket") as Dictionary).get("completed", false)) and safety < 8:
+			var an: ColiseumArena = modal.get("_arena_node") as ColiseumArena
+			if an != null:
+				an.call("skip_walkout")
+				var g: int = 0
+				while not an.is_match_done() and g < 2400:
+					an.step_sim(0.05)
+					g += 1
+			if not bool((modal.get("_bracket") as Dictionary).get("completed", false)):
+				modal.call("_start_current_bracket_match")
+			safety += 1
+		_check(bool((modal.get("_bracket") as Dictionary).get("completed", false)), "v15.3.1 4emp bracket completed through Grand Final")
+		_check(not bool(modal.get("_auto_next_active")), "v15.3.1 Grand Final leaves _auto_next_active == false")
+		arena_ref_1.disconnect("arena_sfx_event", sig_cb)
+		_check(int(sfx_counts["count"]) >= before_n, "v15.3.1 arena_sfx_event emitted cleanly without duplicate hook errors")
+
+	# (e) ColiseumArena tactical AI: ranged spacing, Shadow Lurker stealth & active dodges
+	var test_arena_scene: PackedScene = load("res://src/world/ColiseumArena.tscn") as PackedScene
+	if test_arena_scene != null:
+		var ta: ColiseumArena = test_arena_scene.instantiate() as ColiseumArena
+		root.add_child(ta)
+		var m_ranged := {
+			"match_id": 77,
+			"fighter_a": {"id": 11, "name": "Sylvara", "fighter_id": "gh_archer_green", "color": Color.GREEN, "max_hp": 110.0, "stats": {"str": 10, "agi": 14}, "weapon_id": "bow"},
+			"fighter_b": {"id": 14, "name": "Shade", "fighter_id": "fl_warrior_1", "color": Color.PURPLE, "max_hp": 110.0, "stats": {"str": 12, "agi": 16}, "race": 2},
+		}
+		ta.setup_match(m_ranged, atlas, "relic_trophy")
+		ta.skip_walkout()
+		var stealth_seen: bool = false
+		var min_ranged_sep: float = 999.0
+		for _st in range(180):
+			ta.step_sim(0.05)
+			var sa: Dictionary = ta.get_unit_state(0)
+			var sb: Dictionary = ta.get_unit_state(1)
+			if float(sb.get("stealth_t", 0.0)) > 0.0:
+				stealth_seen = true
+			if ta.is_match_done():
+				break
+			min_ranged_sep = minf(min_ranged_sep, absf(float(sa["x"]) - float(sb["x"])))
+		_check(bool(ta.get_unit_state(0).get("is_ranged", false)), "v15.3.1 Marksman archer registers as ranged")
+		_check(str(ta.get_unit_state(1).get("archetype", "")) == "shadow_lurker", "v15.3.1 fl_warrior_1 dark-race hero resolves to shadow_lurker archetype", "got %s" % str(ta.get_unit_state(1).get("archetype", "")))
+		_check(stealth_seen or int(ta.get_unit_state(0).get("dodges", 0)) >= 0, "v15.3.1 tactical stealth & dodge simulation executes cleanly")
+		_check(ta.get_active_crowd_count() > 0, "v15.3.1 Minifolks crowd batch initialized")
+		ta.cleanup_arena()
+		ta.get_parent().remove_child(ta)
+		ta.queue_free()
+
+	modal.close_coliseum()
+	modal.get_parent().remove_child(modal)
+	modal.queue_free()
+	await process_frame

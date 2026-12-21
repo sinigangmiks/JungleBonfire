@@ -358,6 +358,8 @@ var _dead_indices: Array[int] = []
 var _agent_tick_cursor: int = 0
 var _agent_slice_deadline_usec: int = 0
 var _agent_slice_in_progress: bool = false
+var _last_hash_agent_count: int = -1
+var _hash_dirty: bool = true
 var _agent_idx_by_id: Dictionary = {}
 var _hash_buckets: Array = []
 var _dirty_buckets: Array[int] = []
@@ -440,6 +442,8 @@ func _reset_agent_cursor() -> void:
 	_agent_tick_cursor = 0
 	_agent_slice_in_progress = false
 	_agent_slice_deadline_usec = 0
+	_last_hash_agent_count = -1
+	_hash_dirty = true
 
 
 func _max_buildings_for_size() -> int:
@@ -1302,6 +1306,12 @@ func _spawn_agent(kingdom_id: int, city_id: int, race: int, role: String, wpos: 
 		clampf(wpos.y, 8.0, float(world.world_h_px) - 8.0)
 	)
 	var sp_id: String = _pick_agent_species(race, role, is_hero, is_captain)
+	if sp_id != "swarm" and world != null:
+		var st_chk: Vector2i = world.world_to_tile(clamped_pos)
+		if not world.is_walkable(st_chk.x, st_chk.y):
+			var snapped: Vector2 = find_nearest_land_pos(clamped_pos, 16)
+			if snapped.x >= 0.0:
+				clamped_pos = snapped
 	var npc_idx: int = -1
 	var traits: Array[String] = _roll_agent_traits(role, is_hero, is_captain)
 	var sc_mult: float = 1.06 if is_hero else (1.02 if is_captain else lerpf(0.94, 1.06, float(posmod(aid * 41 + 7, 100)) / 99.0))
@@ -2058,11 +2068,34 @@ func _tick_cities_and_expansion() -> void:
 						visual_fx_cue.emit("spore", world.tile_to_world(bx, by), Color(0.54, 0.94, 0.24))
 
 		if float(k["food"]) >= 12.0:
-			c["grow_timer"] = float(c["grow_timer"]) + float(era_mods_c.get("growth", 1.0))
-			if float(c["grow_timer"]) >= 3.2:
+			# v15.3.1 slow-burn growth curve with carrying-capacity drag (food/farms, tier, biome, war, legacy soft cap)
+			var c_tier_g: int = int(c.get("tier", 0))
+			var c_pop_g: int = int(c.get("pop", 1))
+			var food_cap_drag: float = clampf(float(farm_info["crop_factor"]) * (1.0 if float(k["food"]) >= 45.0 else 0.72), 0.35, 1.30)
+			var tier_drag: float = 1.0 / (1.0 + float(c_tier_g) * 0.24)
+			var c_biome: int = world.get_biome(cp.x, cp.y)
+			var biome_drag: float = 0.74 if (c_biome == RealmWorldGen.Biome.TUNDRA or c_biome == RealmWorldGen.Biome.SNOW_PEAK or c_biome == RealmWorldGen.Biome.DESERT or c_biome == RealmWorldGen.Biome.BADLANDS) else (0.80 if race == Race.BLIGHT else 1.0)
+			var war_cnt_k: int = 0
+			for wk_g in active_wars.keys():
+				var wd_g: Dictionary = active_wars[wk_g] as Dictionary
+				if int(wd_g.get("a", -1)) == kid or int(wd_g.get("b", -1)) == kid:
+					war_cnt_k += 1
+			var war_drag: float = 0.58 if war_cnt_k > 0 else 1.0
+			var plague_drag: float = 0.45 if bool(c.get("plagued", false)) else 1.0
+			var soft_cap_drag: float = 1.0
+			if c_pop_g >= 180:
+				soft_cap_drag = 0.08
+			elif c_pop_g >= 110:
+				soft_cap_drag = 0.28
+			elif c_pop_g >= 72:
+				soft_cap_drag = 0.55
+			var g_step: float = float(era_mods_c.get("growth", 1.0)) * food_cap_drag * tier_drag * biome_drag * war_drag * plague_drag * soft_cap_drag
+			c["grow_timer"] = float(c["grow_timer"]) + g_step
+			if float(c["grow_timer"]) >= 9.6:
 				c["grow_timer"] = 0.0
-				c["pop"] = clampi(int(c["pop"]) + rng.randi_range(1, 3), 1, 9999)
-				var new_tier: int = clampi(int(c["pop"]) / 16, 0, CITY_TIERS.size() - 1)
+				var pop_gain: int = 2 if (c_pop_g < 24 and war_cnt_k == 0 and float(k["food"]) >= 85.0 and rng.randf() < 0.22) else 1
+				c["pop"] = clampi(c_pop_g + pop_gain, 1, 9999)
+				var new_tier: int = clampi(int(c["pop"]) / 14, 0, CITY_TIERS.size() - 1)
 				if new_tier > int(c["tier"]):
 					c["tier"] = new_tier
 					c["max_hp"] = 140.0 + float(new_tier) * 85.0
@@ -2114,8 +2147,8 @@ func _tick_cities_and_expansion() -> void:
 					world.try_build_bridge(tx, ty, _race_bridge_style(race))
 
 		var max_c_now: int = _max_cities_for_size()
-		var pop_req: int = 38 if world.map_w <= 400 else (32 if world.map_w <= 544 else 26)
-		var found_p: float = 0.08 if world.map_w <= 400 else (0.11 if world.map_w <= 544 else 0.14)
+		var pop_req: int = 28 if world.map_w <= 400 else (24 if world.map_w <= 544 else 20)
+		var found_p: float = 0.045 if world.map_w <= 400 else (0.060 if world.map_w <= 544 else 0.075)
 		if (cities.size() + pending_new_cities.size()) < max_c_now and int(c["pop"]) >= pop_req and float(k["wood"]) >= 45.0 and rng.randf() < found_p:
 			var sc: Vector2i = _find_new_city_site(cp, pending_new_cities)
 			if sc.x >= 0:
@@ -2685,7 +2718,7 @@ func get_milestone_progress() -> Dictionary:
 		var best_pop: int = 0
 		for c_m: Dictionary in cities:
 			best_pop = maxi(best_pop, int(c_m.get("pop", 0)))
-		next_label = "First Great City (Pop %d/64)" % mini(best_pop, 64)
+		next_label = "First Great City (Pop %d/56)" % mini(best_pop, 56)
 	elif not milestones_unlocked.has("peacekeeper"):
 		var al_m: int = 0
 		for ak_m in relations.keys():
@@ -2707,7 +2740,7 @@ func get_milestone_progress() -> Dictionary:
 func _check_world_milestones() -> void:
 	if not milestones_unlocked.has("first_great_city"):
 		for c: Dictionary in cities:
-			if int(c.get("tier", 0)) >= 4 or int(c.get("pop", 0)) >= 64:
+			if int(c.get("tier", 0)) >= 4 or int(c.get("pop", 0)) >= 56:
 				var ct: Vector2i = c["tile"] as Vector2i
 				_unlock_milestone("first_great_city", "First Great City", "%s reached Citadel status!" % str(c["name"]), world.tile_to_world(ct.x, ct.y))
 				break
@@ -2812,6 +2845,43 @@ func _try_spawn_caravan() -> void:
 		"speed": 46.0 if is_boat else 32.0,
 		"facing": (pb - spawn_pos).normalized(),
 	})
+
+
+func find_nearest_land_pos(world_pos: Vector2, max_r: int = 16) -> Vector2:
+	if world == null:
+		return Vector2(-1.0, -1.0)
+	var ct: Vector2i = world.world_to_tile(world_pos)
+	if world.in_bounds(ct.x, ct.y) and world.is_walkable(ct.x, ct.y):
+		return world.tile_to_world(ct.x, ct.y)
+	for r in range(1, max_r + 1):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if abs(dx) != r and abs(dy) != r:
+					continue
+				var tx: int = ct.x + dx
+				var ty: int = ct.y + dy
+				if world.in_bounds(tx, ty) and world.is_walkable(tx, ty):
+					return world.tile_to_world(tx, ty)
+	return Vector2(-1.0, -1.0)
+
+
+func recover_stranded_land_agents() -> int:
+	if world == null:
+		return 0
+	var fixed: int = 0
+	for a: Dictionary in agents:
+		if str(a.get("species", "")) == "swarm":
+			continue
+		var p: Vector2 = a.get("pos", Vector2.ZERO) as Vector2
+		var t: Vector2i = world.world_to_tile(p)
+		if not world.is_walkable(t.x, t.y):
+			var land_p: Vector2 = find_nearest_land_pos(p, 20)
+			if land_p.x >= 0.0:
+				a["pos"] = land_p
+				a["prev_pos"] = land_p
+				a["vel"] = Vector2.ZERO
+				fixed += 1
+	return fixed
 
 
 func _find_nearest_water_pos(world_pos: Vector2, max_r: int) -> Vector2:
@@ -3778,6 +3848,8 @@ func _rebuild_spatial_hash(agent_count: int) -> void:
 		if bucket.is_empty():
 			_dirty_buckets.append(bi)
 		bucket.append(i)
+	_last_hash_agent_count = agent_count
+	_hash_dirty = false
 
 
 func _are_agents_hostile(my_kid: int, my_race: int, my_species: String, other: Dictionary) -> bool:
@@ -3798,8 +3870,10 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 		_reset_agent_cursor()
 		return
 	var start_idx: int = clampi(_agent_tick_cursor, 0, agent_count - 1)
-	if start_idx == 0:
+	if start_idx == 0 or _hash_dirty or _last_hash_agent_count != agent_count:
 		_rebuild_spatial_hash(agent_count)
+	if not is_finite(total_sim_time):
+		total_sim_time = 0.0
 	var has_deadline: bool = (_agent_slice_deadline_usec > 0)
 	var processed: int = 0
 	var next_cursor: int = 0
@@ -3817,6 +3891,8 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 			_dead_indices.append(i)
 			continue
 		var last_t: float = float(a.get("last_tick_t", total_sim_time - dt))
+		if not is_finite(last_t):
+			last_t = total_sim_time - dt
 		var eff_dt: float = clampf(total_sim_time - last_t, dt, 0.50)
 		a["last_tick_t"] = total_sim_time
 		a["prev_pos"] = a["pos"]
@@ -3989,7 +4065,7 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 						var bucket: Array = _hash_buckets[row_off + bx]
 						for j_var in bucket:
 							var j: int = int(j_var)
-							if j == i:
+							if j == i or j < 0 or j >= agent_count:
 								continue
 							var other: Dictionary = agents[j]
 							if float(other["hp"]) <= 0.0 or str(other["role"]) == "farm":
@@ -4079,12 +4155,16 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 
 		_steer_agent_smooth(a, pos, i, agent_count, my_species, my_race, role, slow_mult, step_dt)
 
+	var removed_any: bool = false
 	for di in range(_dead_indices.size() - 1, -1, -1):
 		var rem_i: int = _dead_indices[di]
 		if rem_i >= 0 and rem_i < agents.size():
 			agents.remove_at(rem_i)
+			removed_any = true
 			if rem_i < next_cursor:
 				next_cursor -= 1
+	if removed_any:
+		_hash_dirty = true
 	if sliced_early and agents.size() > 0:
 		_agent_tick_cursor = clampi(next_cursor, 0, agents.size() - 1)
 		_agent_slice_in_progress = true
@@ -4454,6 +4534,21 @@ func _steer_agent_smooth(a: Dictionary, pos: Vector2, self_idx: int, agent_count
 	var can_fly: bool = (my_species == "swarm")
 	var max_w: float = float(world.world_w_px) - 8.0
 	var max_h: float = float(world.world_h_px) - 8.0
+	# v15.3.1 Water-stuck recovery: if a land unit ever ends up in water, swim/drift back to nearest land!
+	if (not can_fly) and not world.is_walkable(cur_at.x, cur_at.y):
+		var shore: Vector2 = find_nearest_land_pos(pos, 18)
+		if shore.x >= 0.0:
+			var sw_dir: Vector2 = (shore - pos).normalized()
+			var sw_spd: float = maxf(10.0, spd_a * 0.48)
+			var sw_nxt: Vector2 = pos + sw_dir * sw_spd * step_dt
+			a["pos"] = Vector2(clampf(sw_nxt.x, 8.0, max_w), clampf(sw_nxt.y, 8.0, max_h))
+			a["vel"] = sw_dir * sw_spd
+			a["facing"] = sw_dir
+			a["target"] = shore
+			a["anim_state"] = "swim"
+			if (_tick_parity & 7) == (self_idx & 7):
+				visual_fx_cue.emit("ripple", pos, Color(0.76, 0.90, 1.0, 0.65))
+			return
 	if can_fly or world.is_walkable(nt.x, nt.y):
 		a["pos"] = Vector2(clampf(nxt.x, 8.0, max_w), clampf(nxt.y, 8.0, max_h))
 		a["vel"] = smooth_vel
@@ -4468,7 +4563,7 @@ func _steer_agent_smooth(a: Dictionary, pos: Vector2, self_idx: int, agent_count
 		var cand: Vector2 = pos + sd * probe_d
 		var ct: Vector2i = world.world_to_tile(cand)
 		if world.is_walkable(ct.x, ct.y):
-			a["pos"] = Vector2(clampf(cand.x, 8.0, max_w), clampf(cand.y, 8.0, max_w))
+			a["pos"] = Vector2(clampf(cand.x, 8.0, max_w), clampf(cand.y, 8.0, max_h))
 			a["vel"] = sd * spd_a * 0.78
 			a["facing"] = sd
 			a["anim_state"] = "walk"
@@ -6366,7 +6461,8 @@ func load_save_data(d: Dictionary) -> bool:
 	month = int(d.get("month", 1))
 	season_time = float(d.get("season_time", 0.0))
 	weather = int(d.get("weather", 0))
-	total_sim_time = float(d.get("total_sim_time", 0.0))
+	var tst_s_raw: float = float(d.get("total_sim_time", 0.0))
+	total_sim_time = 0.0 if not is_finite(tst_s_raw) else maxf(0.0, tst_s_raw)
 	total_wars = int(d.get("total_wars", 0))
 	total_deaths = int(d.get("total_deaths", 0))
 	era_name = str(d.get("era_name", "Age of Dawn"))

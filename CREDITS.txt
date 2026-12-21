@@ -29,3 +29,22 @@
 - **Tiny Top-Down Village** — 33 unique building sprites harmonized & packed into `assets/buildings/v153_village_atlas.png` (2px border extrusion)
 - **CraftPix Free Top-Down Hunt Animals Pixel Sprite Pack** — `Without_shadow` Idle/Attack/Death/Hurt action strips packed into `assets/animals/v153_wildlife_actions.png` (2px border extrusion)
 - **CraftPix Free Rocks and Stones Top-Down Pixel Art** — 22 unique `no_shadow` rock variants packed into `assets/rocks/v153_rocks_strip.png` (2px border extrusion)
+
+## Grand Coliseum Kitbash Atlases & Audio (`v15.3.1`)
+- **Martial Hero 3** (`ASSETS3/Martial Hero 3`, `License.txt`) — `martial_hero_3` fighter strips
+- **Hero Knight 2** (`ASSETS3/Hero Knight 2`, `License.txt`) — `hero_knight_2` fighter strips
+- **Medieval King Pack** (`ASSETS3/Medieval King Pack`) — `medieval_king_1` fighter strips (**license file missing in pack; original source license verification required prior to any public release**)
+- **GandalfHardcore Archer** (`READ ME.txt`) — `gh_archer_green` fighter strips
+- **FL_Warrior_v1.1** (`license.txt`) — `fl_warrior_1` fighter strips
+- **GothicVania Church** (`public-license.pdf`) — stone column & arch bay in `v1531_stage_atlas.png`
+- **Free Pixel Art Hill** (`Lisense.txt`) — layered rolling hills in `v1531_stage_atlas.png`
+- **Free Pixel Art Platformer Painted Style** (`readme.txt`) — sky & mountain layers in `v1531_stage_atlas.png`
+- **RFCastle 1.0** — wall sconces & decorative arch props in `v1531_stage_atlas.png`
+- **POINTCLAIR Imperivm Arena Free Starter Pack** (`LICENSE.txt`) — gladiator props in `v1531_stage_atlas.png`
+- **MinifolksVillagers2** — 10 blue-tunic-neutralized side-view villager types packed into `v1531_crowd_atlas.png`
+- **Mini Fires** — animated brazier loops in `v1531_arena_vfx.png`
+- **Pixel VFX Essentials** — slashes, projectiles, cast circle, hit sparks & sand burst in `v1531_arena_vfx.png`
+- **MagickArrow** & **New Pack Blood** — arcane arrow & subtle crit droplet strips in `v1531_arena_vfx.png`
+- **RPG Icons Free** — 25 16x16 UI icons packed into `assets/ui/v1531_rpg_icons.png`
+- **AlkaKrab Music (`Loops ogg`)** — `coliseum_battle_2.ogg` & `coliseum_grand_final.ogg` (compact mono loops, `AlkaKrab Music License Info.pdf`)
+- **Minifantasy Dungeon SFX** (Leohpaz) — `special_charge.ogg`; **Kenney Impact/Interface Sounds** (CC0 1.0) — `body_thud.ogg`, `walkout_confirm.ogg`, `ui_back.ogg`

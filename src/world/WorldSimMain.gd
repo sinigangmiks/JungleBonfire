@@ -116,6 +116,7 @@ var _chronicle_pool: Array[Dictionary] = []
 var _chronicle_ring_data: Array[Dictionary] = []
 var _chronicle_search_pool: Array[Dictionary] = []
 var _chronicle_empty_lbl: Label = null
+var _chronicle_card_tweens: Dictionary = {}
 var _save_slot_pool: Array[Dictionary] = []
 var _emp_pool: Array[Dictionary] = []
 var _war_pool: Array[Dictionary] = []
@@ -3524,7 +3525,8 @@ func _build_chronicle_pool() -> void:
 		btn.pressed.connect(func() -> void:
 			if slot_idx >= _chronicle_pool.size():
 				return
-			var wp_c: Vector2 = _chronicle_pool[slot_idx]["pos"] as Vector2
+			var wp_raw: Variant = _chronicle_pool[slot_idx].get("pos", WORLD_CENTER)
+			var wp_c: Vector2 = _sanitize_chronicle_pos(wp_raw)
 			if director.enabled:
 				director.yield_to_user(8.0)
 			_renderer.follow_kingdom_id = -1
@@ -3579,13 +3581,18 @@ func _ensure_chronicle_search_slot(idx: int) -> Dictionary:
 		btn.add_theme_font_size_override("font_size", 11)
 		btn.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
 		_wire_scroll_safe_btn(btn, _chronicle_scroll, func() -> void:
-			var wp_s: Vector2 = _chronicle_search_pool[slot_i]["pos"] as Vector2
+			if slot_i < 0 or slot_i >= _chronicle_search_pool.size():
+				return
+			var wp_raw: Variant = _chronicle_search_pool[slot_i].get("pos", WORLD_CENTER)
+			var wp_s: Vector2 = _sanitize_chronicle_pos(wp_raw)
 			if director.enabled:
 				director.yield_to_user(8.0)
-			_renderer.follow_kingdom_id = -1
-			_renderer.follow_agent_id = -1
-			_renderer.glide_to(wp_s, 1.5)
-			_hide_panel_animated(_chronicle_drawer)
+			if _renderer != null:
+				_renderer.follow_kingdom_id = -1
+				_renderer.follow_agent_id = -1
+				_renderer.glide_to(wp_s, 1.5)
+			if _chronicle_drawer != null:
+				call_deferred("_hide_panel_animated", _chronicle_drawer)
 		)
 		row.add_child(btn)
 		card.add_child(row)
@@ -3600,8 +3607,23 @@ func _ensure_chronicle_search_slot(idx: int) -> Dictionary:
 	return _chronicle_search_pool[mini(idx, _chronicle_search_pool.size() - 1)]
 
 
+func _sanitize_chronicle_pos(raw: Variant) -> Vector2:
+	var fallback: Vector2 = _world_center() if sim != null and sim.world != null else WORLD_CENTER
+	if not (raw is Vector2):
+		return fallback
+	var p: Vector2 = raw as Vector2
+	if not is_finite(p.x) or not is_finite(p.y):
+		return fallback
+	if sim != null and sim.world != null:
+		return Vector2(
+			clampf(p.x, 8.0, maxf(8.0, float(sim.world.world_w_px) - 8.0)),
+			clampf(p.y, 8.0, maxf(8.0, float(sim.world.world_h_px) - 8.0))
+		)
+	return p
+
+
 func _refresh_chronicle_search() -> void:
-	if _chronicle_search_vbox == null:
+	if _chronicle_search_vbox == null or sim == null:
 		return
 	var entries: Array[Dictionary] = sim.chronicle
 	var ordered: Array[Dictionary] = []
@@ -3623,7 +3645,8 @@ func _refresh_chronicle_search() -> void:
 	for i in range(shown_count):
 		var slot: Dictionary = _ensure_chronicle_search_slot(i)
 		var entry: Dictionary = ordered[i]
-		var accent: Color = entry.get("color", PixelTheme.COL_GOLD) as Color
+		var acc_raw: Variant = entry.get("color", PixelTheme.COL_GOLD)
+		var accent: Color = (acc_raw as Color) if (acc_raw is Color) else PixelTheme.COL_GOLD
 		var icon_key: String = str(entry.get("icon", "chronicle"))
 		var itex: Texture2D = PixelTheme.get_hud_icon(icon_key)
 		if itex == null and sim.atlas != null:
@@ -3635,7 +3658,7 @@ func _refresh_chronicle_search() -> void:
 		var btn: Button = slot["btn"] as Button
 		btn.text = str(entry.get("text", ""))
 		btn.add_theme_color_override("font_hover_color", accent.lightened(0.25))
-		slot["pos"] = entry.get("pos", WORLD_CENTER) as Vector2
+		slot["pos"] = _sanitize_chronicle_pos(entry.get("pos", WORLD_CENTER))
 		(slot["card"] as Control).visible = true
 	for i in range(shown_count, _chronicle_search_pool.size()):
 		(_chronicle_search_pool[i]["card"] as Control).visible = false
@@ -3643,8 +3666,9 @@ func _refresh_chronicle_search() -> void:
 
 func _on_chronicle_added(entry: Dictionary) -> void:
 	_diplo_dirty = true
-	var accent: Color = entry.get("color", PixelTheme.COL_GOLD) as Color
-	var wp: Vector2 = entry.get("pos", WORLD_CENTER) as Vector2
+	var acc_raw: Variant = entry.get("color", PixelTheme.COL_GOLD)
+	var accent: Color = (acc_raw as Color) if (acc_raw is Color) else PixelTheme.COL_GOLD
+	var wp: Vector2 = _sanitize_chronicle_pos(entry.get("pos", WORLD_CENTER))
 	var icon_key: String = str(entry.get("icon", "chronicle"))
 	var msg: String = str(entry.get("text", ""))
 	var msg_lc: String = msg.to_lower()
@@ -3691,7 +3715,8 @@ func _on_chronicle_added(entry: Dictionary) -> void:
 			card.visible = false
 			continue
 		var ed: Dictionary = _chronicle_ring_data[ci]
-		var e_acc: Color = ed.get("color", PixelTheme.COL_GOLD) as Color
+		var e_acc_raw: Variant = ed.get("color", PixelTheme.COL_GOLD)
+		var e_acc: Color = (e_acc_raw as Color) if (e_acc_raw is Color) else PixelTheme.COL_GOLD
 		var e_icon: String = str(ed.get("icon", "chronicle"))
 		var itex: Texture2D = PixelTheme.get_hud_icon(e_icon)
 		if itex == null and sim.atlas != null:
@@ -3703,13 +3728,18 @@ func _on_chronicle_added(entry: Dictionary) -> void:
 		var btn: Button = slot["btn"] as Button
 		btn.text = str(ed.get("text", ""))
 		btn.add_theme_color_override("font_hover_color", e_acc.lightened(0.25))
-		slot["pos"] = ed.get("pos", WORLD_CENTER) as Vector2
+		slot["pos"] = _sanitize_chronicle_pos(ed.get("pos", WORLD_CENTER))
 		card.visible = true
 		var tgt_a: float = fade_levels[mini(ci, fade_levels.size() - 1)]
+		if _chronicle_card_tweens.has(ci):
+			var prev_tw: Tween = _chronicle_card_tweens[ci] as Tween
+			if prev_tw != null and is_instance_valid(prev_tw):
+				prev_tw.kill()
 		if ci == 0:
 			card.modulate.a = 0.0
 		var tw := create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
 		tw.tween_property(card, "modulate:a", tgt_a, 0.22)
+		_chronicle_card_tweens[ci] = tw
 	if _chronicle_drawer != null and _chronicle_drawer.visible:
 		_refresh_chronicle_search()
 

@@ -25,6 +25,8 @@ texture_filter = 1
 texture_filter = 1
 
 [node name="OverlayLayer" type="Node2D" parent="."]
+z_index = 600
+z_as_relative = false
 texture_filter = 1
 
 [node name="ArenaCamera" type="Camera2D" parent="."]

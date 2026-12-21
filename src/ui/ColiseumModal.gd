@@ -121,6 +121,24 @@ var _auto_next_paused: bool = false
 var _auto_next_remaining: float = 0.0
 var _stats_expanded: bool = false
 const AUTO_NEXT_SECONDS: float = 4.5
+const CURTAIN_SECONDS: float = 1.5
+const ARENA_TIPS: Array[String] = [
+	"Tip: Marksmen & Arcanists hold range and kite along the oval sand.",
+	"Tip: Shadow Lurkers vanish in smoke to ambush from behind.",
+	"Tip: Tap the sand while a power is armed to call divine strikes!",
+	"Lore: Seven empires have rebuilt this amphitheater across three ages.",
+	"Lore: Even the slime defeated a Grand Marshal once. Nobody talks about it.",
+	"Dev Note: The braziers are unionized. They burn at 12 FPS sharp.",
+]
+var _curtain_view: Control = null
+var _curtain_tip_lbl: Label = null
+var _curtain_t: float = 0.0
+var _curtain_active: bool = false
+var _walkout_bar: PanelContainer = null
+var _walkout_round_lbl: Label = null
+var _walkout_vs_lbl: Label = null
+var _walkout_flavor_lbl: Label = null
+var _arena_signals_wired: bool = false
 
 
 func _ready() -> void:
@@ -131,9 +149,24 @@ func _ready() -> void:
 	_ensure_built()
 
 
+func _exit_tree() -> void:
+	_auto_next_active = false
+	_auto_next_paused = false
+	_curtain_active = false
+	_destroy_arena_node()
+
+
 func _process(delta: float) -> void:
+	if _curtain_active:
+		_curtain_t -= maxf(0.0, delta)
+		if _curtain_t <= 0.0:
+			_finish_curtain_to_arena()
+		return
 	if _in_arena and _arena_node != null and is_instance_valid(_arena_node):
 		_refresh_arena_hud()
+		if _walkout_bar != null:
+			var st_w: Dictionary = _arena_node.get_hud_state()
+			_walkout_bar.visible = (int(st_w.get("phase", 2)) == 1)
 	elif _auto_next_active and not _auto_next_paused and _fallout_view != null and _fallout_view.visible:
 		_auto_next_remaining = maxf(0.0, _auto_next_remaining - maxf(0.0, delta))
 		_refresh_countdown_label()
@@ -216,7 +249,8 @@ func open_lobby() -> void:
 	_refresh_kingdom_choices()
 	_auto_next_active = false
 	_auto_next_paused = false
-	_teardown_arena()
+	_curtain_active = false
+	_park_arena()
 	_apply_safe_margins()
 
 	var was_open: bool = _is_open
@@ -233,8 +267,8 @@ func open_lobby() -> void:
 func close_coliseum() -> void:
 	_auto_next_active = false
 	_auto_next_paused = false
-	_teardown_arena()
-	_arena_scene_res = null
+	_curtain_active = false
+	_park_arena()
 	if _atlas != null:
 		_atlas.release_arena_cache()
 	var results_copy: Array = _last_results.duplicate(true)
@@ -242,7 +276,8 @@ func close_coliseum() -> void:
 	_is_open = false
 	_in_arena = false
 	visible = false
-	_play_sfx("tap")
+	if _audio != null and _audio.has_method("play_sfx"):
+		_audio.play_sfx("ui_back", 0.0, -7.0)
 	if was_open:
 		coliseum_closed.emit(results_copy)
 
@@ -284,6 +319,35 @@ func _build_seed_order(kid_a: int, kid_b: int) -> Array[int]:
 	return seeds
 
 
+func _ensure_arena_node() -> bool:
+	if _arena_node != null and is_instance_valid(_arena_node):
+		return true
+	if _arena_scene_res == null and ResourceLoader.exists(ARENA_SCENE_PATH):
+		_arena_scene_res = load(ARENA_SCENE_PATH) as PackedScene
+	if _arena_scene_res == null or _sub_vp == null:
+		return false
+	var inst: Node = _arena_scene_res.instantiate()
+	if not (inst is ColiseumArena):
+		if inst != null:
+			inst.queue_free()
+		return false
+	_arena_node = inst as ColiseumArena
+	_sub_vp.add_child(_arena_node)
+	if not _arena_signals_wired:
+		if not _arena_node.match_finished.is_connected(_on_arena_match_finished):
+			_arena_node.match_finished.connect(_on_arena_match_finished)
+		if not _arena_node.intervention_triggered.is_connected(_on_arena_intervention):
+			_arena_node.intervention_triggered.connect(_on_arena_intervention)
+		if not _arena_node.arena_log_event.is_connected(_on_arena_log_event):
+			_arena_node.arena_log_event.connect(_on_arena_log_event)
+		if not _arena_node.arena_sfx_event.is_connected(_on_arena_sfx_event):
+			_arena_node.arena_sfx_event.connect(_on_arena_sfx_event)
+		_arena_signals_wired = true
+	if _stage_rect != null:
+		_stage_rect.texture = _sub_vp.get_texture()
+	return true
+
+
 func _start_current_bracket_match() -> bool:
 	if _bracket.is_empty():
 		return false
@@ -295,49 +359,67 @@ func _start_current_bracket_match() -> bool:
 	_active_match = (matches[midx] as Dictionary).duplicate(true)
 	_active_match["mode"] = str(_bracket.get("mode", "1v1"))
 
-	_teardown_arena()
-	if _arena_scene_res == null and ResourceLoader.exists(ARENA_SCENE_PATH):
-		_arena_scene_res = load(ARENA_SCENE_PATH) as PackedScene
-	if _arena_scene_res == null or _sub_vp == null:
+	if not _ensure_arena_node():
 		return false
 
-	var inst: Node = _arena_scene_res.instantiate()
-	if not (inst is ColiseumArena):
-		if inst != null:
-			inst.queue_free()
-		return false
+	if _audio != null and _audio.has_method("reset_cooldowns"):
+		_audio.reset_cooldowns()
+	if _sub_vp != null:
+		_sub_vp.process_mode = Node.PROCESS_MODE_INHERIT
+		_sub_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 
-	_arena_node = inst as ColiseumArena
-	_sub_vp.add_child(_arena_node)
-	_sub_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	if _stage_rect != null:
-		_stage_rect.texture = _sub_vp.get_texture()
-
-	_arena_node.match_finished.connect(_on_arena_match_finished)
-	_arena_node.intervention_triggered.connect(_on_arena_intervention)
-	_arena_node.arena_log_event.connect(_on_arena_log_event)
-	_arena_node.arena_sfx_event.connect(_on_arena_sfx_event)
 	_arena_node.set_graphics_quality(_graphics_quality)
 	var cur_r_gf: int = int(_bracket.get("current_round", 0)) + 1
 	var tot_r_gf: int = maxi(1, int(_bracket.get("rounds", 1)))
-	_arena_node.set_is_grand_final(tot_r_gf > 1 and cur_r_gf == tot_r_gf)
+	var is_gf: bool = (tot_r_gf > 1 and cur_r_gf == tot_r_gf)
+	_arena_node.set_is_grand_final(is_gf)
 	_arena_node.set_speed_mult(_speed_mult)
 	_arena_node.setup_match(_active_match, _atlas, str(_active_match.get("stake_id", _selected_stake)))
 
+	if _audio != null and _audio.has_method("set_music_context"):
+		_audio.set_music_context("coliseum_final" if is_gf else ("coliseum_2" if (midx % 2 == 1) else "coliseum"))
+
+	_populate_walkout_card(is_gf, cur_r_gf, tot_r_gf)
 	_auto_next_active = false
 	_auto_next_paused = false
-	_in_arena = true
-	_show_view("arena")
+	_in_arena = false
+	_curtain_active = true
+	_curtain_t = CURTAIN_SECONDS
+	if _curtain_tip_lbl != null:
+		_curtain_tip_lbl.text = ARENA_TIPS[posmod(midx + int(_elapsed_tip_idx()), ARENA_TIPS.size())]
+	_show_view("curtain")
 	_prepare_arena_hud()
 	_refresh_arena_hud()
 	_apply_safe_margins()
 	return true
 
 
-func _teardown_arena() -> void:
+func _elapsed_tip_idx() -> int:
+	return int(Time.get_ticks_msec() / 1000)
+
+
+func _finish_curtain_to_arena() -> void:
+	_curtain_active = false
+	_in_arena = true
+	_show_view("arena")
+	if _walkout_bar != null:
+		_walkout_bar.visible = true
+	_play_sfx("walkout_confirm")
+
+
+func _park_arena() -> void:
 	_in_arena = false
+	_curtain_active = false
+	if _arena_node != null and is_instance_valid(_arena_node):
+		_arena_node.park_arena()
 	if _sub_vp != null:
 		_sub_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		_sub_vp.process_mode = Node.PROCESS_MODE_DISABLED
+
+
+func _destroy_arena_node() -> void:
+	_park_arena()
+	_arena_signals_wired = false
 	if _arena_node != null and is_instance_valid(_arena_node):
 		if _arena_node.match_finished.is_connected(_on_arena_match_finished):
 			_arena_node.match_finished.disconnect(_on_arena_match_finished)
@@ -356,6 +438,10 @@ func _teardown_arena() -> void:
 		for ch: Node in _sub_vp.get_children():
 			_sub_vp.remove_child(ch)
 			ch.queue_free()
+
+
+func _teardown_arena() -> void:
+	_park_arena()
 
 
 func _ensure_built() -> void:
@@ -386,6 +472,7 @@ func _ensure_built() -> void:
 	_build_arena_view()
 	_build_lobby_view()
 	_build_fallout_view()
+	_build_curtain_view()
 	_apply_safe_margins()
 	_show_view("lobby")
 
@@ -437,10 +524,10 @@ func _apply_safe_margins() -> void:
 			if safe_b > 6 and safe_b < int(vp_sz.y * 0.20):
 				cut_b = maxi(cut_b, safe_b + 4)
 
-	var a_l: int = maxi(12, cut_l)
-	var a_r: int = maxi(12, cut_r)
-	var a_t: int = maxi(8, cut_t)
-	var a_b: int = maxi(8, cut_b)
+	var a_l: int = maxi(14, cut_l)
+	var a_r: int = maxi(14, cut_r)
+	var a_t: int = maxi(20, cut_t) # Guarantee clearance below Android status bar!
+	var a_b: int = maxi(10, cut_b)
 	if _arena_hud_margin != null:
 		_arena_hud_margin.add_theme_constant_override("margin_left", a_l)
 		_arena_hud_margin.add_theme_constant_override("margin_right", a_r)
@@ -474,14 +561,22 @@ func _apply_safe_margins() -> void:
 
 func _show_view(which: String) -> void:
 	var show_arena: bool = (which == "arena")
+	var show_fallout: bool = (which == "fallout")
+	var show_curtain: bool = (which == "curtain")
+	# Keep dimmed vignetted arena visible behind Fallout instead of opaque black void!
 	if _dimmer != null:
-		_dimmer.visible = not show_arena
+		_dimmer.visible = not show_arena and not show_curtain
+		_dimmer.color = Color(0.035, 0.022, 0.015, 0.56) if show_fallout else Color(0.035, 0.024, 0.016, 0.92)
 	if _lobby_view != null:
 		_lobby_view.visible = (which == "lobby")
 	if _arena_view != null:
-		_arena_view.visible = show_arena
+		_arena_view.visible = show_arena or show_fallout
+	if _arena_hud_margin != null:
+		_arena_hud_margin.visible = show_arena
 	if _fallout_view != null:
-		_fallout_view.visible = (which == "fallout")
+		_fallout_view.visible = show_fallout
+	if _curtain_view != null:
+		_curtain_view.visible = show_curtain
 
 
 func _make_heading_label(text: String, font_sz: int, col: Color = PixelTheme.COL_GOLD_TEXT, bold: bool = true) -> Label:
@@ -752,15 +847,27 @@ func _build_fighter_hud(parent: HBoxContainer, is_left: bool) -> Dictionary:
 	hp_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hp_bar.add_child(hp_lbl)
 
+	var fury_gap := Control.new()
+	fury_gap.custom_minimum_size = Vector2(0, 3.0)
+	vb.add_child(fury_gap)
+
 	var fury_bar := ProgressBar.new()
-	fury_bar.custom_minimum_size = Vector2(0, 6.0)
+	fury_bar.custom_minimum_size = Vector2(0, 8.0)
 	fury_bar.show_percentage = false
 	fury_bar.min_value = 0.0
 	fury_bar.max_value = 100.0
 	fury_bar.value = 0.0
 	fury_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	fury_bar.add_theme_stylebox_override("background", PixelTheme.make_bar_bg())
-	fury_bar.add_theme_stylebox_override("fill", PixelTheme.make_bar_fill(PixelTheme.COL_GOLD))
+	var fbg := StyleBoxFlat.new()
+	fbg.bg_color = Color(0.06, 0.04, 0.025, 0.95)
+	fbg.border_color = Color(0.28, 0.20, 0.10, 1.0)
+	fbg.set_border_width_all(1)
+	fbg.set_corner_radius_all(3)
+	fury_bar.add_theme_stylebox_override("background", fbg)
+	var ffill := StyleBoxFlat.new()
+	ffill.bg_color = Color(1.0, 0.80, 0.16, 1.0)
+	ffill.set_corner_radius_all(2)
+	fury_bar.add_theme_stylebox_override("fill", ffill)
 	vb.add_child(fury_bar)
 
 	if is_left:
@@ -1156,8 +1263,8 @@ func _populate_ladder_widget(pool: Dictionary, bracket: Dictionary) -> void:
 					)
 				)
 			else:
-				la.text = "Winner M%d" % (si * 2 + 1)
-				lb.text = "Winner M%d" % (si * 2 + 2)
+				la.text = "Winner S%d" % (si * 2 + 1)
+				lb.text = "Winner S%d" % (si * 2 + 2)
 				la.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 				lb.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 				box.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(4, Color(0.06, 0.045, 0.032, 0.72), PixelTheme.COL_BORDER_SUBTLE, 0, 6.0, 2.0))
@@ -1255,7 +1362,7 @@ func _build_fallout_view() -> void:
 	_fallout_details_lbl = Label.new()
 	_fallout_details_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_fallout_details_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_fallout_details_lbl.add_theme_font_size_override("font_size", 12)
+	_fallout_details_lbl.add_theme_font_size_override("font_size", 14)
 	_fallout_details_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
 	cv.add_child(_fallout_details_lbl)
 
@@ -1305,6 +1412,118 @@ func _build_fallout_view() -> void:
 	var ret_btn: Button = _make_btn("Return to Realm", 142.0, 48.0)
 	ret_btn.pressed.connect(close_coliseum)
 	btn_row.add_child(ret_btn)
+	_fallout_view.visible = false
+
+
+func _build_curtain_view() -> void:
+	_curtain_view = Control.new()
+	_curtain_view.name = "ColiseumCurtainView"
+	_curtain_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_curtain_view.mouse_filter = Control.MOUSE_FILTER_STOP
+	_curtain_view.visible = false
+	_curtain_view.gui_input.connect(func(ev: InputEvent) -> void:
+		if _curtain_active and ((ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed) or (ev is InputEventScreenTouch and (ev as InputEventScreenTouch).pressed)):
+			_finish_curtain_to_arena()
+	)
+	add_child(_curtain_view)
+
+	var cbg := ColorRect.new()
+	cbg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	cbg.color = Color(0.06, 0.036, 0.024, 0.96)
+	cbg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_curtain_view.add_child(cbg)
+
+	var cc := CenterContainer.new()
+	cc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	cc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_curtain_view.add_child(cc)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(460.0, 0.0)
+	card.add_theme_stylebox_override("panel", PixelTheme.make_9p("frame_panel_9p.png", 20.0, 18.0, 16.0))
+	cc.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	card.add_child(vb)
+
+	var hdr: Label = _make_heading_label("THE GRAND COLISEUM", 22, PixelTheme.COL_GOLD, true)
+	hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(hdr)
+
+	var sub := Label.new()
+	sub.text = "Raising the iron gates & warming the crowd..."
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_font_size_override("font_size", 13)
+	sub.add_theme_color_override("font_color", PixelTheme.COL_AMBER)
+	vb.add_child(sub)
+
+	_curtain_tip_lbl = Label.new()
+	_curtain_tip_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_curtain_tip_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_curtain_tip_lbl.add_theme_font_size_override("font_size", 13)
+	_curtain_tip_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
+	vb.add_child(_curtain_tip_lbl)
+
+	var hint := Label.new()
+	hint.text = "Tap anywhere to enter immediately"
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.add_theme_font_size_override("font_size", 11)
+	hint.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
+	vb.add_child(hint)
+
+	# Skippable per-match walkout banner inside ArenaView!
+	if _arena_view != null:
+		_walkout_bar = PanelContainer.new()
+		_walkout_bar.anchor_left = 0.5
+		_walkout_bar.anchor_right = 0.5
+		_walkout_bar.anchor_top = 0.5
+		_walkout_bar.anchor_bottom = 0.5
+		_walkout_bar.offset_left = -250.0
+		_walkout_bar.offset_right = 250.0
+		_walkout_bar.offset_top = -54.0
+		_walkout_bar.offset_bottom = 54.0
+		_walkout_bar.visible = false
+		_walkout_bar.mouse_filter = Control.MOUSE_FILTER_STOP
+		_walkout_bar.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(6, Color(0.06, 0.036, 0.022, 0.88), PixelTheme.COL_GOLD, 2, 10.0, 8.0))
+		_walkout_bar.gui_input.connect(func(ev: InputEvent) -> void:
+			if (ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed) or (ev is InputEventScreenTouch and (ev as InputEventScreenTouch).pressed):
+				if _arena_node != null and is_instance_valid(_arena_node):
+					_arena_node.skip_walkout()
+				_walkout_bar.visible = false
+		)
+		_arena_view.add_child(_walkout_bar)
+
+		var wv := VBoxContainer.new()
+		wv.add_theme_constant_override("separation", 4)
+		_walkout_bar.add_child(wv)
+		_walkout_round_lbl = _make_heading_label("EXHIBITION DUEL", 14, PixelTheme.COL_GOLD, true)
+		_walkout_round_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		wv.add_child(_walkout_round_lbl)
+		_walkout_vs_lbl = _make_heading_label("A VS B", 17, PixelTheme.COL_GOLD_TEXT, false)
+		_walkout_vs_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		wv.add_child(_walkout_vs_lbl)
+		_walkout_flavor_lbl = Label.new()
+		_walkout_flavor_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_walkout_flavor_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_walkout_flavor_lbl.add_theme_font_size_override("font_size", 11)
+		_walkout_flavor_lbl.add_theme_color_override("font_color", PixelTheme.COL_AMBER)
+		wv.add_child(_walkout_flavor_lbl)
+
+
+func _populate_walkout_card(is_gf: bool, cur_r: int, tot_r: int) -> void:
+	if _walkout_bar == null:
+		return
+	var fa: Dictionary = _active_match.get("fighter_a", {}) as Dictionary
+	var fb: Dictionary = _active_match.get("fighter_b", {}) as Dictionary
+	var rlbl: String = "EXHIBITION DUEL"
+	if tot_r > 1:
+		rlbl = "GRAND FINAL" if is_gf else ("SEMIFINAL" if (tot_r - cur_r == 1) else "QUARTERFINAL")
+	var arch_a: String = str(ColiseumSystem.pick_archetype(fa).get("label", "FIGHTER"))
+	var arch_b: String = str(ColiseumSystem.pick_archetype(fb).get("label", "FIGHTER"))
+	_walkout_round_lbl.text = rlbl
+	_walkout_vs_lbl.text = "%s (%s)  VS  %s (%s)" % [str(fa.get("name", "A")), arch_a, str(fb.get("name", "B")), arch_b]
+	_walkout_flavor_lbl.text = ColiseumSystem.build_walkout_flavor(str(_active_match.get("stake_id", _selected_stake)), fa, fb, rlbl)
 
 
 # ------------------------------------------------------------------------------
@@ -1585,6 +1804,13 @@ func _on_stage_rect_gui_input(event: InputEvent) -> void:
 	_last_tap_msec = now_ms
 	_last_tap_pos = tap_pos
 
+	if _in_arena and _arena_node != null and is_instance_valid(_arena_node):
+		var st_skip: Dictionary = _arena_node.get_hud_state()
+		if int(st_skip.get("phase", 2)) == 1:
+			_arena_node.skip_walkout()
+			if _walkout_bar != null:
+				_walkout_bar.visible = false
+			return
 	var arena_pos: Vector2 = map_stage_touch_to_arena(tap_pos)
 	if _arena_node.trigger_intervention(_armed_tap_hazard, _target_side, arena_pos):
 		_play_intervention_sfx(_armed_tap_hazard)
@@ -1719,15 +1945,24 @@ func _populate_fallout_view(summary: Dictionary, payload: Dictionary, result: Di
 	_populate_stats_breakdown(summary)
 	_populate_ladder_widget(_fallout_ladder_pool, _bracket)
 
-	# Start 4.5s auto-next countdown for continuous Coliseum spectacle
+	# Stop 4.5s auto-next completely after Grand Final crowns a tournament champion!
+	var is_tournament_done: bool = completed and str(_bracket.get("mode", "1v1")) != "1v1"
 	_stats_expanded = false
 	if _fallout_stats_lbl != null:
 		_fallout_stats_lbl.visible = false
-	_auto_next_active = true
+	if _next_bout_btn != null:
+		_next_bout_btn.visible = not is_tournament_done
 	_auto_next_paused = false
-	_auto_next_remaining = AUTO_NEXT_SECONDS
-	if _pause_stats_btn != null:
-		_pause_stats_btn.text = "Pause / Fight Stats"
+	if is_tournament_done:
+		_auto_next_active = false
+		_auto_next_remaining = 0.0
+		if _pause_stats_btn != null:
+			_pause_stats_btn.text = "View Stats"
+	else:
+		_auto_next_active = true
+		_auto_next_remaining = AUTO_NEXT_SECONDS
+		if _pause_stats_btn != null:
+			_pause_stats_btn.text = "Pause / Fight Stats"
 	_refresh_countdown_label()
 
 

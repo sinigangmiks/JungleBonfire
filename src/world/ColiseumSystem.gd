@@ -6,13 +6,18 @@ extends RefCounted
 
 const ALL_FIGHTER_IDS: Array[String] = [
 	"hero_knight_1",
+	"hero_knight_2",
+	"medieval_king_1",
 	"medieval_king_2",
 	"medieval_warrior_2",
 	"medieval_warrior_3",
 	"martial_hero_1",
 	"martial_hero_2",
+	"martial_hero_3",
+	"fl_warrior_1",
 	"huntress_1",
 	"huntress_2",
+	"gh_archer_green",
 	"wizard",
 	"evil_wizard_1",
 	"evil_wizard_2",
@@ -166,10 +171,12 @@ static func _pick_from_archetype(race: int, role: String, title_lc: String, weap
 		return BEAST_IDS[posmod(aid * 3 + race, BEAST_IDS.size())]
 	if role == "leader" or title_lc.contains("king") or title_lc.contains("queen") or title_lc.contains("monarch"):
 		match race:
-			0, 3:
+			0:
+				return "medieval_king_1" if (aid % 2 == 0) else "medieval_king_2"
+			3:
 				return "medieval_king_2"
 			1:
-				return "huntress_2"
+				return "gh_archer_green" if (aid % 2 == 0) else "huntress_2"
 			2:
 				return "evil_wizard_2"
 			4:
@@ -181,34 +188,35 @@ static func _pick_from_archetype(race: int, role: String, title_lc: String, weap
 			return "evil_wizard_2" if (is_hero or is_cap or (aid % 2 == 0)) else "evil_wizard_1"
 		return "wizard"
 	if role == "archer" or weapon == "bow" or weapon == "crossbow":
-		return "huntress_1" if ((aid + race) % 2 == 0) else "huntress_2"
+		var ap: int = posmod(aid + race, 3)
+		return "gh_archer_green" if ap == 0 else ("huntress_1" if ap == 1 else "huntress_2")
 
 	var elite: bool = is_hero or is_cap
-	var pick_idx: int = posmod(aid, 2)
+	var pick_idx: int = posmod(aid, 3)
 	match race:
 		0: # HUMANS
 			if is_hero:
-				return "hero_knight_1" if pick_idx == 0 else "medieval_king_2"
+				return "hero_knight_2" if pick_idx == 0 else ("medieval_king_1" if pick_idx == 1 else "hero_knight_1")
 			if role == "soldier" or elite:
-				return "medieval_warrior_2" if pick_idx == 0 else "hero_knight_1"
-			return "medieval_warrior_3" if pick_idx == 0 else "medieval_warrior_2"
+				return "fl_warrior_1" if pick_idx == 0 else ("hero_knight_2" if pick_idx == 1 else "medieval_warrior_2")
+			return "medieval_warrior_3" if pick_idx == 0 else "fl_warrior_1"
 		1: # SYLVAN
 			if is_hero:
-				return "huntress_2" if pick_idx == 0 else "martial_hero_1"
+				return "gh_archer_green" if pick_idx == 0 else ("martial_hero_3" if pick_idx == 1 else "huntress_2")
 			if role == "soldier" or elite:
-				return "huntress_1" if pick_idx == 0 else "huntress_2"
+				return "gh_archer_green" if pick_idx == 0 else ("huntress_1" if pick_idx == 1 else "martial_hero_3")
 			return "huntress_1" if pick_idx == 0 else "martial_hero_2"
 		2: # ASHVEIL
 			if is_hero:
-				return "evil_wizard_2" if pick_idx == 0 else "wizard"
+				return "evil_wizard_2" if pick_idx == 0 else ("martial_hero_3" if pick_idx == 1 else "wizard")
 			if role == "soldier" or elite:
-				return "evil_wizard_1" if pick_idx == 0 else "martial_hero_2"
+				return "fl_warrior_1" if pick_idx == 0 else ("evil_wizard_1" if pick_idx == 1 else "martial_hero_2")
 			return "evil_wizard_1" if pick_idx == 0 else "bat"
 		3: # IRONKIN
 			if is_hero:
-				return "martial_hero_1" if pick_idx == 0 else "hero_knight_1"
+				return "hero_knight_2" if pick_idx == 0 else ("martial_hero_1" if pick_idx == 1 else "hero_knight_1")
 			if role == "soldier" or elite:
-				return "medieval_warrior_2" if pick_idx == 0 else "martial_hero_2"
+				return "medieval_warrior_2" if pick_idx == 0 else ("hero_knight_2" if pick_idx == 1 else "martial_hero_2")
 			return "medieval_warrior_3" if pick_idx == 0 else "mimic"
 		4: # BLIGHT
 			if is_hero:
@@ -218,11 +226,105 @@ static func _pick_from_archetype(race: int, role: String, title_lc: String, weap
 			return "slime" if pick_idx == 0 else "bat"
 		5: # ORCS
 			if is_hero:
-				return "demon_axe_red" if pick_idx == 0 else "martial_hero_2"
+				return "demon_axe_red" if pick_idx == 0 else ("martial_hero_3" if pick_idx == 1 else "martial_hero_2")
 			if role == "soldier" or elite:
-				return "imp_red" if pick_idx == 0 else "medieval_warrior_2"
+				return "imp_red" if pick_idx == 0 else ("fl_warrior_1" if pick_idx == 1 else "medieval_warrior_2")
 			return "imp_red" if pick_idx == 0 else "mimic"
 	return "hero_knight_1"
+
+
+static func pick_archetype(data: Dictionary) -> Dictionary:
+	var fid: String = str(data.get("fighter_id", "hero_knight_1"))
+	var wpn: String = str(data.get("weapon_id", "")).to_lower()
+	var race: int = posmod(int(data.get("race", 0)), 6)
+	var aid: int = abs(int(data.get("id", 1)))
+	var traits: Array = data.get("traits", []) as Array
+
+	if fid == "wizard" or fid == "evil_wizard_1" or fid == "evil_wizard_2" or wpn == "staff":
+		return {
+			"id": "arcanist", "label": "ARCANIST",
+			"tint": Color(0.68, 0.82, 1.0), "aura": Color(0.46, 0.72, 1.0, 0.34),
+			"ranged": true, "pref_range": 148.0, "min_range": 88.0,
+			"dodge_bonus": 0.10, "parry_bonus": 0.0, "crit_bonus": 0.06,
+			"special_name": "ARCANE NOVA", "vfx_slash": "dark_slash", "vfx_proj": "magic_missile",
+		}
+	if fid == "huntress_1" or fid == "huntress_2" or fid == "gh_archer_green" or wpn == "bow" or wpn == "crossbow":
+		return {
+			"id": "marksman", "label": "MARKSMAN",
+			"tint": Color(0.84, 1.0, 0.82), "aura": Color(0.48, 0.94, 0.56, 0.28),
+			"ranged": true, "pref_range": 156.0, "min_range": 96.0,
+			"dodge_bonus": 0.12, "parry_bonus": 0.02, "crit_bonus": 0.10,
+			"special_name": "VOLLEY SHOT", "vfx_slash": "katana_draw", "vfx_proj": "arrow_trail",
+		}
+	if traits.has("BERSERKER") or fid == "demon_axe_red" or wpn == "axe":
+		return {
+			"id": "berserker", "label": "BERSERKER",
+			"tint": Color(1.0, 0.78, 0.74), "aura": Color(0.98, 0.32, 0.22, 0.34),
+			"ranged": false, "pref_range": 52.0, "min_range": 22.0,
+			"dodge_bonus": 0.02, "parry_bonus": 0.0, "crit_bonus": 0.14,
+			"special_name": "BLOOD CLEAVE", "vfx_slash": "fire_slash", "vfx_proj": "energy_bolt",
+		}
+	if traits.has("HEALER") or traits.has("BLESSED") or (race == 0 and (fid == "medieval_king_1" or fid == "medieval_king_2")):
+		return {
+			"id": "cleric_knight", "label": "CLERIC-KNIGHT",
+			"tint": Color(1.0, 0.96, 0.82), "aura": Color(1.0, 0.86, 0.36, 0.34),
+			"ranged": false, "pref_range": 58.0, "min_range": 24.0,
+			"dodge_bonus": 0.04, "parry_bonus": 0.12, "crit_bonus": 0.04,
+			"special_name": "SOLAR AEGIS", "vfx_slash": "fire_slash", "vfx_proj": "energy_bolt",
+		}
+	if fid == "fl_warrior_1" or fid == "martial_hero_3" or (aid % 5 == 0 and race in [1, 2]):
+		if (aid + race) % 2 == 0:
+			return {
+				"id": "shadow_lurker", "label": "SHADOW LURKER",
+				"tint": Color(0.76, 0.72, 0.92), "aura": Color(0.42, 0.24, 0.68, 0.38),
+				"ranged": false, "pref_range": 56.0, "min_range": 20.0,
+				"dodge_bonus": 0.14, "parry_bonus": 0.04, "crit_bonus": 0.18,
+				"special_name": "SHADOW AMBUSH", "vfx_slash": "dark_slash", "vfx_proj": "dark_curse",
+			}
+		return {
+			"id": "spellblade", "label": "SPELLBLADE",
+			"tint": Color(0.84, 0.92, 1.0), "aura": Color(0.38, 0.78, 1.0, 0.34),
+			"ranged": false, "pref_range": 74.0, "min_range": 26.0,
+			"dodge_bonus": 0.08, "parry_bonus": 0.06, "crit_bonus": 0.08,
+			"special_name": "ARCANE BLADEWAVE", "vfx_slash": "katana_draw", "vfx_proj": "magick_arrow",
+		}
+	if fid == "hero_knight_2" or fid == "hero_knight_1" or fid == "medieval_warrior_2":
+		return {
+			"id": "warden", "label": "WARDEN",
+			"tint": Color(0.92, 0.95, 1.0), "aura": Color(0.72, 0.84, 0.98, 0.28),
+			"ranged": false, "pref_range": 60.0, "min_range": 26.0,
+			"dodge_bonus": 0.04, "parry_bonus": 0.16, "crit_bonus": 0.05,
+			"special_name": "IRON RIPOSTE", "vfx_slash": "katana_draw", "vfx_proj": "energy_bolt",
+		}
+	return {
+		"id": "spellblade", "label": "SPELLBLADE",
+		"tint": Color(0.92, 0.94, 1.0), "aura": Color(0.42, 0.80, 1.0, 0.30),
+		"ranged": false, "pref_range": 68.0, "min_range": 26.0,
+		"dodge_bonus": 0.07, "parry_bonus": 0.06, "crit_bonus": 0.08,
+		"special_name": "BLADE SURGE", "vfx_slash": "fire_slash", "vfx_proj": "magick_arrow",
+	}
+
+
+static func build_walkout_flavor(stake_id: String, fa: Dictionary, fb: Dictionary, round_lbl: String) -> String:
+	var na: String = str(fa.get("name", "Champion"))
+	var nb: String = str(fb.get("name", "Challenger"))
+	var ka: String = str(fa.get("kingdom_name", "the Realm"))
+	var kb: String = str(fb.get("kingdom_name", "the Realm"))
+	if stake_id == "blood_feud":
+		return "Blood Feud: Only one banner walks out of the sand unstained."
+	if round_lbl == "GRAND FINAL":
+		return "All eyes of the continent fall upon this final reckoning."
+	if stake_id == "border_cession":
+		return "%s and %s wager steel over living frontier soil." % [ka, kb]
+	if stake_id == "forced_truce":
+		return "By divine edict, blades clash today so peace may reign tomorrow."
+	var h: int = posmod(abs(int(fa.get("id", 3)) * 13 + int(fb.get("id", 7)) * 29), 5)
+	match h:
+		0: return "%s swore they stretched beforehand. %s doubts it." % [na, nb]
+		1: return "The bookies refuse to quote odds after last week's slime incident."
+		2: return "A rival duel older than the sandstone beneath their boots."
+		3: return "Two champions enter. Hopefully the braziers stay intact."
+		_: return "Crowd favorite faces an underdog hungry for immortality."
 
 
 static func _score_candidate(a: Dictionary) -> float:

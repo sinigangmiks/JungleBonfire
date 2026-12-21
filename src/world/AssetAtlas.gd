@@ -37,6 +37,14 @@ var _v153_village_tex: Texture2D = null
 var _v153_village_pools: Dictionary = {"residential": [], "workshop": [], "civic": [], "ruin": []}
 var _v153_wildlife_tex: Texture2D = null
 var _v153_rocks_tex: Texture2D = null
+var _v1531_stage_tex: Texture2D = null
+var _v1531_stage_entries: Dictionary = {}
+var _v1531_crowd_tex: Texture2D = null
+var _v1531_crowd_meta: Dictionary = {}
+var _v1531_vfx_tex: Texture2D = null
+var _v1531_vfx_meta: Dictionary = {}
+var _v1531_icons_tex: Texture2D = null
+var _v1531_icons_cache: Dictionary = {}
 
 var crown_tex: ImageTexture = null
 var swords_tex: ImageTexture = null
@@ -425,6 +433,7 @@ func bake_all() -> void:
 	_load_v15_macro()
 	_prewarm_v9_buildings()
 	_load_v153_atlases()
+	_load_v1531_atlases()
 
 
 func _load_tex(rel: String) -> Texture2D:
@@ -1345,6 +1354,77 @@ func get_v153_building_pool(category: String) -> Array[String]:
 		for item in (_v153_village_pools[category] as Array):
 			out.append(str(item))
 	return out
+
+
+func _load_v1531_atlases() -> void:
+	# 1) Coliseum kitbash stage atlas
+	var st_tex: Texture2D = _load_tex("arena_kitbash/v1531_stage_atlas.png")
+	if st_tex != null and FileAccess.file_exists("res://assets/arena_kitbash/v1531_stage_atlas.json"):
+		_v1531_stage_tex = st_tex
+		var sd: Dictionary = _read_json_dict("res://assets/arena_kitbash/v1531_stage_atlas.json")
+		_v1531_stage_entries = sd.get("entries", {}) as Dictionary
+
+	# 2) MinifolksVillagers2 crowd atlas (neutralized blue tunics + tint mask)
+	var cr_tex: Texture2D = _load_tex("arena_kitbash/v1531_crowd_atlas.png")
+	if cr_tex != null and FileAccess.file_exists("res://assets/arena_kitbash/v1531_crowd_atlas.json"):
+		_v1531_crowd_tex = cr_tex
+		_v1531_crowd_meta = _read_json_dict("res://assets/arena_kitbash/v1531_crowd_atlas.json")
+
+	# 3) Arena VFX atlas (Mini Fires, Pixel VFX Essentials, MagickArrow, subtle blood)
+	var vx_tex: Texture2D = _load_tex("arena_kitbash/v1531_arena_vfx.png")
+	if vx_tex != null and FileAccess.file_exists("res://assets/arena_kitbash/v1531_arena_vfx.json"):
+		_v1531_vfx_tex = vx_tex
+		_v1531_vfx_meta = _read_json_dict("res://assets/arena_kitbash/v1531_arena_vfx.json")
+
+	# 4) Packed 16x16 RPG UI icons atlas
+	var ic_tex: Texture2D = _load_tex("ui/v1531_rpg_icons.png")
+	if ic_tex != null and FileAccess.file_exists("res://assets/ui/v1531_rpg_icons.json"):
+		_v1531_icons_tex = ic_tex
+		var idata: Dictionary = _read_json_dict("res://assets/ui/v1531_rpg_icons.json")
+		var ientries: Dictionary = idata.get("entries", {}) as Dictionary
+		for ik_var in ientries.keys():
+			var ikey: String = str(ik_var)
+			var ied: Dictionary = ientries[ik_var] as Dictionary
+			var iat := AtlasTexture.new()
+			iat.atlas = ic_tex
+			iat.region = Rect2(float(ied["x"]), float(ied["y"]), float(ied["w"]), float(ied["h"]))
+			iat.filter_clip = true
+			_v1531_icons_cache[ikey] = iat
+			if not _ui_icons.has(ikey):
+				_ui_icons[ikey] = iat
+
+
+func get_v1531_stage_tex() -> Texture2D:
+	return _v1531_stage_tex
+
+
+func get_v1531_stage_rect(key: String) -> Rect2:
+	if not _v1531_stage_entries.has(key):
+		return Rect2()
+	var d: Dictionary = _v1531_stage_entries[key] as Dictionary
+	return Rect2(float(d["x"]), float(d["y"]), float(d["w"]), float(d["h"]))
+
+
+func get_v1531_crowd_tex() -> Texture2D:
+	return _v1531_crowd_tex
+
+
+func get_v1531_crowd_meta() -> Dictionary:
+	return _v1531_crowd_meta
+
+
+func get_v1531_vfx_tex() -> Texture2D:
+	return _v1531_vfx_tex
+
+
+func get_v1531_vfx_meta() -> Dictionary:
+	return _v1531_vfx_meta
+
+
+func get_rpg_icon(key: String) -> Texture2D:
+	if _v1531_icons_cache.has(key):
+		return _v1531_icons_cache[key] as Texture2D
+	return null
 
 
 func release_arena_cache() -> void:

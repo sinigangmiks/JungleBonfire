@@ -656,5 +656,254 @@
         "loop": false
       }
     }
+  },
+  "martial_hero_3": {
+    "frame_w": 126,
+    "frame_h": 82,
+    "portrait": "martial_hero_3_portrait.png",
+    "clips": {
+      "idle": {
+        "file": "martial_hero_3_idle.png",
+        "frames": 10,
+        "fps": 10,
+        "loop": true
+      },
+      "run": {
+        "file": "martial_hero_3_run.png",
+        "frames": 8,
+        "fps": 12,
+        "loop": true
+      },
+      "attack1": {
+        "file": "martial_hero_3_attack1.png",
+        "frames": 7,
+        "fps": 14,
+        "loop": false
+      },
+      "attack2": {
+        "file": "martial_hero_3_attack2.png",
+        "frames": 9,
+        "fps": 14,
+        "loop": false
+      },
+      "hit": {
+        "file": "martial_hero_3_hit.png",
+        "frames": 3,
+        "fps": 10,
+        "loop": false
+      },
+      "death": {
+        "file": "martial_hero_3_death.png",
+        "frames": 11,
+        "fps": 10,
+        "loop": false
+      }
+    },
+    "metrics": [
+      68.0,
+      81.0,
+      39.0,
+      52.0,
+      0.0,
+      false
+    ]
+  },
+  "hero_knight_2": {
+    "frame_w": 88,
+    "frame_h": 63,
+    "portrait": "hero_knight_2_portrait.png",
+    "clips": {
+      "idle": {
+        "file": "hero_knight_2_idle.png",
+        "frames": 11,
+        "fps": 10,
+        "loop": true
+      },
+      "run": {
+        "file": "hero_knight_2_run.png",
+        "frames": 8,
+        "fps": 12,
+        "loop": true
+      },
+      "attack1": {
+        "file": "hero_knight_2_attack1.png",
+        "frames": 6,
+        "fps": 14,
+        "loop": false
+      },
+      "attack2": {
+        "file": "hero_knight_2_attack2.png",
+        "frames": 4,
+        "fps": 14,
+        "loop": false
+      },
+      "hit": {
+        "file": "hero_knight_2_hit.png",
+        "frames": 4,
+        "fps": 10,
+        "loop": false
+      },
+      "death": {
+        "file": "hero_knight_2_death.png",
+        "frames": 9,
+        "fps": 10,
+        "loop": false
+      }
+    },
+    "metrics": [
+      38.0,
+      62.0,
+      39.0,
+      52.0,
+      0.0,
+      false
+    ]
+  },
+  "medieval_king_1": {
+    "frame_w": 151,
+    "frame_h": 84,
+    "portrait": "medieval_king_1_portrait.png",
+    "clips": {
+      "idle": {
+        "file": "medieval_king_1_idle.png",
+        "frames": 6,
+        "fps": 10,
+        "loop": true
+      },
+      "run": {
+        "file": "medieval_king_1_run.png",
+        "frames": 8,
+        "fps": 12,
+        "loop": true
+      },
+      "attack1": {
+        "file": "medieval_king_1_attack1.png",
+        "frames": 6,
+        "fps": 14,
+        "loop": false
+      },
+      "attack2": {
+        "file": "medieval_king_1_attack2.png",
+        "frames": 6,
+        "fps": 14,
+        "loop": false
+      },
+      "hit": {
+        "file": "medieval_king_1_hit.png",
+        "frames": 4,
+        "fps": 10,
+        "loop": false
+      },
+      "death": {
+        "file": "medieval_king_1_death.png",
+        "frames": 11,
+        "fps": 10,
+        "loop": false
+      }
+    },
+    "metrics": [
+      64.5,
+      83.0,
+      81.0,
+      54.0,
+      0.0,
+      false
+    ]
+  },
+  "gh_archer_green": {
+    "frame_w": 58,
+    "frame_h": 48,
+    "portrait": "gh_archer_green_portrait.png",
+    "clips": {
+      "idle": {
+        "file": "gh_archer_green_idle.png",
+        "frames": 5,
+        "fps": 10,
+        "loop": true
+      },
+      "run": {
+        "file": "gh_archer_green_run.png",
+        "frames": 8,
+        "fps": 12,
+        "loop": true
+      },
+      "attack1": {
+        "file": "gh_archer_green_attack1.png",
+        "frames": 11,
+        "fps": 14,
+        "loop": false
+      },
+      "hit": {
+        "file": "gh_archer_green_hit.png",
+        "frames": 3,
+        "fps": 10,
+        "loop": false
+      },
+      "death": {
+        "file": "gh_archer_green_death.png",
+        "frames": 6,
+        "fps": 10,
+        "loop": false
+      }
+    },
+    "metrics": [
+      20.0,
+      48.0,
+      43.0,
+      50.0,
+      0.0,
+      true
+    ]
+  },
+  "fl_warrior_1": {
+    "frame_w": 65,
+    "frame_h": 58,
+    "portrait": "fl_warrior_1_portrait.png",
+    "clips": {
+      "idle": {
+        "file": "fl_warrior_1_idle.png",
+        "frames": 8,
+        "fps": 10,
+        "loop": true
+      },
+      "run": {
+        "file": "fl_warrior_1_run.png",
+        "frames": 6,
+        "fps": 12,
+        "loop": true
+      },
+      "attack1": {
+        "file": "fl_warrior_1_attack1.png",
+        "frames": 6,
+        "fps": 14,
+        "loop": false
+      },
+      "attack2": {
+        "file": "fl_warrior_1_attack2.png",
+        "frames": 6,
+        "fps": 14,
+        "loop": false
+      },
+      "hit": {
+        "file": "fl_warrior_1_hit.png",
+        "frames": 3,
+        "fps": 10,
+        "loop": false
+      },
+      "death": {
+        "file": "fl_warrior_1_death.png",
+        "frames": 4,
+        "fps": 10,
+        "loop": false
+      }
+    },
+    "metrics": [
+      25.0,
+      40.0,
+      36.0,
+      50.0,
+      0.0,
+      false
+    ]
   }
 }

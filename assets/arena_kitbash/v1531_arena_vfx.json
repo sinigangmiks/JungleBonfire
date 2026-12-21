@@ -1,0 +1,203 @@
+{
+  "size": [
+    988,
+    120
+  ],
+  "pad": 2,
+  "clips": {
+    "brazier_fire_1": {
+      "frames": 8,
+      "cw": 14,
+      "ch": 16,
+      "fps": 12.0
+    },
+    "brazier_fire_2": {
+      "frames": 8,
+      "cw": 14,
+      "ch": 16,
+      "fps": 11.0
+    },
+    "fire_slash": {
+      "frames": 6,
+      "cw": 31,
+      "ch": 29,
+      "fps": 18.0
+    },
+    "dark_slash": {
+      "frames": 8,
+      "cw": 31,
+      "ch": 29,
+      "fps": 18.0
+    },
+    "katana_draw": {
+      "frames": 5,
+      "cw": 31,
+      "ch": 18,
+      "fps": 18.0
+    },
+    "arrow_trail": {
+      "frames": 6,
+      "cw": 29,
+      "ch": 13,
+      "fps": 18.0
+    },
+    "energy_bolt": {
+      "frames": 6,
+      "cw": 32,
+      "ch": 8,
+      "fps": 16.0
+    },
+    "magic_missile": {
+      "frames": 6,
+      "cw": 21,
+      "ch": 15,
+      "fps": 16.0
+    },
+    "cast_circle": {
+      "frames": 8,
+      "cw": 31,
+      "ch": 31,
+      "fps": 12.0
+    },
+    "dark_curse": {
+      "frames": 8,
+      "cw": 29,
+      "ch": 29,
+      "fps": 14.0
+    },
+    "critical_star": {
+      "frames": 6,
+      "cw": 31,
+      "ch": 32,
+      "fps": 18.0
+    },
+    "parry_flash": {
+      "frames": 6,
+      "cw": 29,
+      "ch": 31,
+      "fps": 18.0
+    },
+    "sand_burst": {
+      "frames": 6,
+      "cw": 24,
+      "ch": 21,
+      "fps": 15.0
+    },
+    "smoke_dissipate": {
+      "frames": 8,
+      "cw": 31,
+      "ch": 25,
+      "fps": 14.0
+    },
+    "magick_arrow": {
+      "frames": 6,
+      "cw": 51,
+      "ch": 24,
+      "fps": 16.0
+    },
+    "blood_drop": {
+      "frames": 5,
+      "cw": 29,
+      "ch": 28,
+      "fps": 16.0
+    }
+  },
+  "entries": {
+    "critical_star": {
+      "x": 2,
+      "y": 2,
+      "w": 186,
+      "h": 32
+    },
+    "cast_circle": {
+      "x": 193,
+      "y": 2,
+      "w": 248,
+      "h": 31
+    },
+    "parry_flash": {
+      "x": 446,
+      "y": 2,
+      "w": 174,
+      "h": 31
+    },
+    "dark_slash": {
+      "x": 625,
+      "y": 2,
+      "w": 248,
+      "h": 29
+    },
+    "dark_curse": {
+      "x": 2,
+      "y": 39,
+      "w": 232,
+      "h": 29
+    },
+    "fire_slash": {
+      "x": 239,
+      "y": 39,
+      "w": 186,
+      "h": 29
+    },
+    "blood_drop": {
+      "x": 430,
+      "y": 39,
+      "w": 145,
+      "h": 28
+    },
+    "smoke_dissipate": {
+      "x": 580,
+      "y": 39,
+      "w": 248,
+      "h": 25
+    },
+    "magick_arrow": {
+      "x": 2,
+      "y": 73,
+      "w": 306,
+      "h": 24
+    },
+    "sand_burst": {
+      "x": 313,
+      "y": 73,
+      "w": 144,
+      "h": 21
+    },
+    "katana_draw": {
+      "x": 462,
+      "y": 73,
+      "w": 155,
+      "h": 18
+    },
+    "brazier_fire_1": {
+      "x": 622,
+      "y": 73,
+      "w": 112,
+      "h": 16
+    },
+    "brazier_fire_2": {
+      "x": 739,
+      "y": 73,
+      "w": 112,
+      "h": 16
+    },
+    "magic_missile": {
+      "x": 856,
+      "y": 73,
+      "w": 126,
+      "h": 15
+    },
+    "arrow_trail": {
+      "x": 2,
+      "y": 102,
+      "w": 174,
+      "h": 13
+    },
+    "energy_bolt": {
+      "x": 181,
+      "y": 102,
+      "w": 192,
+      "h": 8
+    }
+  }
+}

@@ -21,11 +21,16 @@ const REVEAL_DURATION_SEC: float = 0.65
 const REVEAL_END_SCALE: float = 1.035
 
 const GAMEPLAY_TIPS: Array[String] = [
-	"Tip: Tap Action to jump straight into live sieges & battles",
-	"Tip: Curved roads boost traveler & caravan speed by +35%",
-	"Tip: Volcanic ash enriches nearby farms for 2 golden years",
-	"Tip: Tap any city to throw a Feast, Recruit guards, or shift War",
-	"Tip: Tap any hero or villager to inspect traits & Bless them",
+	"Tip: Tap Action to jump straight into live sieges & battles.",
+	"Tip: Curved roads boost traveler & caravan speed by +35%.",
+	"Tip: Volcanic ash enriches nearby farms for 2 golden years.",
+	"Tip: Tap any city to throw a Feast, Recruit guards, or shift War.",
+	"Tip: Tap any hero or villager to inspect traits & Bless them.",
+	"Lore: Before the first kings quarreled, the ash-stone roads were already warm.",
+	"Lore: Every Coliseum sand grain has witnessed an empire's pride fall.",
+	"Dev Joke: We capped city growth because Year 30 looked like a housing crisis.",
+	"Dev Joke: No villagers were permanently stranded in oceans during testing. Mostly.",
+	"Dev Joke: The slime insists its Grand Final win was pure martial mastery.",
 ]
 
 var _root: Control = null
@@ -64,6 +69,16 @@ func _ready() -> void:
 	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_root.clip_contents = true
 	_root.mouse_filter = Control.MOUSE_FILTER_STOP
+	_root.gui_input.connect(func(ev: InputEvent) -> void:
+		if _revealing and ((ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed) or (ev is InputEventScreenTouch and (ev as InputEventScreenTouch).pressed)):
+			_warmup_gen += 1
+			_revealing = false
+			_active = false
+			_kill_fade_tween()
+			visible = false
+			_root.visible = false
+			dismissed.emit()
+	)
 	add_child(_root)
 
 	# Dark espresso base matching project.godot boot_splash/bg_color

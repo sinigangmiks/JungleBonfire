@@ -1,17 +1,19 @@
 class_name ColiseumArena
 extends Node2D
 
-## Living Realms v15.3.0 — Tilted 2.5D Oval Beat-'Em-Up Grand Coliseum (640x360).
-## - Keeps all 16 native-scale side-view fighter sheets in assets/v15_arena/
-## - Curved oval sand pit, carved amphitheater stone tiers, radial curbing & portal gate
-## - Massive reactive stadium crowd in ONE batched MultiMeshInstance2D draw call
-##   (Low: 96, Medium: 220, High: 360 spectators) with wave bounces, flags, idle/gasp/cheer
-## - Full-oval movement (x, y_depth, z_height) with ellipse clamping, Y-sorting, oval shadows
-## - Stamina/Fury bars, sidestep/backstep dodges with afterimage flicker, telegraphed specials,
-##   slash arcs, shockwaves, confetti bursts on K.O., hit-stop, dynamic zoom/pan camera
-## - Static .ttf typography (pixel_combat.ttf / display_bold.ttf), zero GPUParticles2D
-## - Stereo-panned SFX emission wiring all 6 reserved arena keys:
-##   bout_horn, crowd_cheer, crowd_gasp, dodge_whoosh, heavy_hit, spell_hit
+## Living Realms v15.3.1 — Grand Kitbashed 2.5D Oval Coliseum (640x360).
+## - Persistent single-instance friendly (zero MultiMesh churn on Android gl_compatibility)
+## - Kitbashed v1531_stage_atlas.png (painterly sky/mountains/hills, gothicvania arches & columns,
+##   RFCastle sconces, POINTCLAIR props) + animated Mini Fires braziers
+## - Single Node2D._draw() animated crowd batch using MinifolksVillagers2 blue-tunic-neutralized
+##   atlas + mask tint pass (preserves skin, hair, tools & #1A1410 outlines untouched!)
+## - Scaled-down fighters (~58-62% height) inside a grand amphitheater with oval Y-sorting
+## - 7 deterministic tactical archetypes: Spellblade, Shadow Lurker (smoke stealth ambush),
+##   Warden, Marksman, Arcanist, Berserker, Cleric-Knight
+## - Ranged spacing & oval kiting (even vs ranged), active projectile & special dodges
+## - Animated v1531_arena_vfx.png strips replacing flat slash curves & projectile boxes
+## - Constant warm-dark Arena vignette + crimson/gold pulses STRICTLY BELOW OverlayLayer (z=600)
+## - Walkout intro phase (skippable via skip_walkout()) + Grand Final confetti shower
 
 signal match_finished(summary: Dictionary)
 signal intervention_triggered(kind: String, info: Dictionary)
@@ -21,56 +23,150 @@ signal arena_sfx_event(sfx_key: String, world_x: float, vol_db: float)
 const STAGE_W: float = 640.0
 const STAGE_H: float = 360.0
 
-# Tilted 2.5D Oval Ring geometry (beat-'em-up high-angle projection)
 const OVAL_CX: float = 320.0
-const OVAL_CY: float = 256.0
+const OVAL_CY: float = 266.0
 const OVAL_RX: float = 248.0
-const OVAL_RY: float = 58.0
-const FLOOR_Y: float = OVAL_CY # Back-compat reference anchor
+const OVAL_RY: float = 54.0
+const FLOOR_Y: float = OVAL_CY
 
 const PORTAL_X: float = 320.0
-const PORTAL_Y: float = 178.0
+const PORTAL_Y: float = 192.0
 const PORTAL_FRAMES: int = 17
 const PORTAL_FW: int = 96
 const PORTAL_FH: int = 56
 
-const SPARK_POOL_SIZE: int = 56
+const CROWD_LOW: int = 56
+const CROWD_MED: int = 108
+const CROWD_HIGH: int = 168
+
+const VFX_POOL_SIZE: int = 24
+const SPARK_POOL_SIZE: int = 44
 const POPUP_POOL_SIZE: int = 16
-const DECAL_POOL_SIZE: int = 32
-const PROJ_POOL_SIZE: int = 10
-const SLASH_POOL_SIZE: int = 6
+const DECAL_POOL_SIZE: int = 28
+const PROJ_POOL_SIZE: int = 12
 const AFTERIMG_PER_UNIT: int = 3
-const MAX_CROWD_INSTANCES: int = 360
 const CONFETTI_POOL_SIZE: int = 64
 
-# Crowd scaling by graphics_quality (0=Low, 1=Medium, 2=High)
-const CROWD_LOW: int = 96
-const CROWD_MED: int = 220
-const CROWD_HIGH: int = 360
-
-# Exact idle frame measurements from assets/v15_arena/manifest.json sprites:
+# Grand amphitheater fighter scale (~58-62% of v15.3.0 visual height!)
 # [cx, foot_y, vis_h, target_h, hover_y, is_ranged]
 const FIGHTER_METRICS: Dictionary = {
-	"hero_knight_1": [51.5, 83.0, 53.0, 82.0, 0.0, false],
-	"medieval_king_2": [65.5, 71.0, 56.0, 86.0, 0.0, false],
-	"medieval_warrior_2": [45.0, 77.0, 43.0, 78.0, 0.0, false],
-	"medieval_warrior_3": [53.0, 53.0, 40.0, 76.0, 0.0, false],
-	"martial_hero_1": [30.5, 72.0, 54.0, 82.0, 0.0, false],
-	"martial_hero_2": [28.5, 87.0, 58.0, 84.0, 0.0, false],
-	"huntress_1": [41.0, 69.0, 44.0, 78.0, 0.0, true],
-	"huntress_2": [20.0, 48.0, 38.0, 76.0, 0.0, true],
-	"wizard": [68.5, 139.0, 88.0, 88.0, 0.0, true],
-	"evil_wizard_1": [29.0, 70.0, 57.0, 84.0, 0.0, true],
-	"evil_wizard_2": [64.5, 144.0, 97.0, 92.0, 0.0, true],
-	"slime": [36.0, 38.0, 20.0, 42.0, 0.0, false],
-	"mimic": [32.0, 47.0, 32.0, 62.0, 0.0, false],
-	"bat": [35.0, 49.0, 35.0, 64.0, 24.0, false],
-	"imp_red": [29.0, 41.0, 32.0, 66.0, 0.0, false],
-	"demon_axe_red": [38.0, 55.0, 40.0, 90.0, 0.0, false],
+	"hero_knight_1": [51.5, 83.0, 53.0, 50.0, 0.0, false],
+	"hero_knight_2": [38.0, 62.0, 39.0, 50.0, 0.0, false],
+	"medieval_king_1": [64.5, 83.0, 81.0, 54.0, 0.0, false],
+	"medieval_king_2": [65.5, 71.0, 56.0, 53.0, 0.0, false],
+	"medieval_warrior_2": [45.0, 77.0, 43.0, 48.0, 0.0, false],
+	"medieval_warrior_3": [53.0, 53.0, 40.0, 46.0, 0.0, false],
+	"martial_hero_1": [30.5, 72.0, 54.0, 50.0, 0.0, false],
+	"martial_hero_2": [28.5, 87.0, 58.0, 51.0, 0.0, false],
+	"martial_hero_3": [68.0, 81.0, 39.0, 50.0, 0.0, false],
+	"fl_warrior_1": [25.0, 40.0, 36.0, 48.0, 0.0, false],
+	"huntress_1": [41.0, 69.0, 44.0, 48.0, 0.0, true],
+	"huntress_2": [20.0, 48.0, 38.0, 47.0, 0.0, true],
+	"gh_archer_green": [20.0, 48.0, 43.0, 48.0, 0.0, true],
+	"wizard": [68.5, 139.0, 88.0, 54.0, 0.0, true],
+	"evil_wizard_1": [29.0, 70.0, 57.0, 51.0, 0.0, true],
+	"evil_wizard_2": [64.5, 144.0, 97.0, 56.0, 0.0, true],
+	"slime": [36.0, 38.0, 20.0, 28.0, 0.0, false],
+	"mimic": [32.0, 47.0, 32.0, 38.0, 0.0, false],
+	"bat": [35.0, 49.0, 35.0, 38.0, 18.0, false],
+	"imp_red": [29.0, 41.0, 32.0, 42.0, 0.0, false],
+	"demon_axe_red": [38.0, 55.0, 40.0, 56.0, 0.0, false],
 }
 
 const COMBAT_FONT_PATH: String = "res://assets/fonts/pixel_combat.ttf"
 const DISPLAY_FONT_PATH: String = "res://assets/fonts/display_bold.ttf"
+
+
+## Single Node2D._draw() batch rendering MinifolksVillagers2 base + tunic mask.
+class CrowdCanvas extends Node2D:
+	var crowd_tex: Texture2D = null
+	var specs: Array[Dictionary] = []
+	var active_count: int = 0
+	var anim_time: float = 0.0
+	var hype: float = 0.25
+	var crowd_state: int = 0 # 0=idle, 1=cheer, 2=gasp
+	var col_a: Color = Color(0.86, 0.62, 0.24)
+	var col_b: Color = Color(0.32, 0.64, 0.92)
+
+	func _draw() -> void:
+		if crowd_tex == null or specs.is_empty():
+			return
+		var cnt: int = mini(active_count, specs.size())
+		var bounce_spd: float = lerpf(3.2, 13.5, hype)
+		var bounce_amp: float = lerpf(0.6, 5.2, hype)
+		var wave_k: float = 2.6
+		for i in range(cnt):
+			var cd: Dictionary = specs[i]
+			var bx: float = float(cd["x"])
+			var by: float = float(cd["y"])
+			var ang: float = float(cd["ang"])
+			var ph: float = float(cd["phase"])
+			var cw: float = float(cd["cw"])
+			var ch: float = float(cd["ch"])
+			var sc: float = float(cd["sc"])
+			var frames: int = int(cd["frames"])
+			var frame_i: int = posmod(int(floor(anim_time * (5.0 + hype * 4.5) + ph * 2.0)), maxi(1, frames))
+			var hop: float = 0.0
+			if crowd_state == 2:
+				hop = -1.4 + sin(anim_time * 18.0 + ph) * 0.5
+			elif crowd_state == 1:
+				hop = maxf(0.0, sin(anim_time * bounce_spd + ang * wave_k + ph * 0.3)) * (bounce_amp + 2.4)
+			else:
+				hop = maxf(0.0, sin(anim_time * bounce_spd + ang * 1.4 + ph)) * bounce_amp
+			var dw: float = cw * sc
+			var dh: float = ch * sc
+			var dx: float = roundf(bx - dw * 0.5)
+			var dy: float = roundf(by - dh - hop)
+			var base_r: Rect2 = Rect2(float(cd["bx"]) + float(frame_i) * cw, float(cd["by"]), cw, ch)
+			var mask_r: Rect2 = Rect2(float(cd["mx"]) + float(frame_i) * cw, float(cd["my"]), cw, ch)
+			var dst := Rect2(dx, dy, dw, dh)
+			var shade: float = float(cd["shade"])
+			var flip_b: bool = bool(cd["flip"])
+			if flip_b:
+				dst = Rect2(dx + dw, dy, -dw, dh)
+			# Pass 1: Neutralized base (preserves skin, hair, tools & #1A1410 outlines untouched!)
+			draw_texture_rect_region(crowd_tex, dst, base_r, Color(shade, shade, shade, 1.0))
+			# Pass 2: Tintable blue-clothing mask modulated with exact empire color
+			var side_col: Color = col_a if int(cd["side"]) == 0 else col_b
+			var tunic_col: Color = side_col.lerp(Color(0.55, 0.45, 0.34), float(cd["neutral_mix"])).darkened(1.0 - shade)
+			draw_texture_rect_region(crowd_tex, dst, mask_r, tunic_col)
+
+
+## Constant warm-dark vignette + brief crimson/gold pulses drawn BELOW OverlayLayer (z=550 < 600).
+class VignetteNode extends Node2D:
+	var vig_tex: Texture2D = null
+	var pulse_col: Color = Color(0.85, 0.16, 0.12, 0.0)
+	var pulse_alpha: float = 0.0
+
+	func _draw() -> void:
+		if vig_tex != null:
+			draw_texture_rect(vig_tex, Rect2(-40.0, -40.0, 720.0, 440.0), false, Color(1.0, 1.0, 1.0, 0.62))
+		if pulse_alpha > 0.01 and vig_tex != null:
+			var pc: Color = pulse_col
+			pc.a = pulse_alpha
+			draw_texture_rect(vig_tex, Rect2(-40.0, -40.0, 720.0, 440.0), false, pc)
+
+
+## Pooled confetti shower drawn in ONE Node2D._draw() call (zero MultiMesh churn!).
+class ConfettiNode extends Node2D:
+	var pieces: Array[Dictionary] = []
+	var active: bool = false
+
+	func _draw() -> void:
+		if not active:
+			return
+		for cd: Dictionary in pieces:
+			var lt: float = float(cd["life"])
+			if lt <= 0.0:
+				continue
+			var col: Color = cd["col"] as Color
+			col.a = clampf(lt / 0.6, 0.0, 1.0)
+			var cx: float = float(cd["x"])
+			var cy: float = float(cd["y"])
+			var w: float = float(cd["w"])
+			var h: float = float(cd["h"])
+			draw_rect(Rect2(cx - w * 0.5, cy - h * 0.5, w, h), col, true)
+
 
 @onready var _backdrop_layer: Node2D = $BackdropLayer
 @onready var _crowd_layer: Node2D = $CrowdLayer
@@ -88,9 +184,9 @@ var _match_data: Dictionary = {}
 var _stake_id: String = "relic_trophy"
 var _stake_lethal: bool = false
 var _speed_mult: float = 1.0
-var _graphics_quality: int = 1 # 0=Low, 1=Medium, 2=High
+var _graphics_quality: int = 1
 var _active: bool = false
-var _phase: int = 0 # 0=idle, 1=intro, 2=fighting, 3=outro, 4=done
+var _phase: int = 0 # 0=idle, 1=walkout_intro, 2=fighting, 3=outro, 4=done
 var _phase_t: float = 0.0
 var _elapsed: float = 0.0
 var _hitstop_t: float = 0.0
@@ -100,7 +196,7 @@ var _cam_zoom_kick: float = 0.0
 var _flash_alpha: float = 0.0
 var _flash_color: Color = Color.WHITE
 var _crowd_hype: float = 0.25
-var _crowd_state: int = 0 # 0=idle, 1=cheer, 2=gasp
+var _crowd_state: int = 0
 var _crowd_state_t: float = 0.0
 var _interventions_used: int = 0
 var _beast_spawned: bool = false
@@ -111,9 +207,11 @@ var _rng_state: int = 133791
 var _summary: Dictionary = {}
 var _combat_font: Font = null
 var _display_font: Font = null
-var _white_tex: ImageTexture = null
+var _last_sfx_ms: Dictionary = {}
+var _last_vignette_pulse_kind: String = ""
 
-# Dynamic backdrop refs
+# Stage & Atmosphere nodes
+var _stage_sprites: Dictionary = {}
 var _banner_polys_a: Array[Polygon2D] = []
 var _banner_polys_b: Array[Polygon2D] = []
 var _portal_sprite: Sprite2D = null
@@ -121,29 +219,26 @@ var _portal_glow: Polygon2D = null
 var _portal_active: bool = false
 var _portal_anim_t: float = 0.0
 var _portal_frame: int = 0
-var _macro_sprites: Array[Sprite2D] = []
-var _torches: Array[Dictionary] = []
-
-# Batched single-draw-call reactive stadium crowd (MultiMeshInstance2D)
-var _crowd_mm_node: MultiMeshInstance2D = null
-var _crowd_data: Array[Dictionary] = []
+var _brazier_sprites: Array[Dictionary] = []
+var _sconce_sprites: Array[Dictionary] = []
+var _crowd_canvas: CrowdCanvas = null
 var _active_crowd_count: int = CROWD_MED
-var _crowd_flag_mm: MultiMeshInstance2D = null
-var _crowd_flag_indices: Array[int] = []
-
-# Batched confetti burst on K.O. & victory (MultiMeshInstance2D)
-var _confetti_mm_node: MultiMeshInstance2D = null
-var _confetti_data: Array[Dictionary] = []
-var _confetti_active: bool = false
+var _confetti_node: ConfettiNode = null
+var _vignette_node: VignetteNode = null
+var _vignette_tex: ImageTexture = null
+var _vfx_tex: Texture2D = null
+var _vfx_clips: Dictionary = {}
+var _vfx_entries: Dictionary = {}
 
 # Pooled FX
 var _flash_rect: ColorRect = null
 var _bolt_line: Line2D = null
 var _bolt_t: float = 0.0
 var _reticle_root: Node2D = null
-var _reticle_ring: Line2D = null
 var _reticle_t: float = 0.0
 var _vents: Array[Dictionary] = []
+var _vfx_pool: Array[Dictionary] = []
+var _vfx_cursor: int = 0
 var _sparks: Array[Dictionary] = []
 var _spark_cursor: int = 0
 var _popups: Array[Dictionary] = []
@@ -152,14 +247,10 @@ var _decals: Array[Dictionary] = []
 var _decal_cursor: int = 0
 var _projectiles: Array[Dictionary] = []
 var _proj_cursor: int = 0
-var _slashes: Array[Dictionary] = []
-var _slash_cursor: int = 0
 var _shock_ring: Line2D = null
 var _shock_t: float = 0.0
 var _shock_pos: Vector2 = Vector2(OVAL_CX, OVAL_CY)
 var _shock_col: Color = Color(1.0, 0.85, 0.35, 1.0)
-
-# Fighter states & rigs: index 0 = A, 1 = B, 2 = Beast
 var _units: Array[Dictionary] = []
 
 
@@ -168,269 +259,291 @@ func _ready() -> void:
 	_ensure_built()
 
 
-func _process(delta: float) -> void:
-	if not _active or _phase == 4:
-		return
-	var clamped_dt: float = clampf(delta, 0.0, 0.05)
-	step_sim(clamped_dt)
+func _exit_tree() -> void:
+	cleanup_arena()
 
 
 func set_graphics_quality(q: int) -> void:
 	_graphics_quality = clampi(q, 0, 2)
 	_active_crowd_count = CROWD_LOW if _graphics_quality == 0 else (CROWD_MED if _graphics_quality == 1 else CROWD_HIGH)
-	if _crowd_mm_node != null and _crowd_mm_node.multimesh != null:
-		_crowd_mm_node.multimesh.visible_instance_count = mini(_active_crowd_count, _crowd_data.size())
-	if _crowd_flag_mm != null and _crowd_flag_mm.multimesh != null:
-		var fc: int = 0
-		for ci: int in _crowd_flag_indices:
-			if ci < _active_crowd_count:
-				fc += 1
-		_crowd_flag_mm.multimesh.visible_instance_count = fc
+	if _crowd_canvas != null:
+		_crowd_canvas.active_count = _active_crowd_count
+		_crowd_canvas.queue_redraw()
 
 
 func set_is_grand_final(flag: bool) -> void:
 	_is_grand_final = flag
 
 
+func set_speed_mult(mult: float) -> void:
+	_speed_mult = clampf(mult, 0.5, 4.0)
+
+
+func is_match_done() -> bool:
+	return _phase == 4
+
+
+func get_match_summary() -> Dictionary:
+	return _summary.duplicate(true)
+
+
+func get_active_crowd_count() -> int:
+	return _active_crowd_count
+
+
+func get_unit_state(side: int) -> Dictionary:
+	if side < 0 or side >= _units.size():
+		return {}
+	var u: Dictionary = _units[side]
+	return {
+		"x": float(u["x"]),
+		"y": float(u["y"]),
+		"hp": float(u["hp"]),
+		"max_hp": float(u["max_hp"]),
+		"is_ranged": bool(u["is_ranged"]),
+		"archetype": str(u["arch_id"]),
+		"stealth_t": float(u["stealth_t"]),
+		"dodges": int(u["stat_dodges"]),
+		"pref_range": float(u["pref_range"]),
+		"dead": bool(u["dead"]),
+	}
+
+
+func get_last_vignette_pulse() -> String:
+	return _last_vignette_pulse_kind
+
+
+func skip_walkout() -> void:
+	if _phase == 1:
+		_phase = 2
+		_phase_t = 0.0
+		_units[0]["x"] = 186.0
+		_units[0]["y"] = OVAL_CY + 8.0
+		_units[1]["x"] = 454.0
+		_units[1]["y"] = OVAL_CY - 8.0
+		_spawn_popup(OVAL_CX, 148.0, "FIGHT!", Color(1.0, 0.88, 0.36))
+		_emit_sfx("bout_horn", OVAL_CX, -2.0 if _is_grand_final else -4.0)
+
+
 func _ensure_built() -> void:
 	if _built:
 		return
 	_built = true
-	if _backdrop_layer == null:
-		_backdrop_layer = get_node_or_null("BackdropLayer") as Node2D
-	if _crowd_layer == null:
-		_crowd_layer = get_node_or_null("CrowdLayer") as Node2D
-	if _pit_layer == null:
-		_pit_layer = get_node_or_null("PitLayer") as Node2D
-	if _decal_layer == null:
-		_decal_layer = get_node_or_null("DecalLayer") as Node2D
-	if _fighter_layer == null:
-		_fighter_layer = get_node_or_null("FighterLayer") as Node2D
-	if _fx_layer == null:
-		_fx_layer = get_node_or_null("FxLayer") as Node2D
-	if _overlay_layer == null:
-		_overlay_layer = get_node_or_null("OverlayLayer") as Node2D
-	if _camera == null:
-		_camera = get_node_or_null("ArenaCamera") as Camera2D
-
-	var wp := Image.create(1, 1, false, Image.FORMAT_RGBA8)
-	wp.fill(Color.WHITE)
-	_white_tex = ImageTexture.create_from_image(wp)
-
-	# Static .ttf fonts per GEMINI.md
 	if ResourceLoader.exists(COMBAT_FONT_PATH):
 		_combat_font = load(COMBAT_FONT_PATH) as Font
-	if _combat_font == null:
-		_combat_font = ThemeDB.fallback_font
 	if ResourceLoader.exists(DISPLAY_FONT_PATH):
 		_display_font = load(DISPLAY_FONT_PATH) as Font
-	if _display_font == null:
-		_display_font = _combat_font
 
-	if _fighter_layer != null:
-		_fighter_layer.y_sort_enabled = true
+	# Ensure OverlayLayer stays strictly ABOVE Y-sorted fighters (z=200..320) & Vignette (z=550)!
+	if _overlay_layer != null:
+		_overlay_layer.z_index = 600
+		_overlay_layer.z_as_relative = false
 
-	_build_backdrop()
+	_build_vignette_tex()
+	_build_amphitheater_backdrop()
 	_build_oval_pit_floor()
-	_build_batched_crowd()
-	_build_decal_pool()
-	_build_unit_rigs()
+	_build_crowd_canvas()
+	_build_units()
 	_build_fx_pools()
-	set_graphics_quality(_graphics_quality)
+	_build_overlay()
 
 
-func _add_rect(parent: Node2D, pos: Vector2, sz: Vector2, col: Color) -> ColorRect:
-	var r := ColorRect.new()
-	r.position = pos
-	r.size = sz
-	r.color = col
-	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	parent.add_child(r)
-	return r
+func _build_vignette_tex() -> void:
+	var w: int = 128
+	var h: int = 72
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	for y in range(h):
+		var ny: float = (float(y) / float(h - 1)) * 2.0 - 1.0
+		for x in range(w):
+			var nx: float = (float(x) / float(w - 1)) * 2.0 - 1.0
+			var d: float = sqrt(nx * nx * 0.92 + ny * ny * 1.15)
+			var a: float = clampf((d - 0.52) / 0.82, 0.0, 1.0)
+			a = a * a * 0.90
+			img.set_pixel(x, y, Color(0.055, 0.032, 0.020, a))
+	_vignette_tex = ImageTexture.create_from_image(img)
 
 
-func _make_ellipse_pts(rx: float, ry: float, segs: int = 36, a0: float = 0.0, a1: float = TAU) -> PackedVector2Array:
+func _make_ellipse_pts(rx: float, ry: float, segs: int, a0: float = 0.0, a1: float = TAU) -> PackedVector2Array:
 	var pts := PackedVector2Array()
-	var full: bool = absf((a1 - a0) - TAU) < 0.01
-	var cnt: int = segs if full else (segs + 1)
-	pts.resize(cnt)
-	for i in range(cnt):
+	for i in range(segs):
 		var t: float = float(i) / float(segs)
 		var ang: float = lerpf(a0, a1, t)
-		pts[i] = Vector2(cos(ang) * rx, sin(ang) * ry)
+		pts.append(Vector2(cos(ang) * rx, sin(ang) * ry))
 	return pts
 
 
-func _build_backdrop() -> void:
+func _build_amphitheater_backdrop() -> void:
 	if _backdrop_layer == null:
 		return
-	# Rich twilight sunset sky bands (padded so camera zoom/shake never shows void)
-	_add_rect(_backdrop_layer, Vector2(-60, -60), Vector2(STAGE_W + 120, 72), Color(0.09, 0.06, 0.13))
-	_add_rect(_backdrop_layer, Vector2(-60, 12), Vector2(STAGE_W + 120, 38), Color(0.18, 0.10, 0.15))
-	_add_rect(_backdrop_layer, Vector2(-60, 50), Vector2(STAGE_W + 120, 32), Color(0.35, 0.17, 0.14))
-	_add_rect(_backdrop_layer, Vector2(-60, 82), Vector2(STAGE_W + 120, 28), Color(0.55, 0.28, 0.16))
-	_add_rect(_backdrop_layer, Vector2(-60, 110), Vector2(STAGE_W + 120, 34), Color(0.72, 0.42, 0.20))
+	# Warm painted evening sky gradient base
+	var sky := Polygon2D.new()
+	sky.polygon = PackedVector2Array([Vector2(-40, -40), Vector2(680, -40), Vector2(680, 195), Vector2(-40, 195)])
+	sky.vertex_colors = PackedColorArray([
+		Color(0.14, 0.08, 0.07), Color(0.14, 0.08, 0.07),
+		Color(0.56, 0.30, 0.16), Color(0.56, 0.30, 0.16),
+	])
+	_backdrop_layer.add_child(sky)
 
-	# Warm royal sun disc + subtle halo
+	# Kitbashed painterly backdrop sprites (populated with textures in _apply_stage_atlas)
+	for spec in [
+		["sky_mountains_bg", Vector2(320, 96), Vector2(1.42, 1.18), Color(1.0, 0.88, 0.72, 0.86)],
+		["mountains_far", Vector2(320, 114), Vector2(1.42, 1.10), Color(0.95, 0.80, 0.66, 0.78)],
+		["hills_3", Vector2(320, 140), Vector2(1.42, 1.0), Color(0.88, 0.72, 0.56, 0.84)],
+		["hills_4", Vector2(320, 152), Vector2(1.42, 0.96), Color(0.76, 0.60, 0.46, 0.90)],
+		["church_arch_bg_l", Vector2(146, 152), Vector2(0.85, 0.72), Color(0.92, 0.80, 0.66, 0.92)],
+		["church_arch_bg_r", Vector2(494, 152), Vector2(0.85, 0.72), Color(0.92, 0.80, 0.66, 0.92)],
+	]:
+		var sp := Sprite2D.new()
+		sp.position = spec[1] as Vector2
+		sp.scale = spec[2] as Vector2
+		sp.modulate = spec[3] as Color
+		sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		sp.visible = false
+		_backdrop_layer.add_child(sp)
+		_stage_sprites[str(spec[0])] = sp
+
+	# Warm golden sun glow behind amphitheater rim
 	var sun_h := Polygon2D.new()
-	sun_h.polygon = _make_ellipse_pts(68.0, 68.0, 24)
-	sun_h.position = Vector2(OVAL_CX, 98.0)
-	sun_h.color = Color(1.0, 0.72, 0.34, 0.18)
+	sun_h.polygon = _make_ellipse_pts(112.0, 56.0, 28)
+	sun_h.position = Vector2(OVAL_CX, 116.0)
+	sun_h.color = Color(1.0, 0.64, 0.24, 0.22)
 	_backdrop_layer.add_child(sun_h)
 
-	var sun := Polygon2D.new()
-	sun.polygon = _make_ellipse_pts(40.0, 40.0, 22)
-	sun.position = Vector2(OVAL_CX, 98.0)
-	sun.color = Color(1.0, 0.84, 0.46, 0.56)
-	_backdrop_layer.add_child(sun)
-
-	# Dark base ground framing outside the oval stadium
-	_add_rect(_backdrop_layer, Vector2(-60, 130), Vector2(STAGE_W + 120, STAGE_H), Color(0.10, 0.072, 0.056))
-
-	# Curved upper amphitheater outer shell & stepped seating bowls
+	# Curved tiered sandstone amphitheater seating bowl
 	var outer_bowl := Polygon2D.new()
-	outer_bowl.polygon = _make_ellipse_pts(352.0, 128.0, 48)
-	outer_bowl.position = Vector2(OVAL_CX, OVAL_CY - 30.0)
-	outer_bowl.color = Color(0.19, 0.14, 0.11)
+	outer_bowl.polygon = _make_ellipse_pts(OVAL_RX + 108.0, OVAL_RY + 96.0, 48, PI, TAU)
+	outer_bowl.position = Vector2(OVAL_CX, OVAL_CY - 22.0)
+	outer_bowl.color = Color(0.14, 0.09, 0.07)
 	_backdrop_layer.add_child(outer_bowl)
 
-	for tier_i in range(4):
-		var rx_t: float = 336.0 - float(tier_i) * 20.0
-		var ry_t: float = 118.0 - float(tier_i) * 14.0
-		var shade: float = 0.26 - float(tier_i) * 0.032
+	for ti in range(4):
 		var t_poly := Polygon2D.new()
-		t_poly.polygon = _make_ellipse_pts(rx_t, ry_t, 44)
-		t_poly.position = Vector2(OVAL_CX, OVAL_CY - 28.0 + float(tier_i) * 6.0)
-		t_poly.color = Color(shade + 0.04, shade, shade - 0.03)
+		t_poly.polygon = _make_ellipse_pts(OVAL_RX + 96.0 - float(ti) * 19.0, OVAL_RY + 82.0 - float(ti) * 14.0, 44, PI, TAU)
+		t_poly.position = Vector2(OVAL_CX, OVAL_CY - 20.0 + float(ti) * 5.0)
+		var sh: float = 0.22 + float(ti) * 0.045
+		t_poly.color = Color(sh * 1.18, sh * 0.88, sh * 0.66)
 		_backdrop_layer.add_child(t_poly)
-		var t_lip := Line2D.new()
-		var lpts: PackedVector2Array = _make_ellipse_pts(rx_t, ry_t, 44)
-		lpts.append(lpts[0])
-		t_lip.points = lpts
-		t_lip.position = t_poly.position
-		t_lip.width = 1.6
-		t_lip.default_color = Color(0.50, 0.39, 0.27, 0.58)
-		_backdrop_layer.add_child(t_lip)
 
-	# Carved stone inner stadium wall directly behind the oval ring
+	# Stone retaining wall behind pit
 	var wall_top := Polygon2D.new()
-	wall_top.polygon = _make_ellipse_pts(OVAL_RX + 18.0, OVAL_RY + 28.0, 44)
-	wall_top.position = Vector2(OVAL_CX, OVAL_CY - 18.0)
-	wall_top.color = Color(0.32, 0.24, 0.18)
+	wall_top.polygon = _make_ellipse_pts(OVAL_RX + 18.0, OVAL_RY + 26.0, 44)
+	wall_top.position = Vector2(OVAL_CX, OVAL_CY - 16.0)
+	wall_top.color = Color(0.36, 0.27, 0.20)
 	_backdrop_layer.add_child(wall_top)
 
 	var wall_face := Polygon2D.new()
 	wall_face.polygon = _make_ellipse_pts(OVAL_RX + 14.0, OVAL_RY + 16.0, 44)
-	wall_face.position = Vector2(OVAL_CX, OVAL_CY - 10.0)
-	wall_face.color = Color(0.18, 0.13, 0.10)
+	wall_face.position = Vector2(OVAL_CX, OVAL_CY - 8.0)
+	wall_face.color = Color(0.24, 0.17, 0.13)
 	_backdrop_layer.add_child(wall_face)
 
-	# Empire banners draped along back curved rim (2 left for A, 2 right for B)
-	_banner_polys_a.clear()
-	_banner_polys_b.clear()
-	for bx in [112.0, 210.0]:
-		var bp_a: Polygon2D = _make_banner(Vector2(bx, 174.0 if bx > 150.0 else 184.0), Color(0.90, 0.68, 0.22))
-		_banner_polys_a.append(bp_a)
-	for bx in [430.0, 528.0]:
-		var bp_b: Polygon2D = _make_banner(Vector2(bx, 174.0 if bx < 480.0 else 184.0), Color(0.36, 0.62, 0.92))
-		_banner_polys_b.append(bp_b)
+	# Gothicvania stone colonnade columns flanking the amphitheater!
+	for col_spec in [
+		["col_0", 62.0, 152.0, 0.56],
+		["col_1", 156.0, 134.0, 0.48],
+		["col_2", 484.0, 134.0, 0.48],
+		["col_3", 578.0, 152.0, 0.56],
+	]:
+		var csp := Sprite2D.new()
+		csp.position = Vector2(float(col_spec[1]), float(col_spec[2]))
+		csp.scale = Vector2(float(col_spec[3]), float(col_spec[3]))
+		csp.modulate = Color(0.95, 0.86, 0.72, 0.96)
+		csp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		csp.visible = false
+		_backdrop_layer.add_child(csp)
+		_stage_sprites[str(col_spec[0])] = csp
 
-	# Awakened beast portal arch & additive aura
+	# POINTCLAIR gladiator arena props (pillars/shields/braziers)
+	for pr_idx in range(4):
+		var px: float = 112.0 if pr_idx == 0 else (218.0 if pr_idx == 1 else (422.0 if pr_idx == 2 else 528.0))
+		var py: float = 200.0 if (pr_idx == 0 or pr_idx == 3) else 190.0
+		var psp := Sprite2D.new()
+		psp.position = Vector2(px, py)
+		psp.scale = Vector2(0.72, 0.72)
+		psp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		psp.visible = false
+		_backdrop_layer.add_child(psp)
+		_stage_sprites["pc_prop_%d" % pr_idx] = psp
+
+	# Demon portal archway (back center)
 	_portal_glow = Polygon2D.new()
-	_portal_glow.polygon = _make_ellipse_pts(26.0, 26.0, 16)
-	_portal_glow.position = Vector2(PORTAL_X, PORTAL_Y - 2.0)
+	_portal_glow.polygon = _make_ellipse_pts(36.0, 26.0, 20)
+	_portal_glow.position = Vector2(PORTAL_X, PORTAL_Y)
 	_portal_glow.color = Color(0.95, 0.24, 0.18, 0.0)
 	_backdrop_layer.add_child(_portal_glow)
 
 	_portal_sprite = Sprite2D.new()
-	_portal_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	_portal_sprite.centered = true
 	_portal_sprite.position = Vector2(PORTAL_X, PORTAL_Y)
-	_portal_sprite.scale = Vector2(1.42, 1.42)
+	_portal_sprite.scale = Vector2(0.82, 0.82)
 	_portal_sprite.region_enabled = true
 	_portal_sprite.region_rect = Rect2(0, 0, PORTAL_FW, PORTAL_FH)
+	_portal_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_portal_sprite.visible = false
 	_backdrop_layer.add_child(_portal_sprite)
 
-	# 6 warm torch sconces circling the stadium rim (localized additive glow only!)
-	_torches.clear()
-	var torch_spots: Array[Vector2] = [
-		Vector2(66.0, 214.0), Vector2(162.0, 184.0), Vector2(262.0, 172.0),
-		Vector2(378.0, 172.0), Vector2(478.0, 184.0), Vector2(574.0, 214.0),
-	]
-	for tp: Vector2 in torch_spots:
-		var pole: ColorRect = _add_rect(_backdrop_layer, Vector2(tp.x - 2.0, tp.y), Vector2(4.0, 20.0), Color(0.18, 0.13, 0.10))
-		pole.z_index = 2
-		_add_rect(_backdrop_layer, Vector2(tp.x - 5.0, tp.y - 2.0), Vector2(10.0, 4.0), Color(0.36, 0.27, 0.18)).z_index = 2
+	# Empire banners (left = A, right = B)
+	_banner_polys_a.clear()
+	_banner_polys_b.clear()
+	for bx in [118.0, 212.0, 428.0, 522.0]:
+		var bp := Polygon2D.new()
+		bp.polygon = PackedVector2Array([Vector2(-9, 0), Vector2(9, 0), Vector2(9, 26), Vector2(0, 34), Vector2(-9, 26)])
+		bp.position = Vector2(bx, 186.0 if (bx < 150.0 or bx > 490.0) else 174.0)
+		bp.color = Color(0.82, 0.22, 0.18) if bx < OVAL_CX else Color(0.22, 0.56, 0.90)
+		_backdrop_layer.add_child(bp)
+		var trim := Line2D.new()
+		trim.points = PackedVector2Array([Vector2(-9, 0), Vector2(9, 0), Vector2(9, 26), Vector2(0, 34), Vector2(-9, 26), Vector2(-9, 0)])
+		trim.width = 1.4
+		trim.default_color = Color(0.95, 0.80, 0.34, 0.92)
+		bp.add_child(trim)
+		if bx < OVAL_CX:
+			_banner_polys_a.append(bp)
+		else:
+			_banner_polys_b.append(bp)
+
+	# Animated Mini Fires braziers along the amphitheater rim + RFCastle sconces
+	_brazier_sprites.clear()
+	for bi in range(4):
+		var br_x: float = 88.0 if bi == 0 else (248.0 if bi == 1 else (392.0 if bi == 2 else 552.0))
+		var br_y: float = 208.0 if (bi == 0 or bi == 3) else 192.0
+		var stand := ColorRect.new()
+		stand.size = Vector2(10.0, 14.0)
+		stand.position = Vector2(br_x - 5.0, br_y - 2.0)
+		stand.color = Color(0.20, 0.15, 0.12)
+		_backdrop_layer.add_child(stand)
 		var halo := Polygon2D.new()
-		halo.polygon = _make_ellipse_pts(28.0, 22.0, 14)
-		halo.position = Vector2(tp.x, tp.y - 4.0)
-		halo.color = Color(1.0, 0.62, 0.20, 0.16)
-		halo.z_index = 2
-		var mat := CanvasItemMaterial.new()
-		mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
-		halo.material = mat
+		halo.polygon = _make_ellipse_pts(26.0, 16.0, 16)
+		halo.position = Vector2(br_x, br_y - 8.0)
+		halo.color = Color(1.0, 0.62, 0.18, 0.16)
 		_backdrop_layer.add_child(halo)
-		var flame := Polygon2D.new()
-		flame.polygon = PackedVector2Array([
-			Vector2(-3.5, 0), Vector2(-2.5, -6), Vector2(0, -11), Vector2(2.5, -6), Vector2(3.5, 0),
-		])
-		flame.position = Vector2(tp.x, tp.y - 2.0)
-		flame.color = Color(1.0, 0.72, 0.22, 0.96)
-		flame.z_index = 3
-		_backdrop_layer.add_child(flame)
-		var core := Polygon2D.new()
-		core.polygon = PackedVector2Array([
-			Vector2(-1.6, 0), Vector2(-1, -4.5), Vector2(0, -7), Vector2(1, -4.5), Vector2(1.6, 0),
-		])
-		core.position = Vector2(tp.x, tp.y - 2.0)
-		core.color = Color(1.0, 0.96, 0.74, 0.98)
-		core.z_index = 4
-		_backdrop_layer.add_child(core)
-		_torches.append({"halo": halo, "flame": flame, "core": core, "phase": tp.x * 0.11})
-
-
-func _make_banner(top_pos: Vector2, tint: Color) -> Polygon2D:
-	_add_rect(_backdrop_layer, top_pos + Vector2(-12.0, -3.0), Vector2(24.0, 4.0), Color(0.56, 0.42, 0.20)).z_index = 2
-	var bp := Polygon2D.new()
-	bp.position = top_pos
-	bp.polygon = PackedVector2Array([
-		Vector2(-9, 0), Vector2(9, 0), Vector2(9, 24), Vector2(0, 32), Vector2(-9, 24),
-	])
-	bp.color = tint
-	bp.z_index = 2
-	_backdrop_layer.add_child(bp)
-	var trim := Polygon2D.new()
-	trim.position = top_pos
-	trim.polygon = PackedVector2Array([
-		Vector2(-2, 3), Vector2(2, 3), Vector2(2, 24), Vector2(0, 27), Vector2(-2, 24),
-	])
-	trim.color = Color(0.96, 0.82, 0.42, 0.88)
-	trim.z_index = 3
-	_backdrop_layer.add_child(trim)
-	return bp
+		var fsp := Sprite2D.new()
+		fsp.position = Vector2(br_x, br_y - 12.0)
+		fsp.scale = Vector2(1.05, 1.05)
+		fsp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		fsp.region_enabled = true
+		fsp.visible = false
+		_backdrop_layer.add_child(fsp)
+		_brazier_sprites.append({"sprite": fsp, "halo": halo, "phase": float(bi) * 1.4, "clip": "brazier_fire_1" if (bi % 2 == 0) else "brazier_fire_2"})
 
 
 func _build_oval_pit_floor() -> void:
 	if _pit_layer == null:
 		return
-	# Beveled dark stone curb framing the tilted oval pit
 	var curb_outer := Polygon2D.new()
 	curb_outer.polygon = _make_ellipse_pts(OVAL_RX + 12.0, OVAL_RY + 10.0, 48)
 	curb_outer.position = Vector2(OVAL_CX, OVAL_CY + 2.0)
-	curb_outer.color = Color(0.14, 0.10, 0.08)
+	curb_outer.color = Color(0.18, 0.12, 0.09)
 	_pit_layer.add_child(curb_outer)
 
 	var curb_lip := Polygon2D.new()
-	curb_lip.polygon = _make_ellipse_pts(OVAL_RX + 7.0, OVAL_RY + 6.0, 48)
+	curb_lip.polygon = _make_ellipse_pts(OVAL_RX + 6.0, OVAL_RY + 5.0, 48)
 	curb_lip.position = Vector2(OVAL_CX, OVAL_CY)
-	curb_lip.color = Color(0.56, 0.44, 0.30)
+	curb_lip.color = Color(0.42, 0.31, 0.22)
 	_pit_layer.add_child(curb_lip)
 
-	# Layered sun-baked sand oval (depth rings & sunlit central focal lane)
 	var sand_outer := Polygon2D.new()
 	sand_outer.polygon = _make_ellipse_pts(OVAL_RX, OVAL_RY, 48)
 	sand_outer.position = Vector2(OVAL_CX, OVAL_CY)
-	sand_outer.color = Color(0.58, 0.42, 0.24)
+	sand_outer.color = Color(0.56, 0.40, 0.24)
 	_pit_layer.add_child(sand_outer)
 
 	var sand_mid := Polygon2D.new()
@@ -440,225 +553,181 @@ func _build_oval_pit_floor() -> void:
 	_pit_layer.add_child(sand_mid)
 
 	var sand_hot := Polygon2D.new()
-	sand_hot.polygon = _make_ellipse_pts(OVAL_RX - 68.0, OVAL_RY - 18.0, 40)
+	sand_hot.polygon = _make_ellipse_pts(OVAL_RX - 68.0, OVAL_RY - 17.0, 40)
 	sand_hot.position = Vector2(OVAL_CX, OVAL_CY + 2.0)
-	sand_hot.color = Color(0.75, 0.57, 0.35)
+	sand_hot.color = Color(0.76, 0.58, 0.36)
 	_pit_layer.add_child(sand_hot)
 
-	# Subtle radial stone segment ticks along outer curb
-	for seg_i in range(24):
-		var ang: float = TAU * float(seg_i) / 24.0
-		var p_in := Vector2(OVAL_CX + cos(ang) * (OVAL_RX + 1.0), OVAL_CY + sin(ang) * (OVAL_RY + 1.0))
-		var p_out := Vector2(OVAL_CX + cos(ang) * (OVAL_RX + 8.0), OVAL_CY + sin(ang) * (OVAL_RY + 6.5))
-		var tick := Line2D.new()
-		tick.points = PackedVector2Array([p_in, p_out])
-		tick.width = 1.6
-		tick.default_color = Color(0.24, 0.17, 0.12, 0.65)
-		_pit_layer.add_child(tick)
-
-	# Subtle curved rake tracks on the sand
-	for rk_s in [0.84, 0.66]:
+	# Painted arena rings & center crest line
+	for rk in [0.76, 0.46]:
 		var rline := Line2D.new()
-		var rpts: PackedVector2Array = _make_ellipse_pts(OVAL_RX * rk_s, OVAL_RY * rk_s, 40)
+		var rpts: PackedVector2Array = _make_ellipse_pts(OVAL_RX * rk, OVAL_RY * rk, 40)
 		rpts.append(rpts[0])
 		rline.points = rpts
 		rline.position = Vector2(OVAL_CX, OVAL_CY)
 		rline.width = 1.4
-		rline.default_color = Color(0.46, 0.32, 0.18, 0.24)
+		rline.default_color = Color(0.46, 0.32, 0.19, 0.32)
 		_pit_layer.add_child(rline)
 
-	# Painted grand crimson & gold center duel ring
-	var outer_ring := Polygon2D.new()
-	outer_ring.polygon = _make_ellipse_pts(92.0, 22.0, 32)
-	outer_ring.position = Vector2(OVAL_CX, OVAL_CY)
-	outer_ring.color = Color(0.72, 0.21, 0.17, 0.34)
-	_pit_layer.add_child(outer_ring)
-
-	var inner_ring := Polygon2D.new()
-	inner_ring.polygon = _make_ellipse_pts(76.0, 17.5, 32)
+	var inner_ring := Line2D.new()
+	var ipts: PackedVector2Array = _make_ellipse_pts(42.0, 12.0, 28)
+	ipts.append(ipts[0])
+	inner_ring.points = ipts
 	inner_ring.position = Vector2(OVAL_CX, OVAL_CY)
-	inner_ring.color = Color(0.72, 0.54, 0.33, 0.92)
+	inner_ring.width = 2.0
+	inner_ring.default_color = Color(0.92, 0.72, 0.32, 0.44)
 	_pit_layer.add_child(inner_ring)
 
-	var gold_line := Line2D.new()
-	var gpts: PackedVector2Array = _make_ellipse_pts(84.0, 19.5, 36)
-	gpts.append(gpts[0])
-	gold_line.points = gpts
-	gold_line.position = Vector2(OVAL_CX, OVAL_CY)
-	gold_line.width = 2.0
-	gold_line.default_color = Color(0.95, 0.80, 0.40, 0.62)
-	_pit_layer.add_child(gold_line)
-
-	# Foreground low parapet stone arc at very bottom edge of stage
 	var fg_wall := Line2D.new()
-	fg_wall.points = _make_ellipse_pts(OVAL_RX + 22.0, OVAL_RY + 22.0, 28, 0.14, PI - 0.14)
-	fg_wall.position = Vector2(OVAL_CX, OVAL_CY + 16.0)
-	fg_wall.width = 16.0
-	fg_wall.default_color = Color(0.14, 0.10, 0.08, 0.92)
+	fg_wall.points = _make_ellipse_pts(OVAL_RX + 20.0, OVAL_RY + 20.0, 28, 0.14, PI - 0.14)
+	fg_wall.position = Vector2(OVAL_CX, OVAL_CY + 14.0)
+	fg_wall.width = 7.0
+	fg_wall.default_color = Color(0.18, 0.12, 0.08, 0.85)
 	_pit_layer.add_child(fg_wall)
 
 
-func _build_batched_crowd() -> void:
+func _build_crowd_canvas() -> void:
 	if _crowd_layer == null:
 		return
-	_crowd_data.clear()
-	_crowd_flag_indices.clear()
-
-	# Massive tiered pixel stadium spectators arranged in curved amphitheater arcs (ONE MultiMesh draw call!)
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_2D
-	mm.use_colors = true
-	var qm := QuadMesh.new()
-	qm.size = Vector2(5.5, 9.0)
-	mm.mesh = qm
-	mm.instance_count = MAX_CROWD_INSTANCES
-	mm.visible_instance_count = MAX_CROWD_INSTANCES
-
-	_crowd_mm_node = MultiMeshInstance2D.new()
-	_crowd_mm_node.name = "BatchedCrowdMM"
-	_crowd_mm_node.multimesh = mm
-	_crowd_mm_node.texture = _white_tex
-	_crowd_layer.add_child(_crowd_mm_node)
-
-	var flag_mm := MultiMesh.new()
-	flag_mm.transform_format = MultiMesh.TRANSFORM_2D
-	flag_mm.use_colors = true
-	var fqm := QuadMesh.new()
-	fqm.size = Vector2(4.0, 6.0)
-	flag_mm.mesh = fqm
-	flag_mm.instance_count = 72
-	flag_mm.visible_instance_count = 0
-
-	_crowd_flag_mm = MultiMeshInstance2D.new()
-	_crowd_flag_mm.name = "BatchedFlagsMM"
-	_crowd_flag_mm.multimesh = flag_mm
-	_crowd_flag_mm.texture = _white_tex
-	_crowd_layer.add_child(_crowd_flag_mm)
-
-	var rng_c: int = 918273
-	for i in range(MAX_CROWD_INSTANCES):
-		var tier: int = i % 4
-		# Upper arc wraps behind the oval pit (-PI*0.97 .. -PI*0.03), plus small side flanks
-		rng_c = int((rng_c * 1103515245 + 12345) & 0x7FFFFFFF)
-		var u_f: float = float(rng_c % 1000) / 1000.0
-		var ang: float = lerpf(-PI * 0.96, -PI * 0.04, u_f)
-		# Keep small aisle opening behind the center demon portal
-		if absf(ang + PI * 0.5) < 0.14:
-			ang += (-0.16 if (i % 2 == 0) else 0.16)
-		var rx_s: float = 270.0 + float(tier) * 19.0
-		var ry_s: float = 78.0 + float(tier) * 13.0
-		var bx: float = OVAL_CX + cos(ang) * rx_s
-		var by: float = (OVAL_CY - 22.0 - float(tier) * 5.0) + sin(ang) * ry_s
-		var side: int = 0 if bx < OVAL_CX else 1
-		var shade_f: float = 0.78 + float(3 - tier) * 0.08
-		_crowd_data.append({
-			"x": bx,
-			"y": by,
-			"ang": ang,
-			"side": side,
-			"phase": float(i) * 0.61,
-			"shade": shade_f,
-			"base_col": Color(0.7, 0.58, 0.36),
-		})
-		if (i % 6) == 0 and _crowd_flag_indices.size() < 72:
-			_crowd_flag_indices.append(i)
+	_crowd_canvas = CrowdCanvas.new()
+	_crowd_canvas.name = "MinifolksCrowdBatch"
+	_crowd_canvas.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_crowd_layer.add_child(_crowd_canvas)
 
 
-func _apply_macro_props() -> void:
-	for sp: Sprite2D in _macro_sprites:
-		sp.texture = null
-		sp.visible = false
-	if _portal_sprite != null:
-		_portal_sprite.texture = null
+func _populate_crowd_specs() -> void:
+	if _crowd_canvas == null or _atlas == null:
+		return
+	var tex: Texture2D = _atlas.get_v1531_crowd_tex()
+	var meta: Dictionary = _atlas.get_v1531_crowd_meta()
+	_crowd_canvas.crowd_tex = tex
+	var roles: Array = meta.get("roles", []) as Array
+	var entries: Dictionary = meta.get("entries", {}) as Dictionary
+	var specs: Array[Dictionary] = []
+	if tex != null and not roles.is_empty():
+		var rc: int = 817291
+		for i in range(CROWD_HIGH):
+			var tier: int = i % 4
+			rc = int((rc * 1103515245 + 12345) & 0x7FFFFFFF)
+			var u_f: float = float(rc % 1000) / 1000.0
+			var ang: float = lerpf(-PI * 0.96, -PI * 0.04, u_f)
+			if absf(ang + PI * 0.5) < 0.15:
+				ang += (-0.17 if (i % 2 == 0) else 0.17)
+			var rx_s: float = 264.0 + float(tier) * 20.0
+			var ry_s: float = 70.0 + float(tier) * 14.0
+			var bx: float = OVAL_CX + cos(ang) * rx_s
+			var by: float = (OVAL_CY - 12.0 - float(tier) * 5.0) + sin(ang) * ry_s
+			var role_d: Dictionary = roles[i % roles.size()] as Dictionary
+			var b_ent: Dictionary = entries.get(str(role_d["base"]), {}) as Dictionary
+			var m_ent: Dictionary = entries.get(str(role_d["mask"]), {}) as Dictionary
+			var side: int = 0 if bx < OVAL_CX else 1
+			var shade: float = 0.78 + float(3 - tier) * 0.07
+			specs.append({
+				"x": bx, "y": by, "ang": ang, "side": side,
+				"phase": float(i) * 0.53,
+				"shade": shade,
+				"neutral_mix": float(i % 5) * 0.10,
+				"sc": 1.0 + float(3 - tier) * 0.06,
+				"flip": (bx > OVAL_CX),
+				"bx": float(b_ent.get("x", 0)),
+				"by": float(b_ent.get("y", 0)),
+				"mx": float(m_ent.get("x", 0)),
+				"my": float(m_ent.get("y", 0)),
+				"cw": float(role_d.get("cw", 16)),
+				"ch": float(role_d.get("ch", 16)),
+				"frames": int(role_d.get("frames", 4)),
+			})
+	_crowd_canvas.specs = specs
+	_crowd_canvas.active_count = _active_crowd_count
+	_crowd_canvas.queue_redraw()
+
+
+func _apply_stage_atlas() -> void:
 	if _atlas == null:
 		return
+	var st_tex: Texture2D = _atlas.get_v1531_stage_tex()
+	if st_tex != null:
+		var bind := func(sp_key: String, atlas_key: String) -> void:
+			if not _stage_sprites.has(sp_key):
+				return
+			var sp: Sprite2D = _stage_sprites[sp_key] as Sprite2D
+			var r: Rect2 = _atlas.get_v1531_stage_rect(atlas_key)
+			if r.size.x > 1.0:
+				sp.texture = st_tex
+				sp.region_enabled = true
+				sp.region_rect = r
+				sp.visible = true
+		bind.call("sky_mountains_bg", "sky_mountains_bg")
+		bind.call("mountains_far", "mountains_far")
+		bind.call("hills_3", "hills_3")
+		bind.call("hills_4", "hills_4")
+		bind.call("church_arch_bg_l", "church_arch_bg")
+		bind.call("church_arch_bg_r", "church_arch_bg")
+		bind.call("col_0", "church_column")
+		bind.call("col_1", "church_column")
+		bind.call("col_2", "church_column")
+		bind.call("col_3", "church_column")
+		bind.call("pc_prop_0", "arena_prop_01")
+		bind.call("pc_prop_1", "arena_prop_09")
+		bind.call("pc_prop_2", "arena_prop_27")
+		bind.call("pc_prop_3", "arena_prop_34")
 
-	var wall_tex: Texture2D = _atlas.get_v15_macro_tex("wall_sheet")
+	_vfx_tex = _atlas.get_v1531_vfx_tex()
+	var vm: Dictionary = _atlas.get_v1531_vfx_meta()
+	_vfx_clips = vm.get("clips", {}) as Dictionary
+	_vfx_entries = vm.get("entries", {}) as Dictionary
+	for bd: Dictionary in _brazier_sprites:
+		var fsp: Sprite2D = bd["sprite"] as Sprite2D
+		if _vfx_tex != null and _vfx_clips.has(str(bd["clip"])):
+			fsp.texture = _vfx_tex
+			fsp.visible = true
+	if _portal_sprite != null:
+		var ptex: Texture2D = _atlas.get_v15_macro_tex("portal_strip")
+		if ptex != null:
+			_portal_sprite.texture = ptex
+			_portal_sprite.visible = true
+	# Layer subtle existing macro stone/prop accents onto the pit floor & rim
 	var props_tex: Texture2D = _atlas.get_v15_macro_tex("props_sheet")
+	if props_tex != null and _pit_layer != null and not _stage_sprites.has("macro_center_seal"):
+		var seal := Sprite2D.new()
+		seal.texture = props_tex
+		seal.region_enabled = true
+		seal.region_rect = Rect2(117, 130, 41, 18)
+		seal.position = Vector2(OVAL_CX, OVAL_CY)
+		seal.scale = Vector2(2.1, 1.45)
+		seal.modulate = Color(0.90, 0.78, 0.60, 0.42)
+		seal.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_pit_layer.add_child(seal)
+		_stage_sprites["macro_center_seal"] = seal
+	var wall_tex: Texture2D = _atlas.get_v15_macro_tex("wall_sheet")
+	if wall_tex != null and _backdrop_layer != null and not _stage_sprites.has("macro_wall_l"):
+		for ws_pair in [["macro_wall_l", 162.0, 198.0], ["macro_wall_r", 478.0, 198.0]]:
+			var wsp := Sprite2D.new()
+			wsp.texture = wall_tex
+			wsp.region_enabled = true
+			wsp.region_rect = Rect2(0, 0, 32, 32)
+			wsp.position = Vector2(float(ws_pair[1]), float(ws_pair[2]))
+			wsp.scale = Vector2(1.2, 0.85)
+			wsp.modulate = Color(0.84, 0.72, 0.56, 0.46)
+			wsp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			_backdrop_layer.add_child(wsp)
+			_stage_sprites[str(ws_pair[0])] = wsp
 	var decor_tex: Texture2D = _atlas.get_v15_macro_tex("decor_free")
-	var portal_tex: Texture2D = _atlas.get_v15_macro_tex("portal_strip")
-
-	if _macro_sprites.is_empty():
-		for _i in range(12):
-			var sp := Sprite2D.new()
-			sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-			sp.centered = true
-			sp.visible = false
-			_backdrop_layer.add_child(sp)
-			_macro_sprites.append(sp)
-
-	var idx: int = 0
-	if wall_tex != null:
-		idx = _bind_macro_slot(idx, wall_tex, Rect2(224, 448, 32, 32), Vector2(96.0, 214.0), Vector2(1.15, 1.15), Color(0.90, 0.80, 0.70))
-		idx = _bind_macro_slot(idx, wall_tex, Rect2(224, 448, 32, 32), Vector2(544.0, 214.0), Vector2(1.15, 1.15), Color(0.90, 0.80, 0.70))
-	if props_tex != null:
-		idx = _bind_macro_slot(idx, props_tex, Rect2(102, 8, 26, 80), Vector2(246.0, 174.0), Vector2(0.82, 0.82), Color(0.94, 0.85, 0.74))
-		idx = _bind_macro_slot(idx, props_tex, Rect2(152, 8, 25, 80), Vector2(394.0, 174.0), Vector2(0.82, 0.82), Color(0.94, 0.85, 0.74))
-		idx = _bind_macro_slot(idx, props_tex, Rect2(117, 130, 41, 18), Vector2(OVAL_CX, OVAL_CY), Vector2(2.3, 1.55), Color(0.90, 0.78, 0.60, 0.48), _pit_layer)
-	if decor_tex != null:
-		idx = _bind_macro_slot(idx, decor_tex, Rect2(98, 20, 25, 73), Vector2(46.0, 226.0), Vector2(0.72, 0.72), Color(0.92, 0.84, 0.72))
-		idx = _bind_macro_slot(idx, decor_tex, Rect2(98, 20, 25, 73), Vector2(594.0, 226.0), Vector2(0.72, 0.72), Color(0.92, 0.84, 0.72))
-
-	if _portal_sprite != null and portal_tex != null:
-		_portal_sprite.texture = portal_tex
-		_portal_sprite.region_enabled = true
-		_portal_sprite.region_rect = Rect2(0, 0, PORTAL_FW, PORTAL_FH)
-		_portal_sprite.modulate = Color(0.82, 0.74, 0.68, 1.0)
+	if decor_tex != null and _pit_layer != null and not _stage_sprites.has("macro_decor_l"):
+		for ds_pair in [["macro_decor_l", 136.0, 266.0], ["macro_decor_r", 504.0, 266.0]]:
+			var dsp := Sprite2D.new()
+			dsp.texture = decor_tex
+			dsp.region_enabled = true
+			dsp.region_rect = Rect2(0, 0, 16, 16)
+			dsp.position = Vector2(float(ds_pair[1]), float(ds_pair[2]))
+			dsp.scale = Vector2(1.1, 1.1)
+			dsp.modulate = Color(0.88, 0.76, 0.60, 0.52)
+			dsp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			_pit_layer.add_child(dsp)
+			_stage_sprites[str(ds_pair[0])] = dsp
 
 
-func _bind_macro_slot(
-	idx: int,
-	tex: Texture2D,
-	region: Rect2,
-	pos: Vector2,
-	sc: Vector2,
-	tint: Color,
-	target_parent: Node2D = null
-) -> int:
-	if idx >= _macro_sprites.size():
-		return idx
-	var sp: Sprite2D = _macro_sprites[idx]
-	if target_parent != null and sp.get_parent() != target_parent:
-		sp.reparent(target_parent, false)
-	elif target_parent == null and sp.get_parent() != _backdrop_layer:
-		sp.reparent(_backdrop_layer, false)
-	sp.texture = tex
-	sp.region_enabled = true
-	sp.region_rect = region
-	sp.position = pos
-	sp.scale = sc
-	sp.modulate = tint
-	sp.z_index = 0
-	sp.visible = true
-	return idx + 1
-
-
-func _build_decal_pool() -> void:
-	if _decal_layer == null:
-		return
-	_decals.clear()
-	for _i in range(DECAL_POOL_SIZE):
-		var p := Polygon2D.new()
-		p.polygon = _make_ellipse_pts(12.0, 4.5, 10)
-		p.visible = false
-		_decal_layer.add_child(p)
-		_decals.append({"poly": p})
-
-
-func _spawn_decal(wx: float, wy: float, rx: float, ry: float, col: Color) -> void:
-	if _decals.is_empty():
-		return
-	var cl: Vector2 = _clamp_to_oval(wx, wy)
-	var d: Dictionary = _decals[_decal_cursor]
-	_decal_cursor = (_decal_cursor + 1) % _decals.size()
-	var p: Polygon2D = d["poly"] as Polygon2D
-	p.position = cl
-	p.scale = Vector2(rx / 12.0, ry / 4.5)
-	p.color = col
-	p.visible = true
-
-
-func _clamp_to_oval(px: float, py: float, margin: float = 12.0) -> Vector2:
+func _clamp_to_oval(px: float, py: float, margin: float = 18.0) -> Vector2:
 	var rx: float = maxf(24.0, OVAL_RX - margin)
 	var ry: float = maxf(16.0, OVAL_RY - margin * 0.45)
 	var dx: float = (px - OVAL_CX) / rx
@@ -670,7 +739,7 @@ func _clamp_to_oval(px: float, py: float, margin: float = 12.0) -> Vector2:
 	return Vector2(px, py)
 
 
-func _build_unit_rigs() -> void:
+func _build_units() -> void:
 	if _fighter_layer == null:
 		return
 	_units.clear()
@@ -680,24 +749,21 @@ func _build_unit_rigs() -> void:
 		_fighter_layer.add_child(root)
 
 		var shadow := Polygon2D.new()
-		shadow.polygon = _make_ellipse_pts(22.0, 6.2, 16)
-		shadow.color = Color(0.08, 0.05, 0.03, 0.50)
+		shadow.polygon = _make_ellipse_pts(15.0, 5.0, 14)
+		shadow.color = Color(0.08, 0.04, 0.02, 0.46)
 		root.add_child(shadow)
 
 		var aura := Polygon2D.new()
-		aura.polygon = _make_ellipse_pts(27.0, 8.0, 16)
+		aura.polygon = _make_ellipse_pts(20.0, 7.0, 16)
 		aura.color = Color(1.0, 0.88, 0.36, 0.0)
-		var mat := CanvasItemMaterial.new()
-		mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
-		aura.material = mat
 		root.add_child(aura)
 
 		var tele_ring := Line2D.new()
-		var tr_pts: PackedVector2Array = _make_ellipse_pts(28.0, 8.5, 22)
-		tr_pts.append(tr_pts[0])
-		tele_ring.points = tr_pts
-		tele_ring.width = 2.4
-		tele_ring.default_color = Color(1.0, 0.72, 0.22, 0.95)
+		var tpts: PackedVector2Array = _make_ellipse_pts(22.0, 8.0, 20)
+		tpts.append(tpts[0])
+		tele_ring.points = tpts
+		tele_ring.width = 2.0
+		tele_ring.default_color = Color(1.0, 0.84, 0.24, 0.92)
 		tele_ring.visible = false
 		root.add_child(tele_ring)
 
@@ -705,223 +771,178 @@ func _build_unit_rigs() -> void:
 		root.add_child(pivot)
 
 		var sprite := Sprite2D.new()
-		sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		sprite.centered = false
+		sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		pivot.add_child(sprite)
 
 		var fallback := ColorRect.new()
-		fallback.position = Vector2(-18.0, -64.0)
-		fallback.size = Vector2(36.0, 64.0)
+		fallback.size = Vector2(24.0, 38.0)
+		fallback.position = Vector2(-12.0, -38.0)
 		fallback.visible = false
-		fallback.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		pivot.add_child(fallback)
 
-		# Pooled afterimage ghosts for dodge flicker (3 per unit)
-		var afterimgs: Array[Dictionary] = []
+		var afterimgs: Array = []
 		for _ai in range(AFTERIMG_PER_UNIT):
 			var ag := Sprite2D.new()
-			ag.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 			ag.centered = false
+			ag.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 			ag.visible = false
 			_fighter_layer.add_child(ag)
 			afterimgs.append({"sprite": ag, "life": 0.0, "max_life": 0.22})
 
 		_units.append({
-			"side": i,
-			"active": false,
-			"data": {},
-			"fighter_id": "hero_knight_1",
-			"name": "",
-			"color": Color.WHITE,
-			"x": 200.0,
-			"y": OVAL_CY,
-			"vx": 0.0,
-			"vy": 0.0,
-			"z": 0.0,
-			"vz": 0.0,
-			"facing": 1.0 if i == 0 else -1.0,
-			"hp": 100.0,
-			"max_hp": 100.0,
-			"fury": 0.0,
-			"max_fury": 100.0,
-			"dmg": 14.0,
-			"agi": 10.0,
-			"str": 10.0,
-			"is_ranged": false,
-			"attack_range": 74.0,
-			"move_speed": 108.0,
-			"clip": "idle",
-			"clip_t": 0.0,
-			"clip_frame": 0,
-			"clip_frames": 1,
-			"clip_fps": 10.0,
-			"clip_loop": true,
-			"attack_cd": 0.4,
-			"dodge_cd": 0.8,
-			"iframe_t": 0.0,
-			"telegraph_t": 0.0,
-			"pending_special": false,
-			"strafe_dir": 1.0 if i == 0 else -1.0,
-			"strafe_t": 1.2,
-			"did_hit": false,
-			"alt_swing": false,
-			"flash_t": 0.0,
-			"bless_t": 0.0,
-			"stagger_t": 0.0,
-			"gasp_fired": false,
-			"dead": false,
-			"scale_s": 1.5,
-			"cx": 40.0,
-			"foot_y": 60.0,
-			"hover_y": 0.0,
-			"root": root,
-			"shadow": shadow,
-			"aura": aura,
-			"tele_ring": tele_ring,
-			"pivot": pivot,
-			"sprite": sprite,
-			"fallback": fallback,
-			"afterimgs": afterimgs,
-			"afterimg_cursor": 0,
-			"afterimg_emit_t": 0.0,
-			# Per-fighter combat stats
-			"stat_dmg": 0.0,
-			"stat_crits": 0,
-			"stat_dodges": 0,
-			"stat_parries": 0,
-			"stat_specials": 0,
+			"side": i, "active": false, "data": {}, "fighter_id": "hero_knight_1",
+			"name": "Fighter", "color": Color.WHITE, "arch_id": "warden", "arch_label": "WARDEN",
+			"arch_tint": Color.WHITE, "arch_aura": Color(1, 1, 1, 0),
+			"vfx_slash": "katana_draw", "vfx_proj": "energy_bolt", "special_name": "SPECIAL",
+			"pref_range": 60.0, "min_range": 24.0,
+			"dodge_bonus": 0.0, "parry_bonus": 0.0, "crit_bonus": 0.0,
+			"root": root, "pivot": pivot, "shadow": shadow, "aura": aura, "tele_ring": tele_ring,
+			"sprite": sprite, "fallback": fallback, "afterimgs": afterimgs, "afterimg_cursor": 0,
+			"x": 200.0, "y": OVAL_CY, "vx": 0.0, "vy": 0.0, "z": 0.0, "vz": 0.0,
+			"walkout_target_x": 186.0, "walkout_target_y": OVAL_CY,
+			"facing": 1.0, "hp": 100.0, "max_hp": 100.0, "fury": 0.0, "max_fury": 100.0,
+			"dmg": 12.0, "agi": 10.0, "str": 10.0, "is_ranged": false,
+			"attack_range": 60.0, "move_speed": 116.0,
+			"attack_cd": 0.4, "dodge_cd": 0.7, "iframe_t": 0.0, "afterimg_emit_t": 0.0,
+			"stealth_t": 0.0, "stealth_cd": 2.4,
+			"telegraph_t": 0.0, "pending_special": false,
+			"strafe_dir": 1.0, "strafe_t": 1.0,
+			"clip": "idle", "clip_t": 0.0, "clip_frame": 0, "clip_frames": 1, "clip_fps": 10.0, "clip_loop": true,
+			"did_hit": false, "alt_swing": false,
+			"flash_t": 0.0, "bless_t": 0.0, "stagger_t": 0.0, "gasp_fired": false, "dead": false,
+			"scale_s": 1.0, "cx": 32.0, "foot_y": 64.0, "hover_y": 0.0,
+			"stat_dmg": 0.0, "stat_crits": 0, "stat_dodges": 0, "stat_parries": 0, "stat_specials": 0,
 		})
 
 
 func _build_fx_pools() -> void:
 	if _fx_layer == null:
 		return
+	_decals.clear()
+	for _i in range(DECAL_POOL_SIZE):
+		var dp := Polygon2D.new()
+		dp.polygon = _make_ellipse_pts(14.0, 4.5, 10)
+		dp.visible = false
+		_decal_layer.add_child(dp)
+		_decals.append({"poly": dp})
+
+	_vfx_pool.clear()
+	for _i in range(VFX_POOL_SIZE):
+		var vs := Sprite2D.new()
+		vs.region_enabled = true
+		vs.visible = false
+		vs.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_fx_layer.add_child(vs)
+		_vfx_pool.append({
+			"sprite": vs, "active": false, "clip": "", "t": 0.0,
+			"fps": 16.0, "frames": 1, "cw": 32.0, "ch": 32.0, "ex": 0.0, "ey": 0.0,
+		})
+
 	_sparks.clear()
 	for _i in range(SPARK_POOL_SIZE):
 		var sq := ColorRect.new()
-		sq.size = Vector2(4.0, 4.0)
+		sq.size = Vector2(3.0, 3.0)
 		sq.visible = false
 		sq.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_fx_layer.add_child(sq)
-		_sparks.append({
-			"rect": sq, "active": false,
-			"x": 0.0, "y": 0.0, "vx": 0.0, "vy": 0.0,
-			"life": 0.0, "max_life": 0.4, "grav": 220.0,
-		})
+		_sparks.append({"rect": sq, "active": false, "x": 0.0, "y": 0.0, "vx": 0.0, "vy": 0.0, "life": 0.0, "max_life": 0.35, "grav": 220.0})
 
 	_projectiles.clear()
 	for _i in range(PROJ_POOL_SIZE):
-		var pr := ColorRect.new()
-		pr.size = Vector2(12.0, 4.0)
-		pr.visible = false
-		pr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_fx_layer.add_child(pr)
+		var psp := Sprite2D.new()
+		psp.region_enabled = true
+		psp.visible = false
+		psp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_fx_layer.add_child(psp)
 		_projectiles.append({
-			"rect": pr, "active": false,
-			"x": 0.0, "y": 0.0, "vx": 0.0, "vy": 0.0,
-			"target_side": 1, "life": 0.0,
+			"sprite": psp, "active": false, "clip": "energy_bolt",
+			"x": 0.0, "y": 0.0, "vx": 0.0, "vy": 0.0, "dmg": 10.0,
+			"attacker_side": 0, "target_side": 1, "is_special": false,
+			"life": 0.0, "t": 0.0, "dodged": false,
 		})
 
-	# Pooled slash arcs (curved melee & heavy cleave trails)
-	_slashes.clear()
-	for _i in range(SLASH_POOL_SIZE):
-		var sl := Line2D.new()
-		sl.width = 5.0
-		sl.visible = false
-		_fx_layer.add_child(sl)
-		_slashes.append({"line": sl, "life": 0.0, "max_life": 0.20})
-
-	# Shockwave ellipse ring for heavy specials / K.O.
 	_shock_ring = Line2D.new()
 	var spts: PackedVector2Array = _make_ellipse_pts(44.0, 14.0, 28)
 	spts.append(spts[0])
 	_shock_ring.points = spts
-	_shock_ring.width = 3.2
+	_shock_ring.width = 2.6
 	_shock_ring.visible = false
 	_fx_layer.add_child(_shock_ring)
 
-	# Lava vent pillars (2 pooled)
 	_vents.clear()
 	for _i in range(2):
 		var vp := Polygon2D.new()
-		vp.polygon = PackedVector2Array([
-			Vector2(-24, 0), Vector2(-14, -95), Vector2(0, -135), Vector2(14, -95), Vector2(24, 0),
-		])
+		vp.polygon = PackedVector2Array([Vector2(-20, 0), Vector2(-12, -88), Vector2(0, -124), Vector2(12, -88), Vector2(20, 0)])
 		vp.visible = false
 		vp.color = Color(1.0, 0.44, 0.12, 0.90)
 		_fx_layer.add_child(vp)
 		var vcore := Polygon2D.new()
-		vcore.polygon = PackedVector2Array([
-			Vector2(-10, 0), Vector2(-6, -80), Vector2(0, -110), Vector2(6, -80), Vector2(10, 0),
-		])
+		vcore.polygon = PackedVector2Array([Vector2(-9, 0), Vector2(-5, -74), Vector2(0, -100), Vector2(5, -74), Vector2(9, 0)])
 		vcore.visible = false
 		vcore.color = Color(1.0, 0.92, 0.48, 0.95)
 		_fx_layer.add_child(vcore)
-		_vents.append({"outer": vp, "core": vcore, "life": 0.0, "max_life": 0.75})
+		_vents.append({"outer": vp, "core": vcore, "life": 0.0, "max_life": 0.72})
 
-	# Lightning bolt Line2D
 	_bolt_line = Line2D.new()
-	_bolt_line.width = 4.0
+	_bolt_line.width = 3.6
 	_bolt_line.default_color = Color(0.95, 0.98, 1.0, 1.0)
 	_bolt_line.visible = false
 	_fx_layer.add_child(_bolt_line)
 
-	# Confetti MultiMesh (K.O. / victory shower — ONE draw call, zero GPUParticles2D!)
-	var cmm := MultiMesh.new()
-	cmm.transform_format = MultiMesh.TRANSFORM_2D
-	cmm.use_colors = true
-	var cqm := QuadMesh.new()
-	cqm.size = Vector2(4.5, 3.0)
-	cmm.mesh = cqm
-	cmm.instance_count = CONFETTI_POOL_SIZE
-	cmm.visible_instance_count = 0
-	_confetti_mm_node = MultiMeshInstance2D.new()
-	_confetti_mm_node.name = "VictoryConfettiMM"
-	_confetti_mm_node.multimesh = cmm
-	_confetti_mm_node.texture = _white_tex
-	_overlay_layer.add_child(_confetti_mm_node)
-	_confetti_data.clear()
-	for _ci in range(CONFETTI_POOL_SIZE):
-		_confetti_data.append({"x": 0.0, "y": 0.0, "vx": 0.0, "vy": 0.0, "rot": 0.0, "vr": 0.0, "life": 0.0, "col": Color.GOLD})
+	_confetti_node = ConfettiNode.new()
+	_confetti_node.z_index = 520
+	_confetti_node.z_as_relative = false
+	var c_arr: Array[Dictionary] = []
+	for _i in range(CONFETTI_POOL_SIZE):
+		c_arr.append({"x": 0.0, "y": 0.0, "vx": 0.0, "vy": 0.0, "w": 4.0, "h": 3.0, "life": 0.0, "col": Color.GOLD})
+	_confetti_node.pieces = c_arr
+	add_child(_confetti_node)
 
-	# Tap-to-aim reticle
+	# Vignette strictly BELOW OverlayLayer (z=550 < z=600!)
+	_vignette_node = VignetteNode.new()
+	_vignette_node.name = "ArenaVignette"
+	_vignette_node.z_index = 550
+	_vignette_node.z_as_relative = false
+	_vignette_node.vig_tex = _vignette_tex
+	add_child(_vignette_node)
+
+
+func _build_overlay() -> void:
+	if _overlay_layer == null:
+		return
 	_reticle_root = Node2D.new()
 	_reticle_root.visible = false
 	_overlay_layer.add_child(_reticle_root)
-	_reticle_ring = Line2D.new()
-	var rpts: PackedVector2Array = _make_ellipse_pts(22.0, 8.5, 24)
+	var ring := Line2D.new()
+	var rpts: PackedVector2Array = _make_ellipse_pts(22.0, 10.0, 20)
 	rpts.append(rpts[0])
-	_reticle_ring.points = rpts
-	_reticle_ring.width = 2.5
-	_reticle_ring.default_color = Color(0.68, 0.94, 1.0, 0.95)
-	_reticle_root.add_child(_reticle_ring)
-	_add_rect(_reticle_root, Vector2(-12.0, -1.0), Vector2(24.0, 2.0), Color(1.0, 0.98, 0.85, 0.92))
-	_add_rect(_reticle_root, Vector2(-1.0, -6.0), Vector2(2.0, 12.0), Color(1.0, 0.98, 0.85, 0.92))
+	ring.points = rpts
+	ring.width = 2.0
+	ring.default_color = Color(1.0, 0.88, 0.34, 0.92)
+	_reticle_root.add_child(ring)
 
-	# Floating combat popups (static pixel_combat.ttf!)
 	_popups.clear()
 	for _i in range(POPUP_POOL_SIZE):
 		var lbl := Label.new()
 		lbl.visible = false
-		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		lbl.add_theme_font_override("font", _combat_font)
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if _combat_font != null:
+			lbl.add_theme_font_override("font", _combat_font)
 		lbl.add_theme_font_size_override("font_size", 15)
-		lbl.add_theme_color_override("font_outline_color", Color(0.05, 0.03, 0.02, 1.0))
+		lbl.add_theme_color_override("font_outline_color", Color(0.05, 0.02, 0.01, 1.0))
 		lbl.add_theme_constant_override("outline_size", 4)
 		_overlay_layer.add_child(lbl)
-		_popups.append({
-			"label": lbl, "active": false,
-			"x": 0.0, "y": 0.0, "vy": -42.0, "life": 0.0, "max_life": 0.85,
-		})
+		_popups.append({"label": lbl, "active": false, "x": 0.0, "y": 0.0, "vy": -36.0, "life": 0.0, "max_life": 0.85})
 
-	# Full-stage impact flash
 	_flash_rect = ColorRect.new()
 	_flash_rect.position = Vector2(-60.0, -60.0)
 	_flash_rect.size = Vector2(STAGE_W + 120.0, STAGE_H + 120.0)
 	_flash_rect.color = Color(1.0, 1.0, 1.0, 0.0)
 	_flash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_overlay_layer.add_child(_flash_rect)
+	# Keep flash inside FxLayer so popups remain crisp above flashes!
+	_fx_layer.add_child(_flash_rect)
 
 
 func _randf() -> float:
@@ -934,7 +955,20 @@ func _rand_range(lo: float, hi: float) -> float:
 
 
 func _emit_sfx(key: String, wx: float, vol_db: float = -4.0) -> void:
+	var now_ms: int = Time.get_ticks_msec()
+	if _last_sfx_ms.has(key) and (now_ms - int(_last_sfx_ms[key])) < 140:
+		return
+	_last_sfx_ms[key] = now_ms
 	arena_sfx_event.emit(key, wx, vol_db)
+
+
+func _pulse_vignette(col: Color, alpha: float, kind: String) -> void:
+	if _vignette_node == null:
+		return
+	_vignette_node.pulse_col = col
+	_vignette_node.pulse_alpha = maxf(_vignette_node.pulse_alpha, alpha)
+	_vignette_node.queue_redraw()
+	_last_vignette_pulse_kind = kind
 
 
 func setup_match(match_data: Dictionary, atlas: AssetAtlas, stake_id: String) -> void:
@@ -951,25 +985,27 @@ func setup_match(match_data: Dictionary, atlas: AssetAtlas, stake_id: String) ->
 	var seed_val: int = abs(int(_match_data.get("match_id", 1)) * 7919 + int(fa.get("id", 3)) * 131 + int(fb.get("id", 7)) * 313)
 	_rng_state = maxi(17, seed_val)
 
-	_apply_macro_props()
+	_apply_stage_atlas()
+	_populate_crowd_specs()
 	_reset_pools()
+	_last_sfx_ms.clear()
+	_last_vignette_pulse_kind = ""
 
-	_setup_unit(0, fa, 190.0, OVAL_CY + 8.0, 1.0)
-	_setup_unit(1, fb, 450.0, OVAL_CY - 8.0, -1.0)
+	# Fighters start inside opposite gates and walk out to arena marks!
+	_setup_unit(0, fa, 108.0, OVAL_CY + 8.0, 1.0, 186.0, OVAL_CY + 8.0)
+	_setup_unit(1, fb, 532.0, OVAL_CY - 8.0, -1.0, 454.0, OVAL_CY - 8.0)
 	_hide_unit(2)
 
-	# Color empire banners & massive batched crowd
 	var col_a: Color = _units[0]["color"] as Color
 	var col_b: Color = _units[1]["color"] as Color
 	for bp: Polygon2D in _banner_polys_a:
 		bp.color = col_a
 	for bp: Polygon2D in _banner_polys_b:
 		bp.color = col_b
-	for cd: Dictionary in _crowd_data:
-		var side_c: int = int(cd["side"])
-		var base_c: Color = col_a if side_c == 0 else col_b
-		var neutral := Color(0.32, 0.24, 0.18)
-		cd["base_col"] = base_c.lerp(neutral, 0.24 + _randf() * 0.34).darkened(1.0 - float(cd["shade"]))
+	if _crowd_canvas != null:
+		_crowd_canvas.col_a = col_a
+		_crowd_canvas.col_b = col_b
+		_crowd_canvas.queue_redraw()
 
 	_portal_active = false
 	_portal_anim_t = 0.0
@@ -983,71 +1019,79 @@ func setup_match(match_data: Dictionary, atlas: AssetAtlas, stake_id: String) ->
 	_winner_side = -1
 	_summary = {}
 	_elapsed = 0.0
-	_phase = 1 # INTRO
-	_phase_t = 0.65
+	_phase = 1 # Walkout intro phase (skippable!)
+	_phase_t = 1.60
 	_hitstop_t = 0.0
 	_slowmo_t = 0.0
 	_shake_mag = 0.0
 	_cam_zoom_kick = 0.0
 	_flash_alpha = 0.0
-	_crowd_hype = 0.45
+	_crowd_hype = 0.48
 	_crowd_state = 1
-	_crowd_state_t = 0.8
+	_crowd_state_t = 1.1
 	_active = true
 
 	if _camera != null:
-		_camera.position = Vector2(OVAL_CX, 180.0)
-		_camera.zoom = Vector2(1.0, 1.0)
+		_camera.position = Vector2(OVAL_CX, 182.0)
+		_camera.zoom = Vector2(0.96, 0.96)
 		_camera.offset = Vector2.ZERO
 		_camera.enabled = true
 		_camera.make_current()
 
-	_spawn_popup(OVAL_CX, 152.0, "FIGHT!", Color(1.0, 0.88, 0.36))
-	_emit_sfx("bout_horn", OVAL_CX, -2.0 if _is_grand_final else -4.0)
-	arena_log_event.emit("%s vs %s — %s!" % [str(_units[0]["name"]), str(_units[1]["name"]), str(stake.get("label", "Duel"))], Color(0.98, 0.86, 0.48))
 	_sync_unit_visual(0)
 	_sync_unit_visual(1)
-	_update_crowd_mm(0.016)
+	arena_log_event.emit("%s [%s] vs %s [%s]" % [
+		str(_units[0]["name"]), str(_units[0]["arch_label"]),
+		str(_units[1]["name"]), str(_units[1]["arch_label"]),
+	], Color(0.98, 0.86, 0.48))
 
 
-func _setup_unit(side: int, data: Dictionary, start_x: float, start_y: float, facing: float) -> void:
+func _setup_unit(side: int, data: Dictionary, start_x: float, start_y: float, facing: float, goal_x: float, goal_y: float) -> void:
 	var u: Dictionary = _units[side]
-	var fid: String = str(data.get("fighter_id", ""))
-	if fid.is_empty() or (not _manifest.is_empty() and not _manifest.has(fid)):
-		fid = ColiseumSystem.pick_fighter_id(data, _manifest)
+	var fid: String = str(data.get("fighter_id", "hero_knight_1"))
+	if not FIGHTER_METRICS.has(fid):
+		fid = "hero_knight_1"
+	var m: Array = FIGHTER_METRICS[fid] as Array
+	var cx: float = float(m[0])
+	var foot_y: float = float(m[1])
+	var vis_h: float = maxf(12.0, float(m[2]))
+	var tgt_h: float = float(m[3])
+	var hover_y: float = float(m[4])
+	var sc: float = tgt_h / vis_h
 
-	var metrics: Array = FIGHTER_METRICS.get(fid, [40.0, 60.0, 48.0, 80.0, 0.0, false]) as Array
-	var cx: float = float(metrics[0])
-	var foot_y: float = float(metrics[1])
-	var vis_h: float = maxf(14.0, float(metrics[2]))
-	var target_h: float = float(metrics[3])
-	var hover_y: float = float(metrics[4])
-	var is_ranged: bool = bool(metrics[5])
-	var sc: float = clampf((target_h * 1.06) / vis_h, 0.90, 2.35)
-
+	var arch: Dictionary = ColiseumSystem.pick_archetype(data)
+	var is_ranged: bool = bool(m[5]) or bool(arch.get("ranged", false))
 	var stats: Dictionary = data.get("stats", {}) as Dictionary
-	var s_str: float = float(stats.get("str", 10))
-	var s_agi: float = float(stats.get("agi", 10))
-	var s_vit: float = float(stats.get("vit", 10))
-	var raw_hp: float = maxf(40.0, float(data.get("max_hp", 90.0)))
-	var raw_dmg: float = maxf(6.0, float(data.get("dmg", 10.0)))
+	var s_str: float = maxf(4.0, float(stats.get("str", data.get("dmg", 10.0))))
+	var s_agi: float = maxf(4.0, float(stats.get("agi", 10.0)))
+	var max_hp_raw: float = float(data.get("max_hp", 100.0))
+	var norm_hp: float = clampf(160.0 + max_hp_raw * 0.95, 195.0, 320.0) if side < 2 else 140.0
+	var norm_dmg: float = clampf(12.0 + s_str * 0.58, 13.0, 26.0) if side < 2 else 13.0
+	var col_raw: Variant = data.get("color", Color(0.86, 0.62, 0.24) if side == 0 else Color(0.32, 0.64, 0.92))
+	var col: Color = (col_raw as Color) if (col_raw is Color) else Color.GOLD
 
-	# Tuned for punchy 15–25s spectacle bouts while keeping hero/stat edges meaningful
-	var norm_hp: float = clampf(raw_hp * 1.85 + s_vit * 6.0, 195.0, 360.0)
-	var norm_dmg: float = clampf(raw_dmg * 1.22 + s_str * 0.85, 16.0, 31.0)
-
-	var col: Color = Color(0.92, 0.72, 0.28) if side == 0 else Color(0.36, 0.66, 0.96)
-	if data.has("color") and data["color"] is Color:
-		col = data["color"] as Color
-
-	var cl: Vector2 = _clamp_to_oval(start_x, start_y)
 	u["active"] = true
 	u["data"] = data.duplicate(true)
 	u["fighter_id"] = fid
-	u["name"] = str(data.get("name", "Champion %d" % (side + 1)))
+	u["name"] = str(data.get("name", "Champion"))
 	u["color"] = col
+	u["arch_id"] = str(arch["id"])
+	u["arch_label"] = str(arch["label"])
+	u["arch_tint"] = arch["tint"] as Color
+	u["arch_aura"] = arch["aura"] as Color
+	u["vfx_slash"] = str(arch["vfx_slash"])
+	u["vfx_proj"] = str(arch["vfx_proj"])
+	u["special_name"] = str(arch["special_name"])
+	u["pref_range"] = float(arch["pref_range"])
+	u["min_range"] = float(arch["min_range"])
+	u["dodge_bonus"] = float(arch["dodge_bonus"])
+	u["parry_bonus"] = float(arch["parry_bonus"])
+	u["crit_bonus"] = float(arch["crit_bonus"])
+	var cl: Vector2 = _clamp_to_oval(start_x, start_y)
 	u["x"] = cl.x
 	u["y"] = cl.y
+	u["walkout_target_x"] = goal_x
+	u["walkout_target_y"] = goal_y
 	u["vx"] = 0.0
 	u["vy"] = 0.0
 	u["z"] = 0.0
@@ -1055,21 +1099,22 @@ func _setup_unit(side: int, data: Dictionary, start_x: float, start_y: float, fa
 	u["facing"] = facing
 	u["hp"] = norm_hp
 	u["max_hp"] = norm_hp
-	u["fury"] = 20.0 if side < 2 else 40.0
-	u["max_fury"] = 100.0
+	u["fury"] = 22.0 if side < 2 else 45.0
 	u["dmg"] = norm_dmg
 	u["agi"] = s_agi
 	u["str"] = s_str
 	u["is_ranged"] = is_ranged
-	u["attack_range"] = 132.0 if is_ranged else 76.0
-	u["move_speed"] = clampf(104.0 + s_agi * 2.4, 108.0, 160.0)
-	u["attack_cd"] = 0.25 + _randf() * 0.25
-	u["dodge_cd"] = 0.7 + _randf() * 0.6
+	u["attack_range"] = float(arch["pref_range"]) + 16.0 if is_ranged else maxf(58.0, float(arch["pref_range"]))
+	u["move_speed"] = clampf(96.0 + s_agi * 2.2, 100.0, 148.0)
+	u["attack_cd"] = 0.45 + _randf() * 0.35
+	u["dodge_cd"] = 0.65 + _randf() * 0.55
 	u["iframe_t"] = 0.0
+	u["stealth_t"] = 0.0
+	u["stealth_cd"] = 2.8 + _randf() * 1.4
 	u["telegraph_t"] = 0.0
 	u["pending_special"] = false
 	u["strafe_dir"] = 1.0 if side == 0 else -1.0
-	u["strafe_t"] = 0.9 + _randf() * 0.9
+	u["strafe_t"] = 1.0 + _randf() * 0.9
 	u["did_hit"] = false
 	u["alt_swing"] = false
 	u["flash_t"] = 0.0
@@ -1087,11 +1132,10 @@ func _setup_unit(side: int, data: Dictionary, start_x: float, start_y: float, fa
 	u["stat_parries"] = 0
 	u["stat_specials"] = 0
 
-	var fb_rect: ColorRect = u["fallback"] as ColorRect
-	fb_rect.color = col
+	(u["fallback"] as ColorRect).color = col
 	(u["root"] as Node2D).visible = true
 	(u["tele_ring"] as Line2D).visible = false
-	_play_clip(side, "idle", true)
+	_play_clip(side, "run", true)
 
 
 func _hide_unit(side: int) -> void:
@@ -1106,12 +1150,9 @@ func _hide_unit(side: int) -> void:
 
 
 func _resolve_clip_name(fighter_id: String, desired: String) -> String:
-	if desired == "attack2":
-		if _manifest.has(fighter_id):
-			var clips: Dictionary = (_manifest[fighter_id] as Dictionary).get("clips", {}) as Dictionary
-			if not clips.has("attack2"):
-				return "attack1"
-		elif fighter_id == "huntress_2" or fighter_id == "evil_wizard_1" or fighter_id == "slime" or fighter_id == "mimic" or fighter_id == "bat":
+	if desired == "attack2" and _manifest.has(fighter_id):
+		var clips: Dictionary = (_manifest[fighter_id] as Dictionary).get("clips", {}) as Dictionary
+		if not clips.has("attack2"):
 			return "attack1"
 	return desired
 
@@ -1119,37 +1160,27 @@ func _resolve_clip_name(fighter_id: String, desired: String) -> String:
 func _play_clip(side: int, clip_name: String, force: bool = false) -> void:
 	var u: Dictionary = _units[side]
 	var fid: String = str(u["fighter_id"])
-	var actual: String = _resolve_clip_name(fid, clip_name)
-	if not force and str(u["clip"]) == actual:
+	var rname: String = _resolve_clip_name(fid, clip_name)
+	if (not force) and str(u["clip"]) == rname:
 		return
-
-	var tex: Texture2D = null
-	if _atlas != null:
-		tex = _atlas.get_arena_clip_tex(fid, actual)
-		if tex == null and actual == "attack2":
-			actual = "attack1"
-			tex = _atlas.get_arena_clip_tex(fid, "attack1")
-
-	var frames: int = 4
+	var tex: Texture2D = _atlas.get_arena_clip_tex(fid, rname) if _atlas != null else null
+	var frames: int = 1
 	var fps: float = 10.0
-	var is_loop: bool = (actual == "idle" or actual == "run")
+	var loop: bool = true
 	if _manifest.has(fid):
-		var entry: Dictionary = _manifest[fid] as Dictionary
-		var clips: Dictionary = entry.get("clips", {}) as Dictionary
-		if clips.has(actual):
-			var cd: Dictionary = clips[actual] as Dictionary
-			frames = maxi(1, int(cd.get("frames", 4)))
+		var clips: Dictionary = (_manifest[fid] as Dictionary).get("clips", {}) as Dictionary
+		if clips.has(rname):
+			var cd: Dictionary = clips[rname] as Dictionary
+			frames = maxi(1, int(cd.get("frames", 1)))
 			fps = maxf(4.0, float(cd.get("fps", 10.0)))
-			is_loop = bool(cd.get("loop", is_loop))
-
-	u["clip"] = actual
+			loop = bool(cd.get("loop", rname == "idle" or rname == "run"))
+	u["clip"] = rname
 	u["clip_t"] = 0.0
 	u["clip_frame"] = 0
 	u["clip_frames"] = frames
 	u["clip_fps"] = fps
-	u["clip_loop"] = is_loop
+	u["clip_loop"] = loop
 	u["did_hit"] = false
-
 	var sp: Sprite2D = u["sprite"] as Sprite2D
 	var fb: ColorRect = u["fallback"] as ColorRect
 	if tex != null:
@@ -1157,27 +1188,15 @@ func _play_clip(side: int, clip_name: String, force: bool = false) -> void:
 		sp.hframes = frames
 		sp.vframes = 1
 		sp.frame = 0
-		sp.visible = true
-		fb.visible = false
 		var sc: float = float(u["scale_s"])
 		sp.scale = Vector2(sc, sc)
 		sp.position = Vector2(-float(u["cx"]) * sc, -float(u["foot_y"]) * sc - float(u["hover_y"]))
+		sp.visible = true
+		fb.visible = false
 	else:
 		sp.texture = null
 		sp.visible = false
 		fb.visible = true
-
-
-func set_speed_mult(mult: float) -> void:
-	_speed_mult = clampf(mult, 0.5, 4.0)
-
-
-func is_match_done() -> bool:
-	return _phase == 4
-
-
-func get_match_summary() -> Dictionary:
-	return _summary.duplicate(true)
 
 
 func get_hud_state() -> Dictionary:
@@ -1197,9 +1216,12 @@ func get_hud_state() -> Dictionary:
 		"b_max_fury": 100.0,
 		"a_name": str(ua["name"]),
 		"b_name": str(ub["name"]),
+		"a_arch": str(ua["arch_label"]),
+		"b_arch": str(ub["arch_label"]),
 		"a_fighter": str(ua["fighter_id"]),
 		"b_fighter": str(ub["fighter_id"]),
 		"timer": _elapsed,
+		"phase": _phase,
 		"interventions_used": _interventions_used,
 		"beast_active": bool(beast["active"]) and not bool(beast["dead"]),
 		"done": (_phase == 4),
@@ -1210,211 +1232,136 @@ func trigger_intervention(kind: String, target_side: int = 0, target_pos: Vector
 	if not _active or _phase == 4 or _phase == 3:
 		return false
 	var norm_k: String = kind.strip_edges().to_lower()
-	var use_custom_pos: bool = (target_pos.x >= 0.0)
+	var use_custom: bool = (target_pos.x >= 0.0)
 	var side: int = 0 if target_side <= 0 else 1
-	if use_custom_pos:
+	if use_custom:
 		var best_s: int = -1
 		var best_d2: float = 9999999.0
 		for si in range(2):
 			if not bool(_units[si]["dead"]):
-				var dx_c: float = float(_units[si]["x"]) - target_pos.x
-				var dy_c: float = float(_units[si]["y"]) - target_pos.y
-				var d2: float = dx_c * dx_c + dy_c * dy_c
+				var d2: float = Vector2(float(_units[si]["x"]) - target_pos.x, float(_units[si]["y"]) - target_pos.y).length_squared()
 				if d2 < best_d2:
 					best_d2 = d2
 					best_s = si
 		if best_s >= 0:
 			side = best_s
-	var tgt: Dictionary = _units[side]
-	if bool(tgt["dead"]):
-		side = 1 - side
-		tgt = _units[side]
-	var cl_pos: Vector2 = _clamp_to_oval(target_pos.x, target_pos.y) if use_custom_pos else Vector2(float(tgt["x"]), float(tgt["y"]))
-	var tx: float = cl_pos.x
-	var ty: float = cl_pos.y
+	var u: Dictionary = _units[side]
+	var fx_pos: Vector2 = _clamp_to_oval(target_pos.x, target_pos.y) if use_custom else Vector2(float(u["x"]), float(u["y"]))
+	_interventions_used += 1
 
 	match norm_k:
 		"bless":
-			var bx: float = float(tgt["x"])
-			var by: float = float(tgt["y"])
-			var heal: float = roundf(float(tgt["max_hp"]) * 0.28)
-			tgt["hp"] = minf(float(tgt["max_hp"]), float(tgt["hp"]) + heal)
-			tgt["fury"] = minf(100.0, float(tgt["fury"]) + 30.0)
-			tgt["bless_t"] = 6.5
-			_spawn_spark_burst(bx, by - 36.0, 14, Color(1.0, 0.90, 0.42), -140.0, 60.0)
-			_spawn_popup(bx, by - 88.0, "+%d BLESS" % int(heal), Color(0.55, 0.98, 0.66))
-			_flash_alpha = 0.24
-			_flash_color = Color(1.0, 0.92, 0.56)
-			_set_crowd_reaction(1, 0.55, 1.3)
-			_interventions_used += 1
-			intervention_triggered.emit("bless", {"kind": "bless", "side": side, "heal": heal})
-			arena_log_event.emit("Divine Blessing empowers %s (+%d HP, +30 Fury)!" % [str(tgt["name"]), int(heal)], Color(0.52, 0.96, 0.68))
+			u["hp"] = minf(float(u["max_hp"]), float(u["hp"]) + 42.0)
+			u["fury"] = minf(100.0, float(u["fury"]) + 38.0)
+			u["bless_t"] = 4.2
+			_spawn_vfx("cast_circle", float(u["x"]), float(u["y"]) - 12.0, 1.3, Color(1.0, 0.90, 0.42))
+			_spawn_popup(float(u["x"]), float(u["y"]) - 62.0, "BLESSED!", Color(1.0, 0.88, 0.34))
+			_pulse_vignette(Color(1.0, 0.82, 0.24), 0.28, "bless")
+			_emit_sfx("bless", float(u["x"]), -3.0)
+			_set_crowd_reaction(1, 0.65, 1.2)
+			intervention_triggered.emit("bless", {"side": side})
 			return true
-
-		"lightning":
-			var dmg: float = maxf(26.0, roundf(float(tgt["max_hp"]) * 0.25))
-			_trigger_bolt(tx, ty)
-			if use_custom_pos:
-				_trigger_reticle(tx, ty, Color(0.60, 0.94, 1.0, 0.96))
-			_spawn_decal(tx, ty + 2.0, 22.0, 7.0, Color(0.08, 0.06, 0.05, 0.72))
-			_spawn_spark_burst(tx, ty - 14.0, 16, Color(0.72, 0.94, 1.0), -180.0, 220.0)
-			_trigger_shockwave(tx, ty, Color(0.60, 0.94, 1.0, 0.90))
-			_emit_sfx("spell_hit", tx, -2.5)
-			var bolt_hit_any: bool = false
-			var total_bolt_dmg: float = 0.0
-			for si in range(2):
-				if bool(_units[si]["dead"]):
-					continue
-				var dist_b: float = Vector2(float(_units[si]["x"]) - tx, (float(_units[si]["y"]) - ty) * 1.6).length()
-				if (not use_custom_pos and si == side) or (use_custom_pos and dist_b <= 96.0):
-					var bd: float = dmg if (not use_custom_pos or dist_b <= 64.0) else roundf(dmg * 0.55)
-					var dir_x: float = 1.0 if float(_units[si]["x"]) >= tx else -1.0
-					var dir_y: float = 0.55 if float(_units[si]["y"]) >= ty else -0.55
-					_apply_damage(si, -1, bd, "ZAP! -%d" % int(bd), Color(0.62, 0.94, 1.0), Vector2(dir_x, dir_y), 0.08, true)
-					bolt_hit_any = true
-					total_bolt_dmg += bd
-			if not bolt_hit_any:
-				_spawn_popup(tx, ty - 48.0, "ZAP!", Color(0.68, 0.94, 1.0))
-			_flash_alpha = 0.50
-			_flash_color = Color(0.84, 0.94, 1.0)
-			_shake_mag = maxf(_shake_mag, 7.5)
-			_cam_zoom_kick = maxf(_cam_zoom_kick, 0.045)
-			_set_crowd_reaction(1, 0.70, 1.4)
-			_interventions_used += 1
-			intervention_triggered.emit("lightning", {"kind": "lightning", "side": side, "damage": total_bolt_dmg, "pos": Vector2(tx, ty)})
-			arena_log_event.emit("Lightning strikes %s!" % str(tgt["name"]) if bolt_hit_any else "Lightning scorches the oval sand!", Color(0.62, 0.92, 1.0))
+		"bolt", "lightning":
+			if _bolt_line != null:
+				var pts := PackedVector2Array()
+				for i in range(7):
+					var t: float = float(i) / 6.0
+					pts.append(Vector2(fx_pos.x + (_rand_range(-16.0, 16.0) if (i > 0 and i < 6) else 0.0), lerpf(16.0, fx_pos.y - 20.0, t)))
+				_bolt_line.points = pts
+				_bolt_line.visible = true
+				_bolt_t = 0.24
+			_trigger_reticle(fx_pos.x, fx_pos.y, Color(0.54, 0.90, 1.0))
+			_spawn_vfx("critical_star", fx_pos.x, fx_pos.y - 20.0, 1.3, Color(0.75, 0.95, 1.0))
+			_flash_alpha = 0.26
+			_flash_color = Color(0.75, 0.92, 1.0)
+			_shake_mag = maxf(_shake_mag, 7.0)
+			_apply_damage(side, -1, 36.0, "SMITE! -36", Color(0.56, 0.92, 1.0), Vector2(0.0, 0.0), 0.06, true)
+			_emit_sfx("lightning", fx_pos.x, -2.5)
+			intervention_triggered.emit("bolt", {"side": side})
 			return true
-
-		"lava_vent":
-			var dmg_v: float = maxf(22.0, roundf(float(tgt["max_hp"]) * 0.22))
-			_trigger_vent(tx, ty)
-			if use_custom_pos:
-				_trigger_reticle(tx, ty, Color(1.0, 0.56, 0.20, 0.96))
-			_spawn_decal(tx, ty + 3.0, 28.0, 8.5, Color(0.14, 0.05, 0.03, 0.80))
-			_spawn_spark_burst(tx, ty - 12.0, 20, Color(1.0, 0.45, 0.14), -210.0, 260.0)
-			_trigger_shockwave(tx, ty, Color(1.0, 0.48, 0.16, 0.92))
-			var vent_hit_any: bool = false
-			var total_vent_dmg: float = 0.0
-			for si in range(2):
-				if bool(_units[si]["dead"]):
-					continue
-				var dist_v: float = Vector2(float(_units[si]["x"]) - tx, (float(_units[si]["y"]) - ty) * 1.5).length()
-				if (not use_custom_pos and si == side) or (use_custom_pos and dist_v <= 104.0):
-					var vd: float = dmg_v if (not use_custom_pos or dist_v <= 64.0) else roundf(dmg_v * 0.55)
-					var dir_x: float = 1.0 if float(_units[si]["x"]) >= tx else -1.0
-					var dir_y: float = 0.6 if float(_units[si]["y"]) >= ty else -0.6
-					_apply_damage(si, -1, vd, "ERUPT! -%d" % int(vd), Color(1.0, 0.58, 0.20), Vector2(dir_x, dir_y), 0.075, true)
-					vent_hit_any = true
-					total_vent_dmg += vd
-			if not vent_hit_any:
-				_spawn_popup(tx, ty - 48.0, "ERUPT!", Color(1.0, 0.58, 0.20))
-			_flash_alpha = 0.30
-			_flash_color = Color(1.0, 0.48, 0.14)
-			_shake_mag = maxf(_shake_mag, 8.5)
-			_set_crowd_reaction(2, 0.72, 1.5)
-			_interventions_used += 1
-			intervention_triggered.emit("lava_vent", {"kind": "lava_vent", "side": side, "damage": total_vent_dmg, "pos": Vector2(tx, ty)})
-			arena_log_event.emit("Lava Vent erupts across the sand!" if not vent_hit_any else "Lava Vent blasts %s!" % str(tgt["name"]), Color(1.0, 0.52, 0.22))
+		"lava", "lava_vent":
+			for vd: Dictionary in _vents:
+				var o: Polygon2D = vd["outer"] as Polygon2D
+				var c: Polygon2D = vd["core"] as Polygon2D
+				o.position = fx_pos
+				c.position = fx_pos
+				o.visible = true
+				c.visible = true
+				vd["life"] = 0.65
+			_spawn_vfx("sand_burst", fx_pos.x, fx_pos.y - 6.0, 1.4, Color(1.0, 0.66, 0.30))
+			_shake_mag = maxf(_shake_mag, 6.0)
+			_apply_damage(side, -1, 30.0, "LAVA! -30", Color(1.0, 0.50, 0.16), Vector2(-float(u["facing"]) * 0.7, -0.35), 0.05, true)
+			_emit_sfx("lava_vent", fx_pos.x, -3.0)
+			intervention_triggered.emit("lava", {"side": side})
 			return true
-
-		"unleash_beast":
-			_portal_active = true
+		"beast", "unleash_beast":
 			_beast_spawned = true
-			var b_fid: String = "demon_axe_red" if (_beast_toggle % 2 == 0) else "imp_red"
+			_portal_active = true
+			var b_fid: String = ColiseumSystem.BEAST_IDS[_beast_toggle % ColiseumSystem.BEAST_IDS.size()]
 			_beast_toggle += 1
-			var b_data: Dictionary = {
-				"id": -999,
-				"name": "Arena Demon" if b_fid == "demon_axe_red" else "Pit Imp",
-				"fighter_id": b_fid,
-				"max_hp": 115.0 if b_fid == "demon_axe_red" else 80.0,
-				"dmg": 15.0 if b_fid == "demon_axe_red" else 11.0,
-				"stats": {"str": 16, "agi": 14, "vit": 14},
-				"color": Color(0.95, 0.24, 0.22),
-			}
-			_setup_unit(2, b_data, PORTAL_X, OVAL_CY - 28.0, -1.0 if side == 0 else 1.0)
-			_units[2]["hp"] = 140.0 if b_fid == "demon_axe_red" else 100.0
-			_units[2]["max_hp"] = _units[2]["hp"]
-			_units[2]["dmg"] = 18.0 if b_fid == "demon_axe_red" else 13.0
-			_spawn_spark_burst(PORTAL_X, OVAL_CY - 44.0, 22, Color(0.96, 0.26, 0.24), -160.0, 180.0)
-			_spawn_popup(PORTAL_X, 146.0, "BEAST UNLEASHED!", Color(1.0, 0.34, 0.28))
-			_emit_sfx("crowd_gasp", PORTAL_X, -2.5)
-			_flash_alpha = 0.42
-			_flash_color = Color(0.96, 0.20, 0.16)
-			_shake_mag = maxf(_shake_mag, 9.0)
-			_set_crowd_reaction(2, 1.0, 2.0)
-			_interventions_used += 1
-			intervention_triggered.emit("unleash_beast", {"kind": "unleash_beast", "beast_id": b_fid})
-			arena_log_event.emit("The portal tears open — %s enters the oval!" % str(b_data["name"]), Color(0.98, 0.32, 0.28))
-			_sync_unit_visual(2)
+			var b_data := {"id": 9000 + _beast_toggle, "name": b_fid.replace("_", " ").capitalize(), "fighter_id": b_fid, "color": Color(0.96, 0.28, 0.22), "max_hp": 110.0, "stats": {"str": 16, "agi": 12}}
+			_setup_unit(2, b_data, PORTAL_X, OVAL_CY - 28.0, -1.0 if side == 0 else 1.0, PORTAL_X, OVAL_CY - 8.0)
+			_spawn_vfx("dark_curse", PORTAL_X, OVAL_CY - 32.0, 1.5, Color(1.0, 0.38, 0.34))
+			_emit_sfx("crowd_gasp", OVAL_CX, -2.5)
+			_set_crowd_reaction(2, 0.90, 1.8)
+			intervention_triggered.emit("beast", {"fighter_id": b_fid})
 			return true
-
 	return false
 
 
-func _set_crowd_reaction(state: int, hype_boost: float, duration: float) -> void:
-	_crowd_state = state
-	_crowd_state_t = maxf(_crowd_state_t, duration)
-	_crowd_hype = minf(1.0, maxf(_crowd_hype, hype_boost))
-
-
-func _trigger_reticle(tx: float, ty: float, col: Color) -> void:
-	if _reticle_root == null or _reticle_ring == null:
+func _trigger_reticle(x: float, y: float, col: Color) -> void:
+	if _reticle_root == null:
 		return
-	_reticle_root.position = Vector2(tx, ty)
-	_reticle_root.scale = Vector2(1.25, 1.25)
+	_reticle_root.position = Vector2(x, y)
 	_reticle_root.modulate = col
-	_reticle_ring.default_color = col
+	_reticle_root.scale = Vector2(1.4, 1.4)
 	_reticle_root.visible = true
 	_reticle_t = 0.32
 
 
-func _trigger_bolt(tx: float, ty: float = OVAL_CY) -> void:
-	if _bolt_line == null:
+func _set_crowd_reaction(state: int, hype_boost: float, dur: float) -> void:
+	_crowd_state = state
+	_crowd_state_t = maxf(_crowd_state_t, dur)
+	_crowd_hype = clampf(_crowd_hype + hype_boost, 0.16, 1.0)
+
+
+func _spawn_vfx(clip: String, wx: float, wy: float, sc: float = 1.0, col: Color = Color.WHITE, flip_x: bool = false) -> void:
+	if _vfx_tex == null or not _vfx_clips.has(clip) or _vfx_pool.is_empty():
 		return
-	var pts := PackedVector2Array()
-	pts.append(Vector2(tx + _rand_range(-12.0, 12.0), 0.0))
-	for i in range(1, 8):
-		pts.append(Vector2(tx + _rand_range(-18.0, 18.0), float(i) * (ty / 8.0)))
-	pts.append(Vector2(tx, ty))
-	_bolt_line.points = pts
-	_bolt_line.visible = true
-	_bolt_t = 0.22
-
-
-func _trigger_vent(tx: float, ty: float = OVAL_CY) -> void:
-	for vd: Dictionary in _vents:
-		if float(vd["life"]) <= 0.0:
-			var outer: Polygon2D = vd["outer"] as Polygon2D
-			var core: Polygon2D = vd["core"] as Polygon2D
-			outer.position = Vector2(tx, ty + 4.0)
-			core.position = Vector2(tx, ty + 4.0)
-			outer.scale = Vector2(1.0, 0.2)
-			core.scale = Vector2(1.0, 0.2)
-			outer.visible = true
-			core.visible = true
-			vd["life"] = 0.72
-			vd["max_life"] = 0.72
-			return
-
-
-func _trigger_slash(wx: float, wy: float, facing: float, col: Color, heavy: bool = false) -> void:
-	if _slashes.is_empty():
+	var meta: Dictionary = _vfx_clips[clip] as Dictionary
+	var ent: Dictionary = _vfx_entries.get(clip, {}) as Dictionary
+	if ent.is_empty():
 		return
-	var sd: Dictionary = _slashes[_slash_cursor]
-	_slash_cursor = (_slash_cursor + 1) % _slashes.size()
-	var ln: Line2D = sd["line"] as Line2D
-	var pts := PackedVector2Array()
-	var r: float = 42.0 if heavy else 28.0
-	for i in range(8):
-		var t: float = float(i) / 7.0
-		var a: float = lerpf(-1.25, 1.15, t)
-		pts.append(Vector2(wx + cos(a) * r * facing, wy - 36.0 + sin(a) * r * 0.78))
-	ln.points = pts
-	ln.width = 7.5 if heavy else 4.2
-	ln.default_color = col
-	ln.visible = true
-	sd["life"] = 0.22 if heavy else 0.14
-	sd["max_life"] = float(sd["life"])
+	var vd: Dictionary = _vfx_pool[_vfx_cursor]
+	_vfx_cursor = (_vfx_cursor + 1) % _vfx_pool.size()
+	var sp: Sprite2D = vd["sprite"] as Sprite2D
+	sp.texture = _vfx_tex
+	sp.position = Vector2(roundf(wx), roundf(wy))
+	sp.scale = Vector2(-sc if flip_x else sc, sc)
+	sp.modulate = col
+	sp.region_rect = Rect2(float(ent["x"]), float(ent["y"]), float(meta["cw"]), float(meta["ch"]))
+	sp.visible = true
+	vd["active"] = true
+	vd["clip"] = clip
+	vd["t"] = 0.0
+	vd["fps"] = float(meta.get("fps", 16.0))
+	vd["frames"] = maxi(1, int(meta.get("frames", 1)))
+	vd["cw"] = float(meta["cw"])
+	vd["ch"] = float(meta["ch"])
+	vd["ex"] = float(ent["x"])
+	vd["ey"] = float(ent["y"])
+
+
+func _spawn_decal(wx: float, wy: float, rx: float, ry: float, col: Color) -> void:
+	if _decals.is_empty():
+		return
+	var dd: Dictionary = _decals[_decal_cursor]
+	_decal_cursor = (_decal_cursor + 1) % _decals.size()
+	var p: Polygon2D = dd["poly"] as Polygon2D
+	p.position = Vector2(wx, wy)
+	p.scale = Vector2(rx / 14.0, ry / 4.5)
+	p.color = col
+	p.visible = true
 
 
 func _trigger_shockwave(wx: float, wy: float, col: Color) -> void:
@@ -1423,7 +1370,7 @@ func _trigger_shockwave(wx: float, wy: float, col: Color) -> void:
 	_shock_pos = Vector2(wx, wy)
 	_shock_col = col
 	_shock_ring.position = _shock_pos
-	_shock_ring.scale = Vector2(0.35, 0.35)
+	_shock_ring.scale = Vector2(0.32, 0.32)
 	_shock_ring.default_color = col
 	_shock_ring.visible = true
 	_shock_t = 0.34
@@ -1451,17 +1398,23 @@ func step_sim(dt: float) -> void:
 		return
 
 	if _phase == 1:
+		# Walkout intro: fighters stride in from opposite gates to arena marks
 		_phase_t -= s_dt
+		for si in range(2):
+			var uu: Dictionary = _units[si]
+			uu["x"] = move_toward(float(uu["x"]), float(uu["walkout_target_x"]), 62.0 * s_dt)
+			uu["y"] = move_toward(float(uu["y"]), float(uu["walkout_target_y"]), 24.0 * s_dt)
+			_step_unit_anim(si, s_dt)
 		if _phase_t <= 0.0:
 			_phase = 2
+			_spawn_popup(OVAL_CX, 148.0, "FIGHT!", Color(1.0, 0.88, 0.36))
+			_emit_sfx("bout_horn", OVAL_CX, -2.0 if _is_grand_final else -4.0)
 	elif _phase == 2:
 		_step_combat_ai(0, s_dt)
 		_step_combat_ai(1, s_dt)
 		if bool(_units[2]["active"]) and not bool(_units[2]["dead"]):
 			_step_combat_ai(2, s_dt)
 		_step_projectiles(s_dt)
-
-		# Hard safety timeout so a bout never stalls
 		if _elapsed >= 75.0:
 			var hp_a_r: float = float(_units[0]["hp"]) / maxf(1.0, float(_units[0]["max_hp"]))
 			var hp_b_r: float = float(_units[1]["hp"]) / maxf(1.0, float(_units[1]["max_hp"]))
@@ -1475,7 +1428,7 @@ func step_sim(dt: float) -> void:
 			var np: Vector2 = _clamp_to_oval(float(uu["x"]) + float(uu["vx"]) * s_dt, float(uu["y"]) + float(uu["vy"]) * s_dt)
 			uu["x"] = np.x
 			uu["y"] = np.y
-			uu["vx"] = move_toward(float(uu["vx"]), 0.0, 420.0 * s_dt)
+			uu["vx"] = move_toward(float(uu["vx"]), 0.0, 400.0 * s_dt)
 			uu["vy"] = move_toward(float(uu["vy"]), 0.0, 260.0 * s_dt)
 			if float(uu["z"]) > 0.0 or float(uu["vz"]) > 0.0:
 				uu["z"] = maxf(0.0, float(uu["z"]) + float(uu["vz"]) * s_dt)
@@ -1499,16 +1452,14 @@ func _step_combat_ai(side: int, dt: float) -> void:
 		_step_unit_anim(side, dt)
 		return
 
-	if float(u["bless_t"]) > 0.0:
-		u["bless_t"] = maxf(0.0, float(u["bless_t"]) - dt)
-	if float(u["flash_t"]) > 0.0:
-		u["flash_t"] = maxf(0.0, float(u["flash_t"]) - dt)
-	if float(u["stagger_t"]) > 0.0:
-		u["stagger_t"] = maxf(0.0, float(u["stagger_t"]) - dt)
-	if float(u["attack_cd"]) > 0.0:
-		u["attack_cd"] = maxf(0.0, float(u["attack_cd"]) - dt)
-	if float(u["dodge_cd"]) > 0.0:
-		u["dodge_cd"] = maxf(0.0, float(u["dodge_cd"]) - dt)
+	u["bless_t"] = maxf(0.0, float(u["bless_t"]) - dt)
+	u["flash_t"] = maxf(0.0, float(u["flash_t"]) - dt)
+	u["stagger_t"] = maxf(0.0, float(u["stagger_t"]) - dt)
+	u["attack_cd"] = maxf(0.0, float(u["attack_cd"]) - dt)
+	u["dodge_cd"] = maxf(0.0, float(u["dodge_cd"]) - dt)
+	u["stealth_cd"] = maxf(0.0, float(u["stealth_cd"]) - dt)
+	if float(u["stealth_t"]) > 0.0:
+		u["stealth_t"] = maxf(0.0, float(u["stealth_t"]) - dt)
 	if float(u["iframe_t"]) > 0.0:
 		u["iframe_t"] = maxf(0.0, float(u["iframe_t"]) - dt)
 		u["afterimg_emit_t"] = float(u["afterimg_emit_t"]) - dt
@@ -1516,15 +1467,13 @@ func _step_combat_ai(side: int, dt: float) -> void:
 			u["afterimg_emit_t"] = 0.055
 			_spawn_afterimage(side)
 
-	# Passive stamina/fury trickle during active fighting
-	u["fury"] = minf(100.0, float(u["fury"]) + dt * 5.2)
+	u["fury"] = minf(100.0, float(u["fury"]) + dt * 5.0)
 
-	# Step knockback/lunge physics inside the tilted oval
 	var np: Vector2 = _clamp_to_oval(float(u["x"]) + float(u["vx"]) * dt, float(u["y"]) + float(u["vy"]) * dt)
 	u["x"] = np.x
 	u["y"] = np.y
-	u["vx"] = move_toward(float(u["vx"]), 0.0, 400.0 * dt)
-	u["vy"] = move_toward(float(u["vy"]), 0.0, 260.0 * dt)
+	u["vx"] = move_toward(float(u["vx"]), 0.0, 380.0 * dt)
+	u["vy"] = move_toward(float(u["vy"]), 0.0, 240.0 * dt)
 	if float(u["z"]) > 0.0 or float(u["vz"]) > 0.0:
 		u["z"] = maxf(0.0, float(u["z"]) + float(u["vz"]) * dt)
 		u["vz"] = float(u["vz"]) - 520.0 * dt
@@ -1542,33 +1491,53 @@ func _step_combat_ai(side: int, dt: float) -> void:
 	var dist_x: float = absf(dx)
 	var dist_y: float = absf(dy)
 	var dist_oval: float = Vector2(dx, dy * 1.9).length()
+	var arch_id: String = str(u["arch_id"])
+	var is_ranged: bool = bool(u["is_ranged"])
 	var cur_clip: String = str(u["clip"])
 
-	# Update flanking strafe timer
 	u["strafe_t"] = float(u["strafe_t"]) - dt
 	if float(u["strafe_t"]) <= 0.0:
 		u["strafe_dir"] = -float(u["strafe_dir"])
-		u["strafe_t"] = 1.1 + _randf() * 1.1
+		u["strafe_t"] = 0.95 + _randf() * 1.15
+
+	# Active sidestep dodge against telegraphed specials!
+	if side < 2 and float(tgt["telegraph_t"]) > 0.0 and dist_oval < 140.0 and float(u["dodge_cd"]) <= 0.0 and float(u["iframe_t"]) <= 0.0:
+		if _randf() < (0.28 + float(u["dodge_bonus"])) * dt * 4.5:
+			_perform_dodge(side, -signf(dx) if is_ranged else 0.0)
+
+	# Shadow Lurker: tactical smoke stealth burst dropping lock-on!
+	if arch_id == "shadow_lurker" and side < 2 and float(u["stealth_t"]) <= 0.0 and float(u["stealth_cd"]) <= 0.0 and dist_x < 180.0 and float(u["telegraph_t"]) <= 0.0:
+		if float(u["fury"]) >= 34.0 or (float(u["hp"]) / maxf(1.0, float(u["max_hp"]))) < 0.72:
+			u["stealth_t"] = 1.40
+			u["stealth_cd"] = 6.2
+			u["strafe_dir"] = 1.0 if float(u["y"]) < OVAL_CY else -1.0
+			_spawn_vfx("smoke_dissipate", float(u["x"]), float(u["y"]) - 24.0, 1.35, Color(0.55, 0.42, 0.72))
+			_spawn_popup(float(u["x"]), float(u["y"]) - 62.0, "STEALTH!", Color(0.76, 0.56, 1.0))
+			_pulse_vignette(Color(0.36, 0.14, 0.52), 0.24, "stealth")
+			_emit_sfx("dodge_whoosh", float(u["x"]), -3.5)
 
 	# Telegraphed signature special windup!
 	var tele_ring: Line2D = u["tele_ring"] as Line2D
 	if float(u["telegraph_t"]) > 0.0:
 		u["telegraph_t"] = maxf(0.0, float(u["telegraph_t"]) - dt)
 		tele_ring.visible = true
-		var tp_sc: float = 0.9 + sin(_elapsed * 32.0) * 0.16
+		var tp_sc: float = 0.88 + sin(_elapsed * 32.0) * 0.16
 		tele_ring.scale = Vector2(tp_sc, tp_sc)
-		tele_ring.default_color = Color(1.0, 0.84, 0.24, 0.95) if not bool(u["is_ranged"]) else Color(0.54, 0.90, 1.0, 0.95)
+		tele_ring.default_color = (u["arch_aura"] as Color).lightened(0.35)
 		u["facing"] = 1.0 if dx >= 0.0 else -1.0
 		_step_unit_anim(side, dt)
 		if float(u["telegraph_t"]) <= 0.0:
 			tele_ring.visible = false
 			u["pending_special"] = true
 			_play_clip(side, "attack2", true)
-			u["attack_cd"] = 0.95
-			if not bool(u["is_ranged"]):
-				u["vx"] = float(u["facing"]) * 210.0
-				u["vy"] = clampf(dy * 2.2, -75.0, 75.0)
+			u["attack_cd"] = 1.02
 			u["stat_specials"] = int(u["stat_specials"]) + 1
+			if arch_id == "cleric_knight":
+				u["hp"] = minf(float(u["max_hp"]), float(u["hp"]) + 24.0)
+				_spawn_vfx("cast_circle", float(u["x"]), float(u["y"]) - 12.0, 1.15, Color(1.0, 0.88, 0.40))
+			elif not is_ranged:
+				u["vx"] = float(u["facing"]) * (230.0 if arch_id == "spellblade" else 190.0)
+				u["vy"] = clampf(dy * 2.1, -68.0, 68.0)
 		return
 	else:
 		tele_ring.visible = false
@@ -1598,57 +1567,121 @@ func _step_combat_ai(side: int, dt: float) -> void:
 		return
 
 	u["facing"] = 1.0 if dx >= 0.0 else -1.0
-	var atk_r: float = float(u["attack_range"])
-	var bless_spd: float = 1.25 if float(u["bless_t"]) > 0.0 else 1.0
-	var spd: float = float(u["move_speed"]) * bless_spd
+	var bless_spd: float = 1.24 if float(u["bless_t"]) > 0.0 else 1.0
+	var spd: float = float(u["move_speed"]) * bless_spd * (1.28 if float(u["stealth_t"]) > 0.0 else 1.0)
+	var pref_r: float = float(u["pref_range"])
+	var min_r: float = float(u["min_range"])
 
-	# Trigger telegraphed special when fury hits 100 and in striking arc
-	if float(u["fury"]) >= 100.0 and dist_oval <= (atk_r + 64.0) and float(u["attack_cd"]) <= 0.25:
+	# If target is stealthed, opponent briefly paces cautiously!
+	if float(tgt["stealth_t"]) > 0.0:
+		var fy_s: float = float(u["strafe_dir"]) * spd * 0.42 * dt
+		var sp_c: Vector2 = _clamp_to_oval(float(u["x"]) - signf(dx) * spd * 0.20 * dt, float(u["y"]) + fy_s)
+		u["x"] = sp_c.x
+		u["y"] = sp_c.y
+		_play_clip(side, "idle")
+		_step_unit_anim(side, dt)
+		return
+
+	# Trigger telegraphed special when fury hits 100
+	if float(u["fury"]) >= 100.0 and dist_oval <= (float(u["attack_range"]) + 56.0) and float(u["attack_cd"]) <= 0.25:
 		u["fury"] = 0.0
-		u["telegraph_t"] = 0.28
-		_cam_zoom_kick = maxf(_cam_zoom_kick, 0.055)
-		_spawn_popup(float(u["x"]), float(u["y"]) - 86.0, "FURY!", Color(1.0, 0.86, 0.28) if not bool(u["is_ranged"]) else Color(0.56, 0.92, 1.0))
+		u["telegraph_t"] = 0.34
+		_cam_zoom_kick = maxf(_cam_zoom_kick, 0.05)
+		_spawn_popup(float(u["x"]), float(u["y"]) - 62.0, str(u["special_name"]) + "!", Color(1.0, 0.86, 0.30))
+		_emit_sfx("special_charge", float(u["x"]), -3.5)
 		_play_clip(side, "idle")
 		return
 
-	# Reactive full-oval flanking & horizontal/diagonal movement bias
-	var in_strike_lane: bool = (dist_x <= atk_r and dist_y <= 26.0)
+	# Shadow Lurker stealth ambush flank behind target!
+	if float(u["stealth_t"]) > 0.0:
+		var flank_x: float = clampf(float(tgt["x"]) - float(tgt["facing"]) * 44.0, OVAL_CX - OVAL_RX + 28.0, OVAL_CX + OVAL_RX - 28.0)
+		var flank_y: float = float(tgt["y"])
+		var fm := Vector2(flank_x - float(u["x"]), flank_y - float(u["y"]))
+		if fm.length() > 28.0:
+			fm = fm.normalized()
+			var fp2: Vector2 = _clamp_to_oval(float(u["x"]) + fm.x * spd * dt, float(u["y"]) + fm.y * spd * 0.72 * dt)
+			u["x"] = fp2.x
+			u["y"] = fp2.y
+			_play_clip(side, "run")
+		else:
+			u["stealth_t"] = 0.0
+			_play_clip(side, "attack2", true)
+			u["attack_cd"] = 0.90
+		_step_unit_anim(side, dt)
+		return
+
+	# Ranged spacing & kiting (ALWAYS hold preferred range, even vs another ranged fighter!)
+	if is_ranged:
+		if dist_x < min_r:
+			var kv := Vector2(-signf(dx if dx != 0.0 else 1.0) * 0.92, float(u["strafe_dir"]) * 0.65).normalized()
+			var kp: Vector2 = _clamp_to_oval(float(u["x"]) + kv.x * spd * 0.88 * dt, float(u["y"]) + kv.y * spd * 0.66 * dt)
+			u["x"] = kp.x
+			u["y"] = kp.y
+			_play_clip(side, "run")
+		elif dist_x > pref_r + 28.0 or dist_y > 32.0:
+			var app := Vector2(signf(dx) * (1.0 if dist_x > pref_r else 0.0), clampf((float(tgt["y"]) - float(u["y"])) / 28.0, -0.78, 0.78))
+			if app.length_squared() > 0.01:
+				app = app.normalized()
+				var ap: Vector2 = _clamp_to_oval(float(u["x"]) + app.x * spd * 0.82 * dt, float(u["y"]) + app.y * spd * 0.60 * dt)
+				u["x"] = ap.x
+				u["y"] = ap.y
+			_play_clip(side, "run")
+		elif float(u["attack_cd"]) <= 0.0:
+			var ac: String = "attack2" if bool(u["alt_swing"]) else "attack1"
+			u["alt_swing"] = not bool(u["alt_swing"])
+			_play_clip(side, ac, true)
+			u["attack_cd"] = maxf(0.82, 1.24 / bless_spd)
+		else:
+			# Cautious oval strafe while waiting to shoot
+			var sy_v: float = float(u["strafe_dir"]) * spd * 0.42 * dt
+			var sp_r: Vector2 = _clamp_to_oval(float(u["x"]), float(u["y"]) + sy_v)
+			u["y"] = sp_r.y
+			_play_clip(side, "idle")
+		_step_unit_anim(side, dt)
+		return
+
+	# Melee cautious tactical pacing & oval flanking
+	var in_strike_lane: bool = (dist_x <= float(u["attack_range"]) and dist_y <= 24.0)
 	if not in_strike_lane:
-		var goal_y: float = float(tgt["y"])
-		# While approaching, curve gracefully around the oval depth lane
-		if dist_x > atk_r * 0.85:
-			goal_y += float(u["strafe_dir"]) * 24.0
-		var mv := Vector2(signf(dx) * (1.0 if dist_x > 16.0 else 0.0), clampf((goal_y - float(u["y"])) / 28.0, -0.78, 0.78))
+		var goal_y: float = float(tgt["y"]) + (float(u["strafe_dir"]) * 22.0 if dist_x > float(u["attack_range"]) * 0.9 else 0.0)
+		var mv := Vector2(signf(dx) * (1.0 if dist_x > 16.0 else 0.0), clampf((goal_y - float(u["y"])) / 26.0, -0.78, 0.78))
 		if mv.length_squared() > 0.01:
 			mv = mv.normalized()
-			var mp: Vector2 = _clamp_to_oval(float(u["x"]) + mv.x * spd * dt, float(u["y"]) + mv.y * spd * 0.62 * dt)
+			var mp: Vector2 = _clamp_to_oval(float(u["x"]) + mv.x * spd * dt, float(u["y"]) + mv.y * spd * 0.64 * dt)
 			u["x"] = mp.x
 			u["y"] = mp.y
-		_play_clip(side, "run")
-	elif bool(u["is_ranged"]) and dist_x < 68.0 and float(u["attack_cd"]) > 0.22:
-		# Ranged fighters kite diagonally across the oval
-		var kv := Vector2(-signf(dx) * 0.85, float(u["strafe_dir"]) * 0.52).normalized()
-		var kp: Vector2 = _clamp_to_oval(float(u["x"]) + kv.x * spd * 0.78 * dt, float(u["y"]) + kv.y * spd * 0.58 * dt)
-		u["x"] = kp.x
-		u["y"] = kp.y
 		_play_clip(side, "run")
 	elif float(u["attack_cd"]) <= 0.0:
 		var atk_clip: String = "attack2" if bool(u["alt_swing"]) else "attack1"
 		u["alt_swing"] = not bool(u["alt_swing"])
 		_play_clip(side, atk_clip, true)
-		var cd_base: float = 0.86 if side < 2 else 1.12
-		u["attack_cd"] = maxf(0.45, cd_base / bless_spd)
-		if not bool(u["is_ranged"]):
-			u["vx"] = float(u["facing"]) * 128.0
-			u["vy"] = clampf(dy * 1.4, -40.0, 40.0)
+		var cd_base: float = 0.98 if arch_id == "warden" else (0.78 if arch_id == "berserker" else 0.90)
+		u["attack_cd"] = maxf(0.50, cd_base / bless_spd)
+		u["vx"] = float(u["facing"]) * 110.0
+		u["vy"] = clampf(dy * 1.2, -32.0, 32.0)
 	else:
-		# Active footwork: circle subtly vertically while waiting for cooldown
-		var fy: float = float(u["strafe_dir"]) * spd * 0.34 * dt
+		var fy: float = float(u["strafe_dir"]) * spd * 0.36 * dt
 		var fp: Vector2 = _clamp_to_oval(float(u["x"]), float(u["y"]) + fy)
 		u["y"] = fp.y
 		_play_clip(side, "idle")
 
 	_step_unit_anim(side, dt)
+
+
+func _perform_dodge(side: int, back_dir: float = 0.0) -> void:
+	var u: Dictionary = _units[side]
+	u["dodge_cd"] = 1.9
+	u["iframe_t"] = 0.30
+	var ty: float = float(u["y"])
+	var dodge_vy: float = (1.0 if ty < OVAL_CY else -1.0) * 155.0
+	u["vx"] = back_dir * 130.0
+	u["vy"] = dodge_vy
+	u["fury"] = minf(100.0, float(u["fury"]) + 12.0)
+	u["stat_dodges"] = int(u["stat_dodges"]) + 1
+	_spawn_afterimage(side)
+	_spawn_vfx("sand_burst", float(u["x"]), float(u["y"]), 0.9, Color(0.95, 0.85, 0.68, 0.78))
+	_spawn_popup(float(u["x"]), float(u["y"]) - 58.0, "DODGE!", Color(0.66, 0.96, 1.0))
+	_emit_sfx("dodge_whoosh", float(u["x"]), -3.5)
 
 
 func _spawn_afterimage(side: int) -> void:
@@ -1667,7 +1700,7 @@ func _spawn_afterimage(side: int) -> void:
 	ag.frame = sp.frame
 	ag.scale = Vector2(float(u["scale_s"]) * float(u["facing"]), float(u["scale_s"]))
 	ag.position = Vector2(roundf(float(u["x"])) - float(u["cx"]) * float(u["scale_s"]) * float(u["facing"]), roundf(float(u["y"]) - float(u["z"])) - float(u["foot_y"]) * float(u["scale_s"]) - float(u["hover_y"]))
-	ag.modulate = Color(0.75, 0.92, 1.0, 0.48)
+	ag.modulate = Color(0.75, 0.92, 1.0, 0.45)
 	ag.z_index = int(u["y"]) - 1
 	ag.visible = true
 	ag_d["life"] = 0.22
@@ -1682,15 +1715,9 @@ func _pick_target(side: int) -> int:
 			var da: float = Vector2(float(_units[0]["x"]) - float(_units[2]["x"]), float(_units[0]["y"]) - float(_units[2]["y"])).length_squared()
 			var db: float = Vector2(float(_units[1]["x"]) - float(_units[2]["x"]), float(_units[1]["y"]) - float(_units[2]["y"])).length_squared()
 			return 0 if da <= db else 1
-		if a_alive:
-			return 0
-		if b_alive:
-			return 1
-		return -1
+		return 0 if a_alive else (1 if b_alive else -1)
 	var opp: int = 1 - side
-	if bool(_units[opp]["dead"]):
-		return -1
-	return opp
+	return opp if not bool(_units[opp]["dead"]) else -1
 
 
 func _execute_strike(attacker_side: int, target_side: int, is_special: bool = false) -> void:
@@ -1698,106 +1725,99 @@ func _execute_strike(attacker_side: int, target_side: int, is_special: bool = fa
 	var tgt: Dictionary = _units[target_side]
 	if bool(tgt["dead"]):
 		return
-
 	var dx: float = float(tgt["x"]) - float(att["x"])
 	var dy: float = float(tgt["y"]) - float(att["y"])
 	var dist_x: float = absf(dx)
-	var max_reach: float = float(att["attack_range"]) + (66.0 if is_special else 42.0)
-	if dist_x > max_reach or absf(dy) > (54.0 if is_special else 38.0):
+	var is_ranged: bool = bool(att["is_ranged"])
+	var arch_id: String = str(att["arch_id"])
+	var facing: float = float(att["facing"])
+
+	# Ranged fighters & Spellblade specials fire real animated VFX projectiles that targets can dodge!
+	if is_ranged or (is_special and arch_id == "spellblade"):
+		var proj_clip: String = str(att["vfx_proj"])
+		var p_spd: float = 340.0 if arch_id == "marksman" else 285.0
+		var p_dir: Vector2 = Vector2(dx, dy).normalized() if (dx != 0.0 or dy != 0.0) else Vector2(facing, 0.0)
+		var dmg_p: float = float(att["dmg"]) * (1.55 if is_special else 1.0)
+		_spawn_projectile(float(att["x"]) + facing * 14.0, float(att["y"]) - 24.0, p_dir.x * p_spd, p_dir.y * p_spd, attacker_side, target_side, dmg_p, proj_clip, is_special)
+		_emit_sfx("spell_cast" if arch_id == "arcanist" else "bow_release", float(att["x"]), -4.0)
+		att["fury"] = minf(100.0, float(att["fury"]) + (0.0 if is_special else 14.0))
 		return
 
-	var is_ranged: bool = bool(att["is_ranged"])
-	if is_ranged:
-		var pcol: Color = (att["color"] as Color).lightened(0.45)
-		_spawn_projectile(float(att["x"]) + float(att["facing"]) * 18.0, float(att["y"]) - 38.0, float(att["facing"]) * 440.0, dy * 1.8, target_side, pcol)
-		if is_special:
-			_emit_sfx("spell_hit", float(tgt["x"]), -2.5)
-	else:
-		_trigger_slash(float(att["x"]) + float(att["facing"]) * 24.0, float(att["y"]), float(att["facing"]), Color(1.0, 0.88, 0.36) if is_special else Color(1.0, 0.96, 0.82, 0.88), is_special)
+	var max_reach: float = float(att["attack_range"]) + (52.0 if is_special else 32.0)
+	if dist_x > max_reach or absf(dy) > (46.0 if is_special else 32.0):
+		return
 
-	# Sidestep/backstep dodge check across vertical oval depth!
+	var slash_clip: String = str(att["vfx_slash"])
+	_spawn_vfx(slash_clip, float(att["x"]) + facing * 22.0, float(att["y"]) - 24.0, 1.45 if is_special else 1.05, Color(1.0, 0.90, 0.56) if is_special else Color.WHITE, facing < 0.0)
+	_resolve_hit(attacker_side, target_side, float(att["dmg"]), is_special, false)
+
+
+func _resolve_hit(attacker_side: int, target_side: int, base_dmg: float, is_special: bool, from_projectile: bool) -> void:
+	var att: Dictionary = _units[attacker_side]
+	var tgt: Dictionary = _units[target_side]
+	if bool(tgt["dead"]):
+		return
 	var tx: float = float(tgt["x"])
 	var ty: float = float(tgt["y"])
-	var dodge_ch: float = clampf(0.10 + float(tgt["agi"]) * 0.006, 0.09, 0.24)
+	var dodge_ch: float = clampf(0.10 + float(tgt["agi"]) * 0.005 + float(tgt["dodge_bonus"]), 0.08, 0.28)
 	if (not is_special) and target_side < 2 and float(tgt["dodge_cd"]) <= 0.0 and float(tgt["iframe_t"]) <= 0.0 and _randf() < dodge_ch:
-		tgt["dodge_cd"] = 2.0
-		tgt["iframe_t"] = 0.28
-		var dodge_vy: float = (1.0 if ty < OVAL_CY else -1.0) * 165.0
-		tgt["vx"] = float(att["facing"]) * 110.0
-		tgt["vy"] = dodge_vy
-		tgt["fury"] = minf(100.0, float(tgt["fury"]) + 14.0)
-		tgt["stat_dodges"] = int(tgt["stat_dodges"]) + 1
-		_spawn_afterimage(target_side)
-		_spawn_popup(tx, ty - 78.0, "DODGE!", Color(0.66, 0.96, 1.0))
-		_emit_sfx("dodge_whoosh", tx, -3.5)
-		arena_log_event.emit("%s sidesteps %s!" % [str(tgt["name"]), str(att["name"])], Color(0.66, 0.94, 1.0))
+		_perform_dodge(target_side, -signf(float(att["x"]) - tx) * 0.4)
 		return
-
 	if float(tgt["iframe_t"]) > 0.0:
 		return
 
-	var bless_mult: float = 1.32 if float(att["bless_t"]) > 0.0 else 1.0
-	var sp_mult: float = 1.85 if is_special else 1.0
-	var dmg: float = float(att["dmg"]) * bless_mult * sp_mult * _rand_range(0.86, 1.15)
-	var parry_ch: float = clampf(0.10 + float(tgt["agi"]) * 0.004, 0.08, 0.22)
-	var crit_ch: float = clampf(0.14 + float(att["agi"]) * 0.004 + (0.10 if float(att["bless_t"]) > 0.0 else 0.0), 0.12, 0.34)
+	var bless_mult: float = 1.30 if float(att["bless_t"]) > 0.0 else 1.0
+	var sp_mult: float = 1.75 if is_special else 1.0
+	var dmg: float = base_dmg * bless_mult * sp_mult * _rand_range(0.86, 1.14)
+	var parry_ch: float = clampf(0.08 + float(tgt["agi"]) * 0.003 + float(tgt["parry_bonus"]), 0.06, 0.26)
+	var crit_ch: float = clampf(0.12 + float(att["agi"]) * 0.004 + float(att["crit_bonus"]) + (0.10 if float(att["bless_t"]) > 0.0 else 0.0), 0.10, 0.38)
 	var roll: float = _randf()
+	var knock_vec := Vector2(signf(tx - float(att["x"]) if tx != float(att["x"]) else float(att["facing"])), clampf((ty - float(att["y"])) / 28.0, -0.55, 0.55))
 
-	var knock_vec := Vector2(float(att["facing"]), clampf(dy / maxf(18.0, dist_x), -0.65, 0.65))
-	att["fury"] = minf(100.0, float(att["fury"]) + (0.0 if is_special else 16.0))
-	tgt["fury"] = minf(100.0, float(tgt["fury"]) + 13.0)
+	att["fury"] = minf(100.0, float(att["fury"]) + (0.0 if is_special else 15.0))
+	tgt["fury"] = minf(100.0, float(tgt["fury"]) + 12.0)
 
 	if is_special:
-		var sp_dmg: float = maxf(24.0, roundf(dmg))
-		_spawn_spark_burst(tx, ty - 38.0, 20, Color(1.0, 0.80, 0.26) if not is_ranged else Color(0.56, 0.90, 1.0), -180.0, 240.0)
-		_spawn_decal(tx, ty + 2.0, 22.0, 6.5, Color(0.36, 0.12, 0.08, 0.56))
-		_trigger_shockwave(tx, ty, Color(1.0, 0.82, 0.28, 0.94) if not is_ranged else Color(0.58, 0.92, 1.0, 0.94))
-		var sp_lbl: String = "SPECIAL! -%d" % int(sp_dmg)
-		_apply_damage(target_side, attacker_side, sp_dmg, sp_lbl, Color(1.0, 0.86, 0.26), knock_vec * 1.65, 0.10, true)
-		_shake_mag = maxf(_shake_mag, 7.5)
-		_cam_zoom_kick = maxf(_cam_zoom_kick, 0.06)
-		_emit_sfx("spell_hit" if is_ranged else "heavy_hit", tx, -2.0)
+		var sp_dmg: float = maxf(22.0, roundf(dmg))
+		_spawn_vfx("critical_star", tx, ty - 24.0, 1.45, Color(1.0, 0.88, 0.36))
+		_spawn_vfx("blood_drop", tx, ty - 22.0, 0.85, Color(0.85, 0.16, 0.14, 0.55))
+		_spawn_decal(tx, ty + 2.0, 18.0, 5.5, Color(0.36, 0.12, 0.08, 0.52))
+		_trigger_shockwave(tx, ty, Color(1.0, 0.84, 0.30, 0.92))
+		_pulse_vignette(Color(0.95, 0.72, 0.22), 0.26, "special")
+		_apply_damage(target_side, attacker_side, sp_dmg, "SPECIAL! -%d" % int(sp_dmg), Color(1.0, 0.86, 0.28), knock_vec * 1.55, 0.09, true)
+		_shake_mag = maxf(_shake_mag, 7.2)
+		_cam_zoom_kick = maxf(_cam_zoom_kick, 0.055)
+		_emit_sfx("spell_hit" if from_projectile else "heavy_hit", tx, -2.0)
+		_emit_sfx("body_thud", tx, -4.5)
 		_emit_sfx("crowd_cheer", OVAL_CX, -4.5)
-		_set_crowd_reaction(1, 0.85, 1.6)
-		arena_log_event.emit("%s unleashes a signature strike (-%d)!" % [str(att["name"]), int(sp_dmg)], Color(1.0, 0.86, 0.30))
+		_set_crowd_reaction(1, 0.82, 1.5)
 	elif roll < parry_ch and target_side < 2:
 		var p_dmg: float = maxf(3.0, roundf(dmg * 0.24))
 		tgt["stat_parries"] = int(tgt["stat_parries"]) + 1
-		_spawn_spark_burst(tx - float(att["facing"]) * 12.0, ty - 42.0, 10, Color(0.58, 0.96, 1.0), -120.0, 210.0)
-		_spawn_decal(tx, ty + 3.0, 9.0, 3.0, Color(0.75, 0.72, 0.68, 0.42))
-		_apply_damage(target_side, attacker_side, p_dmg, "PARRY!", Color(0.42, 0.94, 1.0), knock_vec * 0.65, 0.055, false)
+		_spawn_vfx("parry_flash", tx, ty - 24.0, 1.15, Color(0.65, 0.96, 1.0))
+		_apply_damage(target_side, attacker_side, p_dmg, "PARRY!", Color(0.46, 0.94, 1.0), knock_vec * 0.60, 0.05, false)
 		_emit_sfx("parry_clang", tx, -3.5)
-		_set_crowd_reaction(1, 0.45, 1.0)
-		arena_log_event.emit("%s parries %s!" % [str(tgt["name"]), str(att["name"])], Color(0.56, 0.92, 1.0))
+		_set_crowd_reaction(1, 0.40, 0.9)
 	elif roll > (1.0 - crit_ch):
-		var c_dmg: float = roundf(dmg * 1.68)
+		var c_dmg: float = roundf(dmg * 1.65)
 		att["stat_crits"] = int(att["stat_crits"]) + 1
-		_spawn_spark_burst(tx, ty - 40.0, 16, Color(1.0, 0.80, 0.22), -170.0, 240.0)
-		_spawn_decal(tx, ty + 2.0, 18.0, 5.5, Color(0.42, 0.10, 0.08, 0.50))
-		_apply_damage(target_side, attacker_side, c_dmg, "CRIT! -%d" % int(c_dmg), Color(1.0, 0.84, 0.24), knock_vec * 1.38, 0.085, true)
-		_shake_mag = maxf(_shake_mag, 6.2)
+		_spawn_vfx("critical_star", tx, ty - 24.0, 1.25, Color(1.0, 0.84, 0.28))
+		_spawn_vfx("blood_drop", tx, ty - 22.0, 0.72, Color(0.85, 0.14, 0.12, 0.48))
+		_pulse_vignette(Color(0.88, 0.14, 0.12), 0.28, "crit")
+		_apply_damage(target_side, attacker_side, c_dmg, "CRIT! -%d" % int(c_dmg), Color(1.0, 0.84, 0.24), knock_vec * 1.32, 0.08, true)
+		_shake_mag = maxf(_shake_mag, 5.8)
 		_cam_zoom_kick = maxf(_cam_zoom_kick, 0.04)
-		_emit_sfx("spell_hit" if is_ranged else "heavy_hit", tx, -2.5)
+		_emit_sfx("spell_hit" if from_projectile else "heavy_hit", tx, -2.5)
 		_emit_sfx("crowd_cheer", OVAL_CX, -5.0)
-		_set_crowd_reaction(1, 0.65, 1.3)
-		arena_log_event.emit("%s lands a crushing CRIT (-%d) on %s!" % [str(att["name"]), int(c_dmg), str(tgt["name"])], Color(1.0, 0.82, 0.28))
+		_set_crowd_reaction(1, 0.62, 1.2)
 	else:
 		var r_dmg: float = maxf(6.0, roundf(dmg))
-		_spawn_spark_burst(tx, ty - 38.0, 8, Color(1.0, 0.82, 0.42), -100.0, 220.0)
-		_apply_damage(target_side, attacker_side, r_dmg, "-%d" % int(r_dmg), Color(1.0, 1.0, 1.0), knock_vec * 0.85, 0.05, false)
-		_emit_sfx("spell_hit" if is_ranged else "sword_hit", tx, -4.5)
+		_spawn_spark_burst(tx, ty - 24.0, 7, Color(1.0, 0.84, 0.46), -90.0, 220.0)
+		_apply_damage(target_side, attacker_side, r_dmg, "-%d" % int(r_dmg), Color(1.0, 1.0, 1.0), knock_vec * 0.78, 0.04, false)
+		_emit_sfx("spell_hit" if from_projectile else "sword_hit", tx, -4.5)
 
 
-func _apply_damage(
-	target_side: int,
-	attacker_side: int,
-	amount: float,
-	label_text: String,
-	label_col: Color,
-	knock_dir: Vector2,
-	hitstop: float,
-	is_heavy: bool
-) -> void:
+func _apply_damage(target_side: int, attacker_side: int, amount: float, label_text: String, label_col: Color, knock_dir: Vector2, hitstop: float, is_heavy: bool) -> void:
 	var tgt: Dictionary = _units[target_side]
 	if bool(tgt["dead"]):
 		return
@@ -1805,74 +1825,68 @@ func _apply_damage(
 	if attacker_side >= 0 and attacker_side < _units.size():
 		_units[attacker_side]["stat_dmg"] = float(_units[attacker_side]["stat_dmg"]) + amount
 	tgt["flash_t"] = 0.14
-	tgt["vx"] = knock_dir.x * (185.0 if is_heavy else 145.0)
-	tgt["vy"] = knock_dir.y * (115.0 if is_heavy else 65.0)
-	tgt["vz"] = 110.0 if is_heavy else 48.0
+	tgt["vx"] = knock_dir.x * (165.0 if is_heavy else 125.0)
+	tgt["vy"] = knock_dir.y * (100.0 if is_heavy else 58.0)
+	tgt["vz"] = 96.0 if is_heavy else 42.0
 	_hitstop_t = maxf(_hitstop_t, hitstop)
-	_shake_mag = maxf(_shake_mag, 4.8 if is_heavy else 2.8)
-	_spawn_popup(float(tgt["x"]), float(tgt["y"]) - 82.0, label_text, label_col)
+	_shake_mag = maxf(_shake_mag, 4.4 if is_heavy else 2.5)
+	_spawn_popup(float(tgt["x"]), float(tgt["y"]) - 58.0, label_text, label_col)
 
 	var hp_ratio: float = float(tgt["hp"]) / maxf(1.0, float(tgt["max_hp"]))
 	if hp_ratio > 0.0 and hp_ratio <= 0.25 and not bool(tgt["gasp_fired"]):
 		tgt["gasp_fired"] = true
+		_pulse_vignette(Color(0.85, 0.10, 0.10), 0.34, "near_ko")
 		_emit_sfx("crowd_gasp", OVAL_CX, -3.5)
-		_set_crowd_reaction(2, 0.82, 1.4)
+		_set_crowd_reaction(2, 0.85, 1.5)
 
 	if float(tgt["hp"]) <= 0.0:
 		tgt["dead"] = true
 		_play_clip(target_side, "death", true)
-		_spawn_decal(float(tgt["x"]), float(tgt["y"]) + 3.0, 24.0, 7.0, Color(0.28, 0.08, 0.06, 0.65))
-		_spawn_spark_burst(float(tgt["x"]), float(tgt["y"]) - 28.0, 24, Color(1.0, 0.74, 0.28), -180.0, 220.0)
+		_spawn_decal(float(tgt["x"]), float(tgt["y"]) + 3.0, 20.0, 6.0, Color(0.28, 0.08, 0.06, 0.60))
+		_spawn_spark_burst(float(tgt["x"]), float(tgt["y"]) - 20.0, 20, Color(1.0, 0.74, 0.28), -160.0, 220.0)
 		if target_side < 2 and (_phase == 1 or _phase == 2):
 			_end_bout(1 - target_side)
 	else:
-		tgt["stagger_t"] = 0.26 if is_heavy else 0.18
+		tgt["stagger_t"] = 0.24 if is_heavy else 0.16
 		_play_clip(target_side, "hit", true)
 
 
 func _end_bout(winner_side: int) -> void:
 	_winner_side = 0 if winner_side == 0 else 1
-	_phase = 3 # OUTRO
+	_phase = 3
 	_phase_t = 1.65
 	_hitstop_t = 0.10
-	_slowmo_t = 0.38
-	_shake_mag = 9.5
-	_cam_zoom_kick = 0.09
-	_flash_alpha = 0.40
+	_slowmo_t = 0.36
+	_shake_mag = 9.0
+	_cam_zoom_kick = 0.08
+	_flash_alpha = 0.34
 	_flash_color = Color(1.0, 0.88, 0.48)
+	_pulse_vignette(Color(1.0, 0.82, 0.28), 0.36, "victory")
 	_set_crowd_reaction(1, 1.0, 3.0)
 
 	var w: Dictionary = _units[_winner_side]
-	w["vz"] = 195.0
+	w["vz"] = 175.0
 	w["bless_t"] = 2.5
 	_play_clip(_winner_side, "idle", true)
 	_trigger_shockwave(float(w["x"]), float(w["y"]), Color(1.0, 0.88, 0.32, 0.96))
-	_launch_confetti(float(w["x"]), float(w["y"]) - 65.0, w["color"] as Color)
-	_spawn_popup(float(w["x"]), float(w["y"]) - 98.0, "K.O.!", Color(1.0, 0.88, 0.30))
+	_launch_confetti(float(w["x"]), float(w["y"]) - 52.0, w["color"] as Color)
+	_spawn_popup(float(w["x"]), float(w["y"]) - 74.0, "K.O.!", Color(1.0, 0.88, 0.30))
 	_emit_sfx("crowd_cheer", OVAL_CX, -1.5)
-	arena_log_event.emit("%s triumphs in the Grand Coliseum!" % str(w["name"]), Color(1.0, 0.88, 0.42))
 
 
 func _launch_confetti(ox: float, oy: float, team_col: Color) -> void:
-	_confetti_active = true
-	var palette: Array[Color] = [
-		team_col.lightened(0.25),
-		Color(1.0, 0.86, 0.28),
-		Color(0.98, 0.96, 0.90),
-		Color(1.0, 0.46, 0.22),
-	]
-	for i in range(_confetti_data.size()):
-		var cd: Dictionary = _confetti_data[i]
+	if _confetti_node == null:
+		return
+	_confetti_node.active = true
+	var palette: Array[Color] = [team_col.lightened(0.25), Color(1.0, 0.86, 0.28), Color(0.98, 0.96, 0.90), Color(1.0, 0.46, 0.22)]
+	for i in range(_confetti_node.pieces.size()):
+		var cd: Dictionary = _confetti_node.pieces[i]
 		cd["x"] = ox + _rand_range(-160.0, 160.0)
-		cd["y"] = oy + _rand_range(-90.0, 20.0)
-		cd["vx"] = _rand_range(-90.0, 90.0)
-		cd["vy"] = _rand_range(-175.0, -55.0)
-		cd["rot"] = _rand_range(0.0, TAU)
-		cd["vr"] = _rand_range(-9.0, 9.0)
+		cd["y"] = oy + _rand_range(-80.0, 20.0)
+		cd["vx"] = _rand_range(-85.0, 85.0)
+		cd["vy"] = _rand_range(-165.0, -48.0)
 		cd["life"] = _rand_range(1.2, 2.4)
 		cd["col"] = palette[i % palette.size()]
-	if _confetti_mm_node != null and _confetti_mm_node.multimesh != null:
-		_confetti_mm_node.multimesh.visible_instance_count = _confetti_data.size()
 
 
 func _finalize_match() -> void:
@@ -1890,22 +1904,8 @@ func _finalize_match() -> void:
 		"interventions_used": _interventions_used,
 		"ko_lethal": _stake_lethal,
 		"beast_spawned": _beast_spawned,
-		"stats_a": {
-			"name": str(ua["name"]),
-			"dmg": int(roundf(float(ua["stat_dmg"]))),
-			"crits": int(ua["stat_crits"]),
-			"dodges": int(ua["stat_dodges"]),
-			"parries": int(ua["stat_parries"]),
-			"specials": int(ua["stat_specials"]),
-		},
-		"stats_b": {
-			"name": str(ub["name"]),
-			"dmg": int(roundf(float(ub["stat_dmg"]))),
-			"crits": int(ub["stat_crits"]),
-			"dodges": int(ub["stat_dodges"]),
-			"parries": int(ub["stat_parries"]),
-			"specials": int(ub["stat_specials"]),
-		},
+		"stats_a": {"name": str(ua["name"]), "dmg": int(roundf(float(ua["stat_dmg"]))), "crits": int(ua["stat_crits"]), "dodges": int(ua["stat_dodges"]), "parries": int(ua["stat_parries"]), "specials": int(ua["stat_specials"])},
+		"stats_b": {"name": str(ub["name"]), "dmg": int(roundf(float(ub["stat_dmg"]))), "crits": int(ub["stat_crits"]), "dodges": int(ub["stat_dodges"]), "parries": int(ub["stat_parries"]), "specials": int(ub["stat_specials"])},
 	}
 	match_finished.emit(_summary.duplicate(true))
 
@@ -1931,8 +1931,6 @@ func _sync_unit_visual(side: int) -> void:
 	var ux: float = roundf(float(u["x"]))
 	var uy: float = roundf(float(u["y"]))
 	var uz: float = roundf(float(u["z"]))
-
-	# Y-sort by oval depth coordinate!
 	var root: Node2D = u["root"] as Node2D
 	root.position = Vector2(ux, uy)
 	root.z_index = int(uy)
@@ -1949,24 +1947,26 @@ func _sync_unit_visual(side: int) -> void:
 	var aura: Polygon2D = u["aura"] as Polygon2D
 	var bt: float = float(u["bless_t"])
 	if bt > 0.0 and not bool(u["dead"]):
-		aura.color = Color(1.0, 0.88, 0.36, 0.34 + sin(_elapsed * 10.0) * 0.14)
+		aura.color = Color(1.0, 0.88, 0.36, 0.30 + sin(_elapsed * 10.0) * 0.12)
 	elif float(u["telegraph_t"]) > 0.0:
-		aura.color = Color(1.0, 0.65, 0.18, 0.42 + sin(_elapsed * 26.0) * 0.16)
+		aura.color = (u["arch_aura"] as Color)
+	elif float(u["stealth_t"]) > 0.0:
+		aura.color = Color(0.42, 0.24, 0.68, 0.22)
 	else:
 		aura.color = Color(1.0, 0.88, 0.36, 0.0)
 
 	var sp: Sprite2D = u["sprite"] as Sprite2D
 	if sp.visible:
 		sp.frame = clampi(int(u["clip_frame"]), 0, maxi(0, sp.hframes - 1))
-	var tint := Color.WHITE
+	var tint: Color = u["arch_tint"] as Color
 	if float(u["flash_t"]) > 0.0:
-		tint = Color(2.2, 2.0, 1.8, 1.0)
+		tint = Color(2.1, 1.9, 1.7, 1.0)
+	elif float(u["stealth_t"]) > 0.0:
+		tint = Color(0.55, 0.42, 0.80, 0.24)
 	elif float(u["telegraph_t"]) > 0.0:
-		tint = Color(1.55, 1.32, 0.85, 1.0)
-	elif bt > 0.0 and not bool(u["dead"]):
-		tint = Color(1.16, 1.10, 0.86, 1.0)
+		tint = Color(1.5, 1.28, 0.86, 1.0)
 	elif bool(u["dead"]):
-		tint = Color(0.68, 0.60, 0.56, 0.92)
+		tint = Color(0.68, 0.60, 0.56, 0.88)
 	sp.modulate = tint
 	(u["fallback"] as ColorRect).modulate = tint
 
@@ -1978,74 +1978,32 @@ func _step_atmosphere(dt: float) -> void:
 		if _crowd_state_t <= 0.0:
 			_crowd_state = 0
 
-	var hype: float = _crowd_hype
-	for td: Dictionary in _torches:
-		var ph: float = float(td["phase"])
-		var flick: float = sin(_elapsed * 11.0 + ph) * 0.10 + cos(_elapsed * 17.3 + ph * 2.0) * 0.07
-		var fl: Polygon2D = td["flame"] as Polygon2D
-		var cr: Polygon2D = td["core"] as Polygon2D
-		var hl: Polygon2D = td["halo"] as Polygon2D
-		fl.scale = Vector2(1.0 + flick * 0.8, 1.0 + flick * 1.4)
-		cr.scale = Vector2(1.0 + flick * 0.5, 1.0 + flick * 1.2)
-		hl.scale = Vector2(1.0 + flick * 0.6, 1.0 + flick * 0.6)
-		hl.color = Color(1.0, 0.62, 0.20, 0.15 + flick * 0.06 + hype * 0.06)
+	# Animated Mini Fires braziers!
+	for bd: Dictionary in _brazier_sprites:
+		var ph: float = float(bd["phase"])
+		var fsp: Sprite2D = bd["sprite"] as Sprite2D
+		var clip: String = str(bd["clip"])
+		if fsp.visible and _vfx_clips.has(clip):
+			var meta: Dictionary = _vfx_clips[clip] as Dictionary
+			var ent: Dictionary = _vfx_entries[clip] as Dictionary
+			var fi: int = posmod(int(floor(_elapsed * float(meta["fps"]) + ph * 3.0)), maxi(1, int(meta["frames"])))
+			fsp.region_rect = Rect2(float(ent["x"]) + float(fi) * float(meta["cw"]), float(ent["y"]), float(meta["cw"]), float(meta["ch"]))
+		var halo: Polygon2D = bd["halo"] as Polygon2D
+		var flick: float = sin(_elapsed * 11.0 + ph) * 0.05
+		halo.color = Color(1.0, 0.62, 0.18, 0.15 + flick + _crowd_hype * 0.05)
 
-	_update_crowd_mm(dt)
+	if _crowd_canvas != null:
+		_crowd_canvas.anim_time = _elapsed
+		_crowd_canvas.hype = _crowd_hype
+		_crowd_canvas.crowd_state = _crowd_state
+		_crowd_canvas.queue_redraw()
 
 	if _portal_active and _portal_sprite != null and _portal_sprite.texture != null:
 		_portal_anim_t += dt * 11.0
 		_portal_frame = posmod(int(floor(_portal_anim_t)), PORTAL_FRAMES)
 		_portal_sprite.region_rect = Rect2(_portal_frame * PORTAL_FW, 0, PORTAL_FW, PORTAL_FH)
 		if _portal_glow != null:
-			_portal_glow.color = Color(0.95, 0.22, 0.18, 0.34 + sin(_elapsed * 9.0) * 0.14)
-
-
-func _update_crowd_mm(_dt: float) -> void:
-	if _crowd_mm_node == null or _crowd_mm_node.multimesh == null:
-		return
-	var mm: MultiMesh = _crowd_mm_node.multimesh
-	var cnt: int = mini(_active_crowd_count, _crowd_data.size())
-	mm.visible_instance_count = cnt
-	var hype: float = _crowd_hype
-	var bounce_spd: float = lerpf(3.0, 14.0, hype)
-	var bounce_amp: float = lerpf(1.0, 6.2, hype)
-	var wave_k: float = 2.6
-
-	for i in range(cnt):
-		var cd: Dictionary = _crowd_data[i]
-		var bx: float = float(cd["x"])
-		var by: float = float(cd["y"])
-		var ang: float = float(cd["ang"])
-		var ph: float = float(cd["phase"])
-		var hop: float = 0.0
-		var sy: float = 1.0
-		if _crowd_state == 2:
-			# Gasp: recoil slightly down
-			hop = -1.6 + sin(_elapsed * 18.0 + ph) * 0.6
-			sy = 0.88
-		elif _crowd_state == 1:
-			# Cheer: stadium wave + high jump!
-			hop = maxf(0.0, sin(_elapsed * bounce_spd + ang * wave_k + ph * 0.35)) * (bounce_amp + 2.5)
-			sy = 1.08
-		else:
-			hop = maxf(0.0, sin(_elapsed * bounce_spd + ang * 1.4 + ph)) * bounce_amp
-		mm.set_instance_transform_2d(i, Transform2D(0.0, Vector2(1.0, sy), 0.0, Vector2(roundf(bx), roundf(by - hop))))
-		mm.set_instance_color(i, cd["base_col"] as Color)
-
-	if _crowd_flag_mm != null and _crowd_flag_mm.multimesh != null:
-		var fmm: MultiMesh = _crowd_flag_mm.multimesh
-		var f_idx: int = 0
-		for ci: int in _crowd_flag_indices:
-			if ci >= cnt:
-				break
-			var cd_f: Dictionary = _crowd_data[ci]
-			var f_hop: float = maxf(0.0, sin(_elapsed * bounce_spd + float(cd_f["ang"]) * wave_k)) * (bounce_amp + 2.0)
-			var f_rot: float = sin(_elapsed * 7.5 + float(cd_f["phase"])) * 0.35
-			fmm.set_instance_transform_2d(f_idx, Transform2D(f_rot, Vector2.ONE, 0.0, Vector2(float(cd_f["x"]) + 3.0, float(cd_f["y"]) - 8.0 - f_hop)))
-			var f_col: Color = (cd_f["base_col"] as Color).lightened(0.38)
-			fmm.set_instance_color(f_idx, f_col)
-			f_idx += 1
-		fmm.visible_instance_count = f_idx
+			_portal_glow.color = Color(0.95, 0.22, 0.18, 0.34 + sin(_elapsed * 9.0) * 0.12)
 
 
 func _spawn_spark_burst(x: float, y: float, count: int, col: Color, base_vy: float, grav: float) -> void:
@@ -2055,37 +2013,49 @@ func _spawn_spark_burst(x: float, y: float, count: int, col: Color, base_vy: flo
 		var sd: Dictionary = _sparks[_spark_cursor]
 		_spark_cursor = (_spark_cursor + 1) % _sparks.size()
 		var sq: ColorRect = sd["rect"] as ColorRect
-		var sz: float = _rand_range(2.0, 5.0)
-		sq.size = Vector2(sz, sz)
+		sq.size = Vector2(_rand_range(2.0, 4.0), _rand_range(2.0, 4.0))
 		sq.color = col
 		sq.position = Vector2(x, y)
 		sq.visible = true
 		sd["active"] = true
 		sd["x"] = x
 		sd["y"] = y
-		sd["vx"] = _rand_range(-155.0, 155.0)
-		sd["vy"] = base_vy + _rand_range(-75.0, 45.0)
-		sd["life"] = _rand_range(0.26, 0.56)
+		sd["vx"] = _rand_range(-140.0, 140.0)
+		sd["vy"] = base_vy + _rand_range(-65.0, 40.0)
+		sd["life"] = _rand_range(0.24, 0.48)
 		sd["max_life"] = float(sd["life"])
 		sd["grav"] = grav
 
 
-func _spawn_projectile(x: float, y: float, vx: float, vy: float, target_side: int, col: Color) -> void:
+func _spawn_projectile(x: float, y: float, vx: float, vy: float, attacker_side: int, target_side: int, dmg: float, clip: String, is_special: bool) -> void:
 	if _projectiles.is_empty():
 		return
 	var pd: Dictionary = _projectiles[_proj_cursor]
 	_proj_cursor = (_proj_cursor + 1) % _projectiles.size()
-	var pr: ColorRect = pd["rect"] as ColorRect
-	pr.color = col
-	pr.position = Vector2(x, y)
-	pr.visible = true
+	var psp: Sprite2D = pd["sprite"] as Sprite2D
+	if _vfx_tex != null and _vfx_clips.has(clip):
+		var meta: Dictionary = _vfx_clips[clip] as Dictionary
+		var ent: Dictionary = _vfx_entries[clip] as Dictionary
+		psp.texture = _vfx_tex
+		psp.region_rect = Rect2(float(ent["x"]), float(ent["y"]), float(meta["cw"]), float(meta["ch"]))
+		psp.scale = Vector2(-1.2 if vx < 0.0 else 1.2, 1.2)
+		psp.visible = true
+	else:
+		psp.visible = false
+	psp.position = Vector2(x, y)
 	pd["active"] = true
+	pd["clip"] = clip
 	pd["x"] = x
 	pd["y"] = y
 	pd["vx"] = vx
 	pd["vy"] = vy
+	pd["dmg"] = dmg
+	pd["attacker_side"] = attacker_side
 	pd["target_side"] = target_side
-	pd["life"] = 0.45
+	pd["is_special"] = is_special
+	pd["life"] = 0.85
+	pd["t"] = 0.0
+	pd["dodged"] = false
 
 
 func _step_projectiles(dt: float) -> void:
@@ -2093,14 +2063,32 @@ func _step_projectiles(dt: float) -> void:
 		if not bool(pd["active"]):
 			continue
 		pd["life"] = float(pd["life"]) - dt
+		pd["t"] = float(pd["t"]) + dt
 		pd["x"] = float(pd["x"]) + float(pd["vx"]) * dt
 		pd["y"] = float(pd["y"]) + float(pd["vy"]) * dt
-		var pr: ColorRect = pd["rect"] as ColorRect
-		pr.position = Vector2(roundf(float(pd["x"])), roundf(float(pd["y"])))
+		var psp: Sprite2D = pd["sprite"] as Sprite2D
+		psp.position = Vector2(roundf(float(pd["x"])), roundf(float(pd["y"])))
+		var clip: String = str(pd["clip"])
+		if _vfx_clips.has(clip):
+			var meta: Dictionary = _vfx_clips[clip] as Dictionary
+			var ent: Dictionary = _vfx_entries[clip] as Dictionary
+			var fi: int = posmod(int(floor(float(pd["t"]) * float(meta["fps"]))), maxi(1, int(meta["frames"])))
+			psp.region_rect = Rect2(float(ent["x"]) + float(fi) * float(meta["cw"]), float(ent["y"]), float(meta["cw"]), float(meta["ch"]))
 		var ts: int = int(pd["target_side"])
-		if float(pd["life"]) <= 0.0 or absf(float(pd["x"]) - float(_units[ts]["x"])) < 18.0:
+		var tgt: Dictionary = _units[ts]
+		var dist_t: float = Vector2(float(pd["x"]) - float(tgt["x"]), float(pd["y"]) - (float(tgt["y"]) - 24.0)).length()
+		# Tactical active sidestep dodge against incoming projectile!
+		if (not bool(pd["dodged"])) and ts < 2 and dist_t > 24.0 and dist_t < 64.0 and float(tgt["dodge_cd"]) <= 0.0 and float(tgt["iframe_t"]) <= 0.0:
+			if _randf() < (0.18 + float(tgt["dodge_bonus"])):
+				pd["dodged"] = true
+				_perform_dodge(ts, 0.0)
+		if dist_t < 20.0:
 			pd["active"] = false
-			pr.visible = false
+			psp.visible = false
+			_resolve_hit(int(pd["attacker_side"]), ts, float(pd["dmg"]), bool(pd["is_special"]), true)
+		elif float(pd["life"]) <= 0.0:
+			pd["active"] = false
+			psp.visible = false
 
 
 func _spawn_popup(x: float, y: float, text: String, col: Color) -> void:
@@ -2118,13 +2106,12 @@ func _spawn_popup(x: float, y: float, text: String, col: Color) -> void:
 	pd["active"] = true
 	pd["x"] = lbl.position.x
 	pd["y"] = lbl.position.y
-	pd["vy"] = -38.0
+	pd["vy"] = -34.0
 	pd["life"] = 0.85
 	pd["max_life"] = 0.85
 
 
 func _step_fx(dt: float) -> void:
-	# Afterimages fade
 	for u: Dictionary in _units:
 		for ag_d: Dictionary in (u["afterimgs"] as Array):
 			var al: float = float(ag_d["life"])
@@ -2136,9 +2123,21 @@ func _step_fx(dt: float) -> void:
 			if al <= 0.0:
 				ag.visible = false
 			else:
-				ag.modulate = Color(0.75, 0.92, 1.0, (al / float(ag_d["max_life"])) * 0.45)
+				ag.modulate = Color(0.75, 0.92, 1.0, (al / float(ag_d["max_life"])) * 0.42)
 
-	# Sparks
+	for vd: Dictionary in _vfx_pool:
+		if not bool(vd["active"]):
+			continue
+		var nt: float = float(vd["t"]) + dt
+		vd["t"] = nt
+		var fi: int = int(floor(nt * float(vd["fps"])))
+		var sp: Sprite2D = vd["sprite"] as Sprite2D
+		if fi >= int(vd["frames"]):
+			vd["active"] = false
+			sp.visible = false
+		else:
+			sp.region_rect = Rect2(float(vd["ex"]) + float(fi) * float(vd["cw"]), float(vd["ey"]), float(vd["cw"]), float(vd["ch"]))
+
 	for sd: Dictionary in _sparks:
 		if not bool(sd["active"]):
 			continue
@@ -2157,59 +2156,38 @@ func _step_fx(dt: float) -> void:
 		c.a = clampf(life / float(sd["max_life"]), 0.0, 1.0)
 		sq.color = c
 
-	# Slash arcs
-	for sld: Dictionary in _slashes:
-		var sl_l: float = float(sld["life"])
-		if sl_l <= 0.0:
-			continue
-		sl_l -= dt
-		sld["life"] = sl_l
-		var ln: Line2D = sld["line"] as Line2D
-		if sl_l <= 0.0:
-			ln.visible = false
-		else:
-			var sc_c: Color = ln.default_color
-			sc_c.a = clampf(sl_l / float(sld["max_life"]), 0.0, 1.0)
-			ln.default_color = sc_c
-
-	# Shockwave ring
 	if _shock_t > 0.0 and _shock_ring != null:
 		_shock_t -= dt
 		if _shock_t <= 0.0:
 			_shock_ring.visible = false
 		else:
 			var u_s: float = 1.0 - clampf(_shock_t / 0.34, 0.0, 1.0)
-			var sr: float = lerpf(0.35, 1.85, u_s)
+			var sr: float = lerpf(0.32, 1.75, u_s)
 			_shock_ring.scale = Vector2(sr, sr)
 			_shock_ring.default_color = Color(_shock_col.r, _shock_col.g, _shock_col.b, 1.0 - u_s)
 
-	# Victory confetti
-	if _confetti_active and _confetti_mm_node != null and _confetti_mm_node.multimesh != null:
-		var cmm: MultiMesh = _confetti_mm_node.multimesh
+	if _confetti_node != null and _confetti_node.active:
 		var any_alive: bool = false
-		for i in range(_confetti_data.size()):
-			var cd: Dictionary = _confetti_data[i]
+		for i in range(_confetti_node.pieces.size()):
+			var cd: Dictionary = _confetti_node.pieces[i]
 			var cl_t: float = float(cd["life"])
 			if cl_t <= 0.0:
-				cmm.set_instance_color(i, Color(0, 0, 0, 0))
 				continue
 			any_alive = true
 			cl_t -= dt
 			cd["life"] = cl_t
-			cd["vy"] = float(cd["vy"]) + 150.0 * dt
+			cd["vy"] = float(cd["vy"]) + 145.0 * dt
 			cd["vx"] = float(cd["vx"]) * (1.0 - dt * 0.8)
-			cd["x"] = float(cd["x"]) + float(cd["vx"]) * dt + sin(_elapsed * 5.0 + float(i)) * 18.0 * dt
+			cd["x"] = float(cd["x"]) + float(cd["vx"]) * dt + sin(_elapsed * 5.0 + float(i)) * 16.0 * dt
 			cd["y"] = float(cd["y"]) + float(cd["vy"]) * dt
-			cd["rot"] = float(cd["rot"]) + float(cd["vr"]) * dt
-			cmm.set_instance_transform_2d(i, Transform2D(float(cd["rot"]), Vector2.ONE, 0.0, Vector2(float(cd["x"]), float(cd["y"]))))
-			var col_f: Color = cd["col"] as Color
-			col_f.a = clampf(cl_t / 0.6, 0.0, 1.0)
-			cmm.set_instance_color(i, col_f)
 		if not any_alive:
-			_confetti_active = false
-			cmm.visible_instance_count = 0
+			_confetti_node.active = false
+		_confetti_node.queue_redraw()
 
-	# Floating combat popups
+	if _vignette_node != null and _vignette_node.pulse_alpha > 0.0:
+		_vignette_node.pulse_alpha = maxf(0.0, _vignette_node.pulse_alpha - dt * 0.72)
+		_vignette_node.queue_redraw()
+
 	for pd: Dictionary in _popups:
 		if not bool(pd["active"]):
 			continue
@@ -2230,7 +2208,7 @@ func _step_fx(dt: float) -> void:
 		if _bolt_t <= 0.0:
 			_bolt_line.visible = false
 		else:
-			_bolt_line.default_color = Color(0.95, 0.98, 1.0, clampf(_bolt_t / 0.22, 0.0, 1.0))
+			_bolt_line.default_color = Color(0.95, 0.98, 1.0, clampf(_bolt_t / 0.24, 0.0, 1.0))
 
 	if _reticle_t > 0.0 and _reticle_root != null:
 		_reticle_t -= dt
@@ -2238,8 +2216,7 @@ func _step_fx(dt: float) -> void:
 			_reticle_root.visible = false
 		else:
 			var rn: float = clampf(_reticle_t / 0.32, 0.0, 1.0)
-			var rs: float = lerpf(1.65, 0.82, rn)
-			_reticle_root.scale = Vector2(rs, rs)
+			_reticle_root.scale = Vector2(lerpf(1.5, 0.8, rn), lerpf(1.5, 0.8, rn))
 			var rc: Color = _reticle_root.modulate
 			rc.a = rn
 			_reticle_root.modulate = rc
@@ -2262,7 +2239,7 @@ func _step_fx(dt: float) -> void:
 			core.scale = Vector2(0.8 + (1.0 - t_norm) * 0.3, maxf(0.1, sy * 0.95))
 
 	if _flash_alpha > 0.0 and _flash_rect != null:
-		_flash_alpha = maxf(0.0, _flash_alpha - dt * 2.2)
+		_flash_alpha = maxf(0.0, _flash_alpha - dt * 2.4)
 		var fc: Color = _flash_color
 		fc.a = _flash_alpha
 		_flash_rect.color = fc
@@ -2275,12 +2252,13 @@ func _update_camera(dt: float) -> void:
 	var mid_y: float = (float(_units[0]["y"]) + float(_units[1]["y"])) * 0.5
 	var sep: float = absf(float(_units[0]["x"]) - float(_units[1]["x"]))
 	_cam_zoom_kick = move_toward(_cam_zoom_kick, 0.0, dt * 0.22)
-	var base_z: float = 1.10 if _phase == 3 else clampf(1.06 - (sep / 420.0) * 0.06, 1.0, 1.06)
-	var target_zoom: float = clampf(base_z + _cam_zoom_kick, 1.0, 1.18)
-	var cam_x: float = clampf(mid_x, 294.0, 346.0)
-	var cam_y: float = clampf(180.0 + (mid_y - OVAL_CY) * 0.14, 170.0, 190.0)
-	var lerp_a: float = clampf(dt * 7.5, 0.0, 1.0)
-	var cur_pos: Vector2 = _camera.position.lerp(Vector2(cam_x, cam_y), lerp_a)
+	# Pulled back camera framing the grand amphitheater!
+	var base_z: float = 1.04 if _phase == 3 else clampf(0.99 - (sep / 460.0) * 0.05, 0.94, 1.00)
+	var target_zoom: float = clampf(base_z + _cam_zoom_kick, 0.92, 1.12)
+	var cam_x: float = clampf(mid_x, 300.0, 340.0)
+	var cam_y: float = clampf(182.0 + (mid_y - OVAL_CY) * 0.12, 174.0, 190.0)
+	var lerp_a: float = clampf(dt * 7.0, 0.0, 1.0)
+	_camera.position = _camera.position.lerp(Vector2(cam_x, cam_y), lerp_a)
 	var cur_z: float = lerpf(_camera.zoom.x, target_zoom, lerp_a)
 	_camera.zoom = Vector2(cur_z, cur_z)
 
@@ -2289,22 +2267,24 @@ func _update_camera(dt: float) -> void:
 		_shake_mag = move_toward(_shake_mag, 0.0, dt * 28.0)
 	else:
 		_camera.offset = Vector2.ZERO
-	_camera.position = cur_pos
 
 
 func _reset_pools() -> void:
+	for vd: Dictionary in _vfx_pool:
+		vd["active"] = false
+		(vd["sprite"] as Sprite2D).visible = false
 	for sd: Dictionary in _sparks:
 		sd["active"] = false
 		(sd["rect"] as ColorRect).visible = false
-	for sld: Dictionary in _slashes:
-		sld["life"] = 0.0
-		(sld["line"] as Line2D).visible = false
 	if _shock_ring != null:
 		_shock_ring.visible = false
 	_shock_t = 0.0
-	_confetti_active = false
-	if _confetti_mm_node != null and _confetti_mm_node.multimesh != null:
-		_confetti_mm_node.multimesh.visible_instance_count = 0
+	if _confetti_node != null:
+		_confetti_node.active = false
+		_confetti_node.queue_redraw()
+	if _vignette_node != null:
+		_vignette_node.pulse_alpha = 0.0
+		_vignette_node.queue_redraw()
 	for pd: Dictionary in _popups:
 		pd["active"] = false
 		(pd["label"] as Label).visible = false
@@ -2312,7 +2292,7 @@ func _reset_pools() -> void:
 		(dd["poly"] as Polygon2D).visible = false
 	for prd: Dictionary in _projectiles:
 		prd["active"] = false
-		(prd["rect"] as ColorRect).visible = false
+		(prd["sprite"] as Sprite2D).visible = false
 	for vd: Dictionary in _vents:
 		vd["life"] = 0.0
 		(vd["outer"] as Polygon2D).visible = false
@@ -2326,28 +2306,57 @@ func _reset_pools() -> void:
 		_flash_rect.color = Color(1.0, 1.0, 1.0, 0.0)
 
 
-func cleanup_arena() -> void:
+func park_arena() -> void:
 	_active = false
 	_phase = 0
 	_slowmo_t = 0.0
 	_hitstop_t = 0.0
+	_shake_mag = 0.0
+	_cam_zoom_kick = 0.0
+	_last_sfx_ms.clear()
 	_reset_pools()
 	for u: Dictionary in _units:
-		(u["sprite"] as Sprite2D).texture = null
+		var sp: Sprite2D = u["sprite"] as Sprite2D
+		if sp != null:
+			sp.texture = null
 		for ag_d: Dictionary in (u["afterimgs"] as Array):
-			(ag_d["sprite"] as Sprite2D).texture = null
-			(ag_d["sprite"] as Sprite2D).visible = false
+			var ag: Sprite2D = ag_d["sprite"] as Sprite2D
+			if ag != null:
+				ag.texture = null
+				ag.visible = false
 			ag_d["life"] = 0.0
-	for ms: Sprite2D in _macro_sprites:
-		ms.texture = null
-		ms.visible = false
-	if _portal_sprite != null:
-		_portal_sprite.texture = null
-	_atlas = null
-	_manifest = {}
-	_match_data = {}
-	_summary = {}
 	if _camera != null:
 		_camera.offset = Vector2.ZERO
 		_camera.zoom = Vector2.ONE
 		_camera.enabled = false
+
+
+func cleanup_arena() -> void:
+	park_arena()
+	for u: Dictionary in _units:
+		var sp: Sprite2D = u["sprite"] as Sprite2D
+		if sp != null:
+			sp.texture = null
+		for ag_d: Dictionary in (u["afterimgs"] as Array):
+			var ag: Sprite2D = ag_d["sprite"] as Sprite2D
+			if ag != null:
+				ag.texture = null
+				ag.visible = false
+			ag_d["life"] = 0.0
+	for sp_k in _stage_sprites.keys():
+		var ss: Sprite2D = _stage_sprites[sp_k] as Sprite2D
+		if ss != null:
+			ss.texture = null
+	for bd: Dictionary in _brazier_sprites:
+		var bs: Sprite2D = bd["sprite"] as Sprite2D
+		if bs != null:
+			bs.texture = null
+	if _portal_sprite != null:
+		_portal_sprite.texture = null
+	if _crowd_canvas != null:
+		_crowd_canvas.crowd_tex = null
+	_atlas = null
+	_vfx_tex = null
+	_manifest = {}
+	_match_data = {}
+	_summary = {}

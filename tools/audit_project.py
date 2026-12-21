@@ -44,6 +44,7 @@ ACTIVE_ROOT_FILES = [
 
 ACTIVE_EXPLICIT_FILES = [
     "src/autoload/GameConstants.gd",
+    "src/autoload/GameProportions.gd",
     "src/autoload/SaveManager.gd",
     "src/autoload/Updater.gd",
     "src/autoload/SimManager.gd",
@@ -51,6 +52,7 @@ ACTIVE_EXPLICIT_FILES = [
     "src/autoload/DebugHUD.gd",
     "src/systems/AudioSystem.gd",
     "src/ui/PixelTheme.gd",
+    "src/ui/UITheme.gd",
     "src/ui/ColiseumModal.gd",
     "src/ui/UpdateModal.gd",
     "src/ui/UpdateModal.tscn",

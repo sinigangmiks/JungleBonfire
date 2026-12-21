@@ -1,6 +1,6 @@
 extends SceneTree
 
-## Living Realms v15.6.0 — Headless Smoke Test.
+## Living Realms v15.7.0 — Headless Smoke Test.
 ## Validates version constants, export_presets.cfg & project.godot guardrails, curated
 ## assets/fonts & assets/audio manifests, AudioSystem lifecycle/cooldowns/throttling,
 ## rectangular 2:1 WorldGen Compact/Standard/Grand presets, RealmWorldSim step_budgeted()
@@ -922,14 +922,14 @@ func _verify_standalone_splash() -> void:
 
 
 func _run_all() -> void:
-	print("=== Living Realms v15.6.0 Headless Smoke Test ===")
+	print("=== Living Realms v15.7.0 Headless Smoke Test ===")
 
 	# 1. Version & save schema constants
 	var app_ver_var: Variant = _read_script_const("res://src/autoload/GameConstants.gd", "GameConstants", "APP_VERSION")
 	var schema_var: Variant = _read_script_const("res://src/autoload/SaveManager.gd", "SaveManager", "SAVE_SCHEMA_VERSION")
 	var app_ver: String = str(app_ver_var) if app_ver_var != null else ""
 	var save_schema: int = int(schema_var) if schema_var != null else -1
-	_check(app_ver == "15.6.0", "GameConstants.APP_VERSION == 15.6.0", "got '%s'" % app_ver)
+	_check(app_ver == "15.7.0", "GameConstants.APP_VERSION == 15.7.0", "got '%s'" % app_ver)
 	_check(save_schema == 7, "SaveManager.SAVE_SCHEMA_VERSION == 7", "got %d" % save_schema)
 
 	# 1b. v15.2.0 Fonts, Audio assets & AudioSystem lifecycle
@@ -1360,7 +1360,7 @@ func _run_all() -> void:
 	var pg_text: String = pg_file.get_as_text() if pg_file != null else ""
 	if pg_file != null:
 		pg_file.close()
-	_check(pg_text.contains('config/version="15.6.0"'), 'project.godot preserves config/version="15.6.0"')
+	_check(pg_text.contains('config/version="15.7.0"'), 'project.godot preserves config/version="15.7.0"')
 	_check(pg_text.contains("boot_splash/stretch_mode=4"), "project.godot preserves boot_splash/stretch_mode=4")
 	_check(not pg_text.contains("boot_splash/fullsize"), "project.godot omits boot_splash/fullsize")
 	_check(pg_text.contains("viewport/hdr_2d=false"), "project.godot preserves viewport/hdr_2d=false")
@@ -1373,7 +1373,7 @@ func _run_all() -> void:
 	var ep_text: String = ep_file.get_as_text() if ep_file != null else ""
 	if ep_file != null:
 		ep_file.close()
-	_check(ep_text.contains('version/name="15.6.0"'), 'export_presets.cfg has version/name="15.6.0"')
+	_check(ep_text.contains('version/name="15.7.0"'), 'export_presets.cfg has version/name="15.7.0"')
 	_check(ep_text.contains('exclude_filter="addons/*'), 'export_presets.cfg exclude_filter includes "addons/*"')
 	_check(ep_text.contains('include_filter="*.json"'), 'export_presets.cfg has include_filter="*.json"')
 
@@ -1719,6 +1719,7 @@ func _verify_v1533_polish(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	await _verify_v1540_expansion(sim_w, atlas)
 	await _verify_v1550(sim_w, atlas)
 	await _verify_v1560(sim_w, atlas)
+	await _verify_v1570(sim_w, atlas)
 
 
 func _verify_v1540_expansion(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
@@ -2095,4 +2096,91 @@ func _verify_v1560(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	m6.close_coliseum()
 	m6.get_parent().remove_child(m6)
 	m6.queue_free()
+	await process_frame
+
+
+func _verify_v1570(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
+	# 1. Master Proportion Contract: EVERY spawnable fighter renders inside tier band & crystal sits cleanly above head
+	var all_fids: Array[String] = GameProportions.get_all_fighter_ids()
+	_check(all_fids.size() == 32, "v15.7.0 GameProportions tracks all 32 spawnable fighters", "count=%d" % all_fids.size())
+	var bad_h: int = 0
+	var bad_cry: int = 0
+	print("V157_FIGHTER_TABLE:")
+	for fid: String in all_fids:
+		var sp: Dictionary = GameProportions.get_fighter_render_spec(fid)
+		var rh: float = float(sp["rendered_h"])
+		var min_h: float = float(sp["min_h"])
+		var max_h: float = float(sp["max_h"])
+		var cy: float = float(sp["crystal_y_offset"])
+		var head_top: float = rh + float(sp["hover_y"])
+		var gap: float = cy - head_top
+		if rh < min_h - 0.1 or rh > max_h + 0.1:
+			bad_h += 1
+		if gap < 4.0:
+			bad_cry += 1
+		print("  %-18s tier=%-8s raw_h=%4.1f -> ren_h=%4.1f [%4.0f..%4.0f] cry_gap=%4.1fpx" % [fid, str(sp["tier_id"]), float(sp["true_vis_h"]), rh, min_h, max_h, gap])
+	_check(bad_h == 0, "v15.7.0 all 32 fighters render inside canonical tier height bands", "bad=%d" % bad_h)
+	_check(bad_cry == 0, "v15.7.0 all 32 overhead crystals clear head_y cleanly (>=4px gap)", "bad=%d" % bad_cry)
+
+	# 2. Z-layer contract & zero mid-crowd pillars
+	_check(ColiseumArena.get_crowd_column_exclusions().is_empty(), "v15.7.0 mid-crowd foreground pillars removed completely")
+	_check(
+		GameProportions.Z_CROWD < GameProportions.Z_PARAPET
+		and GameProportions.Z_PARAPET < GameProportions.Z_SAND
+		and GameProportions.Z_RINGS < GameProportions.Z_CORPSES
+		and GameProportions.Z_CORPSES < GameProportions.Z_ACTORS_MIN
+		and GameProportions.Z_ACTORS_MAX < GameProportions.Z_VFX
+		and GameProportions.Z_VFX < GameProportions.Z_MARKERS
+		and GameProportions.Z_MARKERS < GameProportions.Z_VIGNETTE
+		and GameProportions.Z_VIGNETTE < GameProportions.Z_OVERLAY,
+		"v15.7.0 GameProportions Z-layer contract strictly ordered"
+	)
+
+	# 3. Dedicated v157_vfx_atlas loads <= 2048x2048 with all 21 clips
+	var vtex: Texture2D = atlas.get_v157_vfx_tex()
+	var vmeta: Dictionary = atlas.get_v157_vfx_meta()
+	var vclips: Dictionary = vmeta.get("clips", {}) as Dictionary
+	_check(vtex != null and vtex.get_width() <= 2048 and vtex.get_height() <= 2048, "v15.7.0 v157_vfx_atlas valid <= 2048x2048", "%dx%d" % [vtex.get_width() if vtex else 0, vtex.get_height() if vtex else 0])
+	_check(vclips.size() >= 20, "v15.7.0 v157_vfx_atlas includes >= 20 skill VFX clips", "clips=%d" % vclips.size())
+	_check(vclips.has("fire_explosion") and vclips.has("golem_laser") and vclips.has("summon_portal") and vclips.has("hunt_arrow") and vclips.has("snare_trap"), "v15.7.0 v157_vfx_atlas wired Fire Effect 2 + native pack VFX")
+
+	# 4. UITheme typography & button floors + wide 20:9 (1200x540) layout check
+	_check(UITheme.MIN_BODY_FONT >= 14 and UITheme.MIN_BUTTON_FONT >= 15 and UITheme.BTN_MIN_H >= 44.0, "v15.7.0 UITheme enforces readable phone font & touch floors")
+	var wvp := SubViewport.new()
+	wvp.size = Vector2i(1200, 540)
+	wvp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(wvp)
+	var m7 := ColiseumModal.new()
+	wvp.add_child(m7)
+	m7.setup(sim_w, atlas, null)
+	m7.visible = true
+	m7.call("_on_select_mode", "4v4_8")
+	m7.call("_show_view", "lobby")
+	m7.call("_apply_safe_margins")
+	await process_frame
+	await process_frame
+	var wsinfo: Dictionary = m7.get_sticky_bar_info()
+	var wsrect: Rect2 = wsinfo.get("rect", Rect2()) as Rect2
+	_check(bool(wsinfo.get("outside_scroll", false)) and wsrect.size.y >= 44.0 and wsrect.end.y <= 541.0, "v15.7.0 4v4 8T StickyActionBar stays inside wide 20:9 (1200x540) bounds", "rect=%s" % str(wsrect))
+	# Verify live VFX spawns using v157_vfx_atlas & clears cleanly on bout finish
+	m7.launch_bout("2v2", 0, 1, "relic_trophy")
+	m7.call("_finish_curtain_to_arena")
+	var an7: ColiseumArena = m7.get("_arena_node") as ColiseumArena
+	an7.skip_walkout()
+	an7.call("_spawn_vfx", "fire_explosion", 320.0, 260.0, 1.0, Color.WHITE, false)
+	an7.call("_spawn_vfx", "golem_laser", 320.0, 260.0, 1.0, Color.WHITE, false)
+	an7.call("_spawn_vfx", "heal_ring", 320.0, 260.0, 1.0, Color.WHITE, false)
+	var clamped_wall: Vector2 = an7.call("_clamp_to_oval", 320.0, 100.0) as Vector2
+	_check(clamped_wall.y >= GameProportions.ARENA_WALL_BASE_Y, "v15.7.0 arena actors clamped strictly below retaining wall base Y", "y=%.1f" % clamped_wall.y)
+	var g7: int = 0
+	while not an7.is_match_done() and g7 < 2600:
+		an7.step_sim(0.05)
+		g7 += 1
+	var dbg7: Dictionary = an7.get_debug_info()
+	_check(an7.is_match_done() and int(dbg7.get("vfx", 1)) == 0, "v15.7.0 bout clears all v157 VFX cleanly on bout_finished", "vfx=%d" % int(dbg7.get("vfx", -1)))
+	m7.close_coliseum()
+	wvp.remove_child(m7)
+	m7.queue_free()
+	root.remove_child(wvp)
+	wvp.queue_free()
 	await process_frame

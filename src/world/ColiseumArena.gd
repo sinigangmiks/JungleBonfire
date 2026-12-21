@@ -40,21 +40,16 @@ const CROWD_MED: int = 108
 const CROWD_HIGH: int = 168
 const SUDDEN_DEATH_TIME: float = 28.0
 
-## Exact foreground stone-column exclusion boxes so spectators never clip through columns.
-const CROWD_COLUMN_EXCLUSIONS: Array[Rect2] = [
-	Rect2(30.0, 99.0, 64.0, 108.0),   # col_0 (62, 152, sc 0.56)
-	Rect2(128.0, 88.0, 56.0, 94.0),   # col_1 (156, 134, sc 0.48)
-	Rect2(456.0, 88.0, 56.0, 94.0),   # col_2 (484, 134, sc 0.48)
-	Rect2(546.0, 99.0, 64.0, 108.0),  # col_3 (578, 152, sc 0.56)
-]
+## v15.7.0: Mid-crowd foreground stone columns REMOVED completely so ZERO spectators phase behind pillars.
+const CROWD_COLUMN_EXCLUSIONS: Array[Rect2] = []
 
 
 static func get_crowd_tier_spec(tier: int) -> Dictionary:
 	var t: int = clampi(tier, 0, 3)
 	return {
-		"rx": OVAL_RX + 96.0 - float(t) * 19.0 - 8.0,
-		"ry": OVAL_RY + 82.0 - float(t) * 14.0 - 5.0,
-		"cy": OVAL_CY - 20.0 + float(t) * 5.0,
+		"rx": OVAL_RX + 98.0 - float(t) * 18.0 - 6.0,
+		"ry": OVAL_RY + 80.0 - float(t) * 13.0 - 4.0,
+		"cy": OVAL_CY - 28.0 + float(t) * 4.5,
 	}
 
 
@@ -264,10 +259,11 @@ class OverheadMarkersNode extends Node2D:
 			var is_sum: bool = bool(u.get("is_summon", false))
 			var is_cap: bool = (si == 0 or si == 1) and (not is_sum)
 			var ux: float = float(u.get("x", 0.0))
-			var head_off: float = (34.0 if is_sum else (52.0 if str(u.get("size_tier", "medium")) == "large" else 44.0))
-			var uy: float = float(u.get("y", 0.0)) - float(u.get("z", 0.0)) - head_off
+			var c_off: float = float(u.get("crystal_y_offset", 52.0))
+			var uy: float = float(u.get("y", 0.0)) - float(u.get("z", 0.0)) - c_off
 			var col: Color = u.get("color", Color.GOLD) as Color
-			var r: float = 2.6 if is_sum else (5.0 if is_cap else 3.8)
+			var base_r: float = float(u.get("crystal_r", 4.0))
+			var r: float = (base_r * 0.78) if is_sum else (base_r + (1.0 if is_cap else 0.0))
 			var d_pts := PackedVector2Array([
 				Vector2(ux, uy - r),
 				Vector2(ux + r * 0.85, uy),
@@ -356,6 +352,8 @@ var _vignette_tex: ImageTexture = null
 var _vfx_tex: Texture2D = null
 var _vfx_clips: Dictionary = {}
 var _vfx_entries: Dictionary = {}
+var _v157_vfx_tex: Texture2D = null
+var _v157_vfx_clips: Dictionary = {}
 var _banners_tex: Texture2D = null
 var _banners_meta: Dictionary = {}
 var _waving_banners_a: Array[Dictionary] = []
@@ -553,9 +551,28 @@ func _ensure_built() -> void:
 	if ResourceLoader.exists(DISPLAY_FONT_PATH):
 		_display_font = load(DISPLAY_FONT_PATH) as Font
 
-	# Ensure OverlayLayer stays strictly ABOVE Y-sorted fighters (z=200..320) & Vignette (z=550)!
+	# Enforce GameProportions Single Arena Z-Layer Contract (z_as_relative = false on ALL layers!)
+	if _backdrop_layer != null:
+		_backdrop_layer.z_index = GameProportions.Z_SKY
+		_backdrop_layer.z_as_relative = false
+	if _crowd_layer != null:
+		_crowd_layer.z_index = GameProportions.Z_CROWD
+		_crowd_layer.z_as_relative = false
+	if _pit_layer != null:
+		_pit_layer.z_index = GameProportions.Z_SAND
+		_pit_layer.z_as_relative = false
+	if _decal_layer != null:
+		_decal_layer.z_index = GameProportions.Z_SAND + 2
+		_decal_layer.z_as_relative = false
+	if _fighter_layer != null:
+		_fighter_layer.z_index = GameProportions.Z_ACTORS_MIN
+		_fighter_layer.z_as_relative = false
+		_fighter_layer.y_sort_enabled = true
+	if _fx_layer != null:
+		_fx_layer.z_index = GameProportions.Z_VFX
+		_fx_layer.z_as_relative = false
 	if _overlay_layer != null:
-		_overlay_layer.z_index = 600
+		_overlay_layer.z_index = GameProportions.Z_OVERLAY
 		_overlay_layer.z_as_relative = false
 
 	_build_vignette_tex()
@@ -636,44 +653,61 @@ func _build_amphitheater_backdrop() -> void:
 	_backdrop_layer.add_child(outer_bowl)
 
 	for ti in range(4):
+		var t_rx: float = OVAL_RX + 98.0 - float(ti) * 18.0
+		var t_ry: float = OVAL_RY + 80.0 - float(ti) * 13.0
+		var t_cy: float = OVAL_CY - 28.0 + float(ti) * 4.5
+		var riser := Polygon2D.new()
+		riser.polygon = _make_ellipse_pts(t_rx + 2.0, t_ry + 2.0, 44, PI, TAU)
+		riser.position = Vector2(OVAL_CX, t_cy + 3.0)
+		riser.color = Color(0.14, 0.095, 0.072)
+		riser.z_index = GameProportions.Z_WALL
+		riser.z_as_relative = false
+		_backdrop_layer.add_child(riser)
 		var t_poly := Polygon2D.new()
-		t_poly.polygon = _make_ellipse_pts(OVAL_RX + 96.0 - float(ti) * 19.0, OVAL_RY + 82.0 - float(ti) * 14.0, 44, PI, TAU)
-		t_poly.position = Vector2(OVAL_CX, OVAL_CY - 20.0 + float(ti) * 5.0)
-		var sh: float = 0.22 + float(ti) * 0.045
-		t_poly.color = Color(sh * 1.18, sh * 0.88, sh * 0.66)
+		t_poly.polygon = _make_ellipse_pts(t_rx, t_ry, 44, PI, TAU)
+		t_poly.position = Vector2(OVAL_CX, t_cy)
+		var sh: float = 0.24 + float(ti) * 0.042
+		t_poly.color = Color(sh * 1.16, sh * 0.90, sh * 0.68)
+		t_poly.z_index = GameProportions.Z_WALL
+		t_poly.z_as_relative = false
 		_backdrop_layer.add_child(t_poly)
 
-	# Stone retaining wall behind pit
+	# Clean low front stone retaining wall separating spectators (Z_CROWD=20) from sand (Z_SAND=40)
 	var wall_top := Polygon2D.new()
-	wall_top.polygon = _make_ellipse_pts(OVAL_RX + 18.0, OVAL_RY + 26.0, 44)
-	wall_top.position = Vector2(OVAL_CX, OVAL_CY - 16.0)
-	wall_top.color = Color(0.36, 0.27, 0.20)
+	wall_top.polygon = _make_ellipse_pts(OVAL_RX + 16.0, OVAL_RY + 22.0, 44, PI, TAU)
+	wall_top.position = Vector2(OVAL_CX, OVAL_CY - 12.0)
+	wall_top.color = Color(0.40, 0.31, 0.23)
+	wall_top.z_index = GameProportions.Z_PARAPET
+	wall_top.z_as_relative = false
 	_backdrop_layer.add_child(wall_top)
 
 	var wall_face := Polygon2D.new()
-	wall_face.polygon = _make_ellipse_pts(OVAL_RX + 14.0, OVAL_RY + 16.0, 44)
-	wall_face.position = Vector2(OVAL_CX, OVAL_CY - 8.0)
-	wall_face.color = Color(0.24, 0.17, 0.13)
+	wall_face.polygon = _make_ellipse_pts(OVAL_RX + 13.0, OVAL_RY + 14.0, 44, PI, TAU)
+	wall_face.position = Vector2(OVAL_CX, OVAL_CY - 5.0)
+	wall_face.color = Color(0.26, 0.19, 0.14)
+	wall_face.z_index = GameProportions.Z_PARAPET
+	wall_face.z_as_relative = false
 	_backdrop_layer.add_child(wall_face)
 
-	# Gothicvania stone colonnade columns flanking the amphitheater!
-	# Drawn at z_index = 12 so CrowdLayer (z=0) stays strictly BEHIND foreground stone faces
-	# while Fighters (y ~ 210..320) and OverlayLayer (z=600) remain cleanly in front.
-	for col_spec in [
-		["col_0", 62.0, 152.0, 0.56],
-		["col_1", 156.0, 134.0, 0.48],
-		["col_2", 484.0, 134.0, 0.48],
-		["col_3", 578.0, 152.0, 0.56],
-	]:
-		var csp := Sprite2D.new()
-		csp.position = Vector2(float(col_spec[1]), float(col_spec[2]))
-		csp.scale = Vector2(float(col_spec[3]), float(col_spec[3]))
-		csp.modulate = Color(0.95, 0.86, 0.72, 0.96)
-		csp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		csp.z_index = 12
-		csp.visible = false
-		_backdrop_layer.add_child(csp)
-		_stage_sprites[str(col_spec[0])] = csp
+	# Recessed left/right arched fighter entrance gates on the low wall (ZERO mid-crowd pillars!)
+	for gx in [66.0, 574.0]:
+		var gate_arch := Polygon2D.new()
+		gate_arch.polygon = _make_ellipse_pts(20.0, 26.0, 16, PI, TAU)
+		gate_arch.position = Vector2(gx, 198.0)
+		gate_arch.color = Color(0.06, 0.04, 0.03)
+		gate_arch.z_index = GameProportions.Z_PARAPET
+		gate_arch.z_as_relative = false
+		_backdrop_layer.add_child(gate_arch)
+		var gate_frame := Line2D.new()
+		gate_frame.points = _make_ellipse_pts(21.0, 27.0, 16, PI, TAU)
+		gate_frame.position = Vector2(gx, 198.0)
+		gate_frame.width = 3.0
+		gate_frame.default_color = Color(0.50, 0.38, 0.28)
+		gate_frame.z_index = GameProportions.Z_PARAPET
+		gate_frame.z_as_relative = false
+		_backdrop_layer.add_child(gate_frame)
+
+	# NOTE: v15.7.0 removed mid-crowd col_0..col_3 columns completely so ZERO spectators clip behind stone!
 
 	# POINTCLAIR gladiator arena props (pillars/shields/braziers)
 	for pr_idx in range(4):
@@ -718,7 +752,8 @@ func _build_amphitheater_backdrop() -> void:
 		bp.polygon = PackedVector2Array([Vector2(-9, 0), Vector2(9, 0), Vector2(9, 26), Vector2(0, 34), Vector2(-9, 26)])
 		bp.position = Vector2(bx, by)
 		bp.color = Color(0.82, 0.22, 0.18) if bx < OVAL_CX else Color(0.22, 0.56, 0.90)
-		bp.z_index = 13
+		bp.z_index = GameProportions.Z_PARAPET + 1
+		bp.z_as_relative = false
 		_backdrop_layer.add_child(bp)
 		var trim := Line2D.new()
 		trim.points = PackedVector2Array([Vector2(-9, 0), Vector2(9, 0), Vector2(9, 26), Vector2(0, 34), Vector2(-9, 26), Vector2(-9, 0)])
@@ -730,14 +765,16 @@ func _build_amphitheater_backdrop() -> void:
 		wflag.scale = Vector2(1.15 if bx < OVAL_CX else -1.15, 1.15)
 		wflag.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		wflag.region_enabled = true
-		wflag.z_index = 13
+		wflag.z_index = GameProportions.Z_PARAPET + 1
+		wflag.z_as_relative = false
 		wflag.visible = false
 		_backdrop_layer.add_child(wflag)
 		var crest_sp := Sprite2D.new()
 		crest_sp.position = Vector2(bx, by + 13.0)
 		crest_sp.scale = Vector2(0.56, 0.56)
 		crest_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		crest_sp.z_index = 14
+		crest_sp.z_index = GameProportions.Z_PARAPET + 2
+		crest_sp.z_as_relative = false
 		crest_sp.visible = false
 		_backdrop_layer.add_child(crest_sp)
 		var b_entry := {"sprite": wflag, "crest": crest_sp, "clip": "flag_tintable" if (bx_i % 2 == 0) else "swallowtail_tintable", "phase": float(bx_i) * 1.1}
@@ -763,7 +800,8 @@ func _build_amphitheater_backdrop() -> void:
 		wsp.scale = Vector2(float(wp_spec[3]), float(wp_spec[3]))
 		wsp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		wsp.region_enabled = true
-		wsp.z_index = 9
+		wsp.z_index = GameProportions.Z_PARAPET + 1
+		wsp.z_as_relative = false
 		wsp.visible = false
 		_backdrop_layer.add_child(wsp)
 		_wing_props.append({"sprite": wsp, "clip": str(wp_spec[0]), "phase": float(_wing_props.size()) * 1.7})
@@ -777,20 +815,23 @@ func _build_amphitheater_backdrop() -> void:
 		stand.size = Vector2(10.0, 14.0)
 		stand.position = Vector2(br_x - 5.0, br_y - 2.0)
 		stand.color = Color(0.20, 0.15, 0.12)
-		stand.z_index = 14
+		stand.z_index = GameProportions.Z_PARAPET + 1
+		stand.z_as_relative = false
 		_backdrop_layer.add_child(stand)
 		var halo := Polygon2D.new()
 		halo.polygon = _make_ellipse_pts(26.0, 16.0, 16)
 		halo.position = Vector2(br_x, br_y - 8.0)
 		halo.color = Color(1.0, 0.62, 0.18, 0.16)
-		halo.z_index = 14
+		halo.z_index = GameProportions.Z_PARAPET + 1
+		halo.z_as_relative = false
 		_backdrop_layer.add_child(halo)
 		var fsp := Sprite2D.new()
 		fsp.position = Vector2(br_x, br_y - 12.0)
 		fsp.scale = Vector2(1.05, 1.05)
 		fsp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		fsp.region_enabled = true
-		fsp.z_index = 15
+		fsp.z_index = GameProportions.Z_PARAPET + 2
+		fsp.z_as_relative = false
 		fsp.visible = false
 		_backdrop_layer.add_child(fsp)
 		_brazier_sprites.append({"sprite": fsp, "halo": halo, "phase": float(bi) * 1.4, "clip": "brazier_fire_1" if (bi % 2 == 0) else "brazier_fire_2"})
@@ -814,13 +855,13 @@ func _build_oval_pit_floor() -> void:
 	var sand_outer := Polygon2D.new()
 	sand_outer.polygon = _make_ellipse_pts(OVAL_RX, OVAL_RY, 48)
 	sand_outer.position = Vector2(OVAL_CX, OVAL_CY)
-	sand_outer.color = Color(0.56, 0.40, 0.24)
+	sand_outer.color = Color(0.54, 0.43, 0.31) # Calmer, warmer desaturated sand for crisp fighter & VFX contrast!
 	_pit_layer.add_child(sand_outer)
 
 	var sand_mid := Polygon2D.new()
 	sand_mid.polygon = _make_ellipse_pts(OVAL_RX - 24.0, OVAL_RY - 8.0, 44)
 	sand_mid.position = Vector2(OVAL_CX, OVAL_CY + 1.0)
-	sand_mid.color = Color(0.68, 0.50, 0.30)
+	sand_mid.color = Color(0.62, 0.50, 0.36)
 	_pit_layer.add_child(sand_mid)
 
 	var sand_hot := Polygon2D.new()
@@ -955,10 +996,6 @@ func _apply_stage_atlas() -> void:
 		bind.call("hills_4", "hills_4")
 		bind.call("church_arch_bg_l", "church_arch_bg")
 		bind.call("church_arch_bg_r", "church_arch_bg")
-		bind.call("col_0", "church_column")
-		bind.call("col_1", "church_column")
-		bind.call("col_2", "church_column")
-		bind.call("col_3", "church_column")
 		bind.call("pc_prop_0", "arena_prop_01")
 		bind.call("pc_prop_1", "arena_prop_09")
 		bind.call("pc_prop_2", "arena_prop_27")
@@ -1047,6 +1084,9 @@ func _clamp_to_oval(px: float, py: float, margin: float = -1.0) -> Vector2:
 	if d2 > 1.0:
 		var inv: float = 1.0 / sqrt(d2)
 		return Vector2(OVAL_CX + dx * inv * rx, OVAL_CY + dy * inv * ry)
+	# Strictly keep all fighters inside oval AND below low front retaining wall base Y!
+	if py < GameProportions.ARENA_WALL_BASE_Y:
+		py = GameProportions.ARENA_WALL_BASE_Y
 	return Vector2(px, py)
 
 
@@ -1234,18 +1274,18 @@ func _build_fx_pools() -> void:
 	_vignette_node.vig_tex = _vignette_tex
 	add_child(_vignette_node)
 
-	# v15.6.0 Teamfight ground-plane rings & overhead pips (1 draw call each!)
+	# v15.6.0 Teamfight ground-plane rings & overhead pips (strict GameProportions Z-layer contract!)
 	_team_rings_node = TeamSignifiersNode.new()
 	_team_rings_node.name = "TeamGroundRings"
 	_team_rings_node.arena = self
-	_team_rings_node.z_index = 25
+	_team_rings_node.z_index = GameProportions.Z_RINGS
 	_team_rings_node.z_as_relative = false
 	_decal_layer.add_child(_team_rings_node)
 
 	_overhead_markers_node = OverheadMarkersNode.new()
 	_overhead_markers_node.name = "TeamOverheadMarkers"
 	_overhead_markers_node.arena = self
-	_overhead_markers_node.z_index = 540
+	_overhead_markers_node.z_index = GameProportions.Z_MARKERS
 	_overhead_markers_node.z_as_relative = false
 	add_child(_overhead_markers_node)
 
@@ -1461,31 +1501,38 @@ func _setup_unit(side: int, data: Dictionary, start_x: float, start_y: float, fa
 	var fid: String = str(data.get("fighter_id", "hero_knight_1"))
 	if not FIGHTER_METRICS.has(fid):
 		fid = "hero_knight_1"
-	var m: Array = FIGHTER_METRICS[fid] as Array
-	var cx: float = float(m[0])
-	var foot_y: float = float(m[1])
-	var vis_h: float = maxf(12.0, float(m[2]))
-	var tgt_h: float = float(m[3])
-	var hover_y: float = float(m[4])
-	# Override exact normalized foot anchor from v154_fighters.json when available!
-	if _manifest.has(fid) and bool((_manifest[fid] as Dictionary).get("packed_v154", false)):
-		var me: Dictionary = _manifest[fid] as Dictionary
-		cx = float(me.get("foot_x", cx))
-		foot_y = float(me.get("foot_y", foot_y))
-	var sz_prof: Dictionary = ColiseumSystem.get_fighter_size_profile(fid)
-	var sc: float = (tgt_h / vis_h) * (1.0 if fid == "spirit_wisp" else clampf(float(sz_prof["scale_mult"]), 0.78, 1.48))
-	if _manifest.has(fid) and bool((_manifest[fid] as Dictionary).get("packed_v154", false)):
-		# Keep large bosses majestic without overflowing the amphitheater ceiling
-		sc = clampf(tgt_h / vis_h, 0.72, 1.32)
-
+	# Master Proportion Contract: drive scale, crystal offset, hurtbox, body, reach, mass & poise
+	# strictly from GameProportions.get_fighter_render_spec(fid)!
+	var pspec: Dictionary = GameProportions.get_fighter_render_spec(fid)
+	var cx: float = float(pspec["cx"])
+	var foot_y: float = float(pspec["foot_y"])
+	var hover_y: float = float(pspec["hover_y"])
+	var sc: float = float(pspec["scale_s"])
+	var is_ranged: bool = bool(pspec["is_ranged"])
 	var arch: Dictionary = ColiseumSystem.pick_archetype(data)
-	var is_ranged: bool = bool(m[5]) or bool(arch.get("ranged", false))
+	is_ranged = is_ranged or bool(arch.get("ranged", false))
 	var stats: Dictionary = data.get("stats", {}) as Dictionary
 	var s_str: float = maxf(4.0, float(stats.get("str", data.get("dmg", 10.0))))
 	var s_agi: float = maxf(4.0, float(stats.get("agi", 10.0)))
 	var max_hp_raw: float = float(data.get("max_hp", 100.0))
 	var is_sum: bool = (side >= 9)
 	var team_id: int = team_override if team_override >= 0 else int(u["team"])
+	u["rendered_h"] = float(pspec["rendered_h"])
+	u["crystal_y_offset"] = float(pspec["crystal_y_offset"])
+	u["crystal_r"] = float(pspec["crystal_r"])
+	u["crystal_gap"] = float(pspec["crystal_gap"])
+	u["shadow_rx"] = float(pspec["shadow_rx"])
+	u["shadow_ry"] = float(pspec["shadow_ry"])
+	u["tier_id"] = str(pspec["tier_id"])
+	var sz_prof: Dictionary = {
+		"tier": str(pspec["tier_id"]),
+		"hurtbox_r": float(pspec["hurtbox_r"]),
+		"body_r": float(pspec["body_r"]),
+		"mass": float(pspec["mass"]),
+		"poise": float(pspec["poise"]),
+		"reach_mult": float(pspec["ratio"]),
+		"speed_mult": clampf(1.16 - (float(pspec["ratio"]) - 0.65) * 0.28, 0.80, 1.18),
+	}
 	var tier_hp_mult: float = 1.28 if str(sz_prof["tier"]) == "large" else (0.82 if str(sz_prof["tier"]) == "small" else 1.0)
 	var norm_hp: float = 48.0 if is_sum else (clampf((160.0 + max_hp_raw * 0.95) * tier_hp_mult, 165.0, 390.0) if side != 2 else 140.0)
 	var norm_dmg: float = 7.5 if is_sum else (clampf(12.0 + s_str * 0.58, 13.0, 26.0) if side != 2 else 13.0)
@@ -1574,8 +1621,10 @@ func _setup_unit(side: int, data: Dictionary, start_x: float, start_y: float, fa
 	(u["fallback"] as ColorRect).color = col
 	(u["fallback"] as ColorRect).modulate = Color.WHITE
 	(u["sprite"] as Sprite2D).modulate = Color.WHITE
-	(u["root"] as Node2D).z_index = int(cl.y)
-	(u["root"] as Node2D).visible = true
+	var rt_s: Node2D = u["root"] as Node2D
+	rt_s.z_as_relative = false
+	rt_s.z_index = clampi(int(cl.y), GameProportions.Z_ACTORS_MIN, GameProportions.Z_ACTORS_MAX)
+	rt_s.visible = true
 	(u["tele_ring"] as Line2D).visible = false
 	_play_clip(side, "run", true)
 
@@ -1589,7 +1638,8 @@ func _hide_unit(side: int) -> void:
 	sp_h.modulate = Color.WHITE
 	(u["fallback"] as ColorRect).modulate = Color.WHITE
 	var rt_h: Node2D = u["root"] as Node2D
-	rt_h.z_index = int(OVAL_CY)
+	rt_h.z_as_relative = false
+	rt_h.z_index = clampi(int(OVAL_CY), GameProportions.Z_ACTORS_MIN, GameProportions.Z_ACTORS_MAX)
 	rt_h.visible = false
 	for ag_d: Dictionary in (u["afterimgs"] as Array):
 		ag_d["life"] = 0.0
@@ -1842,15 +1892,47 @@ func _set_crowd_reaction(state: int, hype_boost: float, dur: float) -> void:
 
 
 func _spawn_vfx(clip: String, wx: float, wy: float, sc: float = 1.0, col: Color = Color.WHITE, flip_x: bool = false) -> void:
-	if _vfx_tex == null or not _vfx_clips.has(clip) or _vfx_pool.is_empty():
+	var vfx_alias: String = clip
+	match clip:
+		"fire_burst", "explosion":
+			vfx_alias = "fire_explosion"
+		"critical_star":
+			vfx_alias = "hit_spark"
+		"melee_slash":
+			vfx_alias = "slash_arc"
+	if _v157_vfx_tex == null and _atlas != null:
+		_v157_vfx_tex = _atlas.get_v157_vfx_tex()
+		_v157_vfx_clips = _atlas.get_v157_vfx_meta().get("clips", {}) as Dictionary
+	var use_v157: bool = (_v157_vfx_tex != null and _v157_vfx_clips.has(vfx_alias))
+	if (not use_v157) and (_vfx_tex == null or not _vfx_clips.has(clip)):
+		return
+	if _vfx_pool.is_empty():
+		return
+	var vd: Dictionary = _vfx_pool[_vfx_cursor]
+	_vfx_cursor = (_vfx_cursor + 1) % _vfx_pool.size()
+	var sp: Sprite2D = vd["sprite"] as Sprite2D
+	if use_v157:
+		var c157: Dictionary = _v157_vfx_clips[vfx_alias] as Dictionary
+		sp.texture = _v157_vfx_tex
+		sp.position = Vector2(roundf(wx), roundf(wy))
+		sp.scale = Vector2(-sc if flip_x else sc, sc)
+		sp.modulate = col
+		sp.region_rect = Rect2(float(c157["x"]), float(c157["y"]), float(c157["cw"]), float(c157["ch"]))
+		sp.visible = true
+		vd["active"] = true
+		vd["clip"] = vfx_alias
+		vd["t"] = 0.0
+		vd["fps"] = float(c157.get("fps", 16.0))
+		vd["frames"] = maxi(1, int(c157.get("frames", 1)))
+		vd["cw"] = float(c157["cw"])
+		vd["ch"] = float(c157["ch"])
+		vd["ex"] = float(c157["x"])
+		vd["ey"] = float(c157["y"])
 		return
 	var meta: Dictionary = _vfx_clips[clip] as Dictionary
 	var ent: Dictionary = _vfx_entries.get(clip, {}) as Dictionary
 	if ent.is_empty():
 		return
-	var vd: Dictionary = _vfx_pool[_vfx_cursor]
-	_vfx_cursor = (_vfx_cursor + 1) % _vfx_pool.size()
-	var sp: Sprite2D = vd["sprite"] as Sprite2D
 	sp.texture = _vfx_tex
 	sp.position = Vector2(roundf(wx), roundf(wy))
 	sp.scale = Vector2(-sc if flip_x else sc, sc)
@@ -2793,7 +2875,8 @@ func _sync_unit_visual(side: int) -> void:
 	var uz: float = roundf(float(u["z"]))
 	var root: Node2D = u["root"] as Node2D
 	root.position = Vector2(ux, uy)
-	root.z_index = (int(uy) - 3) if bool(u["dead"]) else int(uy)
+	root.z_as_relative = false
+	root.z_index = GameProportions.Z_CORPSES if bool(u["dead"]) else clampi(int(uy), GameProportions.Z_ACTORS_MIN, GameProportions.Z_ACTORS_MAX)
 
 	var pivot: Node2D = u["pivot"] as Node2D
 	pivot.position = Vector2(0.0, -uz)
@@ -3195,6 +3278,7 @@ func _clear_combat_fx() -> void:
 	for si in range(9, _units.size()):
 		_hide_unit(si)
 	_flash_alpha = 0.0
+	_hitstop_t = 0.0
 	if _flash_rect != null:
 		_flash_rect.color = Color(1.0, 1.0, 1.0, 0.0)
 
@@ -3273,6 +3357,8 @@ func cleanup_arena() -> void:
 		_overhead_markers_node.arena = null
 	_atlas = null
 	_vfx_tex = null
+	_v157_vfx_tex = null
+	_v157_vfx_clips = {}
 	_manifest = {}
 	_match_data = {}
 	_summary = {}

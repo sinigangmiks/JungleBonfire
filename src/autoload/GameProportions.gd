@@ -1,0 +1,190 @@
+class_name GameProportions
+extends RefCounted
+
+## Living Realms v15.7.0 — Master Proportion, Anchor & Z-Layer Contract.
+## Single source of truth for Arena fighter heights, dynamic overhead crystal gaps,
+## props/crowd scale ratios, strict Z-layer order, and v15.8.0 World baseline ratios.
+
+# ------------------------------------------------------------------------------
+# Viewport & Arena Geometry Constants
+# ------------------------------------------------------------------------------
+const WORLD_VP_W: int = 1280
+const WORLD_VP_H: int = 720
+const ARENA_VP_W: int = 640
+const ARENA_VP_H: int = 360
+
+# Walkable sand pit geometry (strictly BELOW the low front stone retaining wall!)
+const ARENA_WALL_BASE_Y: float = 186.0
+const ARENA_OVAL_CX: float = 320.0
+const ARENA_OVAL_CY: float = 262.0
+const ARENA_OVAL_RX: float = 258.0
+const ARENA_OVAL_RY: float = 72.0
+
+# ------------------------------------------------------------------------------
+# Single Arena Z-Layer Contract (enforce z_as_relative = false on layer roots!)
+# ------------------------------------------------------------------------------
+const Z_SKY: int = 0              # Sky, distant mountains/rim background
+const Z_WALL: int = 10            # Back amphitheater stone wall, recessed upper arches, stepped tiers
+const Z_CROWD: int = 20           # Spectators strictly aligned inside stone step rows (ZERO pillars!)
+const Z_PARAPET: int = 30         # Low front stone retaining wall, side entrance gates, banners, crests, braziers
+const Z_SAND: int = 40            # Walkable sand floor, center medallion, stone curb, decals
+const Z_SHADOWS: int = 48         # Ground contact shadows under all fighters & summons
+const Z_RINGS: int = 50           # TeamSignifiersNode ground rings & rune traps/snares
+const Z_CORPSES: int = 80         # Fallen corpse layer (dimmed, behind living fighters)
+const Z_ACTORS_MIN: int = 100     # ArenaActorsLayer (y_sort_enabled=true) mapped into 100..400
+const Z_ACTORS_MAX: int = 400
+const Z_VFX: int = 420            # ALL fighter attacks, slashes, projectiles, beams, fire, heal, hit sparks
+const Z_MARKERS: int = 460        # OverheadMarkersNode crystals & floating combat text (PARRY!/CRIT!/dmg)
+const Z_CONFETTI: int = 520       # Victory confetti shower
+const Z_VIGNETTE: int = 550       # ArenaVignette / Sudden Death pulse
+const Z_OVERLAY: int = 600        # OverlayLayer / UI HUD / cards
+
+# ------------------------------------------------------------------------------
+# Canonical Arena Fighter Tier Visible Heights (measured trimmed pixels @ 640x360)
+# ------------------------------------------------------------------------------
+const MEDIUM_REF_H: float = 46.0
+
+const TIER_SPECS: Dictionary = {
+	"swarm":    {"min_h": 26.0, "target_h": 28.0, "max_h": 30.0, "ratio": 0.65, "crystal_r": 3.0},
+	"small":    {"min_h": 34.0, "target_h": 36.0, "max_h": 38.0, "ratio": 0.82, "crystal_r": 3.6},
+	"medium":   {"min_h": 44.0, "target_h": 46.0, "max_h": 48.0, "ratio": 1.00, "crystal_r": 4.2},
+	"large":    {"min_h": 56.0, "target_h": 59.0, "max_h": 62.0, "ratio": 1.28, "crystal_r": 5.0},
+	"colossus": {"min_h": 66.0, "target_h": 70.0, "max_h": 74.0, "ratio": 1.50, "crystal_r": 5.8},
+}
+
+const CRYSTAL_GAP_BASE: float = 7.0 # Uniform gap (px) above exact scaled top pixel (feet_y - rendered_h)
+
+# True measured trimmed idle frame-0 bounds for ALL 32 spawnable fighters:
+# [cx, foot_y, true_vis_w, true_vis_h, hover_y, is_ranged, tier_id]
+const FIGHTER_TRUE_BOUNDS: Dictionary = {
+	# Swarm / Tiny (26..30px target)
+	"slime":             [36.0, 38.0, 46.0, 20.0, 0.0, false, "swarm"],
+	"bat":               [35.0, 49.0, 56.0, 35.0, 14.0, false, "swarm"],
+	"imp_red":           [29.0, 41.0, 20.0, 32.0, 0.0, false, "swarm"],
+	"mimic":             [32.0, 47.0, 44.0, 32.0, 0.0, false, "swarm"],
+	"spirit_wisp":       [16.0, 26.0, 10.0, 20.0, 10.0, false, "swarm"],
+	# Small (34..38px target)
+	"huntress_1":        [41.0, 69.0, 34.0, 44.0, 0.0, true, "small"],
+	"huntress_2":        [20.0, 48.0, 34.0, 38.0, 0.0, true, "small"],
+	"gh_archer_green":   [20.0, 48.0, 32.0, 43.0, 0.0, true, "small"],
+	"leaf_ranger":       [58.0, 63.0, 49.0, 44.0, 0.0, true, "small"],
+	# Medium (44..48px target)
+	"hero_knight_1":     [51.5, 83.0, 49.0, 53.0, 0.0, false, "medium"],
+	"hero_knight_2":     [38.0, 62.0, 32.0, 39.0, 0.0, false, "medium"],
+	"medieval_king_1":   [64.5, 83.0, 35.0, 81.0, 0.0, false, "medium"],
+	"medieval_king_2":   [65.5, 71.0, 33.0, 56.0, 0.0, false, "medium"],
+	"medieval_warrior_2":[45.0, 77.0, 28.0, 43.0, 0.0, false, "medium"],
+	"medieval_warrior_3":[53.0, 53.0, 28.0, 40.0, 0.0, false, "medium"],
+	"martial_hero_1":    [30.5, 72.0, 39.0, 54.0, 0.0, false, "medium"],
+	"martial_hero_2":    [28.5, 87.0, 35.0, 58.0, 0.0, false, "medium"],
+	"martial_hero_3":    [68.0, 81.0, 44.0, 39.0, 0.0, false, "medium"],
+	"fl_warrior_1":      [25.0, 40.0, 16.0, 36.0, 0.0, false, "medium"],
+	"wizard":            [68.5, 139.0, 59.0, 88.0, 0.0, true, "medium"],
+	"evil_wizard_1":     [29.0, 70.0, 34.0, 57.0, 0.0, true, "medium"],
+	"evil_wizard_2":     [64.5, 144.0, 59.0, 97.0, 0.0, true, "medium"],
+	"fire_knight":       [58.0, 78.0, 60.0, 44.0, 0.0, false, "medium"],
+	"ground_monk":       [48.0, 44.0, 24.0, 34.0, 0.0, false, "medium"],
+	"water_priestess":   [58.0, 51.0, 28.0, 37.0, 0.0, true, "medium"],
+	"wind_hashashin":    [58.0, 58.0, 34.0, 37.0, 0.0, false, "medium"],
+	"metal_bladekeeper": [56.0, 78.0, 45.0, 42.0, 0.0, false, "medium"],
+	# Large (56..62px target)
+	"demon_axe_red":     [38.0, 55.0, 26.0, 40.0, 0.0, false, "large"],
+	"crystal_mauler":    [58.0, 78.0, 43.0, 39.0, 0.0, false, "large"],
+	"undead_exec":       [58.0, 78.0, 45.0, 62.0, 0.0, false, "large"],
+	# Colossus / Boss (66..74px target)
+	"mecha_golem":       [41.0, 52.0, 48.0, 46.0, 0.0, false, "colossus"],
+	"cthulu":            [74.0, 72.0, 60.0, 63.0, 0.0, false, "colossus"],
+}
+
+# ------------------------------------------------------------------------------
+# Arena Props & Crowd Scale Ratios (relative to MEDIUM_REF_H = 46px)
+# ------------------------------------------------------------------------------
+const CROWD_SPECTATOR_H_RATIO: float = 0.38   # ~17.5px seated spectators
+const PARAPET_WALL_H_RATIO: float = 0.62      # ~28.5px low front retaining wall
+const GATE_ARCH_H_RATIO: float = 1.62         # ~74.5px recessed side fighter gates
+const BANNER_H_RATIO: float = 0.85            # ~39px wall-mounted waving banners
+const CREST_SIZE_RATIO: float = 0.42          # ~19px procedural empire crests
+const BRAZIER_H_RATIO: float = 0.56           # ~26px pier/corner braziers
+
+# ------------------------------------------------------------------------------
+# World Baseline Ratio Table (DOCUMENTED NOW — applied in v15.8.0!)
+# ------------------------------------------------------------------------------
+const WORLD_BASE_RATIOS: Dictionary = {
+	"tile_px": 8.0,
+	"npc_h_px": 14.0,
+	"tree_h_px": 34.0,
+	"house_h_px": 36.0,
+	"dock_w_px": 80.0,
+	"dock_h_px": 80.0,
+	"shipwreck_w_px": 128.0,   # Matches current assets/ocean/shipwreck.png (128x56)
+	"shipwreck_h_px": 56.0,
+	"ship_merchant_w_px": 96.0,
+	"ship_warship_w_px": 136.0, # Exceeds shipwreck silhouette for clear naval hierarchy
+	"ship_pirate_w_px": 112.0,
+	"cliff_relief_px": 24.0,
+	"mountain_peak_h_px": 64.0,
+}
+
+
+static func get_tier_spec(tier_id: String) -> Dictionary:
+	return (TIER_SPECS.get(tier_id, TIER_SPECS["medium"]) as Dictionary)
+
+
+static func get_fighter_bounds(fid: String) -> Array:
+	if FIGHTER_TRUE_BOUNDS.has(fid):
+		return FIGHTER_TRUE_BOUNDS[fid] as Array
+	return FIGHTER_TRUE_BOUNDS["hero_knight_1"] as Array
+
+
+static func get_fighter_render_spec(fid: String) -> Dictionary:
+	var b: Array = get_fighter_bounds(fid)
+	var cx: float = float(b[0])
+	var foot_y: float = float(b[1])
+	var true_vis_w: float = maxf(6.0, float(b[2]))
+	var true_vis_h: float = maxf(8.0, float(b[3]))
+	var hover_y: float = float(b[4])
+	var is_ranged: bool = bool(b[5])
+	var tier_id: String = str(b[6])
+	var tspec: Dictionary = get_tier_spec(tier_id)
+	var target_h: float = float(tspec["target_h"])
+	var sc: float = target_h / true_vis_h
+	var rendered_h: float = true_vis_h * sc
+	var rendered_w: float = true_vis_w * sc
+	var ratio: float = rendered_h / MEDIUM_REF_H
+	var crystal_gap: float = CRYSTAL_GAP_BASE + (1.5 if tier_id == "colossus" else (0.0 if tier_id == "medium" else (-1.0 if tier_id == "swarm" else 0.5)))
+	var crystal_r: float = float(tspec["crystal_r"])
+	return {
+		"fighter_id": fid,
+		"tier_id": tier_id,
+		"cx": cx,
+		"foot_y": foot_y,
+		"true_vis_w": true_vis_w,
+		"true_vis_h": true_vis_h,
+		"hover_y": hover_y,
+		"is_ranged": is_ranged,
+		"scale_s": sc,
+		"target_h": target_h,
+		"min_h": float(tspec["min_h"]),
+		"max_h": float(tspec["max_h"]),
+		"rendered_h": rendered_h,
+		"rendered_w": rendered_w,
+		"ratio": ratio,
+		"hurtbox_r": maxf(10.0, rendered_h * 0.34),
+		"body_r": maxf(9.0, clampf(rendered_w * 0.36, 9.0, 28.0)),
+		"weapon_reach": maxf(36.0, rendered_h * 1.15),
+		"shadow_rx": clampf(rendered_w * 0.42, 9.0, 30.0),
+		"shadow_ry": clampf(rendered_w * 0.16, 4.0, 11.0),
+		"mass": clampf(ratio * ratio, 0.45, 2.40),
+		"poise": clampf((ratio - 0.55) * 0.80, 0.05, 0.72),
+		"crystal_gap": crystal_gap,
+		"crystal_y_offset": rendered_h + hover_y + crystal_gap + crystal_r,
+		"crystal_r": crystal_r,
+	}
+
+
+static func get_all_fighter_ids() -> Array[String]:
+	var out: Array[String] = []
+	for k in FIGHTER_TRUE_BOUNDS.keys():
+		out.append(str(k))
+	out.sort()
+	return out

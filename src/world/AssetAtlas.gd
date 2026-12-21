@@ -50,6 +50,9 @@ var _v154_fighter_meta: Dictionary = {}
 var _v154_banners_tex: Texture2D = null
 var _v154_banners_meta: Dictionary = {}
 var _v154_crest_cache: Dictionary = {}
+var _v157_vfx_tex: Texture2D = null
+var _v157_vfx_meta: Dictionary = {}
+var _v157_vfx_clips_cache: Dictionary = {}
 
 var crown_tex: ImageTexture = null
 var swords_tex: ImageTexture = null
@@ -1472,6 +1475,18 @@ func _load_v154_atlases() -> void:
 	if _v154_banners_tex == null and FileAccess.file_exists("res://assets/arena_kitbash/v154_banners_props.json"):
 		_v154_banners_tex = _load_tex("arena_kitbash/v154_banners_props.png")
 		_v154_banners_meta = _read_json_dict("res://assets/arena_kitbash/v154_banners_props.json")
+	if _v157_vfx_tex == null and FileAccess.file_exists("res://assets/arena_kitbash/v157_vfx_atlas.json"):
+		_v157_vfx_tex = _load_tex("arena_kitbash/v157_vfx_atlas.png")
+		_v157_vfx_meta = _read_json_dict("res://assets/arena_kitbash/v157_vfx_atlas.json")
+		_v157_vfx_clips_cache.clear()
+		var vclips: Dictionary = _v157_vfx_meta.get("clips", {}) as Dictionary
+		for vk in vclips.keys():
+			var cd: Dictionary = vclips[vk] as Dictionary
+			var vat := AtlasTexture.new()
+			vat.atlas = _v157_vfx_tex
+			vat.region = Rect2(float(cd["x"]), float(cd["y"]), float(cd["w"]), float(cd["h"]))
+			vat.filter_clip = true
+			_v157_vfx_clips_cache[str(vk)] = vat
 
 
 func get_v154_fighter_page_tex(page_idx: int) -> Texture2D:
@@ -1555,6 +1570,29 @@ func get_v1531_vfx_tex() -> Texture2D:
 
 func get_v1531_vfx_meta() -> Dictionary:
 	return _v1531_vfx_meta
+
+
+func get_v157_vfx_tex() -> Texture2D:
+	if _v157_vfx_tex == null:
+		_load_v154_atlases()
+	return _v157_vfx_tex
+
+
+func get_v157_vfx_meta() -> Dictionary:
+	if _v157_vfx_meta.is_empty():
+		_load_v154_atlases()
+	return _v157_vfx_meta
+
+
+func get_v157_vfx_clip_tex(clip_key: String) -> Texture2D:
+	if _v157_vfx_tex == null:
+		_load_v154_atlases()
+	return _v157_vfx_clips_cache.get(clip_key, null) as Texture2D
+
+
+func get_v157_vfx_clip_info(clip_key: String) -> Dictionary:
+	var clips: Dictionary = get_v157_vfx_meta().get("clips", {}) as Dictionary
+	return clips.get(clip_key, {}) as Dictionary
 
 
 func get_rpg_icon(key: String) -> Texture2D:

@@ -444,7 +444,7 @@ func _build_ui() -> void:
 	_err_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_err_lbl.clip_text = true
 	_err_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_err_lbl.add_theme_font_size_override("font_size", 10)
+	_err_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
 	_err_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.88))
 	if body_font != null:
 		_err_lbl.add_theme_font_override("font", body_font)
@@ -452,8 +452,8 @@ func _build_ui() -> void:
 	_err_close_btn = Button.new()
 	_err_close_btn.text = "X"
 	_err_close_btn.flat = true
-	_err_close_btn.custom_minimum_size = Vector2(22.0, 20.0)
-	_err_close_btn.add_theme_font_size_override("font_size", 10)
+	_err_close_btn.custom_minimum_size = Vector2(28.0, 26.0)
+	_err_close_btn.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
 	_err_close_btn.add_theme_color_override("font_color", Color(1.0, 0.84, 0.80))
 	_err_close_btn.pressed.connect(dismiss_error_banner)
 	erow.add_child(_err_close_btn)
@@ -471,7 +471,7 @@ func _build_ui() -> void:
 	_unclean_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_unclean_lbl.clip_text = true
 	_unclean_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_unclean_lbl.add_theme_font_size_override("font_size", 9)
+	_unclean_lbl.add_theme_font_size_override("font_size", 13)
 	_unclean_lbl.add_theme_color_override("font_color", Color(0.98, 0.86, 0.56))
 	if body_font != null:
 		_unclean_lbl.add_theme_font_override("font", body_font)
@@ -479,8 +479,8 @@ func _build_ui() -> void:
 	_unclean_close_btn = Button.new()
 	_unclean_close_btn.text = "X"
 	_unclean_close_btn.flat = true
-	_unclean_close_btn.custom_minimum_size = Vector2(20.0, 18.0)
-	_unclean_close_btn.add_theme_font_size_override("font_size", 9)
+	_unclean_close_btn.custom_minimum_size = Vector2(26.0, 24.0)
+	_unclean_close_btn.add_theme_font_size_override("font_size", 13)
 	_unclean_close_btn.add_theme_color_override("font_color", Color(0.98, 0.86, 0.56))
 	_unclean_close_btn.pressed.connect(dismiss_unclean_banner)
 	urow.add_child(_unclean_close_btn)
@@ -506,7 +506,7 @@ func _build_ui() -> void:
 	_strip_lbl.clip_text = true
 	_strip_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_strip_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_strip_lbl.add_theme_font_size_override("font_size", 11)
+	_strip_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
 	_strip_lbl.add_theme_color_override("font_color", Color(0.96, 0.94, 0.86))
 	if body_font != null:
 		_strip_lbl.add_theme_font_override("font", body_font)

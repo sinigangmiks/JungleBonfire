@@ -70,7 +70,7 @@ stretch_mode = 5
 [node name="EraLabel" type="Label" parent="HUDLayer/Root/RealmRibbon/VBox/TopRow"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 12
+theme_override_font_sizes/font_size = 14
 text = "Age of Dawn"
 clip_text = true
 text_overrun_behavior = 3
@@ -97,7 +97,7 @@ stretch_mode = 5
 
 [node name="SeasonLabel" type="Label" parent="HUDLayer/Root/RealmRibbon/VBox/TopRow/DatePill/Row"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 10
+theme_override_font_sizes/font_size = 14
 text = "Y1 · Spring"
 mouse_filter = 2
 
@@ -111,7 +111,7 @@ stretch_mode = 5
 
 [node name="WeatherLabel" type="Label" parent="HUDLayer/Root/RealmRibbon/VBox/TopRow/DatePill/Row"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 10
+theme_override_font_sizes/font_size = 14
 text = "Clear"
 clip_text = true
 text_overrun_behavior = 3
@@ -139,7 +139,7 @@ stretch_mode = 5
 
 [node name="EmpVal" type="Label" parent="HUDLayer/Root/RealmRibbon/VBox/StatsRow/EmpChip"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 14
 text = "12"
 mouse_filter = 2
 
@@ -159,7 +159,7 @@ stretch_mode = 5
 
 [node name="CityVal" type="Label" parent="HUDLayer/Root/RealmRibbon/VBox/StatsRow/CityChip"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 14
 text = "12"
 mouse_filter = 2
 
@@ -179,7 +179,7 @@ stretch_mode = 5
 
 [node name="PopVal" type="Label" parent="HUDLayer/Root/RealmRibbon/VBox/StatsRow/PopChip"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 14
 text = "0"
 mouse_filter = 2
 
@@ -199,7 +199,7 @@ stretch_mode = 5
 
 [node name="WarVal" type="Label" parent="HUDLayer/Root/RealmRibbon/VBox/StatsRow/WarChip"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 14
 text = "0"
 mouse_filter = 2
 
@@ -241,7 +241,7 @@ text = "X"
 [node name="Body" type="Label" parent="HUDLayer/Root/EraPopover/VBox"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 14
 text = "Growth x1.18 · War x0.65 · Dev x1.15"
 autowrap_mode = 3
 
@@ -280,21 +280,21 @@ alignment = 1
 [node name="ColiseumBtn" type="Button" parent="HUDLayer/Root/TopRightPill/ActionRow"]
 custom_minimum_size = Vector2(82, 38)
 layout_mode = 2
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 14
 theme_override_constants/icon_max_width = 18
 text = "Arena"
 
 [node name="DiploBtn" type="Button" parent="HUDLayer/Root/TopRightPill/ActionRow"]
 custom_minimum_size = Vector2(82, 38)
 layout_mode = 2
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 14
 theme_override_constants/icon_max_width = 18
 text = "Realms"
 
 [node name="MenuBtn" type="Button" parent="HUDLayer/Root/TopRightPill/ActionRow"]
 custom_minimum_size = Vector2(82, 38)
 layout_mode = 2
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 14
 theme_override_constants/icon_max_width = 18
 text = "Menu"
 
@@ -310,7 +310,7 @@ mouse_filter = 2
 [node name="FpsLabel" type="Label" parent="HUDLayer/Root/FpsChip"]
 layout_mode = 2
 mouse_filter = 2
-theme_override_font_sizes/font_size = 10
+theme_override_font_sizes/font_size = 14
 text = "-- FPS · --ms | S0 D0 U0 | DC 0"
 horizontal_alignment = 1
 
@@ -365,7 +365,7 @@ alignment = 1
 [node name="ActionBtn" type="Button" parent="HUDLayer/Root/BottomActionPill/ActionRow"]
 custom_minimum_size = Vector2(76, 48)
 layout_mode = 2
-theme_override_font_sizes/font_size = 9
+theme_override_font_sizes/font_size = 14
 theme_override_constants/icon_max_width = 16
 text = "Action"
 icon_alignment = 1
@@ -374,7 +374,7 @@ vertical_icon_alignment = 0
 [node name="DirectorBtn" type="Button" parent="HUDLayer/Root/BottomActionPill/ActionRow"]
 custom_minimum_size = Vector2(76, 48)
 layout_mode = 2
-theme_override_font_sizes/font_size = 9
+theme_override_font_sizes/font_size = 14
 theme_override_constants/icon_max_width = 16
 text = "Auto"
 icon_alignment = 1
@@ -383,7 +383,7 @@ vertical_icon_alignment = 0
 [node name="GraspBtn" type="Button" parent="HUDLayer/Root/BottomActionPill/ActionRow"]
 custom_minimum_size = Vector2(76, 48)
 layout_mode = 2
-theme_override_font_sizes/font_size = 9
+theme_override_font_sizes/font_size = 14
 theme_override_constants/icon_max_width = 16
 text = "Grasp"
 icon_alignment = 1
@@ -392,7 +392,7 @@ vertical_icon_alignment = 0
 [node name="EventsBtn" type="Button" parent="HUDLayer/Root/BottomActionPill/ActionRow"]
 custom_minimum_size = Vector2(76, 48)
 layout_mode = 2
-theme_override_font_sizes/font_size = 9
+theme_override_font_sizes/font_size = 14
 theme_override_constants/icon_max_width = 16
 text = "Powers"
 icon_alignment = 1
@@ -424,7 +424,7 @@ offset_right = 0.0
 offset_bottom = 48.0
 grow_horizontal = 0
 custom_minimum_size = Vector2(126, 48)
-theme_override_font_sizes/font_size = 10
+theme_override_font_sizes/font_size = 14
 text = "Chronicle"
 
 [node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/ChronicleBox"]
@@ -501,7 +501,7 @@ scroll_deadzone = 12
 [node name="Body" type="Label" parent="HUDLayer/Root/InspectorPanel/Margin/VBox/BodyCard/BodyScroll"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 14
 autowrap_mode = 3
 
 [node name="QuickPowersRow" type="HBoxContainer" parent="HUDLayer/Root/InspectorPanel/Margin/VBox"]
@@ -550,7 +550,7 @@ stretch_mode = 5
 [node name="Text" type="Label" parent="HUDLayer/Root/ArmedPill/Row"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 14
 text = "Power · Tap map to cast"
 horizontal_alignment = 1
 clip_text = true
@@ -625,7 +625,7 @@ layout_mode = 2
 
 [node name="MilestonesLbl" type="Label" parent="HUDLayer/Root/DiploDrawer/Margin/MilestonesPill"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 14
 text = "Milestones 0/9"
 horizontal_alignment = 1
 autowrap_mode = 3
@@ -788,7 +788,7 @@ theme_override_constants/separation = 5
 
 [node name="WorldHdr" type="Label" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 10
+theme_override_font_sizes/font_size = 14
 text = "WORLD"
 horizontal_alignment = 0
 
@@ -807,7 +807,7 @@ custom_minimum_size = Vector2(0, 40)
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 1
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 14
 text = "Compact"
 
 [node name="StandardBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox/WorldSizeRow"]
@@ -815,7 +815,7 @@ custom_minimum_size = Vector2(0, 40)
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 1
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 14
 text = "Standard"
 
 [node name="GrandBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox/WorldSizeRow"]
@@ -823,7 +823,7 @@ custom_minimum_size = Vector2(0, 40)
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 1
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 14
 text = "Grand"
 
 [node name="SavesBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
@@ -854,7 +854,7 @@ theme_override_constants/separation = 5
 
 [node name="PerfHdr" type="Label" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 10
+theme_override_font_sizes/font_size = 14
 text = "DISPLAY & AUDIO"
 horizontal_alignment = 0
 
@@ -897,7 +897,7 @@ custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 1
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 14
 text = "Music: ON"
 
 [node name="SfxBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/AudioRow"]
@@ -905,7 +905,7 @@ custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 1
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 14
 text = "SFX: ON"
 
 [node name="FooterRow" type="HBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
@@ -916,8 +916,8 @@ alignment = 2
 [node name="VersionLbl" type="Label" parent="HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 11
-text = "v15.6.0"
+theme_override_font_sizes/font_size = 14
+text = "v15.7.0"
 
 [node name="UpdateBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow"]
 custom_minimum_size = Vector2(154, 48)
@@ -1045,9 +1045,9 @@ offset_right = -14.0
 offset_bottom = -8.0
 grow_horizontal = 0
 grow_vertical = 0
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 14
 theme_override_colors/font_color = Color(0.84, 0.86, 0.9, 0.58)
-text = "v15.6.0"
+text = "v15.7.0"
 horizontal_alignment = 2
 
 [node name="UpdateModal" parent="HUDLayer" instance=ExtResource("3_upd")]

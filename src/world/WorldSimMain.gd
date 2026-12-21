@@ -457,6 +457,9 @@ func _ready() -> void:
 	_apply_perf_mode(_perf_mode, false)
 	_apply_graphics_quality(_graphics_quality, false)
 	_apply_shake_level(_shake_level, false)
+	var hud_root: Control = get_node_or_null("HUDLayer/Root") as Control
+	if hud_root != null:
+		hud_root.theme = UITheme.build_shared_theme()
 	_update_world_size_btns()
 	_update_audio_btns()
 	_update_hud_edge_btn()
@@ -1479,7 +1482,7 @@ func _apply_v13_styling() -> void:
 	_pop_lbl.add_theme_color_override("font_color", PixelTheme.COL_EMERALD)
 	_war_lbl.add_theme_font_override("font", body_semi)
 	_war_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
-	_fps_lbl.add_theme_font_size_override("font_size", 11)
+	_fps_lbl.add_theme_font_size_override("font_size", 14)
 	_fps_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
 	_insp_title.add_theme_font_override("font", disp_f)
 	PixelTheme.apply_responsive_label(_insp_title)
@@ -1811,7 +1814,7 @@ func _build_studio_overlays() -> void:
 		_insp_wpn_lbl = Label.new()
 		_insp_wpn_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_insp_wpn_lbl.add_theme_font_override("font", PixelTheme.get_body_font_semi())
-		_insp_wpn_lbl.add_theme_font_size_override("font_size", 10)
+		_insp_wpn_lbl.add_theme_font_size_override("font_size", 14)
 		_insp_wpn_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT)
 		wrow.add_child(_insp_wpn_lbl)
 		_insp_wpn_pill.add_child(wrow)
@@ -1835,7 +1838,7 @@ func _build_studio_overlays() -> void:
 		_insp_goal_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_insp_goal_lbl.clip_text = true
 		_insp_goal_lbl.add_theme_font_override("font", PixelTheme.get_body_font_semi())
-		_insp_goal_lbl.add_theme_font_size_override("font_size", 10)
+		_insp_goal_lbl.add_theme_font_size_override("font_size", 14)
 		_insp_goal_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
 		grow.add_child(_insp_goal_lbl)
 		_insp_goal_pill.add_child(grow)
@@ -1872,7 +1875,7 @@ func _build_studio_overlays() -> void:
 		_insp_creed_pill.visible = false
 		_insp_creed_pill.add_theme_stylebox_override("panel", PixelTheme.make_9p("frame_subcard_9p.png", 9.0, 8.0, 3.0))
 		_insp_creed_lbl = Label.new()
-		_insp_creed_lbl.add_theme_font_size_override("font_size", 9)
+		_insp_creed_lbl.add_theme_font_size_override("font_size", 14)
 		_insp_creed_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT)
 		PixelTheme.apply_responsive_label(_insp_creed_lbl, 290.0, true)
 		_insp_creed_pill.add_child(_insp_creed_lbl)
@@ -1895,7 +1898,7 @@ func _build_studio_overlays() -> void:
 		_insp_relic_lbl = Label.new()
 		_insp_relic_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_insp_relic_lbl.add_theme_font_override("font", PixelTheme.get_body_font_semi())
-		_insp_relic_lbl.add_theme_font_size_override("font_size", 9)
+		_insp_relic_lbl.add_theme_font_size_override("font_size", 14)
 		_insp_relic_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
 		PixelTheme.apply_responsive_label(_insp_relic_lbl)
 		rrow.add_child(_insp_relic_lbl)
@@ -1910,7 +1913,7 @@ func _build_studio_overlays() -> void:
 		_insp_arena_lbl.visible = false
 		_insp_arena_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_insp_arena_lbl.add_theme_font_override("font", PixelTheme.get_body_font_semi())
-		_insp_arena_lbl.add_theme_font_size_override("font_size", 10)
+		_insp_arena_lbl.add_theme_font_size_override("font_size", 14)
 		_insp_arena_lbl.add_theme_color_override("font_color", PixelTheme.COL_AMBER)
 		PixelTheme.apply_responsive_label(_insp_arena_lbl)
 		stats_hdr.add_child(_insp_arena_lbl)
@@ -1918,7 +1921,7 @@ func _build_studio_overlays() -> void:
 		_insp_stats_toggle_btn.visible = false
 		_insp_stats_toggle_btn.text = "Stats ▾"
 		_insp_stats_toggle_btn.custom_minimum_size = Vector2(88, 34)
-		_insp_stats_toggle_btn.add_theme_font_size_override("font_size", 10)
+		_insp_stats_toggle_btn.add_theme_font_size_override("font_size", 14)
 		_insp_stats_toggle_btn.pressed.connect(func() -> void:
 			_insp_stats_expanded = not _insp_stats_expanded
 			_apply_insp_stats_collapse()
@@ -1949,14 +1952,14 @@ func _build_studio_overlays() -> void:
 			var sl := Label.new()
 			sl.text = stat_names[si]
 			sl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			sl.add_theme_font_size_override("font_size", 8)
+			sl.add_theme_font_size_override("font_size", 14)
 			sl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 			st_v.add_child(sl)
 			var sv := Label.new()
 			sv.text = "10"
 			sv.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			sv.add_theme_font_override("font", PixelTheme.get_body_font_semi())
-			sv.add_theme_font_size_override("font_size", 11)
+			sv.add_theme_font_size_override("font_size", 14)
 			sv.add_theme_color_override("font_color", stat_cols[si])
 			st_v.add_child(sv)
 			_insp_stat_vals.append(sv)
@@ -1987,7 +1990,7 @@ func _build_studio_overlays() -> void:
 			_insp_details_lbl = Label.new()
 			_insp_details_lbl.visible = false
 			_insp_details_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_insp_details_lbl.add_theme_font_size_override("font_size", 10)
+			_insp_details_lbl.add_theme_font_size_override("font_size", 14)
 			_insp_details_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 			PixelTheme.apply_responsive_label(_insp_details_lbl, 286.0, true)
 			body_wrap.add_child(_insp_details_lbl)
@@ -2009,7 +2012,7 @@ func _build_studio_overlays() -> void:
 	_toast_lbl = Label.new()
 	_toast_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_toast_lbl.add_theme_font_override("font", PixelTheme.get_body_font_semi())
-	_toast_lbl.add_theme_font_size_override("font_size", 11)
+	_toast_lbl.add_theme_font_size_override("font_size", 14)
 	_toast_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT)
 	_toast_pill.add_child(_toast_lbl)
 	_hud_root.add_child(_toast_pill)
@@ -2059,7 +2062,7 @@ func _build_studio_overlays() -> void:
 	foot.add_theme_constant_override("separation", 8)
 	_saves_storage_lbl = Label.new()
 	_saves_storage_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_saves_storage_lbl.add_theme_font_size_override("font_size", 11)
+	_saves_storage_lbl.add_theme_font_size_override("font_size", 14)
 	_saves_storage_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 	foot.add_child(_saves_storage_lbl)
 
@@ -2091,7 +2094,7 @@ func _build_studio_overlays() -> void:
 	_hover_chip.add_theme_stylebox_override("panel", PixelTheme.make_9p("frame_subcard_9p.png", 8.0, 9.0, 4.0, PixelTheme.COL_BG_DARK, PixelTheme.COL_HAIRLINE_GOLD))
 	_hover_lbl = Label.new()
 	_hover_lbl.add_theme_font_override("font", PixelTheme.get_body_font_semi())
-	_hover_lbl.add_theme_font_size_override("font_size", 10)
+	_hover_lbl.add_theme_font_size_override("font_size", 14)
 	_hover_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT)
 	PixelTheme.apply_responsive_label(_hover_lbl, 240.0, false)
 	_hover_chip.add_child(_hover_lbl)
@@ -2800,7 +2803,7 @@ func _build_saves_pool() -> void:
 		PixelTheme.apply_responsive_label(name_l)
 		info_box.add_child(name_l)
 		var sub_l := Label.new()
-		sub_l.add_theme_font_size_override("font_size", 10)
+		sub_l.add_theme_font_size_override("font_size", 14)
 		PixelTheme.apply_responsive_label(sub_l)
 		info_box.add_child(sub_l)
 		row.add_child(info_box)
@@ -2933,7 +2936,7 @@ func _build_speed_buttons() -> void:
 		btn.custom_minimum_size = Vector2(44, 38)
 		btn.add_theme_constant_override("icon_max_width", 16)
 		btn.add_theme_font_override("font", PixelTheme.get_body_font_semi())
-		btn.add_theme_font_size_override("font_size", 11)
+		btn.add_theme_font_size_override("font_size", 14)
 		var spd: float = speeds[i]
 		btn.pressed.connect(func() -> void:
 			_bounce_btn(btn)
@@ -2957,7 +2960,7 @@ func _build_lens_buttons() -> void:
 		btn.custom_minimum_size = Vector2(52, 38)
 		btn.add_theme_constant_override("icon_max_width", 15)
 		btn.add_theme_font_override("font", PixelTheme.get_body_font_semi())
-		btn.add_theme_font_size_override("font_size", 10)
+		btn.add_theme_font_size_override("font_size", 14)
 		var lv: int = int(d[2])
 		btn.pressed.connect(func() -> void:
 			_bounce_btn(btn)
@@ -3096,7 +3099,7 @@ func _build_powers_dock() -> void:
 		tb.custom_minimum_size = Vector2(0, 42)
 		tb.add_theme_constant_override("icon_max_width", 18)
 		tb.add_theme_font_override("font", PixelTheme.get_body_font_semi())
-		tb.add_theme_font_size_override("font_size", 11)
+		tb.add_theme_font_size_override("font_size", 14)
 		var cap_tab: String = tab_name
 		tb.pressed.connect(func() -> void:
 			_bounce_btn(tb)
@@ -3115,7 +3118,7 @@ func _build_powers_dock() -> void:
 	_powers_log_btn.custom_minimum_size = Vector2(68, 42)
 	_powers_log_btn.add_theme_constant_override("icon_max_width", 16)
 	_powers_log_btn.add_theme_font_override("font", PixelTheme.get_body_font_semi())
-	_powers_log_btn.add_theme_font_size_override("font_size", 11)
+	_powers_log_btn.add_theme_font_size_override("font_size", 14)
 	_style_toggle_btn(_powers_log_btn, false)
 	_powers_log_btn.pressed.connect(func() -> void:
 		_bounce_btn(_powers_log_btn)
@@ -3133,7 +3136,7 @@ func _build_powers_dock() -> void:
 		btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
 		btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		btn.expand_icon = false
-		btn.add_theme_font_size_override("font_size", 10)
+		btn.add_theme_font_size_override("font_size", 14)
 		btn.add_theme_color_override("icon_normal_color", Color.WHITE)
 		var ring := _ChargeRingOverlay.new()
 		ring.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -3226,7 +3229,7 @@ func _build_inspector_quick_powers() -> void:
 		btn.custom_minimum_size = Vector2(0, 44)
 		btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-		btn.add_theme_font_size_override("font_size", 9)
+		btn.add_theme_font_size_override("font_size", 14)
 		var slot: int = i
 		btn.pressed.connect(func() -> void:
 			_bounce_btn(btn)
@@ -3663,7 +3666,7 @@ func _build_chronicle_pool() -> void:
 		btn.custom_minimum_size = Vector2(0, 28)
 		btn.clip_text = true
 		btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		btn.add_theme_font_size_override("font_size", 11)
+		btn.add_theme_font_size_override("font_size", 14)
 		btn.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
 		var slot_idx: int = i
 		btn.pressed.connect(func() -> void:
@@ -3722,7 +3725,7 @@ func _ensure_chronicle_search_slot(idx: int) -> Dictionary:
 		btn.custom_minimum_size = Vector2(0, 34)
 		btn.clip_text = true
 		btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		btn.add_theme_font_size_override("font_size", 11)
+		btn.add_theme_font_size_override("font_size", 14)
 		btn.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
 		_wire_scroll_safe_btn(btn, _chronicle_scroll, func() -> void:
 			if slot_i < 0 or slot_i >= _chronicle_search_pool.size():

@@ -786,26 +786,21 @@ func _make_heading_label(text: String, font_sz: int, col: Color = PixelTheme.COL
 	var lbl := Label.new()
 	lbl.text = text
 	lbl.add_theme_font_override("font", PixelTheme.get_display_font_bold() if bold else PixelTheme.get_display_font())
-	lbl.add_theme_font_size_override("font_size", font_sz)
+	lbl.add_theme_font_size_override("font_size", maxi(font_sz, UITheme.FONT_BADGE))
 	lbl.add_theme_color_override("font_color", col)
 	lbl.clip_text = true
 	lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	return lbl
 
 
-func _make_btn(text: String, min_w: float = 84.0, min_h: float = 48.0, gold: bool = false, font_sz: int = 12) -> Button:
+func _make_btn(text: String, min_w: float = 84.0, min_h: float = UITheme.BTN_MIN_H, gold: bool = false, font_sz: int = UITheme.MIN_BUTTON_FONT) -> Button:
 	var btn := Button.new()
 	btn.text = text
-	btn.custom_minimum_size = Vector2(min_w, min_h)
+	btn.custom_minimum_size = Vector2(min_w, maxf(min_h, UITheme.BTN_MIN_H))
 	btn.focus_mode = Control.FOCUS_NONE
 	btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	UITheme.style_button(btn, "primary" if gold else "secondary", maxi(font_sz, UITheme.MIN_BUTTON_FONT), maxf(min_h, UITheme.BTN_MIN_H))
 	btn.add_theme_font_override("font", PixelTheme.get_body_font_semi())
-	btn.add_theme_font_size_override("font_size", font_sz)
-	if gold:
-		btn.add_theme_stylebox_override("normal", PixelTheme.make_solid_gold_btn_box())
-		btn.add_theme_stylebox_override("hover", PixelTheme.make_solid_gold_btn_box())
-		btn.add_theme_color_override("font_color", PixelTheme.COL_TEXT_DARK)
-		btn.add_theme_color_override("font_hover_color", PixelTheme.COL_TEXT_DARK)
 	return btn
 
 
@@ -929,14 +924,14 @@ func _build_arena_view() -> void:
 	_tow_wrap.add_child(tow_pips_row)
 	_tow_pips_a = Label.new()
 	_tow_pips_a.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_tow_pips_a.add_theme_font_size_override("font_size", 10)
-	_tow_pips_a.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT)
+	_tow_pips_a.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+	_tow_pips_a.add_theme_color_override("font_color", UITheme.COL_GOLD_TEXT)
 	_tow_pips_a.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tow_pips_row.add_child(_tow_pips_a)
 	_tow_pips_b = Label.new()
 	_tow_pips_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_tow_pips_b.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_tow_pips_b.add_theme_font_size_override("font_size", 10)
+	_tow_pips_b.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
 	_tow_pips_b.add_theme_color_override("font_color", PixelTheme.COL_SKY)
 	_tow_pips_b.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tow_pips_row.add_child(_tow_pips_b)
@@ -988,7 +983,7 @@ func _build_arena_view() -> void:
 	_ticker_lbl.text = "Tap the sand pit to strike · Choose hazard below"
 	_ticker_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_ticker_lbl.add_theme_font_override("font", PixelTheme.get_body_font_semi())
-	_ticker_lbl.add_theme_font_size_override("font_size", 11)
+	_ticker_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
 	_ticker_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT)
 	_ticker_lbl.clip_text = true
 	_ticker_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -1099,7 +1094,7 @@ func _build_fighter_hud(parent: HBoxContainer, is_left: bool) -> Dictionary:
 
 	var empire_lbl := Label.new()
 	empire_lbl.text = "Empire"
-	empire_lbl.add_theme_font_size_override("font_size", 11)
+	empire_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
 	empire_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 	empire_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if is_left else HORIZONTAL_ALIGNMENT_RIGHT
 	empire_lbl.clip_text = true
@@ -1124,7 +1119,7 @@ func _build_fighter_hud(parent: HBoxContainer, is_left: bool) -> Dictionary:
 	hp_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hp_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	hp_lbl.add_theme_font_override("font", PixelTheme.get_combat_font())
-	hp_lbl.add_theme_font_size_override("font_size", 11)
+	hp_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
 	hp_lbl.add_theme_color_override("font_color", Color.WHITE)
 	hp_lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.01, 0.005, 1.0))
 	hp_lbl.add_theme_constant_override("outline_size", 4)
@@ -1217,7 +1212,7 @@ func _build_lobby_view() -> void:
 	var hdr := HBoxContainer.new()
 	hdr.add_theme_constant_override("separation", 8)
 	vb.add_child(hdr)
-	var title := _make_heading_label("THE GRAND COLISEUM", 20, PixelTheme.COL_GOLD, true)
+	var title := _make_heading_label("THE GRAND COLISEUM", UITheme.FONT_TITLE, UITheme.COL_GOLD_TEXT, true)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(title)
 	_lobby_tab_setup_btn = _make_btn("Setup", 78.0, 40.0, true, 12)
@@ -1300,7 +1295,7 @@ func _build_lobby_view() -> void:
 
 	_lobby_note_lbl = Label.new()
 	_lobby_note_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_lobby_note_lbl.add_theme_font_size_override("font_size", 12)
+	_lobby_note_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BODY)
 	_lobby_note_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 	_lobby_note_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	setup_vb.add_child(_lobby_note_lbl)
@@ -1325,7 +1320,7 @@ func _build_lobby_view() -> void:
 
 	_stake_desc_lbl = Label.new()
 	_stake_desc_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_stake_desc_lbl.add_theme_font_size_override("font_size", 12)
+	_stake_desc_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BODY)
 	_stake_desc_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
 	_stake_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	setup_vb.add_child(_stake_desc_lbl)
@@ -1423,7 +1418,7 @@ func _build_fighter_card(parent: HBoxContainer, side: int) -> Dictionary:
 	cname_row.add_child(name_lbl)
 
 	var meta_lbl := Label.new()
-	meta_lbl.add_theme_font_size_override("font_size", 13)
+	meta_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
 	meta_lbl.add_theme_constant_override("line_spacing", 3)
 	meta_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 	meta_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1448,12 +1443,12 @@ func _build_fighter_card(parent: HBoxContainer, side: int) -> Dictionary:
 	hero_row.add_theme_constant_override("separation", 6)
 	vbox.add_child(hero_row)
 
-	var prev_hero: Button = _make_btn("< Prev Hero", 90.0, 38.0, false, 12)
+	var prev_hero: Button = _make_btn("< Prev Hero", 94.0, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
 	prev_hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	prev_hero.pressed.connect(_on_cycle_hero.bind(side, -1))
 	hero_row.add_child(prev_hero)
 
-	var next_hero: Button = _make_btn("Next Hero >", 90.0, 38.0, false, 12)
+	var next_hero: Button = _make_btn("Next Hero >", 94.0, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
 	next_hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	next_hero.pressed.connect(_on_cycle_hero.bind(side, 1))
 	hero_row.add_child(next_hero)
@@ -1483,7 +1478,7 @@ func _build_ladder_widget(parent: VBoxContainer) -> Dictionary:
 	hdr.text = "TOURNAMENT BRACKET"
 	hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hdr.add_theme_font_override("font", PixelTheme.get_body_font_semi())
-	hdr.add_theme_font_size_override("font_size", 12)
+	hdr.add_theme_font_size_override("font_size", 14)
 	hdr.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
 	wrap.add_child(hdr)
 
@@ -1505,7 +1500,7 @@ func _build_ladder_widget(parent: VBoxContainer) -> Dictionary:
 		col_hdr.text = "R%d" % (ci + 1)
 		col_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		col_hdr.add_theme_font_override("font", PixelTheme.get_body_font_semi())
-		col_hdr.add_theme_font_size_override("font_size", 11)
+		col_hdr.add_theme_font_size_override("font_size", 14)
 		col_hdr.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 		col_v.add_child(col_hdr)
 
@@ -1520,13 +1515,13 @@ func _build_ladder_widget(parent: VBoxContainer) -> Dictionary:
 			box.add_child(sv)
 
 			var la := Label.new()
-			la.add_theme_font_size_override("font_size", 12)
+			la.add_theme_font_size_override("font_size", 14)
 			la.clip_text = true
 			la.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 			sv.add_child(la)
 
 			var lb := Label.new()
-			lb.add_theme_font_size_override("font_size", 12)
+			lb.add_theme_font_size_override("font_size", 14)
 			lb.clip_text = true
 			lb.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 			sv.add_child(lb)
@@ -1736,7 +1731,7 @@ func _build_fallout_view() -> void:
 	_fallout_stats_lbl = Label.new()
 	_fallout_stats_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_fallout_stats_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_fallout_stats_lbl.add_theme_font_size_override("font_size", 13)
+	_fallout_stats_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BODY)
 	_fallout_stats_lbl.add_theme_constant_override("line_spacing", 3)
 	_fallout_stats_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT)
 	_fallout_stats_lbl.visible = false
@@ -1848,7 +1843,7 @@ func _build_curtain_view() -> void:
 	var hint := Label.new()
 	hint.text = "Tap anywhere to enter immediately"
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.add_theme_font_size_override("font_size", 11)
+	hint.add_theme_font_size_override("font_size", 14)
 	hint.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 	vb.add_child(hint)
 
@@ -2184,7 +2179,7 @@ func _build_team_strips(parent: HBoxContainer, is_left: bool, out_arr: Array[Dic
 		nm.custom_minimum_size = Vector2(68.0, 0.0)
 		nm.clip_text = true
 		nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		nm.add_theme_font_size_override("font_size", 10)
+		nm.add_theme_font_size_override("font_size", 14)
 		nm.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
 		nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if is_left else HORIZONTAL_ALIGNMENT_RIGHT
 		var bar := ProgressBar.new()

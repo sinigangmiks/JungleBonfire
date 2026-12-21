@@ -58,6 +58,19 @@ var _dimmer: ColorRect = null
 var _lobby_view: Control = null
 var _lobby_margin: MarginContainer = null
 var _lobby_panel: PanelContainer = null
+var _lobby_scroll: ScrollContainer = null
+var _sticky_cta_bar: PanelContainer = null
+var _lobby_tab_setup_btn: Button = null
+var _lobby_tab_bracket_btn: Button = null
+var _lobby_setup_section: VBoxContainer = null
+var _lobby_tab_mode: String = "setup"
+var _tow_wrap: VBoxContainer = null
+var _tow_bar_a: ColorRect = null
+var _tow_bar_b: ColorRect = null
+var _tow_pips_a: Label = null
+var _tow_pips_b: Label = null
+var _view_tweens: Dictionary = {}
+var _last_tow_state: Dictionary = {}
 var _arena_view: Control = null
 var _arena_hud_margin: MarginContainer = null
 var _bottom_dock_wrap: HBoxContainer = null
@@ -234,12 +247,26 @@ func get_draft_mode() -> String:
 func quick_start() -> bool:
 	_ensure_built()
 	_refresh_kingdom_choices()
-	var modes: Array[String] = ["2v2", "3v3", "4v4", "2v2_4", "3v3_4", "1v1"]
-	var pick_idx: int = posmod(int(Time.get_ticks_msec() / 100), modes.size())
-	var m: String = modes[pick_idx]
-	var ka: int = _kingdom_choices[0] if _kingdom_choices.size() > 0 else 0
-	var kb: int = _kingdom_choices[1] if _kingdom_choices.size() > 1 else -100
-	return launch_bout(m, ka, kb, _selected_stake, posmod(pick_idx * 3, 8), posmod(pick_idx * 5 + 2, 8))
+	# Strictly preserve user's selected mode, bracket size, stake, draft mode, and chosen empires.
+	# Only auto-fill missing/unassigned slots before launching cleanly.
+	var m: String = _selected_mode if not _selected_mode.is_empty() else "1v1"
+	var stk: String = _selected_stake if not _selected_stake.is_empty() else "relic_trophy"
+	var ka: int = 0
+	var kb: int = -100
+	if _kingdom_choices.size() > 0:
+		ka = _kingdom_choices[posmod(_pick_idx_a, _kingdom_choices.size())]
+	if _kingdom_choices.size() > 1:
+		var bi: int = posmod(_pick_idx_b, _kingdom_choices.size())
+		if bi == posmod(_pick_idx_a, _kingdom_choices.size()):
+			bi = posmod(bi + 1, _kingdom_choices.size())
+		kb = _kingdom_choices[bi]
+	var oa: int = _hero_offset_a
+	var ob: int = _hero_offset_b
+	if _draft_mode == "auto" and oa == 0 and ob == 0:
+		var seed_t: int = posmod(int(Time.get_ticks_msec() / 100), 6)
+		oa = seed_t
+		ob = posmod(seed_t + 2, 6)
+	return launch_bout(m, ka, kb, stk, oa, ob)
 
 
 func is_open() -> bool:
@@ -327,8 +354,11 @@ func close_coliseum() -> void:
 	_is_open = false
 	_in_arena = false
 	visible = false
-	if _audio != null and _audio.has_method("play_sfx"):
-		_audio.play_sfx("ui_back", 0.0, -7.0)
+	if _audio != null:
+		if _audio.has_method("reset_music_duck"):
+			_audio.reset_music_duck()
+		if _audio.has_method("play_sfx"):
+			_audio.play_sfx("ui_back", 0.0, -7.0)
 	if was_open:
 		coliseum_closed.emit(results_copy)
 
@@ -439,6 +469,8 @@ func _start_current_bracket_match() -> bool:
 
 	if _audio != null and _audio.has_method("reset_cooldowns"):
 		_audio.reset_cooldowns()
+	if _audio != null and _audio.has_method("reset_music_duck"):
+		_audio.reset_music_duck()
 	if _sub_vp != null:
 		_sub_vp.process_mode = Node.PROCESS_MODE_INHERIT
 		_sub_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -653,24 +685,101 @@ func _apply_safe_margins() -> void:
 		_walkout_bar.offset_bottom = 68.0
 
 
+func _cancel_view_tween(node: Control) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	var nid: int = node.get_instance_id()
+	if _view_tweens.has(nid):
+		var old_tw: Tween = _view_tweens[nid] as Tween
+		if old_tw != null and is_instance_valid(old_tw):
+			old_tw.kill()
+		_view_tweens.erase(nid)
+
+
+func _soft_fade_node(node: Control, slide_y: float = 10.0, dur: float = 0.18) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	_cancel_view_tween(node)
+	var nid: int = node.get_instance_id()
+	if not is_inside_tree():
+		node.modulate.a = 1.0
+		return
+	node.modulate.a = 0.0
+	var tw: Tween = create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	tw.tween_property(node, "modulate:a", 1.0, dur)
+	if absf(slide_y) > 0.1 and node is PanelContainer:
+		var base_y: float = node.position.y
+		node.position.y = base_y + slide_y
+		tw.set_parallel(true)
+		tw.tween_property(node, "position:y", base_y, dur + 0.02)
+	_view_tweens[nid] = tw
+
+
+func get_active_view_tween_count() -> int:
+	var alive: int = 0
+	for k in _view_tweens.keys():
+		var tw: Tween = _view_tweens[k] as Tween
+		if tw != null and is_instance_valid(tw) and tw.is_running():
+			alive += 1
+	return alive
+
+
+func get_sticky_bar_info() -> Dictionary:
+	var outside_scroll: bool = false
+	if _sticky_cta_bar != null and _lobby_scroll != null:
+		outside_scroll = not _lobby_scroll.is_ancestor_of(_sticky_cta_bar)
+	var rect: Rect2 = _sticky_cta_bar.get_global_rect() if _sticky_cta_bar != null else Rect2()
+	return {
+		"exists": _sticky_cta_bar != null,
+		"outside_scroll": outside_scroll,
+		"rect": rect,
+		"visible": _sticky_cta_bar.visible if _sticky_cta_bar != null else false,
+	}
+
+
+func get_tug_of_war_state() -> Dictionary:
+	return _last_tow_state.duplicate(true)
+
+
 func _show_view(which: String) -> void:
 	var show_arena: bool = (which == "arena")
 	var show_fallout: bool = (which == "fallout")
 	var show_curtain: bool = (which == "curtain")
+	var show_lobby: bool = (which == "lobby")
 	# Keep dimmed vignetted arena visible behind Fallout instead of opaque black void!
 	if _dimmer != null:
 		_dimmer.visible = not show_arena and not show_curtain
 		_dimmer.color = Color(0.035, 0.022, 0.015, 0.56) if show_fallout else Color(0.035, 0.024, 0.016, 0.92)
 	if _lobby_view != null:
-		_lobby_view.visible = (which == "lobby")
+		var was_l: bool = _lobby_view.visible
+		_lobby_view.visible = show_lobby
+		if show_lobby and not was_l:
+			_soft_fade_node(_lobby_panel, 0.0, 0.18)
+		elif not show_lobby:
+			_cancel_view_tween(_lobby_panel)
+			if _lobby_panel != null:
+				_lobby_panel.modulate.a = 1.0
 	if _arena_view != null:
 		_arena_view.visible = show_arena or show_fallout
 	if _arena_hud_margin != null:
 		_arena_hud_margin.visible = show_arena
 	if _fallout_view != null:
+		var was_f: bool = _fallout_view.visible
 		_fallout_view.visible = show_fallout
+		if show_fallout and not was_f:
+			_soft_fade_node(_fallout_panel, 0.0, 0.20)
+		elif not show_fallout:
+			_cancel_view_tween(_fallout_panel)
+			if _fallout_panel != null:
+				_fallout_panel.modulate.a = 1.0
 	if _curtain_view != null:
+		var was_c: bool = _curtain_view.visible
 		_curtain_view.visible = show_curtain
+		if show_curtain and not was_c:
+			_soft_fade_node(_curtain_view, 0.0, 0.16)
+		elif not show_curtain:
+			_cancel_view_tween(_curtain_view)
+			_curtain_view.modulate.a = 1.0
 
 
 func _make_heading_label(text: String, font_sz: int, col: Color = PixelTheme.COL_GOLD_TEXT, bold: bool = true) -> Label:
@@ -795,16 +904,66 @@ func _build_arena_view() -> void:
 	_hud_b_hp_lbl = hud_b["hp_lbl"] as Label
 	_hud_b_fury = hud_b["fury_bar"] as ProgressBar
 
-	# Compact stacked Team HP/Fury strips (visible only in 2v2 / 3v3 / 4v4 / Emp Clash!)
+	# Compact stacked Team HP/Fury strips + Top-Center Tug-of-War Team HP Bar
 	var strips_row := HBoxContainer.new()
 	strips_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	strips_row.add_theme_constant_override("separation", 12)
+	strips_row.add_theme_constant_override("separation", 10)
 	overlay.add_child(strips_row)
 	_team_a_strip_wrap = _build_team_strips(strips_row, true, _team_a_strips)
-	var strip_gap := Control.new()
-	strip_gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	strip_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	strips_row.add_child(strip_gap)
+
+	var tow_center := CenterContainer.new()
+	tow_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tow_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	strips_row.add_child(tow_center)
+
+	_tow_wrap = VBoxContainer.new()
+	_tow_wrap.name = "TugOfWarWrap"
+	_tow_wrap.custom_minimum_size = Vector2(210.0, 0.0)
+	_tow_wrap.add_theme_constant_override("separation", 2)
+	_tow_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tow_wrap.visible = false
+	tow_center.add_child(_tow_wrap)
+
+	var tow_pips_row := HBoxContainer.new()
+	tow_pips_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tow_wrap.add_child(tow_pips_row)
+	_tow_pips_a = Label.new()
+	_tow_pips_a.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tow_pips_a.add_theme_font_size_override("font_size", 10)
+	_tow_pips_a.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT)
+	_tow_pips_a.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tow_pips_row.add_child(_tow_pips_a)
+	_tow_pips_b = Label.new()
+	_tow_pips_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tow_pips_b.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_tow_pips_b.add_theme_font_size_override("font_size", 10)
+	_tow_pips_b.add_theme_color_override("font_color", PixelTheme.COL_SKY)
+	_tow_pips_b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tow_pips_row.add_child(_tow_pips_b)
+
+	var tow_bar_bg := PanelContainer.new()
+	tow_bar_bg.custom_minimum_size = Vector2(210.0, 12.0)
+	tow_bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tow_bar_bg.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(4, Color(0.05, 0.035, 0.024, 0.90), PixelTheme.COL_BORDER_SUBTLE, 0, 2.0, 2.0))
+	_tow_wrap.add_child(tow_bar_bg)
+
+	var tow_hbox := HBoxContainer.new()
+	tow_hbox.add_theme_constant_override("separation", 2)
+	tow_hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tow_bar_bg.add_child(tow_hbox)
+	_tow_bar_a = ColorRect.new()
+	_tow_bar_a.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tow_bar_a.size_flags_stretch_ratio = 1.0
+	_tow_bar_a.color = PixelTheme.COL_GOLD
+	_tow_bar_a.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tow_hbox.add_child(_tow_bar_a)
+	_tow_bar_b = ColorRect.new()
+	_tow_bar_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tow_bar_b.size_flags_stretch_ratio = 1.0
+	_tow_bar_b.color = PixelTheme.COL_SKY
+	_tow_bar_b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tow_hbox.add_child(_tow_bar_b)
+
 	_team_b_strip_wrap = _build_team_strips(strips_row, false, _team_b_strips)
 
 	# Open middle spacer (MOUSE_FILTER_IGNORE so tap-to-aim goes straight to ArenaStageRect!)
@@ -1023,13 +1182,22 @@ func _build_lobby_view() -> void:
 	_lobby_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_lobby_view.add_child(_lobby_margin)
 
+	var lobby_outer_vb := VBoxContainer.new()
+	lobby_outer_vb.name = "LobbyOuterVBox"
+	lobby_outer_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lobby_outer_vb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	lobby_outer_vb.add_theme_constant_override("separation", 8)
+	_lobby_margin.add_child(lobby_outer_vb)
+
 	var scroll := ScrollContainer.new()
+	scroll.name = "LobbyScroll"
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	scroll.scroll_deadzone = 12
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_lobby_margin.add_child(scroll)
+	lobby_outer_vb.add_child(scroll)
+	_lobby_scroll = scroll
 
 	var center := CenterContainer.new()
 	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1038,30 +1206,49 @@ func _build_lobby_view() -> void:
 
 	_lobby_panel = PanelContainer.new()
 	_lobby_panel.name = "LobbyPanel"
-	_lobby_panel.add_theme_stylebox_override("panel", PixelTheme.make_9p("frame_panel_9p.png", 20.0, 20.0, 16.0))
+	_lobby_panel.add_theme_stylebox_override("panel", PixelTheme.make_9p("frame_panel_9p.png", 20.0, 18.0, 14.0))
 	center.add_child(_lobby_panel)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 10)
+	vb.add_theme_constant_override("separation", 8)
 	_lobby_panel.add_child(vb)
 
-	# Header row
+	# Header row with compact Setup / Bracket tab pills
 	var hdr := HBoxContainer.new()
-	hdr.add_theme_constant_override("separation", 10)
+	hdr.add_theme_constant_override("separation", 8)
 	vb.add_child(hdr)
-	var title := _make_heading_label("THE GRAND COLISEUM", 22, PixelTheme.COL_GOLD, true)
+	var title := _make_heading_label("THE GRAND COLISEUM", 20, PixelTheme.COL_GOLD, true)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(title)
-	var close_top: Button = _make_btn("Close", 84.0, 44.0, false, 13)
+	_lobby_tab_setup_btn = _make_btn("Setup", 78.0, 40.0, true, 12)
+	_lobby_tab_setup_btn.pressed.connect(func() -> void:
+		_lobby_tab_mode = "setup"
+		_apply_lobby_tab_visibility()
+		_play_sfx("tab")
+	)
+	hdr.add_child(_lobby_tab_setup_btn)
+	_lobby_tab_bracket_btn = _make_btn("Bracket", 84.0, 40.0, false, 12)
+	_lobby_tab_bracket_btn.pressed.connect(func() -> void:
+		_lobby_tab_mode = "bracket"
+		_apply_lobby_tab_visibility()
+		_play_sfx("tab")
+	)
+	hdr.add_child(_lobby_tab_bracket_btn)
+	var close_top: Button = _make_btn("Close", 74.0, 40.0, false, 12)
 	close_top.pressed.connect(close_coliseum)
 	hdr.add_child(close_top)
+
+	_lobby_setup_section = VBoxContainer.new()
+	_lobby_setup_section.add_theme_constant_override("separation", 8)
+	vb.add_child(_lobby_setup_section)
+	var setup_vb: VBoxContainer = _lobby_setup_section
 
 	# Mode selector (wrapped cleanly for phone landscape safe areas)
 	var mode_row := HFlowContainer.new()
 	mode_row.add_theme_constant_override("h_separation", 6)
 	mode_row.add_theme_constant_override("v_separation", 6)
 	mode_row.alignment = FlowContainer.ALIGNMENT_CENTER
-	vb.add_child(mode_row)
+	setup_vb.add_child(mode_row)
 	for pair in [
 		["1v1", "1v1"], ["2v2", "2v2"], ["3v3", "3v3"], ["4v4", "4v4"], ["emp_clash", "Emp Clash"],
 		["4emp", "4-Emp Cup"], ["8emp", "8-Emp Cup"],
@@ -1078,7 +1265,7 @@ func _build_lobby_view() -> void:
 	var vs_row := HBoxContainer.new()
 	vs_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vs_row.add_theme_constant_override("separation", 10)
-	vb.add_child(vs_row)
+	setup_vb.add_child(vs_row)
 
 	var card_a: Dictionary = _build_fighter_card(vs_row, 0)
 	_card_a_port = card_a["port"] as TextureRect
@@ -1113,29 +1300,24 @@ func _build_lobby_view() -> void:
 
 	_lobby_note_lbl = Label.new()
 	_lobby_note_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_lobby_note_lbl.add_theme_font_size_override("font_size", 13)
+	_lobby_note_lbl.add_theme_font_size_override("font_size", 12)
 	_lobby_note_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 	_lobby_note_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	vb.add_child(_lobby_note_lbl)
-
-	# Compact bracket ladder preview (visible for 4emp / 8emp)
-	var lobby_ladder: Dictionary = _build_ladder_widget(vb)
-	_lobby_ladder_wrap = lobby_ladder["wrap"] as VBoxContainer
-	_lobby_ladder_pool = lobby_ladder
+	setup_vb.add_child(_lobby_note_lbl)
 
 	# 5 Divine Decree stake buttons
-	var stake_hdr := _make_heading_label("DIVINE DECREE STAKE", 14, PixelTheme.COL_GOLD_TEXT, false)
+	var stake_hdr := _make_heading_label("DIVINE DECREE STAKE", 13, PixelTheme.COL_GOLD_TEXT, false)
 	stake_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	stake_hdr.clip_text = false
-	vb.add_child(stake_hdr)
+	setup_vb.add_child(stake_hdr)
 
 	var stake_row := HBoxContainer.new()
 	stake_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	stake_row.add_theme_constant_override("separation", 6)
-	vb.add_child(stake_row)
+	setup_vb.add_child(stake_row)
 	for sid: String in ColiseumSystem.get_stake_ids():
 		var sd: Dictionary = ColiseumSystem.get_stake_def(sid)
-		var sbtn: Button = _make_btn(str(sd["label"]), 98.0, 44.0, false, 12)
+		var sbtn: Button = _make_btn(str(sd["label"]), 92.0, 42.0, false, 12)
 		sbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		sbtn.pressed.connect(_on_select_stake.bind(sid))
 		stake_row.add_child(sbtn)
@@ -1143,34 +1325,45 @@ func _build_lobby_view() -> void:
 
 	_stake_desc_lbl = Label.new()
 	_stake_desc_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_stake_desc_lbl.add_theme_font_size_override("font_size", 13)
+	_stake_desc_lbl.add_theme_font_size_override("font_size", 12)
 	_stake_desc_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
 	_stake_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	vb.add_child(_stake_desc_lbl)
+	setup_vb.add_child(_stake_desc_lbl)
 
-	# Launch CTA row
+	# Compact bracket ladder preview (lives on Bracket tab so 4v4 8T never crowds Setup!)
+	var lobby_ladder: Dictionary = _build_ladder_widget(vb)
+	_lobby_ladder_wrap = lobby_ladder["wrap"] as VBoxContainer
+	_lobby_ladder_pool = lobby_ladder
+
+	# Sticky bottom action bar strictly OUTSIDE ScrollContainer — always visible & tappable!
+	_sticky_cta_bar = PanelContainer.new()
+	_sticky_cta_bar.name = "StickyActionBar"
+	_sticky_cta_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sticky_cta_bar.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(10, Color(0.06, 0.04, 0.026, 0.94), PixelTheme.COL_BORDER_GLASS, 4, 12.0, 8.0))
+	lobby_outer_vb.add_child(_sticky_cta_bar)
+
 	var cta_row := HBoxContainer.new()
 	cta_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	cta_row.add_theme_constant_override("separation", 12)
-	vb.add_child(cta_row)
+	cta_row.add_theme_constant_override("separation", 10)
+	_sticky_cta_bar.add_child(cta_row)
 
-	_draft_toggle_btn = _make_btn("Draft: Auto", 132.0, 48.0, false, 13)
+	_draft_toggle_btn = _make_btn("Draft: Auto", 124.0, 44.0, false, 13)
 	_draft_toggle_btn.pressed.connect(_on_toggle_draft_mode)
 	cta_row.add_child(_draft_toggle_btn)
 
-	_quick_start_btn = _make_btn("Quick Start", 136.0, 48.0, false, 13)
+	_quick_start_btn = _make_btn("Quick Start", 128.0, 44.0, false, 13)
 	_quick_start_btn.pressed.connect(func() -> void:
 		_play_sfx("tap")
 		quick_start()
 	)
 	cta_row.add_child(_quick_start_btn)
 
-	var enter_btn: Button = _make_btn("ENTER ARENA", 196.0, 48.0, true, 15)
+	var enter_btn: Button = _make_btn("ENTER ARENA", 180.0, 44.0, true, 14)
 	enter_btn.add_theme_font_override("font", PixelTheme.get_display_font_bold())
 	enter_btn.pressed.connect(_on_enter_arena_pressed)
 	cta_row.add_child(enter_btn)
 
-	var close_bot: Button = _make_btn("Cancel", 104.0, 48.0, false, 13)
+	var close_bot: Button = _make_btn("Cancel", 94.0, 44.0, false, 13)
 	close_bot.pressed.connect(close_coliseum)
 	cta_row.add_child(close_bot)
 
@@ -1815,6 +2008,7 @@ func _refresh_lobby() -> void:
 		var preview: Dictionary = ColiseumSystem.build_bracket(_sim, _selected_mode, seeds, _selected_stake, kid_a, kid_b, _hero_offset_a, _hero_offset_b)
 		_populate_ladder_widget(_lobby_ladder_pool, preview)
 	_update_draft_btn_label()
+	_apply_lobby_tab_visibility()
 
 
 func _populate_fighter_card(
@@ -1932,6 +2126,30 @@ func _refresh_arena_hud() -> void:
 		_hud_b_fury.value = float(st.get("b_fury", 0.0))
 	_update_team_strips(st.get("team_a", []) as Array, _team_a_strip_wrap, _team_a_strips)
 	_update_team_strips(st.get("team_b", []) as Array, _team_b_strip_wrap, _team_b_strips)
+	var tow: Dictionary = st.get("tug_of_war", {}) as Dictionary
+	_last_tow_state = tow
+	if _tow_wrap != null:
+		var a_tot: int = int(tow.get("team_a_total", 0))
+		var b_tot: int = int(tow.get("team_b_total", 0))
+		var show_tow: bool = (a_tot > 1 or b_tot > 1)
+		_tow_wrap.visible = show_tow
+		if show_tow:
+			var ta_hp: float = maxf(0.0, float(tow.get("team_a_hp", 0.0)))
+			var tb_hp: float = maxf(0.0, float(tow.get("team_b_hp", 0.0)))
+			var ta_col: Color = tow.get("team_a_color", PixelTheme.COL_GOLD) as Color
+			var tb_col: Color = tow.get("team_b_color", PixelTheme.COL_SKY) as Color
+			if _tow_bar_a != null:
+				_tow_bar_a.color = ta_col
+				_tow_bar_a.size_flags_stretch_ratio = maxf(0.05, ta_hp)
+			if _tow_bar_b != null:
+				_tow_bar_b.color = tb_col
+				_tow_bar_b.size_flags_stretch_ratio = maxf(0.05, tb_hp)
+			var a_alive: int = int(tow.get("team_a_alive", 0))
+			var b_alive: int = int(tow.get("team_b_alive", 0))
+			if _tow_pips_a != null:
+				_tow_pips_a.text = "%s%s  %d" % ["●".repeat(a_alive), "○".repeat(maxi(0, a_tot - a_alive)), int(round(ta_hp))]
+			if _tow_pips_b != null:
+				_tow_pips_b.text = "%d  %s%s" % [int(round(tb_hp)), "○".repeat(maxi(0, b_tot - b_alive)), "●".repeat(b_alive)]
 
 	var secs: int = maxi(0, int(floor(float(st.get("timer", 0.0)))))
 	_timer_lbl.text = "%02d:%02d" % [secs / 60, secs % 60]
@@ -2060,6 +2278,26 @@ func _on_cycle_hero(side: int, delta: int) -> void:
 		_hero_offset_b = posmod(_hero_offset_b + delta, roster.size())
 	_play_sfx("tap")
 	_refresh_lobby()
+
+
+func _apply_lobby_tab_visibility() -> void:
+	var has_bracket: bool = (_selected_mode in ["4emp", "8emp", "2v2_4", "2v2_8", "3v3_4", "3v3_8", "4v4_4", "4v4_8"])
+	if _lobby_tab_bracket_btn != null:
+		_lobby_tab_bracket_btn.visible = has_bracket
+		_lobby_tab_bracket_btn.disabled = not has_bracket
+	if not has_bracket:
+		_lobby_tab_mode = "setup"
+	var show_bracket: bool = (has_bracket and _lobby_tab_mode == "bracket")
+	if _lobby_setup_section != null:
+		_lobby_setup_section.visible = not show_bracket
+	if _lobby_ladder_wrap != null:
+		_lobby_ladder_wrap.visible = show_bracket
+	if _lobby_tab_setup_btn != null:
+		_lobby_tab_setup_btn.add_theme_stylebox_override("normal", PixelTheme.make_solid_gold_btn_box() if (not show_bracket) else PixelTheme.make_normal_btn_box())
+		_lobby_tab_setup_btn.add_theme_color_override("font_color", PixelTheme.COL_TEXT_DARK if (not show_bracket) else PixelTheme.COL_TEXT)
+	if _lobby_tab_bracket_btn != null:
+		_lobby_tab_bracket_btn.add_theme_stylebox_override("normal", PixelTheme.make_solid_gold_btn_box() if show_bracket else PixelTheme.make_normal_btn_box())
+		_lobby_tab_bracket_btn.add_theme_color_override("font_color", PixelTheme.COL_TEXT_DARK if show_bracket else PixelTheme.COL_TEXT)
 
 
 func _update_draft_btn_label() -> void:
@@ -2219,7 +2457,10 @@ func _on_arena_match_finished(summary: Dictionary) -> void:
 	_populate_fallout_view(summary, payload, result)
 	_show_view("fallout")
 	_play_sfx("ko_boom")
-	_play_sfx("victory")
+	if _audio != null and _audio.has_method("set_music_context"):
+		_audio.set_music_context("victory")
+		if _audio.has_method("set_music_duck"):
+			_audio.set_music_duck(-3.0, 0.35)
 	fallout_applied.emit(result)
 
 

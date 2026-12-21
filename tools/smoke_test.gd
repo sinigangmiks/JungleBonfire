@@ -1,6 +1,6 @@
 extends SceneTree
 
-## Living Realms v15.5.0 — Headless Smoke Test.
+## Living Realms v15.6.0 — Headless Smoke Test.
 ## Validates version constants, export_presets.cfg & project.godot guardrails, curated
 ## assets/fonts & assets/audio manifests, AudioSystem lifecycle/cooldowns/throttling,
 ## rectangular 2:1 WorldGen Compact/Standard/Grand presets, RealmWorldSim step_budgeted()
@@ -922,14 +922,14 @@ func _verify_standalone_splash() -> void:
 
 
 func _run_all() -> void:
-	print("=== Living Realms v15.5.0 Headless Smoke Test ===")
+	print("=== Living Realms v15.6.0 Headless Smoke Test ===")
 
 	# 1. Version & save schema constants
 	var app_ver_var: Variant = _read_script_const("res://src/autoload/GameConstants.gd", "GameConstants", "APP_VERSION")
 	var schema_var: Variant = _read_script_const("res://src/autoload/SaveManager.gd", "SaveManager", "SAVE_SCHEMA_VERSION")
 	var app_ver: String = str(app_ver_var) if app_ver_var != null else ""
 	var save_schema: int = int(schema_var) if schema_var != null else -1
-	_check(app_ver == "15.5.0", "GameConstants.APP_VERSION == 15.5.0", "got '%s'" % app_ver)
+	_check(app_ver == "15.6.0", "GameConstants.APP_VERSION == 15.6.0", "got '%s'" % app_ver)
 	_check(save_schema == 7, "SaveManager.SAVE_SCHEMA_VERSION == 7", "got %d" % save_schema)
 
 	# 1b. v15.2.0 Fonts, Audio assets & AudioSystem lifecycle
@@ -1360,7 +1360,7 @@ func _run_all() -> void:
 	var pg_text: String = pg_file.get_as_text() if pg_file != null else ""
 	if pg_file != null:
 		pg_file.close()
-	_check(pg_text.contains('config/version="15.5.0"'), 'project.godot preserves config/version="15.5.0"')
+	_check(pg_text.contains('config/version="15.6.0"'), 'project.godot preserves config/version="15.6.0"')
 	_check(pg_text.contains("boot_splash/stretch_mode=4"), "project.godot preserves boot_splash/stretch_mode=4")
 	_check(not pg_text.contains("boot_splash/fullsize"), "project.godot omits boot_splash/fullsize")
 	_check(pg_text.contains("viewport/hdr_2d=false"), "project.godot preserves viewport/hdr_2d=false")
@@ -1373,7 +1373,7 @@ func _run_all() -> void:
 	var ep_text: String = ep_file.get_as_text() if ep_file != null else ""
 	if ep_file != null:
 		ep_file.close()
-	_check(ep_text.contains('version/name="15.5.0"'), 'export_presets.cfg has version/name="15.5.0"')
+	_check(ep_text.contains('version/name="15.6.0"'), 'export_presets.cfg has version/name="15.6.0"')
 	_check(ep_text.contains('exclude_filter="addons/*'), 'export_presets.cfg exclude_filter includes "addons/*"')
 	_check(ep_text.contains('include_filter="*.json"'), 'export_presets.cfg has include_filter="*.json"')
 
@@ -1718,6 +1718,7 @@ func _verify_v1533_polish(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	_verify_v1534_updater_and_cheer()
 	await _verify_v1540_expansion(sim_w, atlas)
 	await _verify_v1550(sim_w, atlas)
+	await _verify_v1560(sim_w, atlas)
 
 
 func _verify_v1540_expansion(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
@@ -1999,3 +2000,99 @@ func _verify_v1550(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	sim_w.year = saved_year
 	sim_w.clear_ships()
 	var _sw_unused: Dictionary = s_w
+
+
+func _verify_v1560(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
+	# 1. Audio crossfade ownership & per-key SFX voice caps
+	var aud := AudioSystem.new()
+	var aud_host := Node.new()
+	root.add_child(aud_host)
+	aud.attach(aud_host)
+	aud.set_music_context("overworld")
+	var gen1: int = aud.get_music_crossfade_gen()
+	aud.set_music_context("war")
+	aud.set_music_context("coliseum")
+	var gen3: int = aud.get_music_crossfade_gen()
+	_check(gen3 > gen1 and aud.get_active_music_count() <= 2, "v15.6.0 AudioSystem cancels prior crossfades cleanly on rapid switch", "gen1=%d gen3=%d active=%d" % [gen1, gen3, aud.get_active_music_count()])
+	aud.set_music_duck(-4.0, 0.4)
+	aud.tick_audio(0.6)
+	_check(aud.get_active_music_count() <= 1, "v15.6.0 AudioSystem converges to <= 1 active music deck after crossfade", "active=%d" % aud.get_active_music_count())
+	var blk_before: int = aud.cooldown_blocked_count
+	aud.play_sfx("meteor", 0.0, -4.0)
+	aud.play_sfx("meteor", 0.0, -4.0)
+	aud.play_sfx("meteor", 0.0, -4.0)
+	_check(aud.cooldown_blocked_count > blk_before, "v15.6.0 AudioSystem throttles clustered world meteor SFX")
+	aud.shutdown()
+	aud_host.get_parent().remove_child(aud_host)
+	aud_host.queue_free()
+
+	# 2. Quick Start strictly preserves user's selected mode, bracket size & stake
+	var m6 := ColiseumModal.new()
+	root.add_child(m6)
+	m6.setup(sim_w, atlas, null)
+	m6.call("_on_select_mode", "4v4_8")
+	m6.call("_on_select_stake", "blood_feud")
+	var qs6_ok: bool = m6.quick_start()
+	_check(qs6_ok, "v15.6.0 Quick Start launches selected 4v4_8 cleanly")
+	var br6: Dictionary = m6.get("_bracket") as Dictionary
+	_check(str(br6.get("mode", "")) == "4v4_8" and str(br6.get("stake_id", "")) == "blood_feud", "v15.6.0 Quick Start preserves mode=4v4_8 & stake=blood_feud", "mode=%s stake=%s" % [str(br6.get("mode", "")), str(br6.get("stake_id", ""))])
+	m6.call("_finish_curtain_to_arena")
+
+	# 3. Tug-of-War team HP totals, alive pips, & ground signifiers update cleanly
+	var an6: ColiseumArena = m6.get("_arena_node") as ColiseumArena
+	an6.skip_walkout()
+	an6.step_sim(0.05)
+	var tow0: Dictionary = an6.get_tug_of_war_totals()
+	_check(int(tow0.get("team_a_alive", 0)) == 4 and int(tow0.get("team_b_alive", 0)) == 4, "v15.6.0 Tug-of-War reports 4v4 alive pips at start")
+	_check(an6.get_team_signifier_count() >= 8, "v15.6.0 ground rings & overhead markers active for 8 living units")
+	an6.call("_apply_damage", 0, 1, 99999.0, "KO", Color.RED, Vector2.LEFT, 0.0, false)
+	an6.step_sim(0.05)
+	var tow1: Dictionary = an6.get_tug_of_war_totals()
+	var alive_sum1: int = int(tow1.get("team_a_alive", 0)) + int(tow1.get("team_b_alive", 0))
+	_check(alive_sum1 == 7 and an6.get_team_signifier_count() == 7, "v15.6.0 fallen unit drops from Tug-of-War alive pips & ground rings", "alive=%d rings=%d" % [alive_sum1, an6.get_team_signifier_count()])
+
+	# 4. Sticky bottom action bar stays OUTSIDE ScrollContainer & inside viewport bounds (real 960x540 SubViewport + main vp)
+	m6.call("_show_view", "lobby")
+	m6.call("_apply_safe_margins")
+	await process_frame
+	await process_frame
+	var sinfo: Dictionary = m6.get_sticky_bar_info()
+	var srect: Rect2 = sinfo.get("rect", Rect2()) as Rect2
+	var vp_h_m6: float = m6.get_viewport().get_visible_rect().size.y
+	_check(bool(sinfo.get("exists", false)) and bool(sinfo.get("outside_scroll", false)), "v15.6.0 StickyActionBar lives strictly OUTSIDE ScrollContainer")
+	_check(srect.size.y >= 40.0 and srect.end.y <= vp_h_m6 + 1.0, "v15.6.0 StickyActionBar stays inside viewport bounds on 4v4 8T", "rect=%s vp_h=%.1f" % [str(srect), vp_h_m6])
+
+	# Also test a true narrow 960x540 SubViewport with 4v4 8T selected
+	var nvp := SubViewport.new()
+	nvp.size = Vector2i(960, 540)
+	nvp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(nvp)
+	var m6n := ColiseumModal.new()
+	nvp.add_child(m6n)
+	m6n.setup(sim_w, atlas, null)
+	m6n.visible = true
+	m6n.call("_on_select_mode", "4v4_8")
+	m6n.call("_show_view", "lobby")
+	m6n.call("_apply_safe_margins")
+	await process_frame
+	await process_frame
+	await process_frame
+	var nsinfo: Dictionary = m6n.get_sticky_bar_info()
+	var nsrect: Rect2 = nsinfo.get("rect", Rect2()) as Rect2
+	_check(bool(nsinfo.get("outside_scroll", false)) and nsrect.size.y >= 40.0 and nsrect.end.y <= 541.0, "v15.6.0 4v4 8T StickyActionBar stays inside 960x540 SubViewport", "rect=%s" % str(nsrect))
+	m6n.close_coliseum()
+	nvp.remove_child(m6n)
+	m6n.queue_free()
+	root.remove_child(nvp)
+	nvp.queue_free()
+
+	# 5. Soft transition helper cancels prior tweens safely under rapid switching
+	m6.call("_show_view", "curtain")
+	m6.call("_show_view", "lobby")
+	m6.call("_show_view", "fallout")
+	m6.call("_show_view", "lobby")
+	_check(m6.get_active_view_tween_count() <= 1, "v15.6.0 rapid view switching replaces prior tweens cleanly", "active=%d" % m6.get_active_view_tween_count())
+	m6.close_coliseum()
+	m6.get_parent().remove_child(m6)
+	m6.queue_free()
+	await process_frame

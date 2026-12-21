@@ -157,6 +157,7 @@ var _insp_stats_expanded: bool = false
 var _insp_quick_btns: Array[Button] = []
 var _panel_rest_pos: Dictionary = {}
 var _panel_tweens: Dictionary = {}
+var _panel_rest_mouse_filter: Dictionary = {}
 var _bounce_tweens: Dictionary = {}
 var _title_fade_tw: Tween = null
 var _insp_bar: ProgressBar = null
@@ -1693,6 +1694,9 @@ func _show_panel_animated(panel: Control, slide_offset: Vector2) -> void:
 			old_tw.kill()
 		_panel_tweens.erase(pid_k)
 	var rest_pos: Vector2 = _panel_rest_pos[pid_k] as Vector2
+	if not _panel_rest_mouse_filter.has(pid_k):
+		_panel_rest_mouse_filter[pid_k] = panel.mouse_filter
+	panel.mouse_filter = int(_panel_rest_mouse_filter[pid_k]) as Control.MouseFilter
 	if panel.visible:
 		panel.position = rest_pos
 		panel.modulate.a = 1.0
@@ -1720,17 +1724,44 @@ func _hide_panel_animated(panel: Control) -> void:
 		if old_tw != null and is_instance_valid(old_tw):
 			old_tw.kill()
 		_panel_tweens.erase(pid_k)
-	if _panel_rest_pos.has(pid_k):
-		panel.position = _panel_rest_pos[pid_k] as Vector2
+	var rest_pos: Vector2 = _panel_rest_pos[pid_k] as Vector2 if _panel_rest_pos.has(pid_k) else panel.position
+	if not _panel_rest_mouse_filter.has(pid_k):
+		_panel_rest_mouse_filter[pid_k] = panel.mouse_filter
+	var orig_mf: Control.MouseFilter = int(_panel_rest_mouse_filter[pid_k]) as Control.MouseFilter
 	if not panel.visible:
+		panel.position = rest_pos
+		panel.modulate.a = 1.0
+		panel.mouse_filter = orig_mf
 		return
-	panel.visible = false
-	panel.modulate.a = 1.0
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_play_sfx("drawer_close", -11.0)
+	if not is_inside_tree():
+		panel.visible = false
+		panel.position = rest_pos
+		panel.modulate.a = 1.0
+		panel.mouse_filter = orig_mf
+		_sync_drawer_button_states()
+		_sync_chronicle_box_visibility()
+		if panel == _era_popover:
+			_layout_fps_chip()
+		return
+	var tw := create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	tw.tween_property(panel, "modulate:a", 0.0, 0.16)
+	tw.finished.connect(func() -> void:
+		if is_instance_valid(panel):
+			panel.visible = false
+			panel.position = rest_pos
+			panel.modulate.a = 1.0
+			panel.mouse_filter = orig_mf
+		_panel_tweens.erase(pid_k)
+		_sync_drawer_button_states()
+		_sync_chronicle_box_visibility()
+		if panel == _era_popover:
+			_layout_fps_chip()
+	)
+	_panel_tweens[pid_k] = tw
 	_sync_drawer_button_states()
 	_sync_chronicle_box_visibility()
-	if panel == _era_popover:
-		_layout_fps_chip()
 
 
 func _sync_drawer_button_states() -> void:
@@ -2083,7 +2114,19 @@ func _show_toast(msg: String, duration: float = 2.6) -> void:
 		return
 	_toast_lbl.text = msg
 	_toast_pill.visible = true
-	_toast_pill.modulate.a = 1.0
+	var tid: int = _toast_pill.get_instance_id()
+	if _panel_tweens.has(tid):
+		var old_t: Tween = _panel_tweens[tid] as Tween
+		if old_t != null and is_instance_valid(old_t):
+			old_t.kill()
+		_panel_tweens.erase(tid)
+	if is_inside_tree():
+		_toast_pill.modulate.a = 0.0
+		var tw_t := create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+		tw_t.tween_property(_toast_pill, "modulate:a", 1.0, 0.16)
+		_panel_tweens[tid] = tw_t
+	else:
+		_toast_pill.modulate.a = 1.0
 	_toast_t = duration
 
 
@@ -2512,6 +2555,7 @@ func _on_coliseum_closed(_last_results: Array) -> void:
 		dh_c.call("set_overlay_enabled", _show_perf_overlay)
 	_diplo_dirty = true
 	_refresh_hud()
+	_last_music_ctx = ""
 	_sync_music_context()
 	if audio != null and _renderer != null and audio.has_method("update_world_ambience"):
 		audio.update_world_ambience(_renderer.zoom_tier, _renderer.water_ratio, _renderer.city_proximity, false)

@@ -212,6 +212,82 @@ class ConfettiNode extends Node2D:
 			draw_rect(Rect2(cx - w * 0.5, cy - h * 0.5, w, h), col, true)
 
 
+## v15.6.0 Ground-plane team signifier oval rings drawn in ONE Node2D._draw() batch.
+class TeamSignifiersNode extends Node2D:
+	var arena: ColiseumArena = null
+
+	func _draw() -> void:
+		if arena == null or not arena._active:
+			return
+		var units: Array = arena._units
+		for si in range(units.size()):
+			var u: Dictionary = units[si] as Dictionary
+			if not bool(u.get("active", false)) or bool(u.get("dead", true)):
+				continue
+			var is_sum: bool = bool(u.get("is_summon", false))
+			var is_cap: bool = (si == 0 or si == 1) and (not is_sum)
+			var ux: float = float(u.get("x", 0.0))
+			var uy: float = float(u.get("y", 0.0)) + 2.0
+			var rx: float = maxf(10.0, float(u.get("body_r", 14.0)) * (0.85 if is_sum else (1.28 if is_cap else 1.08)))
+			var ry: float = rx * 0.40
+			var col: Color = u.get("color", Color.GOLD) as Color
+			var alpha: float = 0.28 if is_sum else (0.76 if is_cap else 0.54)
+			var w: float = 1.4 if is_sum else (2.4 if is_cap else 1.8)
+			var pts := PackedVector2Array()
+			for k in range(21):
+				var ang: float = (float(k) / 20.0) * TAU
+				pts.append(Vector2(ux + cos(ang) * rx, uy + sin(ang) * ry))
+			draw_polyline(pts, Color(0.05, 0.03, 0.02, alpha * 0.65), w + 1.4, true)
+			draw_polyline(pts, Color(col.r, col.g, col.b, alpha), w, true)
+			if is_cap:
+				var o_pts := PackedVector2Array()
+				for k2 in range(21):
+					var ang2: float = (float(k2) / 20.0) * TAU
+					o_pts.append(Vector2(ux + cos(ang2) * (rx + 3.2), uy + sin(ang2) * (ry + 1.4)))
+				draw_polyline(o_pts, Color(1.0, 0.88, 0.42, 0.44), 1.2, true)
+
+
+## v15.6.0 Minimal overhead team/captain diamond markers drawn in ONE Node2D._draw() batch.
+class OverheadMarkersNode extends Node2D:
+	var arena: ColiseumArena = null
+
+	func _draw() -> void:
+		if arena == null or not arena._active:
+			return
+		var units: Array = arena._units
+		for si in range(units.size()):
+			var u: Dictionary = units[si] as Dictionary
+			if not bool(u.get("active", false)) or bool(u.get("dead", true)):
+				continue
+			if float(u.get("stealth_t", 0.0)) > 0.0:
+				continue
+			var is_sum: bool = bool(u.get("is_summon", false))
+			var is_cap: bool = (si == 0 or si == 1) and (not is_sum)
+			var ux: float = float(u.get("x", 0.0))
+			var head_off: float = (34.0 if is_sum else (52.0 if str(u.get("size_tier", "medium")) == "large" else 44.0))
+			var uy: float = float(u.get("y", 0.0)) - float(u.get("z", 0.0)) - head_off
+			var col: Color = u.get("color", Color.GOLD) as Color
+			var r: float = 2.6 if is_sum else (5.0 if is_cap else 3.8)
+			var d_pts := PackedVector2Array([
+				Vector2(ux, uy - r),
+				Vector2(ux + r * 0.85, uy),
+				Vector2(ux, uy + r),
+				Vector2(ux - r * 0.85, uy),
+			])
+			draw_colored_polygon(d_pts, Color(0.05, 0.03, 0.02, 0.65 if is_sum else 0.90))
+			var ir: float = maxf(1.6, r - 1.2)
+			var i_pts := PackedVector2Array([
+				Vector2(ux, uy - ir),
+				Vector2(ux + ir * 0.85, uy),
+				Vector2(ux, uy + ir),
+				Vector2(ux - ir * 0.85, uy),
+			])
+			var fill_c := Color(col.r, col.g, col.b, 0.60 if is_sum else 0.98)
+			draw_colored_polygon(i_pts, fill_c)
+			if is_cap:
+				draw_circle(Vector2(ux, uy - r - 2.4), 1.8, Color(1.0, 0.88, 0.36, 0.96))
+
+
 @onready var _backdrop_layer: Node2D = $BackdropLayer
 @onready var _crowd_layer: Node2D = $CrowdLayer
 @onready var _pit_layer: Node2D = $PitLayer
@@ -274,6 +350,8 @@ var _crowd_canvas: CrowdCanvas = null
 var _active_crowd_count: int = CROWD_MED
 var _confetti_node: ConfettiNode = null
 var _vignette_node: VignetteNode = null
+var _team_rings_node: TeamSignifiersNode = null
+var _overhead_markers_node: OverheadMarkersNode = null
 var _vignette_tex: ImageTexture = null
 var _vfx_tex: Texture2D = null
 var _vfx_clips: Dictionary = {}
@@ -1156,6 +1234,21 @@ func _build_fx_pools() -> void:
 	_vignette_node.vig_tex = _vignette_tex
 	add_child(_vignette_node)
 
+	# v15.6.0 Teamfight ground-plane rings & overhead pips (1 draw call each!)
+	_team_rings_node = TeamSignifiersNode.new()
+	_team_rings_node.name = "TeamGroundRings"
+	_team_rings_node.arena = self
+	_team_rings_node.z_index = 25
+	_team_rings_node.z_as_relative = false
+	_decal_layer.add_child(_team_rings_node)
+
+	_overhead_markers_node = OverheadMarkersNode.new()
+	_overhead_markers_node.name = "TeamOverheadMarkers"
+	_overhead_markers_node.arena = self
+	_overhead_markers_node.z_index = 540
+	_overhead_markers_node.z_as_relative = false
+	add_child(_overhead_markers_node)
+
 
 func _build_overlay() -> void:
 	if _overlay_layer == null:
@@ -1584,8 +1677,71 @@ func get_hud_state() -> Dictionary:
 		"team_size": _team_size,
 		"team_a": _get_team_hud_list(0),
 		"team_b": _get_team_hud_list(1),
+		"tug_of_war": get_tug_of_war_totals(),
 		"done": (_phase == 4),
 	}
+
+
+func get_tug_of_war_totals() -> Dictionary:
+	var a_hp: float = 0.0
+	var a_max: float = 0.0
+	var a_alive: int = 0
+	var a_total: int = 0
+	var a_col: Color = Color(0.94, 0.78, 0.30, 1.0)
+	var b_hp: float = 0.0
+	var b_max: float = 0.0
+	var b_alive: int = 0
+	var b_total: int = 0
+	var b_col: Color = Color(0.36, 0.70, 0.98, 1.0)
+	for si in range(_units.size()):
+		var u: Dictionary = _units[si] as Dictionary
+		if not bool(u.get("active", false)) or bool(u.get("is_summon", false)):
+			continue
+		var tid: int = int(u.get("team", -1))
+		var hp: float = maxf(0.0, float(u.get("hp", 0.0)))
+		var mx: float = maxf(1.0, float(u.get("max_hp", 1.0)))
+		var alive: bool = not bool(u.get("dead", true))
+		if tid == 0:
+			if a_total == 0:
+				a_col = u.get("color", a_col) as Color
+			a_hp += hp
+			a_max += mx
+			a_total += 1
+			if alive:
+				a_alive += 1
+		elif tid == 1:
+			if b_total == 0:
+				b_col = u.get("color", b_col) as Color
+			b_hp += hp
+			b_max += mx
+			b_total += 1
+			if alive:
+				b_alive += 1
+	return {
+		"team_a_hp": a_hp,
+		"team_a_max": maxf(1.0, a_max),
+		"team_a_ratio": clampf(a_hp / maxf(1.0, a_max), 0.0, 1.0),
+		"team_a_alive": a_alive,
+		"team_a_total": a_total,
+		"team_a_color": a_col,
+		"team_b_hp": b_hp,
+		"team_b_max": maxf(1.0, b_max),
+		"team_b_ratio": clampf(b_hp / maxf(1.0, b_max), 0.0, 1.0),
+		"team_b_alive": b_alive,
+		"team_b_total": b_total,
+		"team_b_color": b_col,
+		"team_size": _team_size,
+	}
+
+
+func get_team_signifier_count() -> int:
+	if not _active:
+		return 0
+	var cnt: int = 0
+	for u: Dictionary in _units:
+		if bool(u.get("active", false)) and not bool(u.get("dead", true)):
+			cnt += 1
+	return cnt
 
 
 func trigger_intervention(kind: String, target_side: int = 0, target_pos: Vector2 = Vector2(-1, -1)) -> bool:
@@ -2701,6 +2857,10 @@ func _step_atmosphere(dt: float) -> void:
 		_crowd_canvas.hype = _crowd_hype
 		_crowd_canvas.crowd_state = _crowd_state
 		_crowd_canvas.queue_redraw()
+	if _team_rings_node != null:
+		_team_rings_node.queue_redraw()
+	if _overhead_markers_node != null:
+		_overhead_markers_node.queue_redraw()
 
 	if _banners_tex != null:
 		var bp_rects: Dictionary = _banners_meta.get("rects", {}) as Dictionary
@@ -3107,6 +3267,10 @@ func cleanup_arena() -> void:
 		_portal_sprite.texture = null
 	if _crowd_canvas != null:
 		_crowd_canvas.crowd_tex = null
+	if _team_rings_node != null:
+		_team_rings_node.arena = null
+	if _overhead_markers_node != null:
+		_overhead_markers_node.arena = null
 	_atlas = null
 	_vfx_tex = null
 	_manifest = {}

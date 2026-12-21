@@ -29,11 +29,25 @@ const PATH_AMB_OCEAN: String = "res://assets/audio/ambience/amb_ocean.ogg"
 const PATH_AMB_TOWN: String = "res://assets/audio/ambience/amb_town.ogg"
 
 const OVERWORLD_ROTATE_SEC: float = 150.0
-const MUSIC_FADE_RATE: float = 0.75
+const MUSIC_FADE_RATE: float = 1.85
 const AMBIENCE_THROTTLE_MS: int = 80
 const SILENT_DB: float = -60.0
 const WORLD_EVENT_THROTTLE_MS: int = 1500
 const MAX_CONCURRENT_WORLD_VOICES: int = 2
+const DEFAULT_MAX_VOICES_PER_KEY: int = 2
+const SINGLE_VOICE_SFX_KEYS: Dictionary = {
+	"meteor": true,
+	"lightning": true,
+	"quake": true,
+	"war_horn": true,
+	"city_founded": true,
+	"era_chime": true,
+	"crowd_cheer": true,
+	"crowd_gasp": true,
+	"ko_boom": true,
+	"bout_horn": true,
+	"coliseum_victory": true,
+}
 
 ## Per-SFX cooldowns (ms) to prevent overlapping spam and audio distortion.
 const SFX_COOLDOWN_MS: Dictionary = {
@@ -256,6 +270,7 @@ var _players: Array[AudioStreamPlayer] = []
 var _player_priorities: Array[int] = []
 var _player_start_ms: Array[int] = []
 var _player_is_world_event: Array[bool] = []
+var _player_canon_key: Array[String] = []
 
 var _music_a: AudioStreamPlayer = null
 var _music_b: AudioStreamPlayer = null
@@ -264,6 +279,9 @@ var _music_gain_a: float = 0.0
 var _music_gain_b: float = 0.0
 var _music_target_a: float = 0.0
 var _music_target_b: float = 0.0
+var _music_crossfade_gen: int = 0
+var _music_duck_db: float = 0.0
+var _music_duck_remaining: float = 0.0
 var _music_context: String = ""
 var _last_overworld_idx: int = -1
 var _overworld_elapsed: float = 0.0
@@ -305,6 +323,7 @@ func attach(parent: Node) -> void:
 	_player_priorities.clear()
 	_player_start_ms.clear()
 	_player_is_world_event.clear()
+	_player_canon_key.clear()
 	_last_play_ms.clear()
 	_last_world_event_ms = -WORLD_EVENT_THROTTLE_MS
 
@@ -315,6 +334,7 @@ func attach(parent: Node) -> void:
 		_player_priorities.append(0)
 		_player_start_ms.append(0)
 		_player_is_world_event.append(false)
+		_player_canon_key.append("")
 
 	_music_a = _create_music_player(parent, "MusicDeckA")
 	_music_b = _create_music_player(parent, "MusicDeckB")
@@ -346,6 +366,7 @@ func shutdown() -> void:
 	_player_priorities.clear()
 	_player_start_ms.clear()
 	_player_is_world_event.clear()
+	_player_canon_key.clear()
 
 	for mp: AudioStreamPlayer in [_music_a, _music_b]:
 		if mp != null and is_instance_valid(mp):
@@ -357,6 +378,9 @@ func shutdown() -> void:
 	_music_gain_b = 0.0
 	_music_target_a = 0.0
 	_music_target_b = 0.0
+	_music_crossfade_gen += 1
+	_music_duck_db = 0.0
+	_music_duck_remaining = 0.0
 
 	for ap: AudioStreamPlayer in [_amb_wind, _amb_ocean, _amb_town]:
 		if ap != null and is_instance_valid(ap):
@@ -567,6 +591,16 @@ func set_music_context(ctx: String) -> void:
 			_music_target_b = 1.0
 		return
 
+	# Enforce strict single-track crossfade ownership: if a prior crossfade was still active,
+	# hard-stop the stale outgoing deck before starting the new incoming stream.
+	_music_crossfade_gen += 1
+	_music_duck_db = 0.0
+	_music_duck_remaining = 0.0
+	var prev_deck: AudioStreamPlayer = _music_a if _music_active_is_a else _music_b
+	var other_deck: AudioStreamPlayer = _music_b if _music_active_is_a else _music_a
+	if other_deck != null and is_instance_valid(other_deck) and other_deck.playing:
+		other_deck.stop()
+		other_deck.volume_db = SILENT_DB
 	_music_active_is_a = not _music_active_is_a
 	var incoming: AudioStreamPlayer = _music_a if _music_active_is_a else _music_b
 	incoming.stream = next_stream
@@ -575,14 +609,48 @@ func set_music_context(ctx: String) -> void:
 		_music_gain_a = 0.0
 		_music_target_a = 1.0
 		_music_target_b = 0.0
+		_music_gain_b = minf(_music_gain_b, 0.45 if (prev_deck != null and prev_deck.playing) else 0.0)
 	else:
 		_music_gain_b = 0.0
 		_music_target_a = 0.0
 		_music_target_b = 1.0
+		_music_gain_a = minf(_music_gain_a, 0.45 if (prev_deck != null and prev_deck.playing) else 0.0)
 
 	if not muted and music_enabled:
 		incoming.stream_paused = false
 		incoming.play()
+
+
+func set_music_duck(duck_db: float = -4.0, duration_sec: float = 0.45) -> void:
+	_music_duck_db = clampf(duck_db, -18.0, 0.0)
+	_music_duck_remaining = clampf(duration_sec, 0.05, 5.0)
+
+
+func reset_music_duck() -> void:
+	_music_duck_db = 0.0
+	_music_duck_remaining = 0.0
+
+
+func get_active_music_count() -> int:
+	var cnt: int = 0
+	for mp: AudioStreamPlayer in [_music_a, _music_b]:
+		if mp != null and is_instance_valid(mp) and mp.playing:
+			cnt += 1
+	return cnt
+
+
+func get_music_crossfade_gen() -> int:
+	return _music_crossfade_gen
+
+
+func get_active_sfx_count_for_key(id: String) -> int:
+	var canon: String = str(SFX_ALIASES.get(id, id))
+	var cnt: int = 0
+	for i in range(mini(_players.size(), _player_canon_key.size())):
+		var p: AudioStreamPlayer = _players[i]
+		if p != null and is_instance_valid(p) and p.playing and _player_canon_key[i] == canon:
+			cnt += 1
+	return cnt
 
 
 func update_world_ambience(zoom_tier: float, water_ratio: float, city_proximity: float, is_muted: bool = false) -> void:
@@ -679,7 +747,11 @@ func tick_audio(dt: float) -> void:
 		var fade_step: float = cdt * MUSIC_FADE_RATE
 		_music_gain_a = move_toward(_music_gain_a, _music_target_a, fade_step)
 		_music_gain_b = move_toward(_music_gain_b, _music_target_b, fade_step)
-		var music_dip_db: float = (_dip_db * 0.65) if _dip_active else 0.0
+		if _music_duck_remaining > 0.0:
+			_music_duck_remaining = maxf(0.0, _music_duck_remaining - cdt)
+			if _music_duck_remaining <= 0.0:
+				_music_duck_db = 0.0
+		var music_dip_db: float = ((_dip_db * 0.65) if _dip_active else 0.0) + _music_duck_db
 		_apply_music_deck(_music_a, _music_gain_a, music_dip_db)
 		_apply_music_deck(_music_b, _music_gain_b, music_dip_db)
 
@@ -834,6 +906,12 @@ func play_sfx(id: String, pan: float = 0.0, vol_db: float = 0.0, force: bool = f
 			cooldown_blocked_count += 1
 			return
 
+	# Cap concurrent voices per key so simultaneous disasters/builds/hits never stack into mud.
+	var key_cap: int = 1 if SINGLE_VOICE_SFX_KEYS.has(canon) else DEFAULT_MAX_VOICES_PER_KEY
+	if (not force) and get_active_sfx_count_for_key(canon) >= key_cap:
+		cooldown_blocked_count += 1
+		return
+
 	# Cap concurrent world-tier SFX voices (max 2 playing simultaneously).
 	if is_world_event:
 		var active_world_voices: int = 0
@@ -842,10 +920,21 @@ func play_sfx(id: String, pan: float = 0.0, vol_db: float = 0.0, force: bool = f
 			if p != null and is_instance_valid(p) and p.playing and _player_is_world_event[i]:
 				active_world_voices += 1
 		if active_world_voices >= MAX_CONCURRENT_WORLD_VOICES:
+			cooldown_blocked_count += 1
 			return
 
 	var priority: int = int(SFX_PRIORITY.get(canon, 1))
-	var slot_idx: int = _pick_voice_slot(priority)
+	var slot_idx: int = -1
+	if force and SINGLE_VOICE_SFX_KEYS.has(canon):
+		# Replace any active single-voice slot for this key (e.g. ko_cheer overrides routine crowd_cheer)
+		for ri in range(mini(_players.size(), _player_canon_key.size())):
+			var rp: AudioStreamPlayer = _players[ri]
+			if rp != null and is_instance_valid(rp) and rp.playing and _player_canon_key[ri] == canon:
+				rp.stop()
+				slot_idx = ri
+				break
+	if slot_idx < 0:
+		slot_idx = _pick_voice_slot(priority)
 	if slot_idx < 0:
 		return
 	var chosen: AudioStreamPlayer = _players[slot_idx]
@@ -863,6 +952,8 @@ func play_sfx(id: String, pan: float = 0.0, vol_db: float = 0.0, force: bool = f
 	_player_start_ms[slot_idx] = now_ms
 	if slot_idx < _player_is_world_event.size():
 		_player_is_world_event[slot_idx] = is_world_event
+	if slot_idx < _player_canon_key.size():
+		_player_canon_key[slot_idx] = canon
 
 	var p_clamped: float = clampf(pan, -1.0, 1.0)
 	if p_clamped < -0.25:

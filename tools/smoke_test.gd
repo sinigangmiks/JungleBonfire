@@ -1,15 +1,16 @@
 extends SceneTree
 
-## Living Realms v15.2.0 — Headless Smoke Test.
-## Validates version constants, curated assets/fonts & assets/audio manifests,
-## AudioSystem lifecycle, WorldGen Compact/Standard/Grand presets, RealmWorldSim
-## step_budgeted() & granular dirty flags, WorldObserverRenderer 4-band zoom ladder,
+## Living Realms v15.2.1 — Headless Smoke Test.
+## Validates version constants, export_presets.cfg & project.godot guardrails, curated
+## assets/fonts & assets/audio manifests, AudioSystem lifecycle/cooldowns/throttling,
+## rectangular 2:1 WorldGen Compact/Standard/Grand presets, RealmWorldSim step_budgeted()
+## & sliced border rebuild & granular dirty flags, WorldObserverRenderer 4-band zoom ladder,
 ## cached Atlas layer, gradient border shader uniforms, glow stamps, weather textures,
 ## quality tiers & telemetry, SplashLoadingOverlay warmup+reveal, AssetAtlas v15 macro
 ## pruning/wiring + arena lazy loading, Divine Grasp + camera lock, HUD zero-overlap &
 ## cutout layout (1280x720 & 1600x720), ScrollContainer pooled rows, full-bleed Coliseum
-## viewport & tap-to-aim mapping, road pruning on city raze, compact v7 save/reload
-## round-trip (world_size persistence + backward compat) + boot.lock check, and zero orphans.
+## viewport & tap-to-aim mapping, road pruning on city raze, rectangular & legacy square v7
+## save/reload round-trip + boot.lock check, and zero orphans.
 
 const V15_1_REQUIRED_MACRO_KEYS: Array[String] = [
 	"dog_golden",
@@ -189,7 +190,7 @@ func _verify_hud_and_grasp_live() -> void:
 		"MenuPanel audio toggle buttons exist (MusicBtn, SfxBtn)"
 	)
 	var live_mute_btn: Node = main.find_child("MuteBtn", true, false)
-	print("INFO: Legacy MuteBtn node present=%s (v15.2.0 uses MusicBtn/SfxBtn)" % str(live_mute_btn != null))
+	print("INFO: Legacy MuteBtn node present=%s (v15.2.1 uses MusicBtn/SfxBtn)" % str(live_mute_btn != null))
 	if splash != null:
 		var sp_wait: int = 0
 		while sp_wait < 90 and splash.visible:
@@ -462,12 +463,12 @@ func _verify_hud_and_grasp_live() -> void:
 		var border_mat: ShaderMaterial = renderer.get("_border_mat") as ShaderMaterial
 		_check(border_mat != null, "Renderer gradient border ShaderMaterial initialized")
 		if border_mat != null:
-			var bm_sz: Variant = border_mat.get_shader_parameter("map_size")
-			var exp_ms: float = float(main_sim.world.map_size)
+			var bm_sz: Variant = border_mat.get_shader_parameter("map_size_v")
+			var exp_ms := Vector2(float(main_sim.world.map_w), float(main_sim.world.map_h))
 			_check(
-				bm_sz != null and absf(float(bm_sz) - exp_ms) <= 0.5,
-				"territory_border.gdshader uniform map_size matches world.map_size",
-				"got=%s expected=%.1f" % [str(bm_sz), exp_ms]
+				bm_sz is Vector2 and (bm_sz as Vector2).distance_to(exp_ms) <= 0.5,
+				"territory_border.gdshader uniform map_size_v matches (world.map_w, world.map_h)",
+				"got=%s expected=%s" % [str(bm_sz), str(exp_ms)]
 			)
 		var wx_ok: bool = true
 		var wx_missing: Array[String] = []
@@ -482,7 +483,7 @@ func _verify_hud_and_grasp_live() -> void:
 			"missing=%s" % str(wx_missing)
 		)
 		# Step across 4 zoom bands (Atlas, Regional, Mid, Close)
-		var world_center := Vector2(float(main_sim.world.world_px) * 0.5, float(main_sim.world.world_px) * 0.5)
+		var world_center := Vector2(float(main_sim.world.world_w_px) * 0.5, float(main_sim.world.world_h_px) * 0.5)
 		var zoom_probes: Array[float] = [min_z, 0.75, 1.10, 1.60]
 		var z_tiers: Array[float] = []
 		for zp: float in zoom_probes:
@@ -663,7 +664,42 @@ func _verify_fonts_and_audio() -> void:
 		and absf(asys.sfx_volume - 0.85) < 0.01,
 		"AudioSystem exposes music_enabled/sfx_enabled/music_volume/sfx_volume defaults"
 	)
+	# v15.2.1 world SFX cooldown check (200-400ms)
+	var bad_cd: Array[String] = []
+	for wkey: String in ["war_horn", "city_founded", "bless", "quake", "lightning", "meteor"]:
+		var cd_ms: int = int(AudioSystem.SFX_COOLDOWN_MS.get(wkey, -1))
+		if cd_ms < 200 or cd_ms > 400:
+			bad_cd.append("%s=%dms" % [wkey, cd_ms])
+	_check(
+		bad_cd.is_empty(),
+		"AudioSystem world SFX cooldowns in [200ms, 400ms]",
+		str(bad_cd)
+	)
+
 	asys.attach(host)
+	var children_after_first_attach: int = host.get_child_count()
+	asys.attach(host)
+	var children_after_second_attach: int = host.get_child_count()
+	_check(
+		children_after_first_attach > 0 and children_after_second_attach == children_after_first_attach,
+		"AudioSystem.attach() single-instance guard prevents duplicate players",
+		"first=%d second=%d" % [children_after_first_attach, children_after_second_attach]
+	)
+
+	# v15.2.1 set_sim_speed(4.0) routine world chime throttling
+	asys.set_sim_speed(4.0)
+	_check(absf(asys.sim_speed - 4.0) < 0.01, "AudioSystem.set_sim_speed(4.0) updates sim_speed")
+	var last_play_map: Dictionary = asys.get("_last_play_ms") as Dictionary
+	last_play_map.clear()
+	asys.play_sfx("city_founded", 0.0, -6.0)
+	asys.play_sfx("war_horn", 0.0, -6.0)
+	_check(
+		not last_play_map.has("war_horn"),
+		"AudioSystem throttles routine world chime 'war_horn' immediately after 'city_founded' at 4.0x speed",
+		"last_play_keys=%s" % str(last_play_map.keys())
+	)
+	asys.set_sim_speed(1.0)
+
 	for ctx: String in ["title", "overworld", "war", "coliseum", "victory"]:
 		asys.set_music_context(ctx)
 	asys.play_sfx("click", -0.5, -6.0)
@@ -685,8 +721,9 @@ func _verify_fonts_and_audio() -> void:
 	_check(
 		(asys.get("_sfx_groups") as Dictionary).is_empty()
 		and (asys.get("_music_streams") as Dictionary).is_empty()
-		and (asys.get("_players") as Array).is_empty(),
-		"AudioSystem.shutdown() frees players & clears stream caches cleanly"
+		and (asys.get("_players") as Array).is_empty()
+		and absf(asys.sim_speed - 1.0) < 0.01,
+		"AudioSystem.shutdown() frees players, clears caches, and resets sim_speed"
 	)
 	if host.get_parent() != null:
 		host.get_parent().remove_child(host)
@@ -697,19 +734,27 @@ func _verify_worldgen_presets_and_compat() -> void:
 	var default_wg := RealmWorldGen.new()
 	_check(
 		default_wg.world_size == "standard"
-		and default_wg.map_size == 512
-		and default_wg.chunks_per_side == 8
-		and default_wg.total_chunks == 64
-		and default_wg.world_px == 4096,
-		"RealmWorldGen defaults to standard (512, 8x8=64, 4096px)",
-		"got size=%s ms=%d cps=%d tot=%d wpx=%d" % [default_wg.world_size, default_wg.map_size, default_wg.chunks_per_side, default_wg.total_chunks, default_wg.world_px]
+		and default_wg.map_w == 512
+		and default_wg.map_h == 256
+		and default_wg.map_w != default_wg.map_h
+		and default_wg.chunks_x == 8
+		and default_wg.chunks_y == 4
+		and default_wg.total_chunks == 32
+		and default_wg.world_w_px == 4096
+		and default_wg.world_h_px == 2048,
+		"RealmWorldGen defaults to standard (512x256, 8x4=32, 4096x2048px)",
+		"got size=%s %dx%d chunks=%dx%d=%d px=%dx%d" % [
+			default_wg.world_size, default_wg.map_w, default_wg.map_h,
+			default_wg.chunks_x, default_wg.chunks_y, default_wg.total_chunks,
+			default_wg.world_w_px, default_wg.world_h_px,
+		]
 	)
 	default_wg.release_memory()
 
 	var presets: Array[Dictionary] = [
-		{"name": "compact", "ms": 384, "cps": 6, "tot": 36, "wpx": 3072, "seed": 11015},
-		{"name": "standard", "ms": 512, "cps": 8, "tot": 64, "wpx": 4096, "seed": 22015},
-		{"name": "grand", "ms": 768, "cps": 12, "tot": 144, "wpx": 6144, "seed": 33015},
+		{"name": "compact", "mw": 384, "mh": 192, "cx": 6, "cy": 3, "tot": 18, "wpx": 3072, "hpx": 1536, "seed": 11015},
+		{"name": "standard", "mw": 512, "mh": 256, "cx": 8, "cy": 4, "tot": 32, "wpx": 4096, "hpx": 2048, "seed": 22015},
+		{"name": "grand", "mw": 768, "mh": 384, "cx": 12, "cy": 6, "tot": 72, "wpx": 6144, "hpx": 3072, "seed": 33015},
 	]
 	for spec: Dictionary in presets:
 		var pname: String = str(spec["name"])
@@ -720,37 +765,133 @@ func _verify_worldgen_presets_and_compat() -> void:
 		p_sim.spawn_empires_step()
 		p_sim.finalize_world_step()
 		var w: RealmWorldGen = p_sim.world
+		var land_tiles: int = 0
+		var river_tiles: int = 0
+		for b_byte: int in w.biomes:
+			if b_byte == RealmWorldGen.Biome.RIVER:
+				river_tiles += 1
+			elif b_byte != RealmWorldGen.Biome.DEEP_OCEAN and b_byte != RealmWorldGen.Biome.SHALLOW_WATER:
+				land_tiles += 1
+		var rivers_ok: bool = (river_tiles > 0) or (int(w.get("_last_rivers_spawned")) > 0)
 		_check(
 			w.world_size == pname
-			and w.map_size == int(spec["ms"])
-			and w.chunks_per_side == int(spec["cps"])
+			and w.map_w == int(spec["mw"])
+			and w.map_h == int(spec["mh"])
+			and w.map_w != w.map_h
+			and w.chunks_x == int(spec["cx"])
+			and w.chunks_y == int(spec["cy"])
 			and w.total_chunks == int(spec["tot"])
-			and w.world_px == int(spec["wpx"])
+			and w.world_w_px == int(spec["wpx"])
+			and w.world_h_px == int(spec["hpx"])
+			and land_tiles > 0
+			and rivers_ok
 			and p_sim.kingdoms.size() > 0
 			and p_sim.cities.size() > 0,
-			"WorldGen preset '%s' builds cleanly (%d, %dx%d=%d, %dpx)" % [pname, int(spec["ms"]), int(spec["cps"]), int(spec["cps"]), int(spec["tot"]), int(spec["wpx"])],
-			"got ms=%d cps=%d tot=%d wpx=%d k=%d c=%d" % [w.map_size, w.chunks_per_side, w.total_chunks, w.world_px, p_sim.kingdoms.size(), p_sim.cities.size()]
+			"WorldGen preset '%s' builds cleanly (%dx%d, %dx%d=%d, land=%d, rivers=%d)" % [
+				pname, int(spec["mw"]), int(spec["mh"]), int(spec["cx"]), int(spec["cy"]), int(spec["tot"]), land_tiles, river_tiles
+			],
+			"got %dx%d chunks=%dx%d=%d px=%dx%d land=%d river_tiles=%d rivers_spawned=%d k=%d c=%d" % [
+				w.map_w, w.map_h, w.chunks_x, w.chunks_y, w.total_chunks,
+				w.world_w_px, w.world_h_px, land_tiles, river_tiles,
+				int(w.get("_last_rivers_spawned")), p_sim.kingdoms.size(), p_sim.cities.size()
+			]
 		)
+		if pname == "standard":
+			_check(
+				p_sim.kingdoms.size() <= 6,
+				"Standard (512x256) creates <= 6 starting empires",
+				"got %d" % p_sim.kingdoms.size()
+			)
+			# Verify step_budgeted() ticks cleanly and sliced border rebuild increments border_version
+			var steps_std: int = 0
+			for _st in range(10):
+				steps_std += p_sim.step_budgeted(0.05, 2.0, 0.1)
+			_check(steps_std > 0, "Standard WorldSim ticks cleanly under step_budgeted()", "steps=%d" % steps_std)
+
+			p_sim.border_dirty = true
+			var bv_before: int = p_sim.border_version
+			var slices_used: int = 0
+			while slices_used < 64:
+				p_sim.step_budgeted(0.0, 0.0, 0.1)
+				slices_used += 1
+				if p_sim.border_version > bv_before and not p_sim.border_dirty and not bool(p_sim.get("_border_slice_active")):
+					break
+			_check(
+				p_sim.border_version > bv_before and not p_sim.border_dirty and not bool(p_sim.get("_border_slice_active")),
+				"Sliced border rebuild completes cleanly inside step_budgeted() and increments border_version",
+				"bv=%d->%d slices=%d dirty=%s active=%s" % [
+					bv_before, p_sim.border_version, slices_used,
+					str(p_sim.border_dirty), str(p_sim.get("_border_slice_active"))
+				]
+			)
 		if pname == "compact":
 			var c_save: Dictionary = p_sim.get_save_data()
-			_check(str(c_save.get("world_size", "")) == "compact" and int(c_save.get("map_size", -1)) == 384, "Compact save stores world_size='compact' & map_size=384")
+			_check(
+				str(c_save.get("world_size", "")) == "compact"
+				and int(c_save.get("map_w", -1)) == 384
+				and int(c_save.get("map_h", -1)) == 192
+				and int(c_save.get("chunks_x", -1)) == 6
+				and int(c_save.get("chunks_y", -1)) == 3,
+				"Compact save stores world_size='compact', map_w=384, map_h=192, chunks=6x3",
+				"got size=%s %sx%s chunks=%sx%s" % [
+					str(c_save.get("world_size", "")), str(c_save.get("map_w", -1)), str(c_save.get("map_h", -1)),
+					str(c_save.get("chunks_x", -1)), str(c_save.get("chunks_y", -1))
+				]
+			)
 			var c_fresh := RealmWorldSim.new()
 			var c_ok: bool = c_fresh.load_save_data(c_save)
 			_check(
-				c_ok and c_fresh.world.world_size == "compact" and c_fresh.world.map_size == 384,
-				"Compact save round-trip preserves world_size='compact' & map_size=384"
+				c_ok and c_fresh.world.world_size == "compact"
+				and c_fresh.world.map_w == 384 and c_fresh.world.map_h == 192
+				and c_fresh.world.chunks_x == 6 and c_fresh.world.chunks_y == 3,
+				"Rectangular v7 compact save round-trip preserves 384x192 & 6x3 chunks"
 			)
-			# Backward compatibility: legacy save dict missing 'world_size' key infers from map_size
-			var compat_save: Dictionary = c_save.duplicate(false)
-			compat_save.erase("world_size")
-			var compat_fresh := RealmWorldSim.new()
-			var compat_ok: bool = compat_fresh.load_save_data(compat_save)
+			# Synthetic legacy square v7 save (map_size: 384, chunks_per_side: 6, no map_w/map_h)
+			var legacy_sq: Dictionary = c_save.duplicate(false)
+			legacy_sq.erase("map_w")
+			legacy_sq.erase("map_h")
+			legacy_sq.erase("chunks_x")
+			legacy_sq.erase("chunks_y")
+			legacy_sq.erase("world_size")
+			legacy_sq["map_size"] = 384
+			legacy_sq["chunks_per_side"] = 6
+			var sq_total: int = 384 * 384
+			var sq_biomes := PackedByteArray()
+			sq_biomes.resize(sq_total)
+			sq_biomes.fill(RealmWorldGen.Biome.GRASSLAND)
+			var sq_owner := PackedByteArray()
+			sq_owner.resize(sq_total)
+			sq_owner.fill(255)
+			var sq_elev := PackedByteArray()
+			sq_elev.resize(sq_total * 2)
+			var sq_moist := PackedByteArray()
+			sq_moist.resize(sq_total)
+			var sq_coast := PackedByteArray()
+			sq_coast.resize(sq_total)
+			var sq_road := PackedByteArray()
+			sq_road.resize(sq_total)
+			var sq_prop := PackedByteArray()
+			sq_prop.resize(sq_total)
+			var sq_bridge := PackedByteArray()
+			sq_bridge.resize(sq_total)
+			legacy_sq["biomes"] = sq_biomes
+			legacy_sq["owner_u8"] = sq_owner
+			legacy_sq["elevation_u16"] = sq_elev
+			legacy_sq["moisture_u8"] = sq_moist
+			legacy_sq["coast_dist"] = sq_coast
+			legacy_sq["road_grid"] = sq_road
+			legacy_sq["prop_grid"] = sq_prop
+			legacy_sq["bridge_walk"] = sq_bridge
+			legacy_sq["road_paths_q16"] = []
+			var legacy_fresh := RealmWorldSim.new()
+			var legacy_ok: bool = legacy_fresh.load_save_data(legacy_sq)
 			_check(
-				compat_ok and compat_fresh.world.world_size == "compact" and compat_fresh.world.map_size == 384,
-				"Backward-compat save without 'world_size' infers preset from map_size"
+				legacy_ok and legacy_fresh.world.map_w == 384 and legacy_fresh.world.map_h == 384,
+				"Synthetic legacy square v7 save (map_size=384, no map_w/map_h) loads with map_w==384, map_h==384",
+				"ok=%s got %dx%d" % [str(legacy_ok), legacy_fresh.world.map_w, legacy_fresh.world.map_h]
 			)
 			c_fresh.release_world_memory()
-			compat_fresh.release_world_memory()
+			legacy_fresh.release_world_memory()
 		p_sim.release_world_memory()
 
 
@@ -779,14 +920,14 @@ func _verify_standalone_splash() -> void:
 
 
 func _run_all() -> void:
-	print("=== Living Realms v15.2.0 Headless Smoke Test ===")
+	print("=== Living Realms v15.2.1 Headless Smoke Test ===")
 
 	# 1. Version & save schema constants
 	var app_ver_var: Variant = _read_script_const("res://src/autoload/GameConstants.gd", "GameConstants", "APP_VERSION")
 	var schema_var: Variant = _read_script_const("res://src/autoload/SaveManager.gd", "SaveManager", "SAVE_SCHEMA_VERSION")
 	var app_ver: String = str(app_ver_var) if app_ver_var != null else ""
 	var save_schema: int = int(schema_var) if schema_var != null else -1
-	_check(app_ver == "15.2.0", "GameConstants.APP_VERSION == 15.2.0", "got '%s'" % app_ver)
+	_check(app_ver == "15.2.1", "GameConstants.APP_VERSION == 15.2.1", "got '%s'" % app_ver)
 	_check(save_schema == 7, "SaveManager.SAVE_SCHEMA_VERSION == 7", "got %d" % save_schema)
 
 	# 1b. v15.2.0 Fonts, Audio assets & AudioSystem lifecycle
@@ -1211,16 +1352,27 @@ func _run_all() -> void:
 			"got %d" % orphan_pruned
 		)
 
-	# 12. Verify project.godot guardrails intact after --import
+	# 12. Verify project.godot & export_presets.cfg guardrails intact after --import
 	var pg_file: FileAccess = FileAccess.open("res://project.godot", FileAccess.READ)
 	var pg_text: String = pg_file.get_as_text() if pg_file != null else ""
 	if pg_file != null:
 		pg_file.close()
-	_check(pg_text.contains('config/version="15.2.0"'), 'project.godot preserves config/version="15.2.0"')
+	_check(pg_text.contains('config/version="15.2.1"'), 'project.godot preserves config/version="15.2.1"')
 	_check(pg_text.contains("boot_splash/stretch_mode=4"), "project.godot preserves boot_splash/stretch_mode=4")
+	_check(not pg_text.contains("boot_splash/fullsize"), "project.godot omits boot_splash/fullsize")
 	_check(pg_text.contains("viewport/hdr_2d=false"), "project.godot preserves viewport/hdr_2d=false")
+	_check(pg_text.contains("anti_aliasing/quality/msaa_2d=0"), "project.godot preserves anti_aliasing/quality/msaa_2d=0")
+	_check(pg_text.contains("textures/vram_compression/import_etc2_astc=true"), "project.godot preserves import_etc2_astc=true")
 	_check(pg_text.contains("gl_compatibility"), "project.godot preserves gl_compatibility")
 	_check(pg_text.contains("run/max_fps=60"), "project.godot preserves run/max_fps=60")
+
+	var ep_file: FileAccess = FileAccess.open("res://export_presets.cfg", FileAccess.READ)
+	var ep_text: String = ep_file.get_as_text() if ep_file != null else ""
+	if ep_file != null:
+		ep_file.close()
+	_check(ep_text.contains('version/name="15.2.1"'), 'export_presets.cfg has version/name="15.2.1"')
+	_check(ep_text.contains('exclude_filter="addons/*'), 'export_presets.cfg exclude_filter includes "addons/*"')
+	_check(ep_text.contains('include_filter="*.json"'), 'export_presets.cfg has include_filter="*.json"')
 
 	# 12b. Standalone SplashLoadingOverlay warmup + reveal verification
 	await _verify_standalone_splash()

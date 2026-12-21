@@ -230,8 +230,12 @@ func save_realm_slot(slot_id: String, sim_override: RefCounted = null) -> Dictio
 		"pop": int(sim_data.get("meta_pop", 0)),
 		"seed": int(sim_data.get("world_seed", 0)),
 		"world_size": str(sim_data.get("world_size", "standard")),
-		"map_size": int(sim_data.get("map_size", 512)),
-		"chunks_per_side": int(sim_data.get("chunks_per_side", 8)),
+		"map_w": int(sim_data.get("map_w", sim_data.get("map_size", 512))),
+		"map_h": int(sim_data.get("map_h", sim_data.get("map_size", 256))),
+		"chunks_x": int(sim_data.get("chunks_x", sim_data.get("chunks_per_side", 8))),
+		"chunks_y": int(sim_data.get("chunks_y", sim_data.get("chunks_per_side", 4))),
+		"map_size": int(sim_data.get("map_size", sim_data.get("map_w", 512))),
+		"chunks_per_side": int(sim_data.get("chunks_per_side", sim_data.get("chunks_x", 8))),
 		"size_bytes": _get_file_size(path),
 	}
 	var mf: FileAccess = FileAccess.open(get_meta_path(slot_id), FileAccess.WRITE)
@@ -323,19 +327,28 @@ func _has_valid_world_grids(sim_data: Dictionary) -> bool:
 	var biomes_var: Variant = sim_data.get("biomes", null)
 	if biomes_var is PackedByteArray:
 		var b_len: int = (biomes_var as PackedByteArray).size()
-		var ms: int = int(sim_data.get("map_size", 0))
-		if ms > 0:
-			if b_len != ms * ms:
+		var mw: int = int(sim_data.get("map_w", 0))
+		var mh: int = int(sim_data.get("map_h", 0))
+		if mw > 0 and mh > 0:
+			if b_len != mw * mh:
 				return false
 		else:
-			var valid_legacy: bool = (
-				b_len == 320 * 320
-				or b_len == 384 * 384
-				or b_len == 512 * 512
-				or b_len == 768 * 768
-			)
-			if not valid_legacy:
-				return false
+			var ms: int = int(sim_data.get("map_size", 0))
+			if ms > 0:
+				if b_len != ms * ms:
+					return false
+			else:
+				var valid_legacy: bool = (
+					b_len == 320 * 320
+					or b_len == 384 * 384
+					or b_len == 512 * 512
+					or b_len == 768 * 768
+					or b_len == 384 * 192
+					or b_len == 512 * 256
+					or b_len == 768 * 384
+				)
+				if not valid_legacy:
+					return false
 	return true
 
 

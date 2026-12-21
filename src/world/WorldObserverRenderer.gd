@@ -42,6 +42,7 @@ const MAX_DOG_SPRITES: int = 24
 const MAX_TREE_ACCENT_SPRITES: int = 44
 const MAX_BADGE_SPRITES: int = 40
 const MAX_CITY_LABELS: int = 60
+const MAX_ATLAS_LABELS: int = 24
 const MAX_AGENT_LABELS: int = 14
 const MAX_WORLD_BANNERS: int = 6
 const MAX_DOT_INSTANCES: int = 520
@@ -107,9 +108,15 @@ var hud_block_check: Callable = Callable()
 var _on_title: bool = false
 
 # Dynamic world dimensions (synced from sim.gen / sim.world)
+var _map_w: int = RealmWorldGen.MAP_SIZE
+var _map_h: int = RealmWorldGen.MAP_SIZE
+var _chunks_x: int = RealmWorldGen.CHUNKS_PER_SIDE
+var _chunks_y: int = RealmWorldGen.CHUNKS_PER_SIDE
 var _map_size: int = RealmWorldGen.MAP_SIZE
 var _chunks_per_side: int = RealmWorldGen.CHUNKS_PER_SIDE
 var _total_chunks: int = RealmWorldGen.TOTAL_CHUNKS
+var _world_w_px: float = float(RealmWorldGen.WORLD_PX)
+var _world_h_px: float = float(RealmWorldGen.WORLD_PX)
 var _world_px: float = float(RealmWorldGen.WORLD_PX)
 var _min_zoom: float = ZOOM_MIN
 var _cur_zoom: float = DEFAULT_START_ZOOM
@@ -140,10 +147,18 @@ var _atlas_wonders: Array[Vector2] = []
 var _atlas_border_ver: int = -1
 var _atlas_seed: int = -1
 var _atlas_map_size: int = -1
+var _atlas_map_w: int = -1
+var _atlas_map_h: int = -1
 var _atlas_show_borders: int = -1
 var _atlas_lens: int = -1
 var _atlas_dirty_local: bool = true
 var _atlas_rebuild_cd: float = 0.0
+var _atlas_backdrop_dirty: bool = true
+var _atlas_overlay_dirty: bool = true
+var _atlas_overlay_pulse_t: float = 0.0
+var _atlas_overlay_last_z: float = -1.0
+var _atlas_overlay_last_w: float = -1.0
+var _atlas_lbl_pool: Array[Label] = []
 
 var _atlas: AssetAtlas = null
 var _chunk_root: Node2D = null
@@ -450,12 +465,12 @@ func _build_layers() -> void:
 
 	var cscale: float = float(RealmWorldGen.CHUNK_WORLD_PX) / float(RealmWorldGen.CHUNK_TEX_PX)
 	var cw: float = float(RealmWorldGen.CHUNK_WORLD_PX)
-	var per_side: int = _chunks_per_side
+	var chunks_x_init: int = maxi(1, _chunks_x)
 	_chunk_vis.resize(MAX_CHUNKS_POOL)
 	_chunk_vis.fill(0)
 	for i in range(MAX_CHUNKS_POOL):
-		var cx: int = i % per_side
-		var cy: int = i / per_side
+		var cx: int = i % chunks_x_init
+		var cy: int = i / chunks_x_init
 		var sp := Sprite2D.new()
 		sp.name = "Chunk_%d" % i
 		sp.centered = false
@@ -470,12 +485,11 @@ func _build_layers() -> void:
 		_chunk_rects.append(Rect2(pos, Vector2(cw, cw)))
 
 	# Layer 1: Zero-screen-copy water shimmer, caustics & shoreline surf foam
-	var world_px: float = _world_px
 	_water_sprite = Sprite2D.new()
 	_water_sprite.name = "WaterShimmer"
 	_water_sprite.centered = false
 	_water_sprite.position = Vector2.ZERO
-	_water_sprite.scale = Vector2(world_px, world_px)
+	_water_sprite.scale = Vector2(_world_w_px, _world_h_px)
 	_water_sprite.texture = ArtFactory.white_pixel_tex
 	_water_sprite.z_index = 1
 	_water_sprite.visible = false
@@ -528,7 +542,7 @@ func _build_layers() -> void:
 		if bs != null:
 			_border_mat = ShaderMaterial.new()
 			_border_mat.shader = bs
-			_border_mat.set_shader_parameter("map_size", float(_map_size))
+			_border_mat.set_shader_parameter("map_size_v", Vector2(float(_map_w), float(_map_h)))
 			_border_mat.set_shader_parameter("inner_glow_strength", 0.34)
 			_border_mat.set_shader_parameter("atlas_boost", 0.0)
 			_border_mat.set_shader_parameter("show_borders", 1.0)
@@ -684,7 +698,7 @@ func _build_layers() -> void:
 	_cloud_sprite.name = "CloudShadows"
 	_cloud_sprite.centered = false
 	_cloud_sprite.position = Vector2.ZERO
-	_cloud_sprite.scale = Vector2(world_px, world_px)
+	_cloud_sprite.scale = Vector2(_world_w_px, _world_h_px)
 	_cloud_sprite.texture = ArtFactory.white_pixel_tex
 	_cloud_sprite.z_index = 7
 	if ResourceLoader.exists("res://assets/shaders/cloud_shadow.gdshader"):
@@ -695,7 +709,7 @@ func _build_layers() -> void:
 			_cloud_mat.set_shader_parameter("cloud_strength", 1.0)
 			_cloud_mat.set_shader_parameter("wind_vec", _cloud_wind_cur)
 			_cloud_mat.set_shader_parameter("cloud_density", _cloud_density_cur)
-			_cloud_mat.set_shader_parameter("world_scale", world_px / 6144.0)
+			_cloud_mat.set_shader_parameter("world_scale", maxf(_world_w_px, _world_h_px) / 6144.0)
 			_cloud_sprite.material = _cloud_mat
 	add_child(_cloud_sprite)
 
@@ -781,6 +795,21 @@ func _build_layers() -> void:
 		_agent_lbl_pool.append(al)
 		_last_agent_lbl_txt.append("")
 		_last_agent_lbl_col.append(Color(-1.0, -1.0, -1.0, -1.0))
+
+	var atlas_font: Font = _display_font_bold if _display_font_bold != null else _display_font
+	for _ali in range(MAX_ATLAS_LABELS):
+		var atl := Label.new()
+		atl.visible = false
+		atl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		atl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		atl.add_theme_font_size_override("font_size", 26)
+		atl.add_theme_color_override("font_outline_color", Color(0.06, 0.04, 0.03, 0.90))
+		atl.add_theme_constant_override("outline_size", 4)
+		if atlas_font != null:
+			atl.add_theme_font_override("font", atlas_font)
+		atl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lbl_root.add_child(atl)
+		_atlas_lbl_pool.append(atl)
 
 	# Screen-space cinematic vignette (CanvasLayer layer=5, strictly below HUDLayer=10!)
 	if ResourceLoader.exists("res://assets/shaders/vignette_grade.gdshader"):
@@ -939,39 +968,94 @@ func _world_obj() -> RealmWorldGen:
 
 func _sync_world_dims(force: bool = false) -> bool:
 	var w: RealmWorldGen = _world_obj()
-	var n_ms: int = RealmWorldGen.MAP_SIZE
-	var n_cps: int = RealmWorldGen.CHUNKS_PER_SIDE
+	var n_mw: int = RealmWorldGen.MAP_SIZE
+	var n_mh: int = RealmWorldGen.MAP_SIZE
+	var n_cx: int = RealmWorldGen.CHUNKS_PER_SIDE
+	var n_cy: int = RealmWorldGen.CHUNKS_PER_SIDE
 	var n_tot: int = RealmWorldGen.TOTAL_CHUNKS
-	var n_wpx: float = float(RealmWorldGen.WORLD_PX)
+	var n_wwpx: float = float(RealmWorldGen.WORLD_PX)
+	var n_whpx: float = float(RealmWorldGen.WORLD_PX)
 	if w != null:
+		var v_mw: Variant = w.get("map_w")
 		var v_ms: Variant = w.get("map_size")
-		if v_ms is int and int(v_ms) > 0:
-			n_ms = int(v_ms)
-		var v_cps: Variant = w.get("chunks_per_side")
-		if v_cps is int and int(v_cps) > 0:
-			n_cps = int(v_cps)
+		if v_mw is int and int(v_mw) > 0:
+			n_mw = int(v_mw)
+		elif v_ms is int and int(v_ms) > 0:
+			n_mw = int(v_ms)
+		var v_mh: Variant = w.get("map_h")
+		if v_mh is int and int(v_mh) > 0:
+			n_mh = int(v_mh)
+		elif v_ms is int and int(v_ms) > 0:
+			n_mh = int(v_ms)
 		else:
-			n_cps = maxi(1, n_ms / RealmWorldGen.CHUNK_TILES)
+			n_mh = n_mw
+
+		var v_cx: Variant = w.get("chunks_x")
+		var v_cps: Variant = w.get("chunks_per_side")
+		if v_cx is int and int(v_cx) > 0:
+			n_cx = int(v_cx)
+		elif v_cps is int and int(v_cps) > 0:
+			n_cx = int(v_cps)
+		else:
+			n_cx = maxi(1, n_mw / RealmWorldGen.CHUNK_TILES)
+
+		var v_cy: Variant = w.get("chunks_y")
+		if v_cy is int and int(v_cy) > 0:
+			n_cy = int(v_cy)
+		elif v_cps is int and int(v_cps) > 0:
+			n_cy = int(v_cps)
+		else:
+			n_cy = maxi(1, n_mh / RealmWorldGen.CHUNK_TILES)
+
 		var v_tot: Variant = w.get("total_chunks")
 		if v_tot is int and int(v_tot) > 0:
 			n_tot = int(v_tot)
 		else:
-			n_tot = n_cps * n_cps
-		var v_wpx: Variant = w.get("world_px")
-		if (v_wpx is int or v_wpx is float) and float(v_wpx) > 0.0:
-			n_wpx = float(v_wpx)
-		else:
-			n_wpx = float(n_ms * RealmWorldGen.TILE_PX)
+			n_tot = n_cx * n_cy
 
-	var changed: bool = force or (n_ms != _map_size) or (n_cps != _chunks_per_side) or (n_tot != _total_chunks) or (absf(n_wpx - _world_px) > 0.5)
+		var v_wwpx: Variant = w.get("world_w_px")
+		var v_wpx: Variant = w.get("world_px")
+		if (v_wwpx is int or v_wwpx is float) and float(v_wwpx) > 0.0:
+			n_wwpx = float(v_wwpx)
+		elif (v_wpx is int or v_wpx is float) and float(v_wpx) > 0.0:
+			n_wwpx = float(v_wpx)
+		else:
+			n_wwpx = float(n_mw * RealmWorldGen.TILE_PX)
+
+		var v_whpx: Variant = w.get("world_h_px")
+		if (v_whpx is int or v_whpx is float) and float(v_whpx) > 0.0:
+			n_whpx = float(v_whpx)
+		elif (v_wpx is int or v_wpx is float) and float(v_wpx) > 0.0 and n_mw == n_mh:
+			n_whpx = float(v_wpx)
+		else:
+			n_whpx = float(n_mh * RealmWorldGen.TILE_PX)
+
+	var changed: bool = (
+		force
+		or (n_mw != _map_w)
+		or (n_mh != _map_h)
+		or (n_cx != _chunks_x)
+		or (n_cy != _chunks_y)
+		or (n_tot != _total_chunks)
+		or (absf(n_wwpx - _world_w_px) > 0.5)
+		or (absf(n_whpx - _world_h_px) > 0.5)
+	)
 	if not changed:
 		return false
 
-	_map_size = n_ms
-	_chunks_per_side = n_cps
+	_map_w = n_mw
+	_map_h = n_mh
+	_chunks_x = n_cx
+	_chunks_y = n_cy
+	_map_size = n_mw
+	_chunks_per_side = n_cx
 	_total_chunks = n_tot
-	_world_px = n_wpx
+	_world_w_px = n_wwpx
+	_world_h_px = n_whpx
+	_world_px = maxf(n_wwpx, n_whpx)
 	_atlas_dirty_local = true
+	_atlas_backdrop_dirty = true
+	_atlas_overlay_dirty = true
 
 	# Grow chunk sprite pool ONLY if a future world preset ever exceeds MAX_CHUNKS_POOL
 	var cscale: float = float(RealmWorldGen.CHUNK_WORLD_PX) / float(RealmWorldGen.CHUNK_TEX_PX)
@@ -992,8 +1076,8 @@ func _sync_world_dims(force: bool = false) -> bool:
 		for i in range(_chunk_sprites.size()):
 			var sp_i: Sprite2D = _chunk_sprites[i]
 			if i < _total_chunks:
-				var cx: int = i % _chunks_per_side
-				var cy: int = i / _chunks_per_side
+				var cx: int = i % _chunks_x
+				var cy: int = i / _chunks_x
 				var pos := Vector2(float(cx) * cw, float(cy) * cw)
 				sp_i.position = pos
 				_chunk_rects[i] = Rect2(pos, Vector2(cw, cw))
@@ -1005,26 +1089,28 @@ func _sync_world_dims(force: bool = false) -> bool:
 				_chunk_textures[i] = null
 				_chunk_vis[i] = 0
 
+	var ref_scale: float = maxf(_world_w_px, _world_h_px) / 6144.0
 	if _water_sprite != null:
-		_water_sprite.scale = Vector2(_world_px, _world_px)
+		_water_sprite.scale = Vector2(_world_w_px, _world_h_px)
 	if _water_mat != null:
-		_water_mat.set_shader_parameter("caustic_scale", 132.0 * (_world_px / 6144.0))
+		_water_mat.set_shader_parameter("caustic_scale", 132.0 * ref_scale)
 	if _cloud_sprite != null:
-		_cloud_sprite.scale = Vector2(_world_px, _world_px)
+		_cloud_sprite.scale = Vector2(_world_w_px, _world_h_px)
 	if _cloud_mat != null:
-		_cloud_mat.set_shader_parameter("world_scale", _world_px / 6144.0)
+		_cloud_mat.set_shader_parameter("world_scale", ref_scale)
 	if _border_mat != null:
-		_border_mat.set_shader_parameter("map_size", float(_map_size))
+		_border_mat.set_shader_parameter("map_size_v", Vector2(float(_map_w), float(_map_h)))
 	if _atlas_sprite != null and _atlas_base_tex != null:
-		_atlas_sprite.scale = Vector2(_world_px / maxf(float(_atlas_base_tex.get_width()), 1.0), _world_px / maxf(float(_atlas_base_tex.get_height()), 1.0))
+		_atlas_sprite.scale = Vector2(_world_w_px / maxf(float(_atlas_base_tex.get_width()), 1.0), _world_h_px / maxf(float(_atlas_base_tex.get_height()), 1.0))
 	_min_zoom = get_min_zoom()
 	return true
 
 
 func _sanitize_world_pos(p: Vector2) -> Vector2:
-	var max_w: float = _world_px
-	var sp: Vector2 = _sanitize_vec2(p, Vector2(max_w * 0.5, max_w * 0.5))
-	return Vector2(clampf(sp.x, 0.0, max_w), clampf(sp.y, 0.0, max_w))
+	var max_w: float = maxf(_world_w_px, 1.0)
+	var max_h: float = maxf(_world_h_px, 1.0)
+	var sp: Vector2 = _sanitize_vec2(p, Vector2(max_w * 0.5, max_h * 0.5))
+	return Vector2(clampf(sp.x, 0.0, max_w), clampf(sp.y, 0.0, max_h))
 
 
 func _reset_telegraphs_and_grasp() -> void:
@@ -1264,9 +1350,18 @@ func release_world_textures() -> void:
 	_atlas_border_ver = -1
 	_atlas_seed = -1
 	_atlas_map_size = -1
+	_atlas_map_w = -1
+	_atlas_map_h = -1
 	_atlas_show_borders = -1
 	_atlas_lens = -1
 	_atlas_dirty_local = true
+	_atlas_backdrop_dirty = true
+	_atlas_overlay_dirty = true
+	_atlas_overlay_last_z = -1.0
+	_atlas_overlay_last_w = -1.0
+	for _al_i in range(_atlas_lbl_pool.size()):
+		if _atlas_lbl_pool[_al_i].visible:
+			_atlas_lbl_pool[_al_i].visible = false
 	if _atlas_sprite != null:
 		_atlas_sprite.visible = false
 		if fb_tex != null:
@@ -1368,7 +1463,16 @@ func sync_textures_full() -> void:
 	_atlas_border_ver = -1
 	_atlas_seed = -1
 	_atlas_map_size = -1
+	_atlas_map_w = -1
+	_atlas_map_h = -1
+	_atlas_backdrop_dirty = true
+	_atlas_overlay_dirty = true
+	_atlas_overlay_last_z = -1.0
+	_atlas_overlay_last_w = -1.0
 	_atlas_was_full = false
+	for _al_i2 in range(_atlas_lbl_pool.size()):
+		if _atlas_lbl_pool[_al_i2].visible:
+			_atlas_lbl_pool[_al_i2].visible = false
 
 	_last_road_ver = -1
 	_farm_cache.clear()
@@ -1464,7 +1568,7 @@ func focus_center() -> void:
 	_zoom_target = -1.0
 	follow_kingdom_id = -1
 	follow_agent_id = -1
-	var mid := Vector2(_world_px * 0.5, _world_px * 0.5)
+	var mid := Vector2(_world_w_px * 0.5, _world_h_px * 0.5)
 	var target: Vector2 = mid
 	if sim != null and not sim.cities.is_empty():
 		var best_score: float = 999999.0
@@ -1502,9 +1606,10 @@ func get_min_zoom() -> float:
 	if vs.x <= 1.0 or vs.y <= 1.0:
 		_min_zoom = ZOOM_MIN
 		return _min_zoom
-	var wpx: float = maxf(_world_px, 1.0)
-	# Fit the entire world cleanly inside 20:9 and 16:9 viewports with balanced parchment/ocean margins
-	_min_zoom = clampf(minf(vs.x / wpx, vs.y / wpx) * 0.92, 0.08, 0.60)
+	var ww: float = maxf(_world_w_px, 1.0)
+	var wh: float = maxf(_world_h_px, 1.0)
+	# Fit 2:1 widescreen worlds cleanly across 20:9 phones without oversized side margins
+	_min_zoom = clampf(minf(vs.x / ww, vs.y / wh) * 0.96, 0.08, 0.65)
 	return _min_zoom
 
 
@@ -2109,7 +2214,8 @@ func _update_farm_props(vp: Rect2, z: float) -> void:
 		season_tint.a *= _w_trees
 		var prop_mod := Color(1.0, 1.0, 1.0, _w_trees)
 
-		var sz: int = _map_size
+		var mw: int = _map_w
+		var mh: int = _map_h
 		for c: Dictionary in sim.cities:
 			var cid: int = int(c["id"])
 			var ct: Vector2i = c["tile"]
@@ -2117,16 +2223,16 @@ func _update_farm_props(vp: Rect2, z: float) -> void:
 			if not padded.has_point(cwp):
 				continue
 			if not _farm_cache.has(cid):
-				var min_x: int = sz
-				var min_y: int = sz
+				var min_x: int = mw
+				var min_y: int = mh
 				var max_x: int = -1
 				var max_y: int = -1
 				var x0: int = maxi(0, ct.x - 28)
-				var x1: int = mini(sz - 1, ct.x + 28)
+				var x1: int = mini(mw - 1, ct.x + 28)
 				var y0: int = maxi(0, ct.y - 28)
-				var y1: int = mini(sz - 1, ct.y + 28)
+				var y1: int = mini(mh - 1, ct.y + 28)
 				for ty in range(y0, y1 + 1):
-					var row: int = ty * sz
+					var row: int = ty * mw
 					for tx in range(x0, x1 + 1):
 						if sim.world.road_grid[row + tx] == 6:
 							if tx < min_x: min_x = tx
@@ -2258,8 +2364,9 @@ func render_frame(delta: float, alpha: float) -> void:
 		clamp_camera()
 		_cam_center_cache = camera.get_screen_center_position()
 		if _cloud_mat != null:
-			var wpx_c: float = maxf(_world_px, 1.0)
-			var npar: Vector2 = (_cam_center_cache / wpx_c) * 0.085
+			var ww_c: float = maxf(_world_w_px, 1.0)
+			var wh_c: float = maxf(_world_h_px, 1.0)
+			var npar := Vector2((_cam_center_cache.x / ww_c) * 0.085, (_cam_center_cache.y / wh_c) * 0.085)
 			if npar.distance_squared_to(_last_cloud_par) > 0.000004:
 				_last_cloud_par = npar
 				_cloud_mat.set_shader_parameter("parallax_off", npar)
@@ -2313,13 +2420,32 @@ func render_frame(delta: float, alpha: float) -> void:
 		var ao_vis: bool = (_w_atlas > 0.05) and not _on_title
 		if _atlas_overlay.visible != ao_vis:
 			_atlas_overlay.visible = ao_vis
+			if ao_vis:
+				_atlas_overlay_dirty = true
+			else:
+				for _ali_h in range(_atlas_lbl_pool.size()):
+					if _atlas_lbl_pool[_ali_h].visible:
+						_atlas_lbl_pool[_ali_h].visible = false
 		if ao_vis:
-			_atlas_overlay.queue_redraw()
+			_atlas_overlay_pulse_t += delta
+			var z_chg: bool = absf(z - _atlas_overlay_last_z) > 0.02
+			var w_chg: bool = absf(_w_atlas - _atlas_overlay_last_w) > 0.04
+			var pulse_due: bool = (_atlas_overlay_pulse_t >= 0.35)
+			if _atlas_overlay_dirty or z_chg or w_chg or pulse_due:
+				_atlas_overlay_dirty = false
+				_atlas_overlay_last_z = z
+				_atlas_overlay_last_w = _w_atlas
+				_atlas_overlay_pulse_t = 0.0
+				_atlas_overlay.queue_redraw()
+				_update_atlas_labels(z, _w_atlas)
 	if _atlas_backdrop != null:
-		var need_bd: bool = (vp.position.x < 0.0 or vp.position.y < 0.0 or vp.end.x > _world_px or vp.end.y > _world_px or _w_atlas > 0.15)
+		var need_bd: bool = (vp.position.x < 0.0 or vp.position.y < 0.0 or vp.end.x > _world_w_px or vp.end.y > _world_h_px or _w_atlas > 0.15)
 		if _atlas_backdrop.visible != need_bd:
 			_atlas_backdrop.visible = need_bd
-		if need_bd:
+			if need_bd:
+				_atlas_backdrop_dirty = true
+		if need_bd and _atlas_backdrop_dirty:
+			_atlas_backdrop_dirty = false
 			_atlas_backdrop.queue_redraw()
 
 	# Fade water shimmer & cloud shadows smoothly into Atlas view
@@ -2336,7 +2462,7 @@ func render_frame(delta: float, alpha: float) -> void:
 		_chunk_root.visible = not full_atlas
 
 	if full_atlas:
-		# Near-60-FPS Atlas fast path: hide heavy world pools once on entering full Atlas
+		# Near-60-FPS Atlas fast path: explicitly hide heavy world layers so nothing submits draw calls
 		if not _atlas_was_full:
 			_atlas_was_full = true
 			_hide_diorama_pools_for_atlas()
@@ -2344,25 +2470,31 @@ func render_frame(delta: float, alpha: float) -> void:
 			_border_sprite.visible = false
 		if _road_mesh_inst != null and _road_mesh_inst.visible:
 			_road_mesh_inst.visible = false
-		if _weather_mm != null and _weather_mm.multimesh != null:
-			_weather_mm.multimesh.visible_instance_count = 0
-		if _ambient_mm != null and _ambient_mm.multimesh != null:
-			_ambient_mm.multimesh.visible_instance_count = 0
+		if _weather_mm != null:
+			if _weather_mm.visible:
+				_weather_mm.visible = false
+			if _weather_mm.multimesh != null:
+				_weather_mm.multimesh.visible_instance_count = 0
+		if _ambient_mm != null:
+			if _ambient_mm.visible:
+				_ambient_mm.visible = false
+			if _ambient_mm.multimesh != null:
+				_ambient_mm.multimesh.visible_instance_count = 0
 		_update_telegraphs_and_grasp(delta)
 		_banner_tick_t += delta
-		if _banner_tick_t >= 0.12:
+		if _banner_tick_t >= 0.16:
 			var b_dt_a: float = _banner_tick_t
 			_banner_tick_t = 0.0
 			_update_world_banners(b_dt_a)
 		if _war_overlay != null:
-			if _on_title:
-				if _war_overlay.visible:
-					_war_overlay.visible = false
-			else:
-				if not _war_overlay.visible:
-					_war_overlay.visible = true
+			var want_war_a: bool = (not _on_title) and (lens != Lens.BIOMES) and (show_war_lines or lens == Lens.WARS_TRADE)
+			if _war_overlay.visible != want_war_a:
+				_war_overlay.visible = want_war_a
+				if want_war_a:
+					_war_redraw_t = 99.0
+			if want_war_a:
 				_war_redraw_t += delta
-				if _war_redraw_t >= 0.18 or lens != _last_war_lens or show_war_lines != _last_war_show or sim.diplomacy_version != _last_diplo_ver:
+				if _war_redraw_t >= 0.30 or lens != _last_war_lens or show_war_lines != _last_war_show or sim.diplomacy_version != _last_diplo_ver:
 					_last_war_lens = lens
 					_last_war_show = show_war_lines
 					_last_diplo_ver = sim.diplomacy_version
@@ -2372,7 +2504,16 @@ func render_frame(delta: float, alpha: float) -> void:
 		last_draw_calls = int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
 		return
 
-	_atlas_was_full = false
+	if _atlas_was_full:
+		_atlas_was_full = false
+		if _shadow_mm != null: _shadow_mm.visible = true
+		if _dots_mm != null: _dots_mm.visible = true
+		if _fx_mm != null: _fx_mm.visible = true
+		if _weather_mm != null: _weather_mm.visible = true
+		if _ambient_mm != null: _ambient_mm.visible = true
+		_last_scan_z = -1.0
+		_last_prop_z = -1.0
+		_last_tree_z = -1.0
 	_update_terrain_chunks(vp, delta)
 
 	if _border_sprite.visible != show_b:
@@ -2446,16 +2587,16 @@ func render_frame(delta: float, alpha: float) -> void:
 			_sel_overlay.queue_redraw()
 
 	if _war_overlay != null:
-		if _on_title:
-			if _war_overlay.visible:
-				_war_overlay.visible = false
-		else:
-			if not _war_overlay.visible:
-				_war_overlay.visible = true
+		# Hide diplomacy arcs in Close/Mid zoom (z >= 0.90) unless user explicitly selected WARS_TRADE lens
+		var want_war: bool = (not _on_title) and (lens != Lens.BIOMES) and ((lens == Lens.WARS_TRADE) or (show_war_lines and z < 0.90))
+		if _war_overlay.visible != want_war:
+			_war_overlay.visible = want_war
+			if want_war:
 				_war_redraw_t = 99.0
+		if want_war:
 			_war_redraw_t += delta
 			var d_ver: int = sim.diplomacy_version
-			if lens != _last_war_lens or show_war_lines != _last_war_show or d_ver != _last_diplo_ver or _war_redraw_t >= 0.12:
+			if lens != _last_war_lens or show_war_lines != _last_war_show or d_ver != _last_diplo_ver or _war_redraw_t >= 0.30:
 				_last_war_lens = lens
 				_last_war_show = show_war_lines
 				_last_diplo_ver = d_ver
@@ -2524,12 +2665,26 @@ func _hide_diorama_pools_for_atlas() -> void:
 	_hide_from(_crown_pool, 0)
 	_hide_from(_siege_pool, 0)
 	_hide_from(_relic_pool, 0)
-	if _shadow_mm != null and _shadow_mm.multimesh != null:
-		_shadow_mm.multimesh.visible_instance_count = 0
-	if _dots_mm != null and _dots_mm.multimesh != null:
-		_dots_mm.multimesh.visible_instance_count = 0
-	if _fx_mm != null and _fx_mm.multimesh != null:
-		_fx_mm.multimesh.visible_instance_count = 0
+	if _shadow_mm != null:
+		_shadow_mm.visible = false
+		if _shadow_mm.multimesh != null:
+			_shadow_mm.multimesh.visible_instance_count = 0
+	if _dots_mm != null:
+		_dots_mm.visible = false
+		if _dots_mm.multimesh != null:
+			_dots_mm.multimesh.visible_instance_count = 0
+	if _fx_mm != null:
+		_fx_mm.visible = false
+		if _fx_mm.multimesh != null:
+			_fx_mm.multimesh.visible_instance_count = 0
+	if _weather_mm != null:
+		_weather_mm.visible = false
+		if _weather_mm.multimesh != null:
+			_weather_mm.multimesh.visible_instance_count = 0
+	if _ambient_mm != null:
+		_ambient_mm.visible = false
+		if _ambient_mm.multimesh != null:
+			_ambient_mm.multimesh.visible_instance_count = 0
 	for li in range(_city_label_pool.size()):
 		if _city_label_pool[li].visible:
 			_city_label_pool[li].visible = false
@@ -2551,53 +2706,70 @@ func _ensure_atlas_fresh(show_b_i: int) -> void:
 		or sim_borders_dirty
 		or _atlas_border_ver != sim.border_version
 		or _atlas_seed != w.world_seed
-		or _atlas_map_size != _map_size
+		or _atlas_map_w != _map_w
+		or _atlas_map_h != _map_h
 		or _atlas_show_borders != show_b_i
 		or _atlas_lens != lens
 	)
 	if not need:
 		return
-	if _atlas_base_tex != null and _atlas_seed == w.world_seed and _atlas_map_size == _map_size and _atlas_rebuild_cd > 0.0:
+	if _atlas_base_tex != null and _atlas_seed == w.world_seed and _atlas_map_w == _map_w and _atlas_map_h == _map_h and _atlas_rebuild_cd > 0.0:
 		return
 	_rebuild_atlas_base(w, show_b_i == 1)
 	_rebuild_atlas_metadata(w)
 	_atlas_dirty_local = false
 	_atlas_border_ver = sim.border_version
 	_atlas_seed = w.world_seed
-	_atlas_map_size = _map_size
+	_atlas_map_size = _map_w
+	_atlas_map_w = _map_w
+	_atlas_map_h = _map_h
 	_atlas_show_borders = show_b_i
 	_atlas_lens = lens
-	_atlas_rebuild_cd = 0.45
+	_atlas_rebuild_cd = 2.0
+	_atlas_overlay_dirty = true
 	if "atlas_dirty" in sim:
 		sim.set("atlas_dirty", false)
 
 
 func _rebuild_atlas_base(w: RealmWorldGen, bake_borders: bool) -> void:
-	var sz: int = _map_size
-	if w.biomes.size() < sz * sz:
+	var mw: int = _map_w
+	var mh: int = _map_h
+	var total_t: int = mw * mh
+	if w.biomes.size() < total_t:
 		return
-	var atlas_dim: int = 384 if sz <= 384 else 512
-	var step_f: float = float(sz) / float(atlas_dim)
+	var atlas_w: int = 256
+	var atlas_h: int = 256
+	if mw == mh:
+		atlas_w = 256
+		atlas_h = 256
+	elif mw <= 512:
+		atlas_w = 256
+		atlas_h = 128
+	else:
+		atlas_w = 384
+		atlas_h = 192
+	var step_x: float = float(mw) / float(atlas_w)
+	var step_y: float = float(mh) / float(atlas_h)
 	var buf := PackedByteArray()
-	buf.resize(atlas_dim * atlas_dim * 4)
+	buf.resize(atlas_w * atlas_h * 4)
 
-	var has_owners: bool = bake_borders and (w.owner_grid.size() >= sz * sz)
-	var has_elev: bool = w.elevation.size() >= sz * sz
-	var has_coast: bool = w.coast_dist.size() >= sz * sz
+	var has_owners: bool = bake_borders and (w.owner_grid.size() >= total_t)
+	var has_elev: bool = w.elevation.size() >= total_t
+	var has_coast: bool = w.coast_dist.size() >= total_t
 	var color_map: Dictionary = sim.kingdom_color_map
 
 	var b_idx: int = 0
-	for ay in range(atlas_dim):
-		var ty: int = clampi(int(float(ay) * step_f), 0, sz - 1)
+	for ay in range(atlas_h):
+		var ty: int = clampi(int(float(ay) * step_y), 0, mh - 1)
 		var ty_n: int = maxi(0, ty - 1)
-		var ty_s: int = mini(sz - 1, ty + 1)
-		var row: int = ty * sz
-		var row_n: int = ty_n * sz
-		var row_s: int = ty_s * sz
-		for ax in range(atlas_dim):
-			var tx: int = clampi(int(float(ax) * step_f), 0, sz - 1)
+		var ty_s: int = mini(mh - 1, ty + 1)
+		var row: int = ty * mw
+		var row_n: int = ty_n * mw
+		var row_s: int = ty_s * mw
+		for ax in range(atlas_w):
+			var tx: int = clampi(int(float(ax) * step_x), 0, mw - 1)
 			var tx_w: int = maxi(0, tx - 1)
-			var tx_e: int = mini(sz - 1, tx + 1)
+			var tx_e: int = mini(mw - 1, tx + 1)
 			var idx: int = row + tx
 			var bm: int = int(w.biomes[idx])
 			var is_w: bool = (bm == RealmWorldGen.Biome.DEEP_OCEAN or bm == RealmWorldGen.Biome.SHALLOW_WATER or bm == RealmWorldGen.Biome.RIVER)
@@ -2693,12 +2865,12 @@ func _rebuild_atlas_base(w: RealmWorldGen, bake_borders: bool) -> void:
 						b = lerpf(0.07, kcol.b, 0.35)
 					else:
 						var ty_n2: int = maxi(0, ty - 2)
-						var ty_s2: int = mini(sz - 1, ty + 2)
+						var ty_s2: int = mini(mh - 1, ty + 2)
 						var tx_w2: int = maxi(0, tx - 2)
-						var tx_e2: int = mini(sz - 1, tx + 2)
+						var tx_e2: int = mini(mw - 1, tx + 2)
 						var near_edge: bool = (
-							int(w.owner_grid[ty_n2 * sz + tx]) != oid
-							or int(w.owner_grid[ty_s2 * sz + tx]) != oid
+							int(w.owner_grid[ty_n2 * mw + tx]) != oid
+							or int(w.owner_grid[ty_s2 * mw + tx]) != oid
 							or int(w.owner_grid[row + tx_w2]) != oid
 							or int(w.owner_grid[row + tx_e2]) != oid
 						)
@@ -2707,8 +2879,8 @@ func _rebuild_atlas_base(w: RealmWorldGen, bake_borders: bool) -> void:
 						g = lerpf(g, kcol.g, wash)
 						b = lerpf(b, kcol.b, wash)
 
-			var ux: float = float(ax) / float(atlas_dim - 1) - 0.5
-			var uy: float = float(ay) / float(atlas_dim - 1) - 0.5
+			var ux: float = float(ax) / float(maxi(atlas_w - 1, 1)) - 0.5
+			var uy: float = float(ay) / float(maxi(atlas_h - 1, 1)) - 0.5
 			var edge_d: float = maxf(absf(ux), absf(uy)) * 2.0
 			if edge_d > 0.84:
 				var et: float = clampf((edge_d - 0.84) / 0.16, 0.0, 1.0)
@@ -2722,14 +2894,14 @@ func _rebuild_atlas_base(w: RealmWorldGen, bake_borders: bool) -> void:
 			buf[b_idx + 3] = 255
 			b_idx += 4
 
-	var img := Image.create_from_data(atlas_dim, atlas_dim, false, Image.FORMAT_RGBA8, buf)
-	if _atlas_base_tex != null and _atlas_base_tex.get_width() == atlas_dim and _atlas_base_tex.get_height() == atlas_dim:
+	var img := Image.create_from_data(atlas_w, atlas_h, false, Image.FORMAT_RGBA8, buf)
+	if _atlas_base_tex != null and _atlas_base_tex.get_width() == atlas_w and _atlas_base_tex.get_height() == atlas_h:
 		_atlas_base_tex.update(img)
 	else:
 		_atlas_base_tex = ImageTexture.create_from_image(img)
 	if _atlas_sprite != null:
 		_atlas_sprite.texture = _atlas_base_tex
-		_atlas_sprite.scale = Vector2(_world_px / float(atlas_dim), _world_px / float(atlas_dim))
+		_atlas_sprite.scale = Vector2(_world_w_px / float(atlas_w), _world_h_px / float(atlas_h))
 
 
 func _rebuild_atlas_metadata(w: RealmWorldGen) -> void:
@@ -2743,6 +2915,7 @@ func _rebuild_atlas_metadata(w: RealmWorldGen) -> void:
 			_atlas_wonders.append(w.tile_to_world(lt.x, lt.y))
 	var sum_pos: Dictionary = {}
 	var cnt_map: Dictionary = {}
+	var city_cnt_map: Dictionary = {}
 	var cap_map: Dictionary = {}
 	for c: Dictionary in sim.cities:
 		var kid: int = int(c.get("kingdom_id", -1))
@@ -2753,8 +2926,9 @@ func _rebuild_atlas_metadata(w: RealmWorldGen) -> void:
 		var weight: float = 2.5 if bool(c.get("is_capital", false)) else 1.0
 		sum_pos[kid] = (sum_pos.get(kid, Vector2.ZERO) as Vector2) + wp * weight
 		cnt_map[kid] = float(cnt_map.get(kid, 0.0)) + weight
+		city_cnt_map[kid] = int(city_cnt_map.get(kid, 0)) + 1
 		if bool(c.get("is_capital", false)):
-			cap_map[kid] = {"pos": wp, "siege": bool(c.get("under_siege", false))}
+			cap_map[kid] = {"pos": wp, "siege": bool(c.get("under_siege", false)), "pop": int(c.get("pop", 0))}
 	for kv in sim.kingdoms:
 		var k: Dictionary = kv as Dictionary
 		if not bool(k.get("alive", false)):
@@ -2764,7 +2938,9 @@ func _rebuild_atlas_metadata(w: RealmWorldGen) -> void:
 		if wt <= 0.0:
 			continue
 		var center: Vector2 = (sum_pos[kid] as Vector2) / wt
-		var cap_info: Dictionary = cap_map.get(kid, {"pos": center, "siege": false}) as Dictionary
+		var cap_info: Dictionary = cap_map.get(kid, {"pos": center, "siege": false, "pop": 0}) as Dictionary
+		var c_count: int = int(city_cnt_map.get(kid, 1))
+		var cap_pop: int = int(cap_info.get("pop", 0))
 		_atlas_empires.append({
 			"id": kid,
 			"name": str(k.get("name", "Realm")),
@@ -2772,7 +2948,72 @@ func _rebuild_atlas_metadata(w: RealmWorldGen) -> void:
 			"center": center,
 			"cap_pos": cap_info["pos"] as Vector2,
 			"siege": bool(cap_info["siege"]),
+			"priority": cap_pop * 10 + c_count * 50,
 		})
+	_atlas_empires.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return int(a["priority"]) > int(b["priority"])
+	)
+	_atlas_overlay_dirty = true
+
+
+func _update_atlas_labels(z: float, wa: float) -> void:
+	if _atlas_lbl_pool.is_empty():
+		return
+	var eff_z: float = maxf(z, 0.08)
+	var inv_z: float = 1.0 / eff_z
+	var txt_sc: float = clampf(inv_z * 0.56, 0.62, 4.6)
+	var font_b: Font = _display_font_bold if _display_font_bold != null else _display_font
+	var placed: Array[Rect2] = []
+	var cr_pad: float = 10.0 * inv_z
+	for emp_c: Dictionary in _atlas_empires:
+		var cp: Vector2 = emp_c["cap_pos"] as Vector2
+		placed.append(Rect2(cp.x - cr_pad, cp.y - cr_pad, cr_pad * 2.0, cr_pad * 2.0))
+
+	var lbl_idx: int = 0
+	var pad_h: float = 6.0 * inv_z
+	var v_step: float = 20.0 * inv_z
+	for emp: Dictionary in _atlas_empires:
+		if lbl_idx >= _atlas_lbl_pool.size():
+			break
+		var e_name: String = str(emp["name"]).to_upper()
+		if e_name.is_empty():
+			continue
+		var center_p: Vector2 = emp["center"] as Vector2
+		var e_col: Color = emp["color"] as Color
+		var base_sz: Vector2 = font_b.get_string_size(e_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 26) if font_b != null else Vector2(float(e_name.length()) * 14.0, 28.0)
+		var world_sz := Vector2(base_sz.x * txt_sc + 8.0 * txt_sc, maxf(base_sz.y, 26.0) * txt_sc)
+		var chosen := Rect2()
+		var ok: bool = false
+		for off_mult in [-1.0, 1.0, -2.0, 2.0, 0.0]:
+			var cy_try: float = center_p.y + off_mult * v_step
+			var cand := Rect2(center_p.x - world_sz.x * 0.5, cy_try - world_sz.y * 0.5, world_sz.x, world_sz.y)
+			var hits: bool = false
+			for pr: Rect2 in placed:
+				if cand.grow(pad_h * 0.35).intersects(pr):
+					hits = true
+					break
+			if not hits:
+				chosen = cand
+				ok = true
+				break
+		if not ok:
+			continue
+		placed.append(chosen)
+		var l: Label = _atlas_lbl_pool[lbl_idx]
+		if not l.visible:
+			l.visible = true
+		if l.text != e_name:
+			l.text = e_name
+		var fg_c: Color = e_col.lightened(0.45)
+		fg_c.a = 0.94 * wa
+		l.add_theme_color_override("font_color", fg_c)
+		l.scale = Vector2(txt_sc, txt_sc)
+		l.position = chosen.position
+		lbl_idx += 1
+
+	for j in range(lbl_idx, _atlas_lbl_pool.size()):
+		if _atlas_lbl_pool[j].visible:
+			_atlas_lbl_pool[j].visible = false
 
 
 func _refresh_weather_and_grade_targets(snap: bool) -> void:
@@ -4104,19 +4345,20 @@ func _update_props(vp: Rect2, z: float) -> void:
 	_last_prop_dirty = sim.world.dirty_chunks.size()
 	var idx: int = 0
 	if z >= PROP_ZOOM_THRESHOLD and _w_trees > 0.02:
-		var max_t: int = _map_size - 1
+		var max_tx: int = _map_w - 1
+		var max_ty: int = _map_h - 1
 		var w_ref: RealmWorldGen = _world_obj()
 		var t_min_raw: Vector2i = w_ref.world_to_tile(vp.position)
 		var t_max_raw: Vector2i = w_ref.world_to_tile(vp.position + vp.size)
 		var step: int = 1 if z >= 1.55 else 2
 		var x0: int = maxi(0, (maxi(t_min_raw.x, 0) / step) * step)
 		var y0: int = maxi(0, (maxi(t_min_raw.y, 0) / step) * step)
-		var x1: int = clampi(t_max_raw.x, 0, max_t)
-		var y1: int = clampi(t_max_raw.y, 0, max_t)
+		var x1: int = clampi(t_max_raw.x, 0, max_tx)
+		var y1: int = clampi(t_max_raw.y, 0, max_ty)
 		var tree_mod := Color(1.0, 1.0, 1.0, _w_trees)
 		var clutter_mod := Color(1.0, 1.0, 1.0, _w_critters)
 		for ty in range(y0, y1 + 1, step):
-			var row: int = ty * _map_size
+			var row: int = ty * _map_w
 			for tx in range(x0, x1 + 1, step):
 				if idx >= _prop_pool.size():
 					break
@@ -5143,15 +5385,17 @@ func _zoom_at(factor: float, pivot: Vector2) -> void:
 func clamp_camera() -> void:
 	if camera == null:
 		return
-	var world_px: float = maxf(_world_px, 1.0)
-	var cx: float = world_px * 0.5
+	var ww: float = maxf(_world_w_px, 1.0)
+	var wh: float = maxf(_world_h_px, 1.0)
+	var cx: float = ww * 0.5
+	var cy: float = wh * 0.5
 	var min_z: float = get_min_zoom()
 	var raw_zx: float = camera.zoom.x if is_finite(camera.zoom.x) and camera.zoom.x > 0.0 else DEFAULT_START_ZOOM
 	var cur_z: float = clampf(raw_zx, min_z, ZOOM_MAX)
 	if not is_equal_approx(camera.zoom.x, cur_z) or not is_equal_approx(camera.zoom.y, cur_z):
 		camera.zoom = Vector2(cur_z, cur_z)
 	if not is_finite(camera.position.x) or not is_finite(camera.position.y):
-		camera.position = Vector2(cx, cx)
+		camera.position = Vector2(cx, cy)
 	var vs: Vector2 = get_viewport_rect().size
 	if vs.x <= 1.0 or vs.y <= 1.0:
 		return
@@ -5159,8 +5403,8 @@ func clamp_camera() -> void:
 	var pad: float = _shake_mag
 	var min_x: float = half_vp.x + pad
 	var min_y: float = half_vp.y + pad
-	var nx: float = cx if min_x >= cx else clampf(camera.position.x, min_x, world_px - min_x)
-	var ny: float = cx if min_y >= cx else clampf(camera.position.y, min_y, world_px - min_y)
+	var nx: float = cx if min_x >= cx else clampf(camera.position.x, min_x, ww - min_x)
+	var ny: float = cy if min_y >= cy else clampf(camera.position.y, min_y, wh - min_y)
 	if nx != camera.position.x or ny != camera.position.y:
 		camera.position = Vector2(nx, ny)
 
@@ -5246,55 +5490,79 @@ class _DiplomacyOverlay extends Node2D:
 	func _draw() -> void:
 		if renderer == null or renderer._on_title or renderer.sim == null or renderer.sim.is_generating:
 			return
-		var show_all_lines: bool = (renderer.lens == Lens.WARS_TRADE) or renderer.show_war_lines
-		if not show_all_lines or renderer.lens == Lens.BIOMES:
+		var is_wars_lens: bool = (renderer.lens == Lens.WARS_TRADE)
+		if renderer.lens == Lens.BIOMES:
+			return
+		if not is_wars_lens and (not renderer.show_war_lines or renderer._cur_zoom >= 0.90):
 			return
 		var s: RealmWorldSim = renderer.sim
+		var sel_kid: int = renderer.follow_kingdom_id
+		if sel_kid < 0 and renderer.selected_city_id >= 0 and s.city_map.has(renderer.selected_city_id):
+			var sc: Dictionary = s.city_map[renderer.selected_city_id] as Dictionary
+			sel_kid = int(sc.get("kingdom_id", -1))
+		if sel_kid < 0 and renderer.selected_agent_id >= 0:
+			var sa: Dictionary = s.get_agent_by_id(renderer.selected_agent_id)
+			if not sa.is_empty():
+				sel_kid = int(sa.get("kingdom_id", -1))
+
 		var cap_keys: Array = s.capital_pos_map.keys()
 		var n: int = cap_keys.size()
 		var anim_t: float = renderer._anim_time
-		for i in range(n):
-			var ida: int = int(cap_keys[i])
-			var pa: Vector2 = s.capital_pos_map[ida] as Vector2
-			for j in range(i + 1, n):
-				var idb: int = int(cap_keys[j])
-				var rel: int = s.get_relation(ida, idb)
-				if renderer.lens == Lens.WARS_TRADE:
-					if rel != RealmWorldSim.Relation.WAR and rel != RealmWorldSim.Relation.ALLIANCE and rel != RealmWorldSim.Relation.TRADE:
+		var max_arcs: int = 10 if is_wars_lens else 4
+		var drawn: int = 0
+		# Prioritized pass: wars first, then alliances/trade (inside WARS_TRADE only)
+		var max_pass: int = 2 if is_wars_lens else 1
+		for pass_i in range(max_pass):
+			if drawn >= max_arcs:
+				break
+			for i in range(n):
+				if drawn >= max_arcs:
+					break
+				var ida: int = int(cap_keys[i])
+				var pa: Vector2 = s.capital_pos_map[ida] as Vector2
+				for j in range(i + 1, n):
+					if drawn >= max_arcs:
+						break
+					var idb: int = int(cap_keys[j])
+					var rel: int = s.get_relation(ida, idb)
+					if pass_i == 0:
+						if rel != RealmWorldSim.Relation.WAR:
+							continue
+						if not is_wars_lens and sel_kid >= 0 and ida != sel_kid and idb != sel_kid:
+							continue
+					else:
+						if rel != RealmWorldSim.Relation.ALLIANCE and rel != RealmWorldSim.Relation.TRADE:
+							continue
+					var pb: Vector2 = s.capital_pos_map[idb] as Vector2
+					var delta_v: Vector2 = pb - pa
+					var dist: float = delta_v.length()
+					if dist < 24.0:
 						continue
-				else:
-					if rel != RealmWorldSim.Relation.WAR and rel != RealmWorldSim.Relation.ALLIANCE:
-						continue
-				var pb: Vector2 = s.capital_pos_map[idb] as Vector2
-				var delta_v: Vector2 = pb - pa
-				var dist: float = delta_v.length()
-				if dist < 24.0:
-					continue
-				var mid: Vector2 = (pa + pb) * 0.5
-				var perp: Vector2 = Vector2(-delta_v.y, delta_v.x).normalized()
-				var arch_h: float = clampf(dist * 0.16, 28.0, 150.0)
-				if perp.y > 0.0:
-					perp = -perp
-				var ctrl: Vector2 = mid + perp * arch_h
-				var col: Color = Color(0.96, 0.28, 0.24, 0.52) if rel == RealmWorldSim.Relation.WAR else (Color(0.32, 0.90, 0.56, 0.44) if rel == RealmWorldSim.Relation.ALLIANCE else Color(0.98, 0.80, 0.28, 0.40))
-				var width_f: float = 2.6 if rel == RealmWorldSim.Relation.WAR else 1.8
-				var segs: int = 18
-				var phase_shift: float = fposmod(anim_t * (0.65 if rel == RealmWorldSim.Relation.WAR else 0.35), 2.0)
-				for k in range(segs):
-					if rel != RealmWorldSim.Relation.ALLIANCE and (k & 1) == 1:
-						continue
-					var shift: float = 0.0 if rel == RealmWorldSim.Relation.ALLIANCE else phase_shift
-					var t0: float = clampf((float(k) + shift) / float(segs), 0.0, 1.0)
-					var t1: float = clampf((float(k) + shift + 0.85) / float(segs), 0.0, 1.0)
-					if t1 <= t0:
-						continue
-					var q0: Vector2 = pa.lerp(ctrl, t0).lerp(ctrl.lerp(pb, t0), t0)
-					var q1: Vector2 = pa.lerp(ctrl, t1).lerp(ctrl.lerp(pb, t1), t1)
-					draw_line(q0, q1, col, width_f, true)
-				# Crest pip at arc apex
-				var apex: Vector2 = pa.lerp(ctrl, 0.5).lerp(ctrl.lerp(pb, 0.5), 0.5)
-				draw_circle(apex, 5.2 if rel == RealmWorldSim.Relation.WAR else 4.0, Color(0.05, 0.05, 0.08, 0.82))
-				draw_circle(apex, 3.2 if rel == RealmWorldSim.Relation.WAR else 2.4, col.lightened(0.28))
+					var mid: Vector2 = (pa + pb) * 0.5
+					var perp: Vector2 = Vector2(-delta_v.y, delta_v.x).normalized()
+					var arch_h: float = clampf(dist * 0.14, 24.0, 128.0)
+					if perp.y > 0.0:
+						perp = -perp
+					var ctrl: Vector2 = mid + perp * arch_h
+					var col: Color = Color(0.96, 0.28, 0.24, 0.34) if rel == RealmWorldSim.Relation.WAR else (Color(0.32, 0.90, 0.56, 0.30) if rel == RealmWorldSim.Relation.ALLIANCE else Color(0.98, 0.80, 0.28, 0.28))
+					var width_f: float = 1.6 if rel == RealmWorldSim.Relation.WAR else 1.3
+					var segs: int = 6
+					var phase_shift: float = fposmod(anim_t * (0.45 if rel == RealmWorldSim.Relation.WAR else 0.25), 2.0)
+					for k in range(segs):
+						if rel != RealmWorldSim.Relation.ALLIANCE and (k & 1) == 1:
+							continue
+						var shift: float = 0.0 if rel == RealmWorldSim.Relation.ALLIANCE else phase_shift
+						var t0: float = clampf((float(k) + shift * 0.35) / float(segs), 0.0, 1.0)
+						var t1: float = clampf((float(k) + shift * 0.35 + 0.82) / float(segs), 0.0, 1.0)
+						if t1 <= t0:
+							continue
+						var q0: Vector2 = pa.lerp(ctrl, t0).lerp(ctrl.lerp(pb, t0), t0)
+						var q1: Vector2 = pa.lerp(ctrl, t1).lerp(ctrl.lerp(pb, t1), t1)
+						draw_line(q0, q1, col, width_f, false)
+					var apex: Vector2 = pa.lerp(ctrl, 0.5).lerp(ctrl.lerp(pb, 0.5), 0.5)
+					draw_circle(apex, 4.0 if rel == RealmWorldSim.Relation.WAR else 3.2, Color(0.05, 0.05, 0.08, 0.72))
+					draw_circle(apex, 2.4 if rel == RealmWorldSim.Relation.WAR else 1.9, col.lightened(0.24))
+					drawn += 1
 
 
 class _TelegraphOverlay extends Node2D:
@@ -5370,19 +5638,20 @@ class _AtlasBackdrop extends Node2D:
 	func _draw() -> void:
 		if renderer == null:
 			return
-		var wpx: float = maxf(renderer._world_px, 1.0)
-		var pad: float = maxf(wpx * 0.85, 2400.0)
-		# Deep aged sea/vellum margin surrounding the illuminated map sheet
-		draw_rect(Rect2(-pad, -pad, wpx + pad * 2.0, wpx + pad * 2.0), Color(0.10, 0.16, 0.22, 1.0), true)
-		var frame_pad: float = maxf(wpx * 0.025, 48.0)
-		draw_rect(Rect2(-frame_pad, -frame_pad, wpx + frame_pad * 2.0, wpx + frame_pad * 2.0), Color(0.26, 0.20, 0.13, 0.92), true)
-		draw_rect(Rect2(-frame_pad, -frame_pad, wpx + frame_pad * 2.0, wpx + frame_pad * 2.0), Color(0.76, 0.62, 0.36, 0.65), false, maxf(wpx * 0.004, 10.0), true)
+		var ww: float = maxf(renderer._world_w_px, 1.0)
+		var wh: float = maxf(renderer._world_h_px, 1.0)
+		var span: float = maxf(ww, wh)
+		var pad: float = maxf(span * 0.85, 2400.0)
+		draw_rect(Rect2(-pad, -pad, ww + pad * 2.0, wh + pad * 2.0), Color(0.10, 0.16, 0.22, 1.0), true)
+		var frame_pad: float = maxf(span * 0.02, 40.0)
+		draw_rect(Rect2(-frame_pad, -frame_pad, ww + frame_pad * 2.0, wh + frame_pad * 2.0), Color(0.26, 0.20, 0.13, 0.92), true)
+		draw_rect(Rect2(-frame_pad, -frame_pad, ww + frame_pad * 2.0, wh + frame_pad * 2.0), Color(0.76, 0.62, 0.36, 0.65), false, maxf(span * 0.0035, 8.0), false)
 
 
 class _AtlasOverlay extends Node2D:
 	## Lightweight cartographic overlay for Atlas zoom: compass rose, faint rhumb lines,
-	## Cinzel Bold empire names over heartlands, heraldic capital crests, animated crossed swords,
-	## and highlighted wonder icons.
+	## heraldic capital crests, animated crossed swords, and highlighted wonder icons.
+	## Empire names are rendered via WorldObserverRenderer._atlas_lbl_pool (zero draw_set_transform!).
 	var renderer: WorldObserverRenderer = null
 
 	func _draw() -> void:
@@ -5391,30 +5660,32 @@ class _AtlasOverlay extends Node2D:
 		var wa: float = renderer._w_atlas
 		if wa <= 0.02:
 			return
-		var wpx: float = maxf(renderer._world_px, 1.0)
+		var ww: float = maxf(renderer._world_w_px, 1.0)
+		var wh: float = maxf(renderer._world_h_px, 1.0)
+		var span: float = maxf(ww, wh)
 		var z: float = maxf(renderer._cur_zoom, 0.08)
 		var inv_z: float = 1.0 / z
 		var anim_t: float = renderer._anim_time
 
-		# 1. Double-ruled cartographic border frame
+		# 1. Double-ruled cartographic border frame (no AA for mobile GPU speed)
 		var f_col := Color(0.84, 0.70, 0.42, 0.56 * wa)
 		var i_col := Color(0.16, 0.11, 0.07, 0.72 * wa)
-		draw_rect(Rect2(0.0, 0.0, wpx, wpx), i_col, false, 6.0 * inv_z, true)
-		draw_rect(Rect2(10.0 * inv_z, 10.0 * inv_z, wpx - 20.0 * inv_z, wpx - 20.0 * inv_z), f_col, false, 2.0 * inv_z, true)
+		draw_rect(Rect2(0.0, 0.0, ww, wh), i_col, false, 6.0 * inv_z, false)
+		draw_rect(Rect2(10.0 * inv_z, 10.0 * inv_z, ww - 20.0 * inv_z, wh - 20.0 * inv_z), f_col, false, 2.0 * inv_z, false)
 
-		# 2. Subtle ocean compass rose (bottom-left corner) & faint radiating rhumb lines
-		var rose_c := Vector2(wpx * 0.11, wpx * 0.88)
-		var rhumb_col := Color(0.86, 0.76, 0.54, 0.14 * wa)
-		for ri in range(16):
-			var ang: float = float(ri) * (TAU / 16.0)
+		# 2. Subtle ocean compass rose (bottom-left corner) & 8 faint radiating rhumb lines
+		var rose_c := Vector2(ww * 0.08, wh * 0.84)
+		var rhumb_col := Color(0.86, 0.76, 0.54, 0.13 * wa)
+		for ri in range(8):
+			var ang: float = float(ri) * (TAU / 8.0)
 			var dir := Vector2(cos(ang), sin(ang))
-			draw_line(rose_c + dir * (44.0 * inv_z), rose_c + dir * (wpx * 1.15), rhumb_col, 1.0 * inv_z, true)
+			draw_line(rose_c + dir * (40.0 * inv_z), rose_c + dir * (span * 1.15), rhumb_col, 1.0 * inv_z, false)
 
-		var r_out: float = 34.0 * inv_z
-		var r_in: float = 10.0 * inv_z
+		var r_out: float = 30.0 * inv_z
+		var r_in: float = 9.0 * inv_z
 		draw_circle(rose_c, r_out + 4.0 * inv_z, Color(0.10, 0.15, 0.20, 0.54 * wa))
-		draw_arc(rose_c, r_out + 4.0 * inv_z, 0.0, TAU, 32, Color(0.86, 0.70, 0.36, 0.78 * wa), 1.8 * inv_z, true)
-		draw_arc(rose_c, r_out - 6.0 * inv_z, 0.0, TAU, 32, Color(0.86, 0.70, 0.36, 0.42 * wa), 1.0 * inv_z, true)
+		draw_arc(rose_c, r_out + 4.0 * inv_z, 0.0, TAU, 16, Color(0.86, 0.70, 0.36, 0.78 * wa), 1.8 * inv_z, false)
+		draw_arc(rose_c, r_out - 6.0 * inv_z, 0.0, TAU, 16, Color(0.86, 0.70, 0.36, 0.42 * wa), 1.0 * inv_z, false)
 		for pi in range(8):
 			var ang_p: float = float(pi) * (TAU / 8.0) - PI * 0.5
 			var is_card: bool = ((pi & 1) == 0)
@@ -5426,13 +5697,13 @@ class _AtlasOverlay extends Node2D:
 			var gold_p := Color(0.92, 0.78, 0.44, 0.92 * wa) if is_card else Color(0.76, 0.64, 0.38, 0.75 * wa)
 			draw_colored_polygon(PackedVector2Array([rose_c, tip, side_l]), gold_p)
 			draw_colored_polygon(PackedVector2Array([rose_c, side_r, tip]), dark_p)
-		draw_circle(rose_c, 3.6 * inv_z, Color(0.96, 0.86, 0.56, 0.95 * wa))
+		draw_circle(rose_c, 3.4 * inv_z, Color(0.96, 0.86, 0.56, 0.95 * wa))
 
 		# 3. Highlighted Wonder icons (gilded diamond beacons)
-		var w_pulse: float = 1.0 + 0.16 * sin(anim_t * 3.0)
+		var w_pulse: float = 1.0 + 0.14 * sin(anim_t * 3.0)
 		for wp: Vector2 in renderer._atlas_wonders:
-			var wr: float = 7.5 * inv_z * w_pulse
-			draw_circle(wp, wr * 1.45, Color(1.0, 0.86, 0.36, 0.24 * wa))
+			var wr: float = 7.2 * inv_z * w_pulse
+			draw_circle(wp, wr * 1.4, Color(1.0, 0.86, 0.36, 0.22 * wa))
 			var wpts := PackedVector2Array([
 				wp + Vector2(0.0, -wr),
 				wp + Vector2(wr * 0.72, 0.0),
@@ -5440,45 +5711,26 @@ class _AtlasOverlay extends Node2D:
 				wp + Vector2(-wr * 0.72, 0.0),
 			])
 			draw_colored_polygon(wpts, Color(0.98, 0.86, 0.40, 0.92 * wa))
-			draw_polyline(PackedVector2Array([wpts[0], wpts[1], wpts[2], wpts[3], wpts[0]]), Color(0.14, 0.09, 0.05, 0.88 * wa), 1.4 * inv_z, true)
+			draw_polyline(PackedVector2Array([wpts[0], wpts[1], wpts[2], wpts[3], wpts[0]]), Color(0.14, 0.09, 0.05, 0.88 * wa), 1.4 * inv_z, false)
 
-		# 4. Heraldic capital crests, animated crossed-sword war markers & Cinzel Bold empire names
-		var font_b: Font = renderer._display_font_bold if renderer._display_font_bold != null else renderer._display_font
-		var base_fs: int = 26
-		var txt_sc: float = clampf(inv_z * 0.62, 0.65, 5.2)
-		var s_pulse: float = 1.0 + 0.15 * sin(anim_t * 6.0)
+		# 4. Heraldic capital crests & animated crossed-sword war markers (batched, no draw_set_transform)
+		var s_pulse: float = 1.0 + 0.14 * sin(anim_t * 5.0)
 		for emp: Dictionary in renderer._atlas_empires:
 			var e_col: Color = emp["color"] as Color
 			var cap_p: Vector2 = emp["cap_pos"] as Vector2
-			var center_p: Vector2 = emp["center"] as Vector2
-			var e_name: String = str(emp["name"]).to_upper()
 			var under_siege: bool = bool(emp["siege"])
 
-			# Heraldic shield/diamond capital crest
-			var cr: float = 6.2 * inv_z
+			var cr: float = 6.0 * inv_z
 			draw_circle(cap_p, cr * 1.32, Color(0.08, 0.06, 0.05, 0.82 * wa))
 			draw_circle(cap_p, cr * 0.95, Color(e_col.r, e_col.g, e_col.b, 0.96 * wa))
-			draw_arc(cap_p, cr * 0.98, 0.0, TAU, 16, Color(0.98, 0.88, 0.56, 0.92 * wa), 1.5 * inv_z, true)
+			draw_arc(cap_p, cr * 0.98, 0.0, TAU, 12, Color(0.98, 0.88, 0.56, 0.92 * wa), 1.5 * inv_z, false)
 
-			# Animated crossed-sword war marker above sieged capitals
 			if under_siege:
-				var sp: Vector2 = cap_p + Vector2(0.0, -14.0 * inv_z)
-				var sw: float = 7.0 * inv_z * s_pulse
+				var sp: Vector2 = cap_p + Vector2(0.0, -13.5 * inv_z)
+				var sw: float = 6.6 * inv_z * s_pulse
 				var blade_c := Color(1.0, 0.34, 0.24, 0.96 * wa)
 				var ink_c := Color(0.06, 0.04, 0.04, 0.92 * wa)
-				draw_line(sp + Vector2(-sw, -sw), sp + Vector2(sw, sw), ink_c, 4.2 * inv_z, true)
-				draw_line(sp + Vector2(-sw, sw), sp + Vector2(sw, -sw), ink_c, 4.2 * inv_z, true)
-				draw_line(sp + Vector2(-sw, -sw), sp + Vector2(sw, sw), blade_c, 2.2 * inv_z, true)
-				draw_line(sp + Vector2(-sw, sw), sp + Vector2(sw, -sw), blade_c, 2.2 * inv_z, true)
-
-			# Clean Cinzel Bold empire name centered over heartland (fixed glyph size + transform scale = zero atlas thrashing!)
-			if font_b != null and not e_name.is_empty():
-				var t_sz: Vector2 = font_b.get_string_size(e_name, HORIZONTAL_ALIGNMENT_LEFT, -1, base_fs)
-				var origin_p := Vector2(center_p.x - (t_sz.x * txt_sc) * 0.5, center_p.y - 10.0 * inv_z)
-				var sh_c := Color(0.06, 0.04, 0.03, 0.86 * wa)
-				var fg_c: Color = e_col.lightened(0.45)
-				fg_c.a = 0.94 * wa
-				draw_set_transform(origin_p, 0.0, Vector2(txt_sc, txt_sc))
-				draw_string(font_b, Vector2(2.2, 2.2), e_name, HORIZONTAL_ALIGNMENT_LEFT, -1, base_fs, sh_c)
-				draw_string(font_b, Vector2.ZERO, e_name, HORIZONTAL_ALIGNMENT_LEFT, -1, base_fs, fg_c)
-				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+				draw_line(sp + Vector2(-sw, -sw), sp + Vector2(sw, sw), ink_c, 4.0 * inv_z, false)
+				draw_line(sp + Vector2(-sw, sw), sp + Vector2(sw, -sw), ink_c, 4.0 * inv_z, false)
+				draw_line(sp + Vector2(-sw, -sw), sp + Vector2(sw, sw), blade_c, 2.0 * inv_z, false)
+				draw_line(sp + Vector2(-sw, sw), sp + Vector2(sw, -sw), blade_c, 2.0 * inv_z, false)

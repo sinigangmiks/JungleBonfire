@@ -356,6 +356,11 @@ var _agent_idx_by_id: Dictionary = {}
 var _hash_buckets: Array = []
 var _dirty_buckets: Array[int] = []
 var _border_buf: PackedByteArray = PackedByteArray()
+var _border_slice_active: bool = false
+var _border_slice_y: int = 0
+var _border_slice_r: PackedByteArray = PackedByteArray()
+var _border_slice_g: PackedByteArray = PackedByteArray()
+var _border_slice_b: PackedByteArray = PackedByteArray()
 var _astar_hf: PackedFloat32Array = PackedFloat32Array()
 var _astar_hn: PackedInt32Array = PackedInt32Array()
 var _road_keys: Dictionary = {}
@@ -368,6 +373,9 @@ func _init() -> void:
 	_hash_buckets.resize(HASH_TOTAL)
 	for i in range(HASH_TOTAL):
 		_hash_buckets[i] = []
+	_border_slice_r.resize(256)
+	_border_slice_g.resize(256)
+	_border_slice_b.resize(256)
 	_ensure_world_sized_buffers()
 
 
@@ -387,47 +395,48 @@ func _ensure_world_sized_buffers() -> void:
 		for ci in range(tc):
 			if not (chunk_buildings[ci] is Array):
 				chunk_buildings[ci] = []
-	var b_len: int = world.map_size * world.map_size * 4
+	var b_len: int = world.map_w * world.map_h * 4
 	if _border_buf.size() != b_len:
 		_border_buf.resize(b_len)
+	_border_slice_active = false
+	_border_slice_y = 0
 
 
 func _world_center() -> Vector2:
-	var h: float = float(world.world_px) * 0.5
-	return Vector2(h, h)
+	return Vector2(float(world.world_w_px) * 0.5, float(world.world_h_px) * 0.5)
 
 
 func _size_scale() -> float:
-	return float(world.map_size) / 768.0
+	return float(world.map_w) / 768.0
 
 
 func _max_cities_for_size() -> int:
-	if world.map_size <= 400:
-		return 24
-	if world.map_size <= 544:
-		return 36
-	return MAX_CITIES
+	if world.map_w <= 400:
+		return 14
+	if world.map_w <= 544:
+		return 22
+	return 36
 
 
 func _max_buildings_for_size() -> int:
-	if world.map_size <= 400:
-		return 200
-	if world.map_size <= 544:
-		return 300
+	if world.map_w <= 400:
+		return 180
+	if world.map_w <= 544:
+		return 260
 	return MAX_BUILDINGS
 
 
 func _max_kingdoms_for_size() -> int:
-	if world.map_size <= 400:
-		return 14
-	if world.map_size <= 544:
-		return 16
-	return MAX_KINGDOMS
+	if world.map_w <= 400:
+		return 6
+	if world.map_w <= 544:
+		return 8
+	return 10
 
 
 func _starting_kingdom_presets() -> Array[Dictionary]:
-	# Always represent all 6 races first; fewer empires on compact/standard grow taller capitals & citadels!
-	var want: int = 8 if world.map_size <= 400 else (10 if world.map_size <= 544 else KINGDOM_PRESETS.size())
+	# Always represent distinct races first; compact=5, standard=6, grand=8!
+	var want: int = 5 if world.map_w <= 400 else (6 if world.map_w <= 544 else 8)
 	var out: Array[Dictionary] = []
 	if want >= KINGDOM_PRESETS.size():
 		for p: Dictionary in KINGDOM_PRESETS:
@@ -447,17 +456,19 @@ func _mark_all_dirty() -> void:
 	diplo_dirty = true
 
 
-func _resolve_load_world_size(d: Dictionary, src_sz: int) -> void:
-	if src_sz == 384:
+func _resolve_load_world_size(d: Dictionary, src_w: int, src_h: int = -1) -> void:
+	var eff_h: int = src_h if src_h > 0 else src_w
+	if src_w == 384 and eff_h == 192:
 		set_world_size("compact")
-	elif src_sz == 512:
+	elif src_w == 512 and eff_h == 256:
 		set_world_size("standard")
-	elif src_sz == 768:
+	elif src_w == 768 and eff_h == 384:
 		set_world_size("grand")
+	elif src_w >= 64 and eff_h >= 64 and src_w == eff_h:
+		world.set_custom_dimensions(src_w, eff_h)
+		_ensure_world_sized_buffers()
 	elif d.has("world_size") and RealmWorldGen.WORLD_SIZE_PRESETS.has(str(d["world_size"]).strip_edges().to_lower()):
 		set_world_size(str(d["world_size"]))
-	elif src_sz == 320:
-		set_world_size("standard")
 	else:
 		set_world_size("standard")
 
@@ -480,7 +491,7 @@ func _report_progress(progress: Callable, frac: float, label: String) -> void:
 
 
 func is_ready_to_save() -> bool:
-	return not is_generating and not kingdoms.is_empty() and world.owner_grid.size() == world.map_size * world.map_size
+	return not is_generating and not kingdoms.is_empty() and world.owner_grid.size() == world.map_w * world.map_h
 
 
 func release_world_memory() -> void:
@@ -648,8 +659,10 @@ func _reset_sim_state() -> void:
 	_road_prune_cooldown = 0.0
 	_sim_frame_accum = 0.0
 
-	border_image = Image.create(world.map_size, world.map_size, false, Image.FORMAT_RGBA8)
+	border_image = Image.create(world.map_w, world.map_h, false, Image.FORMAT_RGBA8)
 	border_image.fill(Color(0, 0, 0, 0))
+	_border_slice_active = false
+	_border_slice_y = 0
 	_mark_all_dirty()
 
 
@@ -778,10 +791,12 @@ func finalize_world_async(progress: Callable = Callable(), p_lo: float = 0.85, p
 
 
 func _init_birds() -> void:
-	var max_w: float = float(world.world_px)
-	var b_margin: float = minf(160.0, max_w * 0.1)
+	var max_w: float = float(world.world_w_px)
+	var max_h: float = float(world.world_h_px)
+	var b_margin_x: float = minf(160.0, max_w * 0.1)
+	var b_margin_y: float = minf(120.0, max_h * 0.1)
 	for i in range(MAX_BIRDS):
-		var p := Vector2(rng.randf_range(b_margin, max_w - b_margin), rng.randf_range(b_margin, max_w - b_margin))
+		var p := Vector2(rng.randf_range(b_margin_x, max_w - b_margin_x), rng.randf_range(b_margin_y, max_h - b_margin_y))
 		var ang: float = rng.randf() * TAU
 		birds.append({
 			"pos": p,
@@ -831,8 +846,8 @@ func _find_kingdom_spawn(race: int) -> Vector2i:
 	var sep_hi: float = maxf(46.0, 84.0 * sc)
 	var sep_lo: float = maxf(34.0, 64.0 * sc)
 	for attempt in range(850):
-		var x: int = rng.randi_range(margin, world.map_size - margin - 1)
-		var y: int = rng.randi_range(margin, world.map_size - margin - 1)
+		var x: int = rng.randi_range(margin, world.map_w - margin - 1)
+		var y: int = rng.randi_range(margin, world.map_h - margin - 1)
 		if not world.is_land(x, y):
 			continue
 		if not _is_safe_from_volcanoes(x, y, 12.0):
@@ -983,7 +998,7 @@ func _claim_disk(kingdom_id: int, cx: int, cy: int, rad: int) -> void:
 			var ty: int = cy + dy
 			if not world.in_bounds(tx, ty) or not world.is_land(tx, ty):
 				continue
-			var idx: int = ty * world.map_size + tx
+			var idx: int = ty * world.map_w + tx
 			if world.owner_grid[idx] == -1:
 				world.owner_grid[idx] = kingdom_id
 				border_dirty = true
@@ -1039,7 +1054,7 @@ func _place_city_building(c: Dictionary, tile: Vector2i, is_center: bool) -> boo
 		(chunk_buildings[ci] as Array).append(b)
 	_next_bld_id += 1
 	if world.in_bounds(tile.x, tile.y):
-		world.prop_grid[tile.y * world.map_size + tile.x] = 0
+		world.prop_grid[tile.y * world.map_w + tile.x] = 0
 	return true
 
 
@@ -1047,13 +1062,13 @@ func _is_tile_clear_of_buildings(tx: int, ty: int, min_dist: float) -> bool:
 	var md2: float = min_dist * min_dist
 	var r: int = int(ceil(min_dist))
 	var cmin_x: int = maxi(0, (tx - r) / RealmWorldGen.CHUNK_TILES)
-	var cmax_x: int = mini(world.chunks_per_side - 1, (tx + r) / RealmWorldGen.CHUNK_TILES)
+	var cmax_x: int = mini(world.chunks_x - 1, (tx + r) / RealmWorldGen.CHUNK_TILES)
 	var cmin_y: int = maxi(0, (ty - r) / RealmWorldGen.CHUNK_TILES)
-	var cmax_y: int = mini(world.chunks_per_side - 1, (ty + r) / RealmWorldGen.CHUNK_TILES)
+	var cmax_y: int = mini(world.chunks_y - 1, (ty + r) / RealmWorldGen.CHUNK_TILES)
 	var pt := Vector2(float(tx), float(ty))
 	for cy in range(cmin_y, cmax_y + 1):
 		for cx in range(cmin_x, cmax_x + 1):
-			var bucket: Array = chunk_buildings[cy * world.chunks_per_side + cx]
+			var bucket: Array = chunk_buildings[cy * world.chunks_x + cx]
 			for b_var in bucket:
 				var b: Dictionary = b_var as Dictionary
 				if pt.distance_squared_to(Vector2(b["tile"] as Vector2i)) < md2:
@@ -1078,12 +1093,13 @@ func _get_volcanoes_copy() -> Array[Vector2i]:
 
 func _derive_volcanoes_from_biomes() -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
-	var sz: int = world.map_size
-	if world.biomes.size() < sz * sz:
+	var mw: int = world.map_w
+	var mh: int = world.map_h
+	if world.biomes.size() < mw * mh:
 		return out
-	for y in range(sz):
-		var row: int = y * sz
-		for x in range(sz):
+	for y in range(mh):
+		var row: int = y * mw
+		for x in range(mw):
 			if world.biomes[row + x] != RealmWorldGen.Biome.VOLCANO_LAVA:
 				continue
 			var pt := Vector2(float(x), float(y))
@@ -1116,13 +1132,13 @@ func _is_safe_from_volcanoes(tx: int, ty: int, min_dist: float = 12.0) -> bool:
 
 
 func _has_nearby_blight_prop(tx: int, ty: int) -> bool:
-	var sz: int = world.map_size
+	var mw: int = world.map_w
 	for dy in range(-2, 3):
 		for dx in range(-2, 3):
 			var nx: int = tx + dx
 			var ny: int = ty + dy
 			if world.in_bounds(nx, ny):
-				var pid: int = world.prop_grid[ny * sz + nx]
+				var pid: int = world.prop_grid[ny * mw + nx]
 				if pid >= 33 and pid <= 42:
 					return true
 	return false
@@ -1240,8 +1256,8 @@ func _spawn_agent(kingdom_id: int, city_id: int, race: int, role: String, wpos: 
 	var spd: float = 44.0 if is_hero else (38.0 if role == "soldier" else 28.0)
 	var lvl: int = 3 if is_hero else (2 if is_captain else 1)
 	var clamped_pos := Vector2(
-		clampf(wpos.x, 8.0, float(world.world_px) - 8.0),
-		clampf(wpos.y, 8.0, float(world.world_px) - 8.0)
+		clampf(wpos.x, 8.0, float(world.world_w_px) - 8.0),
+		clampf(wpos.y, 8.0, float(world.world_h_px) - 8.0)
 	)
 	var sp_id: String = _pick_agent_species(race, role, is_hero, is_captain)
 	var npc_idx: int = -1
@@ -1644,9 +1660,9 @@ func _spawn_wildlife() -> void:
 		return
 	var margin: int = maxi(8, int(round(12.0 * _size_scale())))
 	for _i in range(64):
-		var tx: int = rng.randi_range(margin, world.map_size - margin - 1)
-		var ty: int = rng.randi_range(margin, world.map_size - margin - 1)
-		var ti: int = ty * world.map_size + tx
+		var tx: int = rng.randi_range(margin, world.map_w - margin - 1)
+		var ty: int = rng.randi_range(margin, world.map_h - margin - 1)
+		var ti: int = ty * world.map_w + tx
 		if world.is_land(tx, ty) and world.is_walkable(tx, ty) and world.owner_grid[ti] == -1:
 			var bm: int = world.biomes[ti]
 			var sp: String = _pick_biome_wildlife_species(bm)
@@ -1666,7 +1682,9 @@ func step_budgeted(dt: float, speed_mult: float = 1.0, fixed_dt: float = 0.1) ->
 	var t0_usec: int = Time.get_ticks_usec()
 	var clamped_dt: float = minf(maxf(dt, 0.0), 0.05)
 	if speed_mult <= 0.0 or clamped_dt <= 0.0:
-		last_sim_ms = 0.0
+		if border_dirty or _border_slice_active:
+			_step_border_rebuild_slice(24)
+		last_sim_ms = float(Time.get_ticks_usec() - t0_usec) * 0.001
 		return 0
 	var cap_steps: int = maxi(1, max_substeps_per_frame)
 	_sim_frame_accum = minf(_sim_frame_accum + clamped_dt * speed_mult, fixed_dt * float(cap_steps))
@@ -1682,10 +1700,10 @@ func step_budgeted(dt: float, speed_mult: float = 1.0, fixed_dt: float = 0.1) ->
 			if _sim_frame_accum > fixed_dt * 2.0:
 				_sim_frame_accum = fixed_dt * 2.0
 			break
-	if steps_done == 0 and speed_mult > 0.0 and _sim_frame_accum > 0.0:
-		# Allow single catch-up pulse only once enough time accumulates.
-		last_sim_ms = float(Time.get_ticks_usec() - t0_usec) * 0.001
-		return 0
+	if border_dirty or _border_slice_active:
+		var rem_ms: float = max_sim_ms_per_frame - float(Time.get_ticks_usec() - t0_usec) * 0.001
+		var slice_rows: int = 48 if rem_ms >= 2.0 else (24 if rem_ms >= 0.5 else 12)
+		_step_border_rebuild_slice(slice_rows)
 	last_sim_ms = float(Time.get_ticks_usec() - t0_usec) * 0.001
 	return steps_done
 
@@ -1783,8 +1801,8 @@ func _step_fast_internal(dt: float, is_fast: bool) -> void:
 
 
 func rebuild_border_if_dirty() -> void:
-	if border_dirty:
-		_rebuild_border_image()
+	if border_dirty or _border_slice_active:
+		_step_border_rebuild_slice(32)
 
 
 func _on_new_year() -> void:
@@ -1906,14 +1924,14 @@ func _on_new_year() -> void:
 
 
 func _check_landmarks() -> void:
-	var sz: int = world.map_size
+	var mw: int = world.map_w
 	for lm: Dictionary in world.landmarks:
 		if not bool(lm.get("is_wonder", false)):
 			continue
 		var lt: Vector2i = lm["tile"]
 		if not world.in_bounds(lt.x, lt.y):
 			continue
-		var owner_now: int = world.owner_grid[lt.y * sz + lt.x]
+		var owner_now: int = world.owner_grid[lt.y * mw + lt.x]
 		var prev_owner: int = int(lm.get("owner", -1))
 		if owner_now >= 0 and owner_now != prev_owner:
 			lm["owner"] = owner_now
@@ -1988,7 +2006,7 @@ func _tick_cities_and_expansion() -> void:
 			var bx: int = cp.x + rng.randi_range(-int(c["radius"]) - 2, int(c["radius"]) + 2)
 			var by: int = cp.y + rng.randi_range(-int(c["radius"]) - 2, int(c["radius"]) + 2)
 			if _is_passable_land(bx, by):
-				var b_idx: int = by * world.map_size + bx
+				var b_idx: int = by * world.map_w + bx
 				if world.road_grid[b_idx] == 0 and world.prop_grid[b_idx] == 0 and not _has_nearby_blight_prop(bx, by) and _is_tile_clear_of_buildings(bx, by, 4.0):
 					world.prop_grid[b_idx] = rng.randi_range(33, 42)
 					if rng.randf() < 0.35:
@@ -2030,7 +2048,7 @@ func _tick_cities_and_expansion() -> void:
 			var ty: int = cp.y + rng.randi_range(-rad, rad)
 			if world.in_bounds(tx, ty):
 				if world.is_land(tx, ty):
-					var idx: int = ty * world.map_size + tx
+					var idx: int = ty * world.map_w + tx
 					if world.owner_grid[idx] == -1:
 						world.owner_grid[idx] = kid
 						border_dirty = true
@@ -2051,8 +2069,8 @@ func _tick_cities_and_expansion() -> void:
 					world.try_build_bridge(tx, ty, _race_bridge_style(race))
 
 		var max_c_now: int = _max_cities_for_size()
-		var pop_req: int = 38 if world.map_size <= 400 else (32 if world.map_size <= 544 else 26)
-		var found_p: float = 0.08 if world.map_size <= 400 else (0.11 if world.map_size <= 544 else 0.14)
+		var pop_req: int = 38 if world.map_w <= 400 else (32 if world.map_w <= 544 else 26)
+		var found_p: float = 0.08 if world.map_w <= 400 else (0.11 if world.map_w <= 544 else 0.14)
 		if (cities.size() + pending_new_cities.size()) < max_c_now and int(c["pop"]) >= pop_req and float(k["wood"]) >= 45.0 and rng.randf() < found_p:
 			var sc: Vector2i = _find_new_city_site(cp, pending_new_cities)
 			if sc.x >= 0:
@@ -2090,14 +2108,14 @@ func _tick_cities_and_expansion() -> void:
 func _find_new_city_site(origin: Vector2i, pending: Array[Dictionary]) -> Vector2i:
 	var sc: float = _size_scale()
 	var margin: int = maxi(14, int(round(20.0 * sc)))
-	var d_min: float = maxf(38.0, 60.0 * sc)
-	var d_max: float = maxf(68.0, 116.0 * sc)
-	var min_clear: float = maxf(36.0, 56.0 * sc)
+	var d_min: float = maxf(46.0, 74.0 * sc)
+	var d_max: float = maxf(82.0, 134.0 * sc)
+	var min_clear: float = maxf(44.0, 68.0 * sc)
 	for _i in range(52):
 		var ang: float = rng.randf() * TAU
 		var d: float = rng.randf_range(d_min, d_max)
-		var x: int = clampi(int(round(float(origin.x) + cos(ang) * d)), margin, world.map_size - margin - 1)
-		var y: int = clampi(int(round(float(origin.y) + sin(ang) * d)), margin, world.map_size - margin - 1)
+		var x: int = clampi(int(round(float(origin.x) + cos(ang) * d)), margin, world.map_w - margin - 1)
+		var y: int = clampi(int(round(float(origin.y) + sin(ang) * d)), margin, world.map_h - margin - 1)
 		if not world.is_land(x, y):
 			continue
 		if not _is_safe_from_volcanoes(x, y, 12.0):
@@ -2120,7 +2138,7 @@ func _find_new_city_site(origin: Vector2i, pending: Array[Dictionary]) -> Vector
 func _is_tile_road_or_bridge(tx: int, ty: int) -> bool:
 	if not world.in_bounds(tx, ty):
 		return false
-	var idx: int = ty * world.map_size + tx
+	var idx: int = ty * world.map_w + tx
 	if world.bridge_walk[idx] == 1:
 		return true
 	var rk: int = world.road_grid[idx]
@@ -2128,7 +2146,7 @@ func _is_tile_road_or_bridge(tx: int, ty: int) -> bool:
 
 
 func _find_nearest_road_tile(origin: Vector2i, max_r: int = 18) -> Vector2i:
-	var sz: int = world.map_size
+	var mw: int = world.map_w
 	for r in range(1, max_r + 1):
 		for dy in range(-r, r + 1):
 			for dx in range(-r, r + 1):
@@ -2137,7 +2155,7 @@ func _find_nearest_road_tile(origin: Vector2i, max_r: int = 18) -> Vector2i:
 				var tx: int = origin.x + dx
 				var ty: int = origin.y + dy
 				if world.in_bounds(tx, ty):
-					var rk: int = world.road_grid[ty * sz + tx]
+					var rk: int = world.road_grid[ty * mw + tx]
 					if rk >= 1 and rk <= 5:
 						return Vector2i(tx, ty)
 	return Vector2i(-1, -1)
@@ -2242,7 +2260,7 @@ func _heap_pop() -> int:
 func _road_tile_cost(tx: int, ty: int) -> float:
 	if not world.in_bounds(tx, ty):
 		return -1.0
-	var idx: int = ty * world.map_size + tx
+	var idx: int = ty * world.map_w + tx
 	if world.bridge_walk[idx] == 1:
 		return 0.58
 	var bm: int = world.biomes[idx]
@@ -2272,7 +2290,7 @@ func _pave_road_line(a: Vector2i, b: Vector2i, road_kind: int = 5, bridge_style:
 		return false
 
 	# Bounded 8-directional A* (octile heuristic, binary min-heap, hard cap 1600 expansions!)
-	var sz: int = world.map_size
+	var sz: int = world.map_w
 	var start_id: int = a.y * sz + a.x
 	var goal_id: int = b.y * sz + b.x
 	_heap_clear()
@@ -2444,10 +2462,11 @@ func _subdivide_centripetal_catmull_rom(ctrl: Array[Vector2], segs_per_span: int
 	var n: int = ctrl.size()
 	if n < 2:
 		return out
-	var max_w: float = float(world.world_px) - 4.0
+	var max_w: float = float(world.world_w_px) - 4.0
+	var max_h: float = float(world.world_h_px) - 4.0
 	if n == 2:
-		out.append(Vector2(clampf(ctrl[0].x, 4.0, max_w), clampf(ctrl[0].y, 4.0, max_w)))
-		out.append(Vector2(clampf(ctrl[1].x, 4.0, max_w), clampf(ctrl[1].y, 4.0, max_w)))
+		out.append(Vector2(clampf(ctrl[0].x, 4.0, max_w), clampf(ctrl[0].y, 4.0, max_h)))
+		out.append(Vector2(clampf(ctrl[1].x, 4.0, max_w), clampf(ctrl[1].y, 4.0, max_h)))
 		return out
 	for i in range(n - 1):
 		var p1: Vector2 = ctrl[i]
@@ -2456,16 +2475,17 @@ func _subdivide_centripetal_catmull_rom(ctrl: Array[Vector2], segs_per_span: int
 		var p3: Vector2 = (p2 + (p2 - p1)) if (i + 2 >= n) else ctrl[i + 2]
 		for s in range(segs_per_span):
 			var pt: Vector2 = _centripetal_cr_point(p0, p1, p2, p3, float(s) / float(segs_per_span))
-			out.append(Vector2(clampf(pt.x, 4.0, max_w), clampf(pt.y, 4.0, max_w)))
+			out.append(Vector2(clampf(pt.x, 4.0, max_w), clampf(pt.y, 4.0, max_h)))
 	var pend: Vector2 = ctrl[n - 1]
-	out.append(Vector2(clampf(pend.x, 4.0, max_w), clampf(pend.y, 4.0, max_w)))
+	out.append(Vector2(clampf(pend.x, 4.0, max_w), clampf(pend.y, 4.0, max_h)))
 	return out
 
 
 func _are_road_paths_valid() -> bool:
 	if cities.size() >= 2 and road_paths.is_empty():
 		return false
-	var max_w: float = float(world.world_px)
+	var max_w: float = float(world.world_w_px)
+	var max_h: float = float(world.world_h_px)
 	for rpv: Dictionary in road_paths:
 		var pts_var: Variant = rpv.get("points", PackedVector2Array())
 		if not (pts_var is PackedVector2Array):
@@ -2477,7 +2497,7 @@ func _are_road_paths_valid() -> bool:
 			return false
 		for i in range(pts.size()):
 			var p: Vector2 = pts[i]
-			if p.x < 0.0 or p.y < 0.0 or p.x > max_w or p.y > max_w:
+			if p.x < 0.0 or p.y < 0.0 or p.x > max_w or p.y > max_h:
 				return false
 			if i > 0 and p.distance_squared_to(pts[i - 1]) > 64.0 * 64.0:
 				return false
@@ -2533,17 +2553,18 @@ func get_city_metrics(city_id: int) -> Dictionary:
 	var cp: Vector2i = c["tile"] as Vector2i
 	var kid: int = int(c["kingdom_id"])
 	var rad: int = int(c.get("radius", 14))
-	var sz: int = world.map_size
+	var mw: int = world.map_w
+	var mh: int = world.map_h
 	var roads_cnt: int = 0
 	var farms_cnt: int = 0
 	for dy in range(-rad, rad + 1, 2):
 		var ty: int = cp.y + dy
-		if ty < 0 or ty >= sz:
+		if ty < 0 or ty >= mh:
 			continue
-		var row: int = ty * sz
+		var row: int = ty * mw
 		for dx in range(-rad, rad + 1, 2):
 			var tx: int = cp.x + dx
-			if tx < 0 or tx >= sz:
+			if tx < 0 or tx >= mw:
 				continue
 			var rk: int = world.road_grid[row + tx]
 			if rk >= 1 and rk <= 5:
@@ -2673,19 +2694,20 @@ func _check_world_milestones() -> void:
 
 func _bias_caravan_toward_road(pos: Vector2, base_dir: Vector2) -> Vector2:
 	var ct: Vector2i = world.world_to_tile(pos)
-	var sz: int = world.map_size
+	var mw: int = world.map_w
+	var mh: int = world.map_h
 	var best_dot: float = 0.25
 	var best_vec := Vector2.ZERO
 	for dy in range(-3, 4):
 		var ny: int = ct.y + dy
-		if ny < 0 or ny >= sz:
+		if ny < 0 or ny >= mh:
 			continue
-		var row: int = ny * sz
+		var row: int = ny * mw
 		for dx in range(-3, 4):
 			if dx == 0 and dy == 0:
 				continue
 			var nx: int = ct.x + dx
-			if nx < 0 or nx >= sz:
+			if nx < 0 or nx >= mw:
 				continue
 			var rk: int = world.road_grid[row + nx]
 			if (rk >= 1 and rk <= 5) or world.bridge_walk[row + nx] == 1:
@@ -2782,8 +2804,8 @@ func _tick_caravans(dt: float) -> void:
 					steer_dir = (t_r * 0.72 + dir * 0.28).normalized()
 			var fpos: Vector2 = pos + steer_dir * spd * dt
 			cv["pos"] = Vector2(
-				clampf(fpos.x, 8.0, float(world.world_px) - 8.0),
-				clampf(fpos.y, 8.0, float(world.world_px) - 8.0)
+				clampf(fpos.x, 8.0, float(world.world_w_px) - 8.0),
+				clampf(fpos.y, 8.0, float(world.world_h_px) - 8.0)
 			)
 			cv["facing"] = steer_dir
 
@@ -2800,22 +2822,24 @@ func _tick_ghosts(dt: float) -> void:
 
 
 func _tick_birds(dt: float) -> void:
-	var max_w: float = float(world.world_px)
+	var max_w: float = float(world.world_w_px)
+	var max_h: float = float(world.world_h_px)
 	for b: Dictionary in birds:
 		var vel: Vector2 = b["vel"]
 		var p: Vector2 = (b["pos"] as Vector2) + vel * dt
 		if p.x < 24.0 or p.x > max_w - 24.0:
 			vel.x = -vel.x
 			p.x = clampf(p.x, 28.0, max_w - 28.0)
-		if p.y < 24.0 or p.y > max_w - 24.0:
+		if p.y < 24.0 or p.y > max_h - 24.0:
 			vel.y = -vel.y
-			p.y = clampf(p.y, 28.0, max_w - 28.0)
+			p.y = clampf(p.y, 28.0, max_h - 28.0)
 		b["pos"] = p
 		b["vel"] = vel
 
 
 func _tick_cats(dt: float) -> void:
-	var max_w: float = float(world.world_px) - 8.0
+	var max_w: float = float(world.world_w_px) - 8.0
+	var max_h: float = float(world.world_h_px) - 8.0
 	for ct: Dictionary in cats:
 		var p: Vector2 = ct["pos"]
 		var tgt: Vector2 = ct["target"]
@@ -2826,11 +2850,11 @@ func _tick_cats(dt: float) -> void:
 			if not hc.is_empty():
 				var t: Vector2i = hc["tile"]
 				var raw_t: Vector2 = world.tile_to_world(t.x, t.y) + Vector2(rng.randf_range(-42.0, 42.0), rng.randf_range(-42.0, 42.0))
-				ct["target"] = Vector2(clampf(raw_t.x, 8.0, max_w), clampf(raw_t.y, 8.0, max_w))
+				ct["target"] = Vector2(clampf(raw_t.x, 8.0, max_w), clampf(raw_t.y, 8.0, max_h))
 		else:
 			var move_d: float = minf(14.0 * maxf(0.0, dt), dist)
 			var np: Vector2 = p + (diff / dist) * move_d
-			ct["pos"] = Vector2(clampf(np.x, 8.0, max_w), clampf(np.y, 8.0, max_w))
+			ct["pos"] = Vector2(clampf(np.x, 8.0, max_w), clampf(np.y, 8.0, max_h))
 
 
 func _pick_dog_breed(city_tile: Vector2i, seed_idx: int) -> String:
@@ -2855,7 +2879,7 @@ func _spawn_city_dog(c: Dictionary) -> void:
 	var ct: Vector2i = c["tile"] as Vector2i
 	var cwp: Vector2 = world.tile_to_world(ct.x, ct.y)
 	var off := Vector2(rng.randf_range(-28.0, 28.0), rng.randf_range(-24.0, 24.0))
-	var start_pos := Vector2(clampf(cwp.x + off.x, 8.0, float(world.world_px) - 8.0), clampf(cwp.y + off.y, 8.0, float(world.world_px) - 8.0))
+	var start_pos := Vector2(clampf(cwp.x + off.x, 8.0, float(world.world_w_px) - 8.0), clampf(cwp.y + off.y, 8.0, float(world.world_h_px) - 8.0))
 	var did: int = _next_dog_id
 	_next_dog_id += 1
 	var breed: String = _pick_dog_breed(ct, did)
@@ -2884,7 +2908,7 @@ func _init_dogs() -> void:
 		var ct: Vector2i = c["tile"] as Vector2i
 		var cwp: Vector2 = world.tile_to_world(ct.x, ct.y)
 		var off := Vector2(rng.randf_range(-26.0, 26.0), rng.randf_range(-22.0, 22.0))
-		var start_pos := Vector2(clampf(cwp.x + off.x, 8.0, float(world.world_px) - 8.0), clampf(cwp.y + off.y, 8.0, float(world.world_px) - 8.0))
+		var start_pos := Vector2(clampf(cwp.x + off.x, 8.0, float(world.world_w_px) - 8.0), clampf(cwp.y + off.y, 8.0, float(world.world_h_px) - 8.0))
 		var did: int = _next_dog_id
 		_next_dog_id += 1
 		var breed: String = DOG_BREEDS[breed_i] if breed_i < DOG_BREEDS.size() else _pick_dog_breed(ct, did)
@@ -2905,7 +2929,8 @@ func _tick_dogs(dt: float) -> void:
 	if dogs.is_empty() or dt <= 0.0:
 		return
 	var step_dt: float = minf(dt, 0.25)
-	var max_w: float = float(world.world_px) - 8.0
+	var max_w: float = float(world.world_w_px) - 8.0
+	var max_h: float = float(world.world_h_px) - 8.0
 	for dg: Dictionary in dogs:
 		dg["anim_t"] = float(dg["anim_t"]) + step_dt
 		var p: Vector2 = dg["pos"] as Vector2
@@ -2924,7 +2949,7 @@ func _tick_dogs(dt: float) -> void:
 					var ct: Vector2i = hc["tile"] as Vector2i
 					var cwp: Vector2 = world.tile_to_world(ct.x, ct.y)
 					var raw_t: Vector2 = cwp + Vector2(rng.randf_range(-44.0, 44.0), rng.randf_range(-40.0, 40.0))
-					var clamped_t := Vector2(clampf(raw_t.x, 8.0, max_w), clampf(raw_t.y, 8.0, max_w))
+					var clamped_t := Vector2(clampf(raw_t.x, 8.0, max_w), clampf(raw_t.y, 8.0, max_h))
 					var tt: Vector2i = world.world_to_tile(clamped_t)
 					if world.is_walkable(tt.x, tt.y):
 						dg["target"] = clamped_t
@@ -2936,7 +2961,7 @@ func _tick_dogs(dt: float) -> void:
 			var np: Vector2 = p + dir * move_d
 			var nt: Vector2i = world.world_to_tile(np)
 			if world.is_walkable(nt.x, nt.y):
-				dg["pos"] = Vector2(clampf(np.x, 8.0, max_w), clampf(np.y, 8.0, max_w))
+				dg["pos"] = Vector2(clampf(np.x, 8.0, max_w), clampf(np.y, 8.0, max_h))
 				dg["facing"] = dir
 				dg["state"] = "walk"
 			else:
@@ -2954,20 +2979,21 @@ func get_v15_macro_tree_tex(idx: int) -> Texture2D:
 
 func _rebuild_tree_accents() -> void:
 	tree_accents.clear()
-	if world.biomes.size() < world.map_size * world.map_size:
+	var mw: int = world.map_w
+	var mh: int = world.map_h
+	if world.biomes.size() < mw * mh:
 		return
 	var arng := RandomNumberGenerator.new()
 	arng.seed = world.world_seed + 15101
 	var sc: float = _size_scale()
 	var max_accents: int = maxi(18, int(round(44.0 * sc)))
-	var sz: int = world.map_size
 	var margin: int = maxi(12, int(round(20.0 * sc)))
 	for att in range(600):
 		if tree_accents.size() >= max_accents:
 			break
-		var tx: int = arng.randi_range(margin, sz - margin - 1)
-		var ty: int = arng.randi_range(margin, sz - margin - 1)
-		var idx: int = ty * sz + tx
+		var tx: int = arng.randi_range(margin, mw - margin - 1)
+		var ty: int = arng.randi_range(margin, mh - margin - 1)
+		var idx: int = ty * mw + tx
 		var bm: int = world.biomes[idx]
 		if bm != RealmWorldGen.Biome.GRASSLAND and bm != RealmWorldGen.Biome.HIGHLAND and bm != RealmWorldGen.Biome.SAVANNA and bm != RealmWorldGen.Biome.RAINFOREST:
 			continue
@@ -3008,42 +3034,51 @@ func _tick_diplomacy() -> void:
 	var temp_a: String = str(a.get("temperament", ""))
 	var exh_max: float = maxf(float(a.get("war_exhaustion", 0.0)), float(b.get("war_exhaustion", 0.0)))
 
+	var war_cap: int = maxi(3, alive_k.size() / 2)
+	var at_war_now: int = active_wars.size()
+
 	if is_blight:
-		if rel != Relation.WAR and not has_truce and r < 0.65:
+		if rel != Relation.WAR and not has_truce and at_war_now < war_cap + 1 and r < 0.35:
 			set_relation(ida, idb, Relation.WAR)
 			_log("Y%d: %s marched against %s!" % [year, str(a["name"]), str(b["name"])], Color(0.96, 0.34, 0.30), pos_a, "flame")
 			sound_cue.emit("dusk")
+		elif rel == Relation.WAR and exh_max >= 55.0 and r < 0.28:
+			set_relation(ida, idb, Relation.TRUCE)
+			truce_years[tkey] = rng.randi_range(4, 7)
+			a["war_exhaustion"] = maxf(0.0, float(a.get("war_exhaustion", 0.0)) - 22.0)
+			b["war_exhaustion"] = maxf(0.0, float(b.get("war_exhaustion", 0.0)) - 22.0)
+			_log("Y%d: Uneasy truce: %s & %s." % [year, str(a["name"]), str(b["name"])], Color(0.92, 0.88, 0.65), pos_a, "scroll")
 		return
 
 	var era_war_mult: float = float(weather_creed.get_era_modifiers(era_name).get("war_chance", 1.0))
 	match rel:
 		Relation.NEUTRAL:
-			var trade_p: float = 0.34 if (arch_a == "Mercantile" or temp_a == "Merchant" or temp_a == "Scholar") else 0.24
-			var war_p: float = (0.26 if (arch_a == "Expansionist" or arch_a == "Predator" or temp_a == "Warmonger") else 0.14) * era_war_mult
+			var trade_p: float = 0.38 if (arch_a == "Mercantile" or temp_a == "Merchant" or temp_a == "Scholar") else 0.28
+			var war_p: float = (0.14 if (arch_a == "Expansionist" or arch_a == "Predator" or temp_a == "Warmonger") else 0.07) * era_war_mult
 			if r < trade_p:
 				set_relation(ida, idb, Relation.TRADE)
 				_log("Y%d: %s & %s opened Trade." % [year, str(a["name"]), str(b["name"])], Color(0.55, 0.88, 0.96), pos_a, "gold")
-			elif not has_truce and r < trade_p + war_p:
+			elif not has_truce and at_war_now < war_cap and r < trade_p + war_p:
 				set_relation(ida, idb, Relation.WAR)
 				var wn: String = _get_war_name(ida, idb)
 				_log("Y%d: %s erupted (%s vs %s)!" % [year, wn, str(a["name"]), str(b["name"])], Color(0.98, 0.34, 0.28), pos_a, "flame")
 				sound_cue.emit("dusk")
 		Relation.TRADE:
-			if r < 0.26:
+			if r < 0.28:
 				set_relation(ida, idb, Relation.ALLIANCE)
 				_log("Y%d: Alliance: %s + %s!" % [year, str(a["name"]), str(b["name"])], Color(0.45, 0.98, 0.62), pos_a, "shield")
 				sound_cue.emit("dawn")
-			elif not has_truce and temp_a == "Warmonger" and r < 0.34:
+			elif not has_truce and at_war_now < war_cap and temp_a == "Warmonger" and r < 0.32:
 				set_relation(ida, idb, Relation.WAR)
 				_log("Y%d: Betrayal! %s attacked %s!" % [year, str(a["name"]), str(b["name"])], Color(1.0, 0.42, 0.24), pos_a, "flame")
 				sound_cue.emit("alert")
 		Relation.WAR:
-			var peace_p: float = 0.55 if exh_max >= 65.0 else (0.30 if exh_max >= 40.0 else 0.14)
+			var peace_p: float = 0.68 if exh_max >= 60.0 else (0.42 if exh_max >= 35.0 else 0.20)
 			if r < peace_p:
 				set_relation(ida, idb, Relation.TRUCE)
-				truce_years[tkey] = rng.randi_range(4, 8)
-				a["war_exhaustion"] = maxf(0.0, float(a.get("war_exhaustion", 0.0)) - 25.0)
-				b["war_exhaustion"] = maxf(0.0, float(b.get("war_exhaustion", 0.0)) - 25.0)
+				truce_years[tkey] = rng.randi_range(5, 9)
+				a["war_exhaustion"] = maxf(0.0, float(a.get("war_exhaustion", 0.0)) - 28.0)
+				b["war_exhaustion"] = maxf(0.0, float(b.get("war_exhaustion", 0.0)) - 28.0)
 				_log("Y%d: Peace truce: %s & %s." % [year, str(a["name"]), str(b["name"])], Color(0.92, 0.88, 0.65), pos_a, "scroll")
 		Relation.TRUCE:
 			if not has_truce:
@@ -3065,8 +3100,8 @@ func trigger_world_event(kind: String, world_pos: Vector2 = Vector2(-1, -1)) -> 
 	var wp: Vector2 = world_pos
 	if wp.x < 0.0:
 		var ev_m: int = maxi(14, int(round(24.0 * _size_scale())))
-		var tx: int = rng.randi_range(ev_m, world.map_size - ev_m - 1)
-		var ty: int = rng.randi_range(ev_m, world.map_size - ev_m - 1)
+		var tx: int = rng.randi_range(ev_m, world.map_w - ev_m - 1)
+		var ty: int = rng.randi_range(ev_m, world.map_h - ev_m - 1)
 		var lt: Vector2i = _find_nearest_land_tile(Vector2i(tx, ty), 36)
 		if lt.x >= 0:
 			wp = world.tile_to_world(lt.x, lt.y)
@@ -3095,11 +3130,11 @@ func apply_deferred_impact(kind: String, pos: Vector2, radius: float) -> void:
 
 func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bool = false) -> Dictionary:
 	var clamped_wp := Vector2(
-		clampf(world_pos.x, 16.0, float(world.world_px) - 16.0),
-		clampf(world_pos.y, 16.0, float(world.world_px) - 16.0)
+		clampf(world_pos.x, 16.0, float(world.world_w_px) - 16.0),
+		clampf(world_pos.y, 16.0, float(world.world_h_px) - 16.0)
 	)
 	var base_tile: Vector2i = world.world_to_tile(clamped_wp)
-	var sz: int = world.map_size
+	var sz: int = world.map_w
 
 	match power_id:
 		"meteor_shower":
@@ -3110,8 +3145,8 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 				var ang: float = rng.randf() * TAU
 				var dist_r: float = sqrt(rng.randf()) * shower_r * 0.90
 				var ip := Vector2(
-					clampf(clamped_wp.x + cos(ang) * dist_r, 24.0, float(world.world_px) - 24.0),
-					clampf(clamped_wp.y + sin(ang) * dist_r, 24.0, float(world.world_px) - 24.0)
+					clampf(clamped_wp.x + cos(ang) * dist_r, 24.0, float(world.world_w_px) - 24.0),
+					clampf(clamped_wp.y + sin(ang) * dist_r, 24.0, float(world.world_h_px) - 24.0)
 				)
 				var dly: float = float(i) * rng.randf_range(0.11, 0.19)
 				subs.append({"pos": ip, "delay": dly, "radius": 52.0})
@@ -3494,7 +3529,7 @@ func _find_clear_city_tile_near(origin: Vector2i, max_r: int, min_city_dist: flo
 func _find_kingdom_near(wp: Vector2) -> Dictionary:
 	var t: Vector2i = world.world_to_tile(wp)
 	if world.in_bounds(t.x, t.y):
-		var oid: int = world.owner_grid[t.y * world.map_size + t.x]
+		var oid: int = world.owner_grid[t.y * world.map_w + t.x]
 		if oid >= 0:
 			var ok: Dictionary = get_kingdom(oid)
 			if not ok.is_empty() and bool(ok["alive"]):
@@ -3515,7 +3550,8 @@ func _find_kingdom_near(wp: Vector2) -> Dictionary:
 func _damage_units_aoe(center: Vector2, radius: float, unit_dmg: float, knockback: float, city_dmg: float, exclude_blight: bool = false, attacker_kid: int = -1, deed_if_survive: String = "") -> int:
 	var r2: float = radius * radius
 	var hits: int = 0
-	var max_w: float = float(world.world_px) - 8.0
+	var max_w: float = float(world.world_w_px) - 8.0
+	var max_h: float = float(world.world_h_px) - 8.0
 	for a: Dictionary in agents:
 		if float(a["hp"]) <= 0.0:
 			continue
@@ -3530,7 +3566,7 @@ func _damage_units_aoe(center: Vector2, radius: float, unit_dmg: float, knockbac
 			if knockback > 0.0:
 				var push: Vector2 = (p - center).normalized() if d2 > 1.0 else Vector2(rng.randf_range(-1.0, 1.0), rng.randf_range(-1.0, 1.0)).normalized()
 				var np: Vector2 = p + push * knockback * falloff
-				a["pos"] = Vector2(clampf(np.x, 8.0, max_w), clampf(np.y, 8.0, max_w))
+				a["pos"] = Vector2(clampf(np.x, 8.0, max_w), clampf(np.y, 8.0, max_h))
 			if float(a["hp"]) <= 0.0:
 				total_deaths += 1
 				weather_creed.on_agent_death(self, a)
@@ -3614,7 +3650,7 @@ func _claim_rebel_territory(c: Dictionary, old_kid: int, new_kid: int) -> void:
 			var tx: int = cp.x + dx
 			var ty: int = cp.y + dy
 			if world.in_bounds(tx, ty):
-				var idx: int = ty * world.map_size + tx
+				var idx: int = ty * world.map_w + tx
 				if dx * dx + dy * dy <= rad * rad and (world.owner_grid[idx] == old_kid or (dx == 0 and dy == 0)):
 					world.owner_grid[idx] = new_kid
 	var cid: int = int(c["id"])
@@ -3989,7 +4025,7 @@ func _execute_weapon_attack(a: Dictionary, foe: Dictionary, wpn: Dictionary, wpn
 		var kpos: Vector2 = foe_pos + dir * kb
 		var kt: Vector2i = world.world_to_tile(kpos)
 		if world.is_walkable(kt.x, kt.y):
-			foe["pos"] = Vector2(clampf(kpos.x, 8.0, float(world.world_px) - 8.0), clampf(kpos.y, 8.0, float(world.world_px) - 8.0))
+			foe["pos"] = Vector2(clampf(kpos.x, 8.0, float(world.world_w_px) - 8.0), clampf(kpos.y, 8.0, float(world.world_h_px) - 8.0))
 	if wpn_id == "hammer" and (is_crit or rng.randf() < 0.35):
 		foe["stagger_t"] = 0.65
 		foe["morale"] = maxf(5.0, float(foe.get("morale", 70.0)) - 10.0)
@@ -4296,9 +4332,10 @@ func _steer_agent_smooth(a: Dictionary, pos: Vector2, self_idx: int, agent_count
 	var nxt: Vector2 = pos + smooth_vel * step_dt
 	var nt: Vector2i = world.world_to_tile(nxt)
 	var can_fly: bool = (my_species == "swarm")
-	var max_w: float = float(world.world_px) - 8.0
+	var max_w: float = float(world.world_w_px) - 8.0
+	var max_h: float = float(world.world_h_px) - 8.0
 	if can_fly or world.is_walkable(nt.x, nt.y):
-		a["pos"] = Vector2(clampf(nxt.x, 8.0, max_w), clampf(nxt.y, 8.0, max_w))
+		a["pos"] = Vector2(clampf(nxt.x, 8.0, max_w), clampf(nxt.y, 8.0, max_h))
 		a["vel"] = smooth_vel
 		a["facing"] = move_dir
 		a["anim_state"] = "walk"
@@ -4587,7 +4624,7 @@ func prune_orphan_roads() -> int:
 		var rk_old: int = world.road_grid[r_idx]
 		if rk_old >= 1 and rk_old <= 5:
 			world.road_grid[r_idx] = 0
-	var sz: int = world.map_size
+	var sz: int = world.map_w
 	for rpd2: Dictionary in road_paths:
 		var pts2: PackedVector2Array = rpd2.get("points", PackedVector2Array()) as PackedVector2Array
 		var rk_val: int = int(rpd2.get("race_kind", 5))
@@ -4613,7 +4650,8 @@ func prune_orphan_roads() -> int:
 func _tick_tornadoes(dt: float) -> void:
 	if tornadoes.is_empty():
 		return
-	var max_w: float = float(world.world_px) - 32.0
+	var max_w: float = float(world.world_w_px) - 32.0
+	var max_h: float = float(world.world_h_px) - 32.0
 	for i in range(tornadoes.size() - 1, -1, -1):
 		var td: Dictionary = tornadoes[i]
 		var age: float = float(td["age"]) + dt
@@ -4627,9 +4665,9 @@ func _tick_tornadoes(dt: float) -> void:
 		var pos: Vector2 = (td["pos"] as Vector2) + (vel + wobble) * dt
 		if pos.x < 32.0 or pos.x > max_w:
 			vel.x = -vel.x
-		if pos.y < 32.0 or pos.y > max_w:
+		if pos.y < 32.0 or pos.y > max_h:
 			vel.y = -vel.y
-		pos = Vector2(clampf(pos.x, 32.0, max_w), clampf(pos.y, 32.0, max_w))
+		pos = Vector2(clampf(pos.x, 32.0, max_w), clampf(pos.y, 32.0, max_h))
 		td["age"] = age
 		td["phase"] = phase
 		td["vel"] = vel
@@ -4648,7 +4686,7 @@ func _tick_tornadoes(dt: float) -> void:
 				var swirl := Vector2(-radial.y, radial.x)
 				var push: Vector2 = (swirl * 38.0 + radial * 18.0) * (1.0 - d / maxf(rad, 1.0)) * dt
 				var np: Vector2 = ap + push
-				a["pos"] = Vector2(clampf(np.x, 8.0, float(world.world_px) - 8.0), clampf(np.y, 8.0, float(world.world_px) - 8.0))
+				a["pos"] = Vector2(clampf(np.x, 8.0, float(world.world_w_px) - 8.0), clampf(np.y, 8.0, float(world.world_h_px) - 8.0))
 				a["hp"] = maxf(1.0, float(a["hp"]) - 2.2 * dt)
 
 
@@ -4669,32 +4707,96 @@ func _tick_projectiles(dt: float) -> void:
 			projectiles.remove_at(i)
 
 
+func _step_border_rebuild_slice(max_rows: int = 32) -> bool:
+	# Incremental zero-alloc row-sliced border builder driven inside step_budgeted().
+	# Returns true when a full border image pass completes and swaps border_version.
+	if border_image == null:
+		border_dirty = false
+		_border_slice_active = false
+		return false
+	var mw: int = world.map_w
+	var mh: int = world.map_h
+	var total: int = mw * mh
+	var owners: PackedInt32Array = world.owner_grid
+	if owners.size() < total:
+		return false
+	if _border_buf.size() != total * 4:
+		_border_buf.resize(total * 4)
+		_border_slice_active = false
+	if _border_slice_r.size() != 256:
+		_border_slice_r.resize(256)
+		_border_slice_g.resize(256)
+		_border_slice_b.resize(256)
+	if not _border_slice_active:
+		if not border_dirty:
+			return false
+		border_dirty = false
+		_border_slice_active = true
+		_border_slice_y = 0
+		for kid_var in kingdom_color_map.keys():
+			var kid_i: int = int(kid_var)
+			if kid_i >= 0 and kid_i < 254:
+				var cc: Color = kingdom_color_map[kid_var] as Color
+				_border_slice_r[kid_i + 1] = clampi(int(cc.r * 255.0), 0, 255)
+				_border_slice_g[kid_i + 1] = clampi(int(cc.g * 255.0), 0, 255)
+				_border_slice_b[kid_i + 1] = clampi(int(cc.b * 255.0), 0, 255)
+	var y_end: int = mini(_border_slice_y + maxi(1, max_rows), mh)
+	for y in range(_border_slice_y, y_end):
+		var row: int = y * mw
+		for x in range(mw):
+			var idx: int = row + x
+			var off: int = idx * 4
+			var kid: int = owners[idx]
+			if kid < 0 or kid >= 254:
+				_border_buf[off] = 0
+				_border_buf[off + 1] = 0
+				_border_buf[off + 2] = 0
+				_border_buf[off + 3] = 0
+			else:
+				var slot: int = kid + 1
+				_border_buf[off] = _border_slice_r[slot]
+				_border_buf[off + 1] = _border_slice_g[slot]
+				_border_buf[off + 2] = _border_slice_b[slot]
+				_border_buf[off + 3] = slot
+	_border_slice_y = y_end
+	if _border_slice_y >= mh:
+		_border_slice_active = false
+		_border_slice_y = 0
+		border_image.set_data(mw, mh, false, Image.FORMAT_RGBA8, _border_buf)
+		border_version += 1
+		atlas_dirty = true
+		minimap_dirty = true
+		return true
+	return false
+
+
 func _rebuild_border_image() -> void:
 	border_dirty = false
+	_border_slice_active = false
+	_border_slice_y = 0
 	if border_image == null:
 		return
 	# v8.0.0 GPU-driven anti-aliased borders: encode raw (R, G, B, kid+1) ONLY when dirty!
 	# Zero CPU neighbor loops; territory_border.gdshader handles smooth rounded SDF edges on GPU!
-	var sz: int = world.map_size
-	var total: int = sz * sz
+	var mw: int = world.map_w
+	var mh: int = world.map_h
+	var total: int = mw * mh
 	var owners: PackedInt32Array = world.owner_grid
 	if owners.size() < total:
 		return
 	if _border_buf.size() != total * 4:
 		_border_buf.resize(total * 4)
-	var cached_r := PackedByteArray()
-	var cached_g := PackedByteArray()
-	var cached_b := PackedByteArray()
-	cached_r.resize(256)
-	cached_g.resize(256)
-	cached_b.resize(256)
+	if _border_slice_r.size() != 256:
+		_border_slice_r.resize(256)
+		_border_slice_g.resize(256)
+		_border_slice_b.resize(256)
 	for kid_var in kingdom_color_map.keys():
 		var kid_i: int = int(kid_var)
 		if kid_i >= 0 and kid_i < 254:
 			var cc: Color = kingdom_color_map[kid_var] as Color
-			cached_r[kid_i + 1] = clampi(int(cc.r * 255.0), 0, 255)
-			cached_g[kid_i + 1] = clampi(int(cc.g * 255.0), 0, 255)
-			cached_b[kid_i + 1] = clampi(int(cc.b * 255.0), 0, 255)
+			_border_slice_r[kid_i + 1] = clampi(int(cc.r * 255.0), 0, 255)
+			_border_slice_g[kid_i + 1] = clampi(int(cc.g * 255.0), 0, 255)
+			_border_slice_b[kid_i + 1] = clampi(int(cc.b * 255.0), 0, 255)
 	for idx in range(total):
 		var off: int = idx * 4
 		var kid: int = owners[idx]
@@ -4705,38 +4807,39 @@ func _rebuild_border_image() -> void:
 			_border_buf[off + 3] = 0
 		else:
 			var slot: int = kid + 1
-			_border_buf[off] = cached_r[slot]
-			_border_buf[off + 1] = cached_g[slot]
-			_border_buf[off + 2] = cached_b[slot]
+			_border_buf[off] = _border_slice_r[slot]
+			_border_buf[off + 1] = _border_slice_g[slot]
+			_border_buf[off + 2] = _border_slice_b[slot]
 			_border_buf[off + 3] = slot
-	border_image.set_data(sz, sz, false, Image.FORMAT_RGBA8, _border_buf)
+	border_image.set_data(mw, mh, false, Image.FORMAT_RGBA8, _border_buf)
 	border_version += 1
 
 
 func _rebuild_border_image_async() -> void:
 	border_dirty = false
+	_border_slice_active = false
+	_border_slice_y = 0
 	if border_image == null:
 		return
-	var sz: int = world.map_size
-	var total: int = sz * sz
+	var mw: int = world.map_w
+	var mh: int = world.map_h
+	var total: int = mw * mh
 	var owners: PackedInt32Array = world.owner_grid
 	if owners.size() < total:
 		return
 	if _border_buf.size() != total * 4:
 		_border_buf.resize(total * 4)
-	var cached_r := PackedByteArray()
-	var cached_g := PackedByteArray()
-	var cached_b := PackedByteArray()
-	cached_r.resize(256)
-	cached_g.resize(256)
-	cached_b.resize(256)
+	if _border_slice_r.size() != 256:
+		_border_slice_r.resize(256)
+		_border_slice_g.resize(256)
+		_border_slice_b.resize(256)
 	for kid_var in kingdom_color_map.keys():
 		var kid_i: int = int(kid_var)
 		if kid_i >= 0 and kid_i < 254:
 			var cc: Color = kingdom_color_map[kid_var] as Color
-			cached_r[kid_i + 1] = clampi(int(cc.r * 255.0), 0, 255)
-			cached_g[kid_i + 1] = clampi(int(cc.g * 255.0), 0, 255)
-			cached_b[kid_i + 1] = clampi(int(cc.b * 255.0), 0, 255)
+			_border_slice_r[kid_i + 1] = clampi(int(cc.r * 255.0), 0, 255)
+			_border_slice_g[kid_i + 1] = clampi(int(cc.g * 255.0), 0, 255)
+			_border_slice_b[kid_i + 1] = clampi(int(cc.b * 255.0), 0, 255)
 	for idx in range(total):
 		var off: int = idx * 4
 		var kid: int = owners[idx]
@@ -4747,13 +4850,13 @@ func _rebuild_border_image_async() -> void:
 			_border_buf[off + 3] = 0
 		else:
 			var slot: int = kid + 1
-			_border_buf[off] = cached_r[slot]
-			_border_buf[off + 1] = cached_g[slot]
-			_border_buf[off + 2] = cached_b[slot]
+			_border_buf[off] = _border_slice_r[slot]
+			_border_buf[off + 1] = _border_slice_g[slot]
+			_border_buf[off + 2] = _border_slice_b[slot]
 			_border_buf[off + 3] = slot
 		if (idx & 16383) == 16383:
 			await _slice_yield()
-	border_image.set_data(sz, sz, false, Image.FORMAT_RGBA8, _border_buf)
+	border_image.set_data(mw, mh, false, Image.FORMAT_RGBA8, _border_buf)
 	border_version += 1
 
 
@@ -5583,6 +5686,10 @@ func get_save_data() -> Dictionary:
 		"save_schema": 7,
 		"compact_grids": true,
 		"world_size": world.get_world_size(),
+		"map_w": world.map_w,
+		"map_h": world.map_h,
+		"chunks_x": world.chunks_x,
+		"chunks_y": world.chunks_y,
 		"map_size": world.map_size,
 		"chunks_per_side": world.chunks_per_side,
 		"world_seed": world.world_seed,
@@ -5669,25 +5776,33 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 		if (d.has("owner_u8") and d["owner_u8"] is PackedByteArray)
 		else (d["owner_grid"] as PackedInt32Array)
 	)
-	var src_sz: int = int(d.get("map_size", 0))
-	if src_sz <= 0:
-		src_sz = int(round(sqrt(float(src_owners.size()))))
-	if src_sz <= 0:
-		src_sz = 768 if (d.has("biomes") and d["biomes"] is PackedByteArray and (d["biomes"] as PackedByteArray).size() == 768 * 768) else (320 if (int(d.get("save_schema", 0)) <= 5 and int(d.get("save_schema", 0)) > 0) else world.map_size)
-	_resolve_load_world_size(d, src_sz)
-	var target_sz: int = world.map_size
-	var target_total: int = target_sz * target_sz
-	var need_rescale: bool = (src_sz != target_sz)
-	var src_total: int = src_sz * src_sz
+	var src_w: int = int(d.get("map_w", 0))
+	var src_h: int = int(d.get("map_h", 0))
+	if src_w <= 0 or src_h <= 0:
+		var legacy_sz: int = int(d.get("map_size", 0))
+		if legacy_sz <= 0:
+			legacy_sz = int(round(sqrt(float(src_owners.size()))))
+		if legacy_sz <= 0:
+			legacy_sz = 768 if (d.has("biomes") and d["biomes"] is PackedByteArray and (d["biomes"] as PackedByteArray).size() == 768 * 768) else (320 if (int(d.get("save_schema", 0)) <= 5 and int(d.get("save_schema", 0)) > 0) else world.map_w)
+		src_w = legacy_sz
+		src_h = legacy_sz
+	_resolve_load_world_size(d, src_w, src_h)
+	var src_sz: int = src_w
+	var target_w: int = world.map_w
+	var target_h: int = world.map_h
+	var target_sz: int = target_w
+	var target_total: int = target_w * target_h
+	var need_rescale: bool = (src_w != target_w or src_h != target_h)
+	var src_total: int = src_w * src_h
 	var src_elev: PackedFloat32Array = (
 		_unpack_elevation_u16(d["elevation_u16"] as PackedByteArray, src_total)
 		if (d.has("elevation_u16") and d["elevation_u16"] is PackedByteArray)
 		else ((d["elevation"] as PackedFloat32Array) if (d.has("elevation") and d["elevation"] is PackedFloat32Array) else PackedFloat32Array())
 	)
-	var tile_scale: float = float(target_sz) / float(src_sz)
-	var src_world_px: float = float(src_sz * (16 if src_sz == 320 else RealmWorldGen.TILE_PX))
-	var world_scale: float = float(world.world_px) / maxf(src_world_px, 1.0)
-	var max_w: float = float(world.world_px) - 8.0
+	var tile_scale: float = float(target_w) / maxf(float(src_w), 1.0)
+	var src_world_px: float = float(src_w * (16 if src_w == 320 else RealmWorldGen.TILE_PX))
+	var world_scale: float = float(world.world_w_px) / maxf(src_world_px, 1.0)
+	var max_w: float = float(world.world_w_px) - 8.0
 
 	if need_rescale:
 		world.owner_grid = await _resample_int32_grid_async(src_owners, src_sz, target_sz)
@@ -6106,7 +6221,7 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 	_report_progress(progress, 0.95, "Painting borders...")
 	weather_creed.load_from_dict(d, weather, need_rescale, tile_scale, world_scale, target_sz, max_w)
 	weather = weather_creed.get_legacy_weather_code()
-	border_image = Image.create(world.map_size, world.map_size, false, Image.FORMAT_RGBA8)
+	border_image = Image.create(world.map_w, world.map_h, false, Image.FORMAT_RGBA8)
 	_recount_wars()
 	await _rebuild_border_image_async()
 	_mark_all_dirty()
@@ -6144,25 +6259,33 @@ func load_save_data(d: Dictionary) -> bool:
 		if (d.has("owner_u8") and d["owner_u8"] is PackedByteArray)
 		else (d["owner_grid"] as PackedInt32Array)
 	)
-	var src_sz: int = int(d.get("map_size", 0))
-	if src_sz <= 0:
-		src_sz = int(round(sqrt(float(src_owners.size()))))
-	if src_sz <= 0:
-		src_sz = 768 if (d.has("biomes") and d["biomes"] is PackedByteArray and (d["biomes"] as PackedByteArray).size() == 768 * 768) else (320 if (int(d.get("save_schema", 0)) <= 5 and int(d.get("save_schema", 0)) > 0) else world.map_size)
-	_resolve_load_world_size(d, src_sz)
-	var target_sz: int = world.map_size
-	var target_total: int = target_sz * target_sz
-	var need_rescale: bool = (src_sz != target_sz)
-	var src_total: int = src_sz * src_sz
+	var src_w: int = int(d.get("map_w", 0))
+	var src_h: int = int(d.get("map_h", 0))
+	if src_w <= 0 or src_h <= 0:
+		var legacy_sz: int = int(d.get("map_size", 0))
+		if legacy_sz <= 0:
+			legacy_sz = int(round(sqrt(float(src_owners.size()))))
+		if legacy_sz <= 0:
+			legacy_sz = 768 if (d.has("biomes") and d["biomes"] is PackedByteArray and (d["biomes"] as PackedByteArray).size() == 768 * 768) else (320 if (int(d.get("save_schema", 0)) <= 5 and int(d.get("save_schema", 0)) > 0) else world.map_w)
+		src_w = legacy_sz
+		src_h = legacy_sz
+	_resolve_load_world_size(d, src_w, src_h)
+	var src_sz: int = src_w
+	var target_w: int = world.map_w
+	var target_h: int = world.map_h
+	var target_sz: int = target_w
+	var target_total: int = target_w * target_h
+	var need_rescale: bool = (src_w != target_w or src_h != target_h)
+	var src_total: int = src_w * src_h
 	var src_elev: PackedFloat32Array = (
 		_unpack_elevation_u16(d["elevation_u16"] as PackedByteArray, src_total)
 		if (d.has("elevation_u16") and d["elevation_u16"] is PackedByteArray)
 		else ((d["elevation"] as PackedFloat32Array) if (d.has("elevation") and d["elevation"] is PackedFloat32Array) else PackedFloat32Array())
 	)
-	var tile_scale: float = float(target_sz) / float(src_sz)
-	var src_world_px: float = float(src_sz * (16 if src_sz == 320 else RealmWorldGen.TILE_PX))
-	var world_scale: float = float(world.world_px) / maxf(src_world_px, 1.0)
-	var max_w: float = float(world.world_px) - 8.0
+	var tile_scale: float = float(target_w) / maxf(float(src_w), 1.0)
+	var src_world_px: float = float(src_w * (16 if src_w == 320 else RealmWorldGen.TILE_PX))
+	var world_scale: float = float(world.world_w_px) / maxf(src_world_px, 1.0)
+	var max_w: float = float(world.world_w_px) - 8.0
 
 	if need_rescale:
 		world.owner_grid = _resample_int32_grid(src_owners, src_sz, target_sz)
@@ -6547,7 +6670,7 @@ func load_save_data(d: Dictionary) -> bool:
 	world._bake_all_chunks()
 	weather_creed.load_from_dict(d, weather, need_rescale, tile_scale, world_scale, target_sz, max_w)
 	weather = weather_creed.get_legacy_weather_code()
-	border_image = Image.create(world.map_size, world.map_size, false, Image.FORMAT_RGBA8)
+	border_image = Image.create(world.map_w, world.map_h, false, Image.FORMAT_RGBA8)
 	_recount_wars()
 	_rebuild_border_image()
 	_mark_all_dirty()

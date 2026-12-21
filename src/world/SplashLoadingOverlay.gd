@@ -1,7 +1,7 @@
 class_name SplashLoadingOverlay
 extends CanvasLayer
 
-## Living Realms v15.2.0 — Static Opaque Hidden-Render Shader Warmup Splash.
+## Living Realms v15.2.1 — Static Opaque Hidden-Render Shader Warmup Splash.
 ## Keeps splash artwork rock-steady (alpha=1.0, scale=1.0) with a slim gold hairline
 ## progress bar and Cinzel boot captions while the live world renders behind it to
 ## compile Android GLES3 shaders and upload chunk textures, then performs a silky
@@ -62,6 +62,7 @@ func _ready() -> void:
 	_root = Control.new()
 	_root.name = "SplashRoot"
 	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_root.clip_contents = true
 	_root.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(_root)
 
@@ -72,9 +73,13 @@ func _ready() -> void:
 	base.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(base)
 
-	# Full-bleed static painted splash art (opaque, scale=1.0 during boot; zero stutter-zoom)
+	# Full-bleed static painted splash art matching project.godot boot_splash/stretch_mode=4 (covered aspect)
 	_bg_rect = TextureRect.new()
 	_bg_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_bg_rect.offset_left = 0.0
+	_bg_rect.offset_top = 0.0
+	_bg_rect.offset_right = 0.0
+	_bg_rect.offset_bottom = 0.0
 	_bg_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_bg_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	_bg_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
@@ -351,7 +356,7 @@ func _start_reveal_tween() -> void:
 		return
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if _bg_rect != null:
-		var bg_sz: Vector2 = _bg_rect.size
+		var bg_sz: Vector2 = _root.size if (_root != null and _root.size.x > 1.0 and _root.size.y > 1.0) else _bg_rect.size
 		if bg_sz.x > 1.0 and bg_sz.y > 1.0:
 			_bg_rect.pivot_offset = bg_sz * 0.5
 		_bg_rect.scale = Vector2.ONE

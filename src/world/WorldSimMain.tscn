@@ -737,22 +737,22 @@ anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
 offset_left = -288.0
-offset_top = -256.0
+offset_top = -290.0
 offset_right = 288.0
-offset_bottom = 256.0
+offset_bottom = 290.0
 grow_horizontal = 2
 grow_vertical = 2
 
 [node name="Margin" type="MarginContainer" parent="HUDLayer/Root/MenuPanel"]
 layout_mode = 2
 theme_override_constants/margin_left = 18
-theme_override_constants/margin_top = 14
+theme_override_constants/margin_top = 12
 theme_override_constants/margin_right = 18
-theme_override_constants/margin_bottom = 14
+theme_override_constants/margin_bottom = 12
 
 [node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin"]
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 6
 
 [node name="MenuTitle" type="Label" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
 layout_mode = 2
@@ -784,7 +784,7 @@ size_flags_horizontal = 3
 
 [node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol"]
 layout_mode = 2
-theme_override_constants/separation = 6
+theme_override_constants/separation = 5
 
 [node name="WorldHdr" type="Label" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
 layout_mode = 2
@@ -793,7 +793,7 @@ text = "WORLD"
 horizontal_alignment = 0
 
 [node name="NewWorldBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
-custom_minimum_size = Vector2(0, 48)
+custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
 alignment = 0
 text = "New World"
@@ -827,19 +827,19 @@ theme_override_font_sizes/font_size = 11
 text = "Grand"
 
 [node name="SavesBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
-custom_minimum_size = Vector2(0, 48)
+custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
 alignment = 0
 text = "Saves & Storage"
 
 [node name="LabelsBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
-custom_minimum_size = Vector2(0, 48)
+custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
 alignment = 0
 text = "City Names: ON"
 
 [node name="BordersBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
-custom_minimum_size = Vector2(0, 48)
+custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
 alignment = 0
 text = "Borders: ON"
@@ -850,7 +850,7 @@ size_flags_horizontal = 3
 
 [node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol"]
 layout_mode = 2
-theme_override_constants/separation = 6
+theme_override_constants/separation = 5
 
 [node name="PerfHdr" type="Label" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox"]
 layout_mode = 2
@@ -859,31 +859,31 @@ text = "DISPLAY & AUDIO"
 horizontal_alignment = 0
 
 [node name="DayNightBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox"]
-custom_minimum_size = Vector2(0, 44)
+custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
 alignment = 0
 text = "Day / Night: ON"
 
 [node name="QualityBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox"]
-custom_minimum_size = Vector2(0, 44)
+custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
 alignment = 0
 text = "Quality: Bal"
 
 [node name="PerfModeBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox"]
-custom_minimum_size = Vector2(0, 44)
+custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
 alignment = 0
 text = "Perf: 60 FPS"
 
 [node name="PerfBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox"]
-custom_minimum_size = Vector2(0, 44)
+custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
 alignment = 0
 text = "FPS Overlay: OFF"
 
 [node name="HudEdgeBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox"]
-custom_minimum_size = Vector2(0, 44)
+custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
 alignment = 0
 text = "HUD Edge: Smart"
@@ -893,7 +893,7 @@ layout_mode = 2
 theme_override_constants/separation = 4
 
 [node name="MusicBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/AudioRow"]
-custom_minimum_size = Vector2(0, 44)
+custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 1
@@ -901,7 +901,7 @@ theme_override_font_sizes/font_size = 11
 text = "Music: ON"
 
 [node name="SfxBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/AudioRow"]
-custom_minimum_size = Vector2(0, 44)
+custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 1
@@ -917,7 +917,7 @@ alignment = 2
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 11
-text = "v15.2.0"
+text = "v15.2.1"
 
 [node name="UpdateBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow"]
 custom_minimum_size = Vector2(154, 48)
@@ -1047,7 +1047,7 @@ grow_horizontal = 0
 grow_vertical = 0
 theme_override_font_sizes/font_size = 11
 theme_override_colors/font_color = Color(0.84, 0.86, 0.9, 0.58)
-text = "v15.2.0"
+text = "v15.2.1"
 horizontal_alignment = 2
 
 [node name="UpdateModal" parent="HUDLayer" instance=ExtResource("3_upd")]

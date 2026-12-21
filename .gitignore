@@ -27,3 +27,5 @@ Thumbs.db
 tools/__pycache__/
 __pycache__/
 *.pyc
+.agents/
+addons/godot_antigravity_mcp/

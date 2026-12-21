@@ -2,26 +2,26 @@ shader_type canvas_item;
 
 // Living Realms v15.2.0 — Luminous Inward-Glow Empire Frontier Shader.
 // Zero screen copies (GLES3 Compatibility safe).
-// Input owner_tex (map_size x map_size RGBA8, filter_nearest):
+// Input owner_tex (map_w x map_h RGBA8, filter_nearest):
 //   RGB = kingdom border color, A = (kingdom_id + 1) / 255.0 (0.0 = unclaimed).
 // Renders crisp outer dark ink (d: 0.00..0.115), bright metallic kingdom accent rim
 // (d: 0.06..0.255), and steeper exponential feathered inward glow so painted biomes
 // (forests, deserts, rivers) stay vibrant and readable!
-uniform float map_size = 768.0;
+uniform vec2 map_size_v = vec2(512.0, 256.0);
 uniform float show_borders = 1.0;
 uniform float inner_glow_strength = 0.34;
 uniform float atlas_boost = 0.0;
 
 bool in_grid(vec2 cell) {
-	return cell.x >= 0.0 && cell.y >= 0.0 && cell.x < map_size && cell.y < map_size;
+	return cell.x >= 0.0 && cell.y >= 0.0 && cell.x < map_size_v.x && cell.y < map_size_v.y;
 }
 
 void fragment() {
 	if (show_borders < 0.5) {
 		discard;
 	}
-	vec2 texel = vec2(1.0 / map_size);
-	vec2 gpos = UV * map_size;
+	vec2 texel = vec2(1.0 / max(map_size_v.x, 1.0), 1.0 / max(map_size_v.y, 1.0));
+	vec2 gpos = UV * map_size_v;
 	vec2 cell = floor(gpos);
 	vec2 f = fract(gpos);
 

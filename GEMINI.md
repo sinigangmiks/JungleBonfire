@@ -5,13 +5,23 @@ Never touch any other directory under `MyApps`.
 
 ## Engine, Scale & Performance Locks
 - **Godot 4.8-stable**, `gl_compatibility` (GLES3) on desktop and mobile.
-- **Map & Chunk Atlas:** `768x768` tiles @ `8px/tile` (`6144x6144` world px); `12x12` = `144` chunks of `64x64` tiles @ `TEX_SCALE=4` (`256x256` RGBA8 per chunk).
-- **Rendering:** `run/max_fps=60`, `default_texture_filter=0` (Nearest), `snap_2d_transforms_to_pixel=true`, `snap_2d_vertices_to_pixel=true`, `viewport/hdr_2d=false`, `msaa_2d=0`, `import_etc2_astc=true`.
-- **Particles:** Zero `GPUParticles2D`. Use `MultiMeshInstance2D` or fixed `Sprite2D` pools respecting `cool_mode`.
+- **Map & Chunk Atlas:** Dynamic preset-driven map dimensions (`8px/tile`, `64x64` tile chunks @ `TEX_SCALE=4`, `256x256` RGBA8 per chunk); keep dimensions flexible rather than hardcoding square sizes to support widescreen (~2:1) mobile layouts.
+- **Rendering (`gl_compatibility` Mobile Guardrails):** Always preserve in `project.godot`: `renderer/rendering_method="gl_compatibility"`, `renderer/rendering_method.mobile="gl_compatibility"`, `run/max_fps=60`, `default_texture_filter=0` (Nearest), `2d/snap/snap_2d_transforms_to_pixel=true`, `2d/snap/snap_2d_vertices_to_pixel=true`, `viewport/hdr_2d=false`, `anti_aliasing/quality/msaa_2d=0`, `textures/vram_compression/import_etc2_astc=true`, `boot_splash/show_image=true`, `boot_splash/stretch_mode=4`, `window/handheld/orientation=0`, `pointing/emulate_mouse_from_touch=true`, and `common/physics_ticks_per_second=60`. Verify `git diff project.godot` after any Godot editor save or `--import` so dropped keys are restored immediately.
+- **Zero-Overdraw Lighting Policy:** NEVER add full-screen dynamic lightmap passes, `PointLight2D` shadow casters, `hint_screen_texture`/`SCREEN_TEXTURE`, or `textureLod`. Use a single `CanvasModulate` day/night/era tint paired with small localized `BLEND_MODE_ADD` glow sprites (capped by quality tier & screen size) and cheap angled directional ground shadows. In `territory_border.gdshader`, keep all `texture(TEXTURE, ...)` reads directly inside `fragment()`.
+- **Particles:** Zero `GPUParticles2D`. Use `MultiMeshInstance2D` or fixed `Sprite2D` pools respecting `cool_mode` / `graphics_quality`.
 - **Atlas Lock:** `AssetAtlas.white_tex` must remain strictly `1x1` white RGBA8. Always preserve the `water_mask_tex` fallback to `white_tex`.
+- **Audio Lifecycle (`AudioSystem`):** Lazy-start looping ambience players only when target volume rises above silence (never play idle Ogg streams at `-80 dB`). Enforce per-SFX cooldowns (`0.2s–0.4s`), throttle/mute non-critical world SFX above `2x` sim speed, and guard against duplicate music/ambience players so rapid sim events never pile or overlap. Always call `audio.shutdown()` in both `WorldSimMain._exit_tree()` and `SimManager._exit_tree()` (stopping players, clearing `.stream = null`, and clearing stream caches/static loop maps).
 - **Save/Load Lock:** `SaveManager` must stay pure main-thread frame-sliced GZIP reads (zero `Thread.new()` worker crashes on Android). Keep backward compatibility with older schema versions (`1..SAVE_SCHEMA_VERSION`).
 - **Hot-Loop Discipline:** Strict static typing in GDScript; zero per-tick temporary `Dictionary`/`Array` allocations in `_tick_agents` or weather ticks; stagger AI via `(agent_id + tick) % 4 == 0`.
 - **Modularity:** Keep new features in small focused helper scripts with thin, surgical hooks into `WorldSim.gd` and `WorldObserverRenderer.gd`.
+
+## Media Budget, Typography & Audio Standards
+- **`<= 10 MB` New-Media Budget:** Total newly added files across `assets/fonts/` and `assets/audio/` MUST stay `<= 10 MB` per release. Never bulk-copy source folders or commit `.psd`, `.ase`, `.gif`, `.mp3`, `.xml`, or raw multi-MB `.wav` duplicates. Prune superseded legacy media files when replacing them.
+- **Static `.ttf` Typography:** Prefer lightweight static `.ttf` weights (`assets/fonts/display_bold.ttf`, `body_regular.ttf`, `body_bold.ttf`, `pixel_combat.ttf`) over variable fonts for crisp, low-cost mobile text shaping.
+- **Compact `.ogg` Audio:** Prefer 44.1 kHz mono `.ogg` Vorbis for all music (~56–60 kbps), ambience (~48 kbps), and SFX (~56–64 kbps), using `imageio-ffmpeg` if system `ffmpeg` is absent. Use CC0 / commercial-free packs only and update `CREDITS.txt` whenever adding fonts or audio.
+
+## Git & APK Export Hygiene
+- **Exclude Local Tooling:** Keep `.agents/` and `addons/godot_antigravity_mcp/` OUT of Git commits (never run `git add -A`) and excluded from Android APK exports via `export_presets.cfg` `exclude_filter`.
 
 ## Perspective-Safe Dual-Scale `ASSETS3` Pipeline
 - **Top-Down Macro (`assets/v15_macro/`):** ONLY perspective-compatible top-down packs (`WaterTiles-6frames`, `Trees_seperated`, `AnimatedTreeFree`, `Plants`, `Props`, `Wall`, `portal-Sheet`, `Pet Dogs Pack`), quantized to match `8px` continent texel density and `#1A1410` dark pixel outlines. **NEVER** place side-view platformer heroes onto the top-down world map.

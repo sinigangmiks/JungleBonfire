@@ -1,26 +1,32 @@
 class_name MinimapWidget
 extends Control
 
-## Aetherial Glass minimap for Living Realms v13.0.0.
-## Framed in a clean flat rounded-glass container (no legacy brass bezel texture),
-## proportionally sampling the full 768x768 chunked world (TEX_SCALE=4)
+## Aetherial Glass minimap for Living Realms v15.2.1.
+## Framed in a clean 2:1 flat rounded-glass container,
+## proportionally sampling 2:1 widescreen worlds (with legacy square save support)
 ## with Political / Biome / War lenses, 4 Hz siege & volcano pulse markers, and smooth camera glides.
 
 signal jump_requested(world_pos: Vector2)
 
-const MINI_SZ: int = 80
+const MINI_W: int = 120
+const MINI_H: int = 60
+const MINI_SQ: int = 80
 const PULSE_INTERVAL: float = 0.25
-const FRAME_SIZE: float = 172.0
-const FRAME_PAD: float = 14.0
+const FRAME_W: float = 204.0
+const FRAME_H: float = 108.0
+const FRAME_PAD: float = 6.0
 
 var sim: RealmWorldSim = null
 var camera: Camera2D = null
 var _mini_img: Image = null
 var _mini_tex: ImageTexture = null
-var _bezel_tex: Texture2D = null
+var _mini_img_w: int = MINI_W
+var _mini_img_h: int = MINI_H
 var _frame_sb: StyleBoxFlat = null
 var _last_border_ver: int = -1
 var _last_seed: int = -1
+var _last_map_w: int = -1
+var _last_map_h: int = -1
 var _refresh_t: float = 0.0
 var _pulse_t: float = 0.0
 var _pulse_on: bool = false
@@ -42,12 +48,74 @@ func set_input_blocked(blocked: bool) -> void:
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	custom_minimum_size = Vector2(FRAME_SIZE, FRAME_SIZE)
-	_bezel_tex = PixelTheme.get_v14_tex("bezel_minimap.png")
-	_frame_sb = PixelTheme.make_glass_panel(10, PixelTheme.COL_GLASS_DEEP, PixelTheme.COL_BORDER_GLASS, 10, 0.0, 0.0)
-	_mini_img = Image.create(MINI_SZ, MINI_SZ, false, Image.FORMAT_RGBA8)
+	custom_minimum_size = Vector2(FRAME_W, FRAME_H)
+	_frame_sb = PixelTheme.make_glass_panel(6, PixelTheme.COL_GLASS_DEEP, PixelTheme.COL_BORDER_GLASS, 6, 0.0, 0.0)
+	_mini_img_w = MINI_W
+	_mini_img_h = MINI_H
+	_mini_img = Image.create(_mini_img_w, _mini_img_h, false, Image.FORMAT_RGBA8)
 	_mini_img.fill(Color(0.05, 0.16, 0.26, 1.0))
 	_mini_tex = ImageTexture.create_from_image(_mini_img)
+
+
+func _get_world_dims() -> Dictionary:
+	var mw: int = RealmWorldGen.MAP_SIZE
+	var mh: int = RealmWorldGen.MAP_SIZE
+	var cx: int = RealmWorldGen.CHUNKS_PER_SIDE
+	var cy: int = RealmWorldGen.CHUNKS_PER_SIDE
+	var tot_c: int = RealmWorldGen.TOTAL_CHUNKS
+	var wpx: float = float(RealmWorldGen.WORLD_PX)
+	var hpx: float = float(RealmWorldGen.WORLD_PX)
+	if is_instance_valid(sim) and sim.world != null:
+		var w: RealmWorldGen = sim.world
+		var v_mw: Variant = w.get("map_w")
+		var v_ms: Variant = w.get("map_size")
+		if v_mw is int and int(v_mw) > 0:
+			mw = int(v_mw)
+		elif v_ms is int and int(v_ms) > 0:
+			mw = int(v_ms)
+		var v_mh: Variant = w.get("map_h")
+		if v_mh is int and int(v_mh) > 0:
+			mh = int(v_mh)
+		elif v_ms is int and int(v_ms) > 0:
+			mh = int(v_ms)
+		else:
+			mh = mw
+		var v_cx: Variant = w.get("chunks_x")
+		var v_cps: Variant = w.get("chunks_per_side")
+		if v_cx is int and int(v_cx) > 0:
+			cx = int(v_cx)
+		elif v_cps is int and int(v_cps) > 0:
+			cx = int(v_cps)
+		else:
+			cx = maxi(1, mw / RealmWorldGen.CHUNK_TILES)
+		var v_cy: Variant = w.get("chunks_y")
+		if v_cy is int and int(v_cy) > 0:
+			cy = int(v_cy)
+		elif v_cps is int and int(v_cps) > 0:
+			cy = int(v_cps)
+		else:
+			cy = maxi(1, mh / RealmWorldGen.CHUNK_TILES)
+		var v_tot: Variant = w.get("total_chunks")
+		if v_tot is int and int(v_tot) > 0:
+			tot_c = int(v_tot)
+		else:
+			tot_c = cx * cy
+		var v_ww: Variant = w.get("world_w_px")
+		var v_wp: Variant = w.get("world_px")
+		if (v_ww is int or v_ww is float) and float(v_ww) > 0.0:
+			wpx = float(v_ww)
+		elif (v_wp is int or v_wp is float) and float(v_wp) > 0.0:
+			wpx = float(v_wp)
+		else:
+			wpx = float(mw * RealmWorldGen.TILE_PX)
+		var v_wh: Variant = w.get("world_h_px")
+		if (v_wh is int or v_wh is float) and float(v_wh) > 0.0:
+			hpx = float(v_wh)
+		elif (v_wp is int or v_wp is float) and float(v_wp) > 0.0 and mw == mh:
+			hpx = float(v_wp)
+		else:
+			hpx = float(mh * RealmWorldGen.TILE_PX)
+	return {"map_w": mw, "map_h": mh, "chunks_x": cx, "chunks_y": cy, "total_chunks": tot_c, "world_w_px": wpx, "world_h_px": hpx}
 
 
 func _notification(what: int) -> void:
@@ -72,6 +140,8 @@ func set_lens_mode(mode: int) -> void:
 func invalidate() -> void:
 	_last_seed = -1
 	_last_border_ver = -1
+	_last_map_w = -1
+	_last_map_h = -1
 	_last_city_count = -1
 	_last_war_sig = -1
 	_refresh_t = 0.0
@@ -84,16 +154,27 @@ func refresh(delta: float) -> void:
 		return
 	if _mini_img == null or _mini_tex == null:
 		return
+	var dims: Dictionary = _get_world_dims()
+	var mw: int = int(dims["map_w"])
+	var mh: int = int(dims["map_h"])
 	var dirty_draw: bool = false
 	_refresh_t -= maxf(delta, 0.0)
 	var cur_war_sig: int = sim.active_wars.size()
-	var need_rebake: bool = (_last_seed != sim.world.world_seed) or (_last_border_ver != sim.border_version) or (lens_mode == 2 and cur_war_sig != _last_war_sig)
+	var need_rebake: bool = (
+		_last_seed != sim.world.world_seed
+		or _last_border_ver != sim.border_version
+		or _last_map_w != mw
+		or _last_map_h != mh
+		or (lens_mode == 2 and cur_war_sig != _last_war_sig)
+	)
 	if not need_rebake and _refresh_t <= 0.0 and not sim.world.dirty_chunks.is_empty():
 		need_rebake = true
 	if need_rebake or _refresh_t <= -1.5:
 		_refresh_t = 0.75
 		_last_seed = sim.world.world_seed
 		_last_border_ver = sim.border_version
+		_last_map_w = mw
+		_last_map_h = mh
 		_last_war_sig = cur_war_sig
 		_bake_mini()
 		dirty_draw = true
@@ -132,41 +213,66 @@ func refresh(delta: float) -> void:
 
 
 func _get_map_rect() -> Rect2:
-	var w: float = maxf(size.x - FRAME_PAD * 2.0, 0.0)
-	var h: float = maxf(size.y - FRAME_PAD * 2.0, 0.0)
-	return Rect2(FRAME_PAD, FRAME_PAD, w, h)
+	var avail_w: float = maxf(size.x - FRAME_PAD * 2.0, 0.0)
+	var avail_h: float = maxf(size.y - FRAME_PAD * 2.0, 0.0)
+	if avail_w < 2.0 or avail_h < 2.0:
+		return Rect2(FRAME_PAD, FRAME_PAD, avail_w, avail_h)
+	var dims: Dictionary = _get_world_dims()
+	var wpx: float = maxf(float(dims["world_w_px"]), 1.0)
+	var hpx: float = maxf(float(dims["world_h_px"]), 1.0)
+	var aspect: float = wpx / hpx
+	var fit_w: float = avail_w
+	var fit_h: float = fit_w / aspect
+	if fit_h > avail_h:
+		fit_h = avail_h
+		fit_w = fit_h * aspect
+	var ox: float = FRAME_PAD + (avail_w - fit_w) * 0.5
+	var oy: float = FRAME_PAD + (avail_h - fit_h) * 0.5
+	return Rect2(ox, oy, fit_w, fit_h)
 
 
 func _bake_mini() -> void:
-	if not is_instance_valid(sim) or sim.world == null or _mini_img == null or _mini_tex == null:
+	if not is_instance_valid(sim) or sim.world == null:
 		return
-	var sz: int = RealmWorldGen.MAP_SIZE
-	var total_tiles: int = sz * sz
+	var dims: Dictionary = _get_world_dims()
+	var mw: int = int(dims["map_w"])
+	var mh: int = int(dims["map_h"])
+	var total_tiles: int = mw * mh
 	var tscale: int = RealmWorldGen.TEX_SCALE
 	var half_t: int = tscale >> 1
 	var chunk_tiles: int = RealmWorldGen.CHUNK_TILES
-	var chunks_per_side: int = RealmWorldGen.CHUNKS_PER_SIDE
+	var chunks_x: int = int(dims["chunks_x"])
 	var chunk_px: int = RealmWorldGen.CHUNK_TEX_PX
-	var total_chunks: int = chunks_per_side * chunks_per_side
+	var total_chunks: int = int(dims["total_chunks"])
 	if sim.world.chunk_images.size() < total_chunks or sim.world.biomes.size() < total_tiles or sim.world.owner_grid.size() < total_tiles:
 		return
+	var want_w: int = MINI_SQ if mw == mh else MINI_W
+	var want_h: int = MINI_SQ if mw == mh else MINI_H
+	if _mini_img == null or _mini_tex == null or _mini_img_w != want_w or _mini_img_h != want_h:
+		_mini_img_w = want_w
+		_mini_img_h = want_h
+		_mini_img = Image.create(_mini_img_w, _mini_img_h, false, Image.FORMAT_RGBA8)
+		_mini_img.fill(Color(0.05, 0.16, 0.26, 1.0))
+		_mini_tex = ImageTexture.create_from_image(_mini_img)
 	var warring_kids: Dictionary = {}
 	if lens_mode == 2:
 		for wk_var in sim.active_wars.keys():
 			var w: Dictionary = sim.active_wars[wk_var]
 			warring_kids[int(w.get("a", -1))] = true
 			warring_kids[int(w.get("b", -1))] = true
-	for y in range(MINI_SZ):
-		var ty: int = mini((y * sz) / MINI_SZ, sz - 1)
+	for y in range(_mini_img_h):
+		var ty: int = mini((y * mh) / _mini_img_h, mh - 1)
 		var cy: int = ty / chunk_tiles
 		var py: int = clampi((ty - cy * chunk_tiles) * tscale + half_t, 0, chunk_px - 1)
-		var row_c: int = cy * chunks_per_side
-		var row_t: int = ty * sz
-		for x in range(MINI_SZ):
-			var tx: int = mini((x * sz) / MINI_SZ, sz - 1)
+		var row_c: int = cy * chunks_x
+		var row_t: int = ty * mw
+		for x in range(_mini_img_w):
+			var tx: int = mini((x * mw) / _mini_img_w, mw - 1)
 			var cx: int = tx / chunk_tiles
 			var px: int = clampi((tx - cx * chunk_tiles) * tscale + half_t, 0, chunk_px - 1)
 			var cidx: int = row_c + cx
+			if cidx < 0 or cidx >= sim.world.chunk_images.size():
+				continue
 			var src: Image = sim.world.chunk_images[cidx]
 			if src == null or src.is_empty() or px >= src.get_width() or py >= src.get_height():
 				continue
@@ -208,13 +314,19 @@ func _draw() -> void:
 	if mr.size.x < 2.0 or mr.size.y < 2.0:
 		return
 
+	var dims: Dictionary = _get_world_dims()
+	var ww: float = maxf(float(dims["world_w_px"]), 1.0)
+	var wh: float = maxf(float(dims["world_h_px"]), 1.0)
+
+	if _frame_sb != null:
+		draw_style_box(_frame_sb, Rect2(Vector2.ZERO, size))
 	draw_rect(mr, Color(0.03, 0.09, 0.16, 1.0))
 	if _mini_tex != null:
 		draw_texture_rect(_mini_tex, mr, false)
 
 	if is_instance_valid(sim) and not sim.is_generating and sim.world != null and not sim.world.chunk_images.is_empty():
-		var inv_w: float = mr.size.x / float(RealmWorldGen.WORLD_PX)
-		var inv_h: float = mr.size.y / float(RealmWorldGen.WORLD_PX)
+		var inv_w: float = mr.size.x / ww
+		var inv_h: float = mr.size.y / wh
 		var inner_c: Rect2 = mr.grow(-3.0)
 
 		# City & siege pips
@@ -258,11 +370,9 @@ func _draw() -> void:
 				if r.size.x > 1.0 and r.size.y > 1.0:
 					draw_rect(r, Color(1.0, 0.96, 0.84, 0.94), false, 1.6)
 
-	# Handcrafted antique-brass compass bezel drawn on top of map edges
-	if _bezel_tex != null:
-		draw_texture_rect(_bezel_tex, Rect2(Vector2.ZERO, size), false)
-	else:
-		draw_rect(mr, PixelTheme.COL_BORDER_GLASS, false, 2.0)
+	# Clean rounded-glass rim & subtle inner gold rule (no stretched square bezel!)
+	draw_rect(mr, PixelTheme.COL_BORDER_GLASS, false, 1.5)
+	draw_rect(mr.grow(-1.5), Color(0.84, 0.68, 0.34, 0.32), false, 1.0)
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -306,4 +416,5 @@ func _emit_pos(local_p: Vector2) -> void:
 		return
 	var nx: float = clampf((local_p.x - mr.position.x) / mr.size.x, 0.0, 1.0)
 	var ny: float = clampf((local_p.y - mr.position.y) / mr.size.y, 0.0, 1.0)
-	jump_requested.emit(Vector2(nx * float(RealmWorldGen.WORLD_PX), ny * float(RealmWorldGen.WORLD_PX)))
+	var dims: Dictionary = _get_world_dims()
+	jump_requested.emit(Vector2(nx * float(dims["world_w_px"]), ny * float(dims["world_h_px"])))

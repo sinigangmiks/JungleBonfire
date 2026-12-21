@@ -30,6 +30,64 @@ const OVERWORLD_ROTATE_SEC: float = 150.0
 const MUSIC_FADE_RATE: float = 0.75
 const AMBIENCE_THROTTLE_MS: int = 80
 const SILENT_DB: float = -60.0
+const WORLD_EVENT_THROTTLE_MS: int = 1500
+const MAX_CONCURRENT_WORLD_VOICES: int = 2
+
+## Per-SFX cooldowns (ms) to prevent overlapping spam and audio distortion.
+const SFX_COOLDOWN_MS: Dictionary = {
+	# UI SFX (80-120ms)
+	"click": 90,
+	"hover": 110,
+	"tab": 100,
+	"drawer_open": 120,
+	"drawer_close": 120,
+	"grasp_pick": 100,
+	"grasp_drop": 100,
+	"coin": 85,
+	"save": 120,
+	# Critical cues (200ms)
+	"era_chime": 200,
+	"ko_boom": 200,
+	# World & combat SFX (250-400ms)
+	"war_horn": 400,
+	"city_founded": 380,
+	"bless": 320,
+	"quake": 380,
+	"lightning": 350,
+	"meteor": 350,
+	"sword_hit": 260,
+	"arrow_hit": 260,
+	"bow_release": 260,
+	"spell_cast": 280,
+	"spell_hit": 260,
+	"parry_clang": 280,
+	"heavy_hit": 300,
+	"lava_vent": 350,
+	"crowd_cheer": 380,
+	"crowd_gasp": 350,
+	"crit_impact": 300,
+	"dodge_whoosh": 260,
+	"bout_horn": 350,
+	"coliseum_victory": 400,
+}
+
+## World-event category SFX capped at MAX_CONCURRENT_WORLD_VOICES simultaneous voices.
+const WORLD_EVENT_SFX: Dictionary = {
+	"war_horn": true,
+	"city_founded": true,
+	"bless": true,
+	"quake": true,
+	"lightning": true,
+	"meteor": true,
+}
+
+## Routine world chimes throttled to at most once per WORLD_EVENT_THROTTLE_MS at >2x speed.
+const WORLD_SPEED_THROTTLED_SFX: Dictionary = {
+	"city_founded": true,
+	"bless": true,
+	"quake": true,
+	"war_horn": true,
+}
 
 ## Maps canonical SFX keys to arrays of curated .ogg resource paths.
 const SFX_MANIFEST: Dictionary = {
@@ -171,15 +229,18 @@ var music_enabled: bool = true
 var sfx_enabled: bool = true
 var music_volume: float = 0.75
 var sfx_volume: float = 0.85
+var sim_speed: float = 1.0
 
 var _sfx_groups: Dictionary = {}
 var _music_streams: Dictionary = {}
 var _last_variant_idx: Dictionary = {}
 var _last_play_ms: Dictionary = {}
+var _last_world_event_ms: int = -WORLD_EVENT_THROTTLE_MS
 
 var _players: Array[AudioStreamPlayer] = []
 var _player_priorities: Array[int] = []
 var _player_start_ms: Array[int] = []
+var _player_is_world_event: Array[bool] = []
 
 var _music_a: AudioStreamPlayer = null
 var _music_b: AudioStreamPlayer = null
@@ -219,7 +280,7 @@ func _init() -> void:
 func attach(parent: Node) -> void:
 	if parent == null or not is_instance_valid(parent):
 		return
-	if _attached and not _players.is_empty() and is_instance_valid(_players[0]):
+	if _attached and not _players.is_empty() and is_instance_valid(_players[0]) and _players[0].get_parent() == parent:
 		return
 	_ensure_audio_buses()
 	_apply_bus_states()
@@ -228,16 +289,17 @@ func attach(parent: Node) -> void:
 	_players.clear()
 	_player_priorities.clear()
 	_player_start_ms.clear()
+	_player_is_world_event.clear()
 	_last_play_ms.clear()
+	_last_world_event_ms = -WORLD_EVENT_THROTTLE_MS
 
 	for i in range(POOL_SIZE):
-		var p: AudioStreamPlayer = AudioStreamPlayer.new()
-		p.name = "SfxPlayer%d" % i
-		p.bus = BUS_SFX
-		parent.add_child(p)
+		var sfx_name: String = "SfxPlayer%d" % i
+		var p: AudioStreamPlayer = _get_or_create_player(parent, sfx_name, BUS_SFX)
 		_players.append(p)
 		_player_priorities.append(0)
 		_player_start_ms.append(0)
+		_player_is_world_event.append(false)
 
 	_music_a = _create_music_player(parent, "MusicDeckA")
 	_music_b = _create_music_player(parent, "MusicDeckB")
@@ -268,6 +330,7 @@ func shutdown() -> void:
 	_players.clear()
 	_player_priorities.clear()
 	_player_start_ms.clear()
+	_player_is_world_event.clear()
 
 	for mp: AudioStreamPlayer in [_music_a, _music_b]:
 		if mp != null and is_instance_valid(mp):
@@ -293,6 +356,8 @@ func shutdown() -> void:
 	_last_variant_idx.clear()
 	_last_play_ms.clear()
 	_configured_loops.clear()
+	_last_world_event_ms = -WORLD_EVENT_THROTTLE_MS
+	sim_speed = 1.0
 	_attached = false
 
 
@@ -399,23 +464,31 @@ func _load_stream_safe(path: String, loop_enabled: bool) -> AudioStream:
 	return res
 
 
-func _create_music_player(parent: Node, node_name: String) -> AudioStreamPlayer:
+func _get_or_create_player(parent: Node, node_name: String, bus_name: String) -> AudioStreamPlayer:
+	var existing: Node = parent.get_node_or_null(NodePath(node_name))
+	if existing is AudioStreamPlayer and is_instance_valid(existing):
+		var ep: AudioStreamPlayer = existing as AudioStreamPlayer
+		ep.stop()
+		ep.bus = bus_name
+		return ep
 	var p := AudioStreamPlayer.new()
 	p.name = node_name
-	p.bus = BUS_MUSIC
-	p.volume_db = SILENT_DB
+	p.bus = bus_name
 	parent.add_child(p)
 	return p
 
 
+func _create_music_player(parent: Node, node_name: String) -> AudioStreamPlayer:
+	var p: AudioStreamPlayer = _get_or_create_player(parent, node_name, BUS_MUSIC)
+	p.volume_db = SILENT_DB
+	return p
+
+
 func _create_amb_player(parent: Node, node_name: String, path: String, vol_db: float) -> AudioStreamPlayer:
-	var p := AudioStreamPlayer.new()
-	p.name = node_name
-	p.bus = BUS_SFX
+	var p: AudioStreamPlayer = _get_or_create_player(parent, node_name, BUS_SFX)
 	p.volume_db = vol_db
 	var s: AudioStream = _load_stream_safe(path, true)
 	p.stream = s
-	parent.add_child(p)
 	# Lazy-start inside _step_ambience_players() only when target volume rises above silence.
 	return p
 
@@ -698,6 +771,10 @@ func set_muted(m: bool) -> void:
 						ap.play()
 
 
+func set_sim_speed(spd: float) -> void:
+	sim_speed = maxf(0.0, spd)
+
+
 func toggle_mute() -> bool:
 	set_muted(not muted)
 	return muted
@@ -718,9 +795,26 @@ func play_sfx(id: String, pan: float = 0.0, vol_db: float = 0.0) -> void:
 		return
 
 	var now_ms: int = Time.get_ticks_msec()
-	var debounce_ms: int = 55 if canon == "hover" else (15 if (canon == "ko_boom" or canon == "era_chime") else 35)
-	if _last_play_ms.has(canon) and (now_ms - int(_last_play_ms[canon])) < debounce_ms:
+	var cooldown_ms: int = int(SFX_COOLDOWN_MS.get(canon, 250))
+	if _last_play_ms.has(canon) and (now_ms - int(_last_play_ms[canon])) < cooldown_ms:
 		return
+
+	var is_world_event: bool = WORLD_EVENT_SFX.has(canon)
+	# At high sim speeds (>2x), allow critical era_chime/ko_boom normally,
+	# but throttle routine world chimes unless >= 1.5s elapsed since last world-event SFX.
+	if sim_speed > 2.0 and WORLD_SPEED_THROTTLED_SFX.has(canon):
+		if (now_ms - _last_world_event_ms) < WORLD_EVENT_THROTTLE_MS:
+			return
+
+	# Cap concurrent world-tier SFX voices (max 2 playing simultaneously).
+	if is_world_event:
+		var active_world_voices: int = 0
+		for i in range(mini(_players.size(), _player_is_world_event.size())):
+			var p: AudioStreamPlayer = _players[i]
+			if p != null and is_instance_valid(p) and p.playing and _player_is_world_event[i]:
+				active_world_voices += 1
+		if active_world_voices >= MAX_CONCURRENT_WORLD_VOICES:
+			return
 
 	var priority: int = int(SFX_PRIORITY.get(canon, 1))
 	var slot_idx: int = _pick_voice_slot(priority)
@@ -735,8 +829,12 @@ func play_sfx(id: String, pan: float = 0.0, vol_db: float = 0.0) -> void:
 		return
 
 	_last_play_ms[canon] = now_ms
+	if is_world_event:
+		_last_world_event_ms = now_ms
 	_player_priorities[slot_idx] = priority
 	_player_start_ms[slot_idx] = now_ms
+	if slot_idx < _player_is_world_event.size():
+		_player_is_world_event[slot_idx] = is_world_event
 
 	var p_clamped: float = clampf(pan, -1.0, 1.0)
 	if p_clamped < -0.25:

@@ -136,6 +136,7 @@ var is_paused: bool = false
 var _accum: float = 0.0
 var _hud_timer: float = 0.0
 var _ui_coalesce_timer: float = 0.0
+var _ui_stagger_idx: int = 0
 var _last_ui_ms: float = 0.0
 var _fps_timer: float = 0.0
 var _frame_ms_avg: float = 16.6
@@ -1120,9 +1121,14 @@ func _apply_safe_area() -> void:
 	_set_ctrl_rect(_armed_pill, ap_x, _top_bar_bottom + 6.0, ap_w, 46.0)
 	_layout_toast_pill()
 
-	# Bottom-left cluster (Minimap + LensPill)
-	var bl_w: float = 172.0
-	var bl_h: float = 222.0
+	# Bottom-left cluster (Minimap + LensPill), adapting dynamically to minimap aspect ratio (e.g. 2:1)
+	var mm_sz: Vector2 = _minimap.custom_minimum_size if _minimap != null else Vector2(172.0, 172.0)
+	var lp_min: Vector2 = _lens_pill.get_combined_minimum_size() if _lens_pill != null else Vector2(172.0, 46.0)
+	var bl_w: float = maxf(172.0, maxf(mm_sz.x, lp_min.x))
+	var mm_h: float = mm_sz.y if mm_sz.y > 0.0 else 172.0
+	var lp_h: float = maxf(46.0, lp_min.y)
+	var bl_sep: float = float(_bottom_left_cluster.get_theme_constant("separation")) if _bottom_left_cluster != null else 4.0
+	var bl_h: float = mm_h + bl_sep + lp_h
 	var bl_y: float = vp_size.y - bot_pad - bl_h
 	var bl_base := Rect2(HUD_EDGE_PAD, bl_y, bl_w, bl_h)
 	var bl_x: float = _compute_left_shift(bl_base, cutouts, vp_size, safe_left)
@@ -1171,7 +1177,7 @@ func _apply_safe_area() -> void:
 	var avail_cx: float = (avail_left + avail_right) * 0.5
 	var avail_h: float = vp_size.y - bot_pad - dr_top
 	var mp_w: float = minf(576.0, avail_right - avail_left)
-	var mp_h: float = minf(512.0, avail_h)
+	var mp_h: float = minf(600.0, avail_h)
 	var mp_y: float = maxf(dr_top, roundf(dr_top + (avail_h - mp_h) * 0.5))
 	_set_ctrl_rect(_menu_panel, roundf(avail_cx - mp_w * 0.5), mp_y, mp_w, mp_h)
 	if _saves_panel != null:
@@ -2056,6 +2062,10 @@ func _show_toast(msg: String, duration: float = 2.6) -> void:
 
 func _world_center() -> Vector2:
 	if sim != null and sim.world != null:
+		var wx_v: Variant = sim.world.get("world_w_px")
+		var wy_v: Variant = sim.world.get("world_h_px")
+		if wx_v != null and wy_v != null and float(wx_v) > 1.0 and float(wy_v) > 1.0:
+			return Vector2(float(wx_v) * 0.5, float(wy_v) * 0.5)
 		var h: float = float(sim.world.world_px) * 0.5
 		if h > 1.0:
 			return Vector2(h, h)
@@ -3188,6 +3198,8 @@ func _on_inspector_quick_slot(slot: int) -> void:
 func _set_speed(m: float) -> void:
 	speed_mult = m
 	is_paused = (m <= 0.0)
+	if audio != null and audio.has_method("set_sim_speed"):
+		audio.set_sim_speed(speed_mult)
 	var children: Array[Node] = _spd_row.get_children()
 	var vals: Array[float] = [0.0, 1.0, 2.0, 4.0, 8.0]
 	for i in range(mini(children.size(), vals.size())):
@@ -3289,12 +3301,6 @@ func _process(delta: float) -> void:
 				if (Time.get_ticks_usec() - sim_start_usec) >= SIM_BUDGET_USEC:
 					break
 
-	_border_timer += delta
-	if _border_timer >= BORDER_REBUILD_INTERVAL:
-		_border_timer = 0.0
-		if sim.borders_dirty:
-			sim.rebuild_border_if_dirty()
-
 	var alpha: float = clampf(_accum / TICK_DT, 0.0, 1.0)
 	_renderer.render_frame(delta, alpha)
 
@@ -3318,36 +3324,46 @@ func _process(delta: float) -> void:
 		_refresh_diplo()
 		_last_ui_ms = float(Time.get_ticks_usec() - t_tab_u) * 0.001
 
-	# Timer-coalesced dirty-flag UI refresh (0.4s fixed interval) with micro-profiler timing
+	# Timer-coalesced staggered UI refresh (0.4s fixed interval): at most ONE heavy task per frame.
 	_ui_coalesce_timer += delta
 	if _ui_coalesce_timer >= HUD_COALESCE_INTERVAL:
 		_ui_coalesce_timer = 0.0
 		var ui_t0: int = Time.get_ticks_usec()
 		var did_ui_work: bool = false
-		if sim.hud_dirty:
-			sim.hud_dirty = false
-			_refresh_hud()
-			did_ui_work = true
-		if sim.minimap_dirty:
-			sim.minimap_dirty = false
-			_minimap.refresh(HUD_COALESCE_INTERVAL)
-			_minimap_calm_t = 0.0
-			did_ui_work = true
-		if _diplo_drawer.visible and (sim.diplo_dirty or _diplo_dirty):
-			sim.diplo_dirty = false
-			_refresh_diplo()
-			did_ui_work = true
-		if _inspector_panel.visible and _inspected_agent_id >= 0:
-			var live_a: Dictionary = sim.get_agent_by_id(_inspected_agent_id)
-			if live_a.is_empty() or float(live_a["hp"]) <= 0.0:
-				if not _insp_title.text.ends_with(" [Fallen]"):
-					_insp_title.text = _insp_title.text + " [Fallen]"
-					_insp_title.add_theme_color_override("font_color", Color(0.72, 0.50, 0.50))
-				_insp_follow_btn.text = "Fallen"
-				_renderer.follow_agent_id = -1
-			else:
-				_render_agent_inspector(live_a)
-			did_ui_work = true
+		for attempt in range(4):
+			var slot: int = (_ui_stagger_idx + attempt) % 4
+			if slot == 0 and sim.hud_dirty:
+				sim.hud_dirty = false
+				_refresh_hud()
+				_ui_stagger_idx = 1
+				did_ui_work = true
+				break
+			elif slot == 1 and sim.minimap_dirty:
+				sim.minimap_dirty = false
+				_minimap.refresh(HUD_COALESCE_INTERVAL)
+				_minimap_calm_t = 0.0
+				_ui_stagger_idx = 2
+				did_ui_work = true
+				break
+			elif slot == 2 and _diplo_drawer.visible and (sim.diplo_dirty or _diplo_dirty):
+				sim.diplo_dirty = false
+				_refresh_diplo()
+				_ui_stagger_idx = 3
+				did_ui_work = true
+				break
+			elif slot == 3 and _inspector_panel.visible and _inspected_agent_id >= 0:
+				var live_a: Dictionary = sim.get_agent_by_id(_inspected_agent_id)
+				if live_a.is_empty() or float(live_a["hp"]) <= 0.0:
+					if not _insp_title.text.ends_with(" [Fallen]"):
+						_insp_title.text = _insp_title.text + " [Fallen]"
+						_insp_title.add_theme_color_override("font_color", Color(0.72, 0.50, 0.50))
+					_insp_follow_btn.text = "Fallen"
+					_renderer.follow_agent_id = -1
+				else:
+					_render_agent_inspector(live_a)
+				_ui_stagger_idx = 0
+				did_ui_work = true
+				break
 		if did_ui_work:
 			_last_ui_ms = float(Time.get_ticks_usec() - ui_t0) * 0.001
 
@@ -3722,7 +3738,8 @@ func _on_world_tapped(wp: Vector2, tile: Vector2i) -> void:
 	_renderer.set_selected_agent(-1)
 	_insp_follow_btn.text = "Follow Empire"
 
-	var map_sz: int = sim.world.map_size if sim.world != null else RealmWorldGen.MAP_SIZE
+	var mw_v: Variant = sim.world.get("map_w") if sim.world != null else null
+	var map_sz: int = int(mw_v) if (mw_v != null and int(mw_v) > 0) else (sim.world.map_size if sim.world != null else RealmWorldGen.MAP_SIZE)
 	var tile_idx: int = tile.y * map_sz + tile.x
 	var kid: int = sim.world.owner_grid[tile_idx] if tile_idx >= 0 and tile_idx < sim.world.owner_grid.size() else -1
 	var near_city: Dictionary = {}

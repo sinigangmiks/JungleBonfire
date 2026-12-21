@@ -1,6 +1,6 @@
 extends SceneTree
 
-## Living Realms v15.3.1 — Headless Smoke Test.
+## Living Realms v15.3.2 — Headless Smoke Test.
 ## Validates version constants, export_presets.cfg & project.godot guardrails, curated
 ## assets/fonts & assets/audio manifests, AudioSystem lifecycle/cooldowns/throttling,
 ## rectangular 2:1 WorldGen Compact/Standard/Grand presets, RealmWorldSim step_budgeted()
@@ -922,14 +922,14 @@ func _verify_standalone_splash() -> void:
 
 
 func _run_all() -> void:
-	print("=== Living Realms v15.3.1 Headless Smoke Test ===")
+	print("=== Living Realms v15.3.2 Headless Smoke Test ===")
 
 	# 1. Version & save schema constants
 	var app_ver_var: Variant = _read_script_const("res://src/autoload/GameConstants.gd", "GameConstants", "APP_VERSION")
 	var schema_var: Variant = _read_script_const("res://src/autoload/SaveManager.gd", "SaveManager", "SAVE_SCHEMA_VERSION")
 	var app_ver: String = str(app_ver_var) if app_ver_var != null else ""
 	var save_schema: int = int(schema_var) if schema_var != null else -1
-	_check(app_ver == "15.3.1", "GameConstants.APP_VERSION == 15.3.1", "got '%s'" % app_ver)
+	_check(app_ver == "15.3.2", "GameConstants.APP_VERSION == 15.3.2", "got '%s'" % app_ver)
 	_check(save_schema == 7, "SaveManager.SAVE_SCHEMA_VERSION == 7", "got %d" % save_schema)
 
 	# 1b. v15.2.0 Fonts, Audio assets & AudioSystem lifecycle
@@ -1360,7 +1360,7 @@ func _run_all() -> void:
 	var pg_text: String = pg_file.get_as_text() if pg_file != null else ""
 	if pg_file != null:
 		pg_file.close()
-	_check(pg_text.contains('config/version="15.3.1"'), 'project.godot preserves config/version="15.3.1"')
+	_check(pg_text.contains('config/version="15.3.2"'), 'project.godot preserves config/version="15.3.2"')
 	_check(pg_text.contains("boot_splash/stretch_mode=4"), "project.godot preserves boot_splash/stretch_mode=4")
 	_check(not pg_text.contains("boot_splash/fullsize"), "project.godot omits boot_splash/fullsize")
 	_check(pg_text.contains("viewport/hdr_2d=false"), "project.godot preserves viewport/hdr_2d=false")
@@ -1373,7 +1373,7 @@ func _run_all() -> void:
 	var ep_text: String = ep_file.get_as_text() if ep_file != null else ""
 	if ep_file != null:
 		ep_file.close()
-	_check(ep_text.contains('version/name="15.3.1"'), 'export_presets.cfg has version/name="15.3.1"')
+	_check(ep_text.contains('version/name="15.3.2"'), 'export_presets.cfg has version/name="15.3.2"')
 	_check(ep_text.contains('exclude_filter="addons/*'), 'export_presets.cfg exclude_filter includes "addons/*"')
 	_check(ep_text.contains('include_filter="*.json"'), 'export_presets.cfg has include_filter="*.json"')
 
@@ -1536,4 +1536,93 @@ func _verify_v1531_regressions(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	modal.close_coliseum()
 	modal.get_parent().remove_child(modal)
 	modal.queue_free()
+	await process_frame
+
+	# 13c. v15.3.2 multi-frame real _process() Arena lifecycle + curtain art + SFX cooldowns + road A* cap
+	await _verify_v1532_live_arena(sim_w, atlas)
+
+
+func _verify_v1532_live_arena(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
+	_check(int(AudioSystem.SFX_COOLDOWN_MS.get("special_charge", 0)) >= 3000, "v15.3.2 special_charge cooldown >= 3000ms (anti-grunt spam)")
+	_check(int(AudioSystem.SFX_COOLDOWN_MS.get("body_thud", 0)) >= 450, "v15.3.2 body_thud cooldown >= 450ms")
+	_check(RealmWorldSim.MAX_ROAD_ASTAR_PER_TICK <= 1, "v15.3.2 MAX_ROAD_ASTAR_PER_TICK <= 1 (Cataclysm spike guard)")
+
+	var m2 := ColiseumModal.new()
+	root.add_child(m2)
+	m2.setup(sim_w, atlas, null)
+	m2.launch_bout("1v1", 0, 1, "relic_trophy")
+	var curtain_v: Control = m2.get("_curtain_view") as Control
+	var has_curtain_art: bool = false
+	if curtain_v != null:
+		for ch: Node in curtain_v.get_children():
+			if ch is TextureRect and (ch as TextureRect).texture != null:
+				has_curtain_art = true
+				break
+	_check(has_curtain_art, "v15.3.2 Arena curtain loader displays warm-graded backdrop TextureRect")
+
+	var an2: ColiseumArena = m2.get("_arena_node") as ColiseumArena
+	var t_curtain0: float = float(an2.get("_elapsed"))
+	for _fc in range(4):
+		await process_frame
+	_check(absf(float(an2.get("_elapsed")) - t_curtain0) < 0.001, "v15.3.2 Arena walkout pauses behind curtain loader")
+
+	m2.call("_finish_curtain_to_arena")
+	var t_live0: float = float(an2.get("_elapsed"))
+	var x_live0: float = float(an2.get_unit_state(0)["x"])
+	for _fl in range(14):
+		await process_frame
+	var t_live1: float = float(an2.get("_elapsed"))
+	var x_live1: float = float(an2.get_unit_state(0)["x"])
+	var crowd_t1: float = float((an2.get("_crowd_canvas") as Node).get("anim_time"))
+	_check(t_live1 > t_live0 + 0.05, "v15.3.2 Arena _process() advances live clock", "t0=%.3f t1=%.3f" % [t_live0, t_live1])
+	_check(x_live1 > x_live0 + 2.0, "v15.3.2 Arena _process() advances fighter walkout position", "x0=%.1f x1=%.1f" % [x_live0, x_live1])
+	_check(crowd_t1 > 0.05, "v15.3.2 Arena _process() animates crowd canvas", "crowd_t=%.3f" % crowd_t1)
+
+	# Verify FIGHT! transition, god power, victory, and 1v1 auto-next countdown ticking
+	an2.skip_walkout()
+	_check(int(an2.get("_phase")) == 2, "v15.3.2 Arena enters FIGHT! phase == 2")
+	var hp_b_before: float = float(an2.get_unit_state(1)["hp"])
+	var pwr_ok: bool = an2.trigger_intervention("lightning", 1)
+	_check(pwr_ok and float(an2.get_unit_state(1)["hp"]) < hp_b_before, "v15.3.2 god power damages fighter live")
+	var guard_v: int = 0
+	while not an2.is_match_done() and guard_v < 2400:
+		an2.step_sim(0.05)
+		guard_v += 1
+	_check(an2.is_match_done(), "v15.3.2 1v1 Arena completes to victory")
+	var dbg_post: Dictionary = an2.get_debug_info()
+	_check(int(dbg_post.get("vfx", 1)) == 0, "v15.3.2 victory clears lightning/lava/projectile/popup VFX", "vfx=%d" % int(dbg_post.get("vfx", -1)))
+	var auto_on: bool = bool(m2.get("_auto_next_active"))
+	var rem0: float = float(m2.get("_auto_next_remaining"))
+	_check(auto_on and rem0 > 0.5, "v15.3.2 1v1 victory starts auto-next countdown", "active=%s rem=%.2f" % [str(auto_on), rem0])
+	for _fa in range(10):
+		await process_frame
+	var rem1: float = float(m2.get("_auto_next_remaining"))
+	_check(rem1 < rem0, "v15.3.2 ColiseumModal _process() decrements auto-next countdown", "rem0=%.3f rem1=%.3f" % [rem0, rem1])
+
+	# Verify DebugHUD autoload logger, breadcrumbs cap, overlay toggle, and WorldSim swim telemetry
+	var dbg_hud: Node = root.get_node_or_null("DebugHUD")
+	_check(dbg_hud != null, "v15.3.2 DebugHUD autoload is mounted")
+	if dbg_hud != null:
+		_check(dbg_hud.get("_logger") != null, "v15.3.2 DebugHUD registered OS Logger")
+		for _bi in range(14):
+			dbg_hud.call("record_action", "act_%d" % _bi)
+		var bcs: Array = dbg_hud.call("get_breadcrumbs") as Array
+		_check(bcs.size() == 10, "v15.3.2 DebugHUD caps breadcrumbs at 10 entries", "size=%d" % bcs.size())
+		var e_before: int = int(dbg_hud.call("get_error_count"))
+		dbg_hud.call("_capture_error_threadsafe", "synthetic test error", "smoke_test.gd:1", 2)
+		dbg_hud.call("_drain_pending_errors")
+		_check(int(dbg_hud.call("get_error_count")) == e_before + 1, "v15.3.2 DebugHUD captures runtime error count")
+		var e_ban: Control = dbg_hud.get("_err_banner") as Control
+		_check(e_ban != null and e_ban.visible, "v15.3.2 DebugHUD shows red error banner")
+		dbg_hud.call("dismiss_error_banner")
+		_check(e_ban != null and not e_ban.visible, "v15.3.2 DebugHUD dismisses red error banner")
+		dbg_hud.call("set_overlay_enabled", true)
+		await process_frame
+		dbg_hud.call("set_overlay_enabled", false)
+		dbg_hud.call("mark_clean_exit")
+	_check(sim_w.get_swimming_agent_count() >= 0, "v15.3.2 WorldSim exposes swimming agent count")
+
+	m2.close_coliseum()
+	m2.get_parent().remove_child(m2)
+	m2.queue_free()
 	await process_frame

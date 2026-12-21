@@ -2047,6 +2047,11 @@ func _spawn_ring(pos: Vector2, end_diameter: float, col: Color, dur: float) -> v
 
 
 func _spawn_decal(tex_key: String, pos: Vector2, sc: float, ttl: float, rot_speed: float) -> void:
+	# Keep ground impact decals (craters, fissures, blight pools) strictly off water tiles!
+	if (tex_key == "decal_crater" or tex_key == "decal_fissure" or tex_key == "decal_blight_pool") and sim != null and sim.world != null:
+		var dt_tile: Vector2i = sim.world.world_to_tile(pos)
+		if not sim.world.in_bounds(dt_tile.x, dt_tile.y) or sim.world.is_water(dt_tile.x, dt_tile.y):
+			return
 	if _active_decals.size() >= MAX_DECAL_FX:
 		_active_decals.remove_at(0)
 	_active_decals.append({

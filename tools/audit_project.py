@@ -48,6 +48,7 @@ ACTIVE_EXPLICIT_FILES = [
     "src/autoload/Updater.gd",
     "src/autoload/SimManager.gd",
     "src/autoload/ArtFactory.gd",
+    "src/autoload/DebugHUD.gd",
     "src/systems/AudioSystem.gd",
     "src/ui/PixelTheme.gd",
     "src/ui/ColiseumModal.gd",

@@ -243,11 +243,22 @@ func map_stage_touch_to_arena(local_pos: Vector2) -> Vector2:
 	)
 
 
+func _dbg_hud() -> Node:
+	var tree: SceneTree = get_tree()
+	if tree == null or tree.root == null:
+		return null
+	return tree.root.get_node_or_null("DebugHUD")
+
+
 func open_lobby() -> void:
 	_ensure_built()
 	_enforce_full_rect()
 	_refresh_kingdom_choices()
 	_auto_next_active = false
+	var dh: Node = _dbg_hud()
+	if dh != null:
+		dh.call("record_action", "open_arena")
+		dh.call("set_arena_mode", false)
 	_auto_next_paused = false
 	_curtain_active = false
 	_park_arena()
@@ -374,6 +385,7 @@ func _start_current_bracket_match() -> bool:
 	var is_gf: bool = (tot_r_gf > 1 and cur_r_gf == tot_r_gf)
 	_arena_node.set_is_grand_final(is_gf)
 	_arena_node.set_speed_mult(_speed_mult)
+	_arena_node.set_live_tick_enabled(false)
 	_arena_node.setup_match(_active_match, _atlas, str(_active_match.get("stake_id", _selected_stake)))
 
 	if _audio != null and _audio.has_method("set_music_context"):
@@ -401,6 +413,13 @@ func _elapsed_tip_idx() -> int:
 func _finish_curtain_to_arena() -> void:
 	_curtain_active = false
 	_in_arena = true
+	if _arena_node != null and is_instance_valid(_arena_node):
+		_arena_node.set_live_tick_enabled(true)
+	var dh: Node = _dbg_hud()
+	if dh != null:
+		dh.call("set_arena_ref", _arena_node)
+		dh.call("set_arena_mode", true)
+		dh.call("record_action", "fight_start")
 	_show_view("arena")
 	if _walkout_bar != null:
 		_walkout_bar.visible = true
@@ -410,7 +429,11 @@ func _finish_curtain_to_arena() -> void:
 func _park_arena() -> void:
 	_in_arena = false
 	_curtain_active = false
+	var dh: Node = _dbg_hud()
+	if dh != null:
+		dh.call("set_arena_mode", false)
 	if _arena_node != null and is_instance_valid(_arena_node):
+		_arena_node.set_live_tick_enabled(false)
 		_arena_node.park_arena()
 	if _sub_vp != null:
 		_sub_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -1429,9 +1452,32 @@ func _build_curtain_view() -> void:
 
 	var cbg := ColorRect.new()
 	cbg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	cbg.color = Color(0.06, 0.036, 0.024, 0.96)
+	cbg.color = Color(0.06, 0.036, 0.024, 1.0)
 	cbg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_curtain_view.add_child(cbg)
+
+	# Warm-graded existing splash art so the Arena loading curtain is never blank!
+	var art_rect := TextureRect.new()
+	art_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	art_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	art_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	art_rect.modulate = Color(0.92, 0.72, 0.50, 0.82)
+	art_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if ResourceLoader.exists("res://assets/branding/splash_bg.png"):
+		art_rect.texture = load("res://assets/branding/splash_bg.png") as Texture2D
+	elif _atlas != null and _atlas.get_v1531_stage_tex() != null:
+		var st_at := AtlasTexture.new()
+		st_at.atlas = _atlas.get_v1531_stage_tex()
+		st_at.region = _atlas.get_v1531_stage_rect("sky_mountains_bg")
+		art_rect.texture = st_at
+	_curtain_view.add_child(art_rect)
+
+	var scrim := ColorRect.new()
+	scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scrim.color = Color(0.08, 0.044, 0.024, 0.52)
+	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_curtain_view.add_child(scrim)
 
 	var cc := CenterContainer.new()
 	cc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -1870,8 +1916,13 @@ func _on_arena_match_finished(summary: Dictionary) -> void:
 	_last_fallout_result = result.duplicate(true)
 
 	_in_arena = false
+	if _arena_node != null and is_instance_valid(_arena_node):
+		_arena_node.set_live_tick_enabled(false)
 	if _sub_vp != null:
-		_sub_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		_sub_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var dh: Node = _dbg_hud()
+	if dh != null:
+		dh.call("record_action", "bout_end")
 	_apply_safe_margins()
 	_populate_fallout_view(summary, payload, result)
 	_show_view("fallout")

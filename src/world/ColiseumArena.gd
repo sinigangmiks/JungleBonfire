@@ -186,6 +186,9 @@ var _stake_lethal: bool = false
 var _speed_mult: float = 1.0
 var _graphics_quality: int = 1
 var _active: bool = false
+var _live_tick_enabled: bool = true
+var _live_frame_count: int = 0
+var _sfx_blocked_count: int = 0
 var _phase: int = 0 # 0=idle, 1=walkout_intro, 2=fighting, 3=outro, 4=done
 var _phase_t: float = 0.0
 var _elapsed: float = 0.0
@@ -257,6 +260,46 @@ var _units: Array[Dictionary] = []
 func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_ensure_built()
+
+
+func _process(delta: float) -> void:
+	if not _active or not _live_tick_enabled or _phase == 4:
+		return
+	_live_frame_count += 1
+	step_sim(clampf(delta, 0.0, 0.05))
+
+
+func set_live_tick_enabled(flag: bool) -> void:
+	_live_tick_enabled = flag
+
+
+func get_debug_info() -> Dictionary:
+	var vfx_cnt: int = 0
+	for vd: Dictionary in _vfx_pool:
+		if bool(vd.get("active", false)):
+			vfx_cnt += 1
+	for sd: Dictionary in _sparks:
+		if bool(sd.get("active", false)):
+			vfx_cnt += 1
+	for pd: Dictionary in _popups:
+		if bool(pd.get("active", false)):
+			vfx_cnt += 1
+	for prd: Dictionary in _projectiles:
+		if bool(prd.get("active", false)):
+			vfx_cnt += 1
+	for vn: Dictionary in _vents:
+		if float(vn.get("life", 0.0)) > 0.0:
+			vfx_cnt += 1
+	if _bolt_line != null and _bolt_line.visible:
+		vfx_cnt += 1
+	var pnames: Array[String] = ["IDLE", "WALK", "FIGHT", "OUTRO", "DONE"]
+	return {
+		"phase": _phase,
+		"phase_name": pnames[clampi(_phase, 0, pnames.size() - 1)],
+		"frame": _live_frame_count,
+		"vfx": vfx_cnt,
+		"sfx_blocked": _sfx_blocked_count,
+	}
 
 
 func _exit_tree() -> void:
@@ -956,7 +999,9 @@ func _rand_range(lo: float, hi: float) -> float:
 
 func _emit_sfx(key: String, wx: float, vol_db: float = -4.0) -> void:
 	var now_ms: int = Time.get_ticks_msec()
-	if _last_sfx_ms.has(key) and (now_ms - int(_last_sfx_ms[key])) < 140:
+	var cd_ms: int = 3000 if key == "special_charge" else (450 if key == "body_thud" else 180)
+	if _last_sfx_ms.has(key) and (now_ms - int(_last_sfx_ms[key])) < cd_ms:
+		_sfx_blocked_count += 1
 		return
 	_last_sfx_ms[key] = now_ms
 	arena_sfx_event.emit(key, wx, vol_db)
@@ -1019,6 +1064,8 @@ func setup_match(match_data: Dictionary, atlas: AssetAtlas, stake_id: String) ->
 	_winner_side = -1
 	_summary = {}
 	_elapsed = 0.0
+	_live_frame_count = 0
+	_sfx_blocked_count = 0
 	_phase = 1 # Walkout intro phase (skippable!)
 	_phase_t = 1.60
 	_hitstop_t = 0.0
@@ -1588,7 +1635,7 @@ func _step_combat_ai(side: int, dt: float) -> void:
 		u["telegraph_t"] = 0.34
 		_cam_zoom_kick = maxf(_cam_zoom_kick, 0.05)
 		_spawn_popup(float(u["x"]), float(u["y"]) - 62.0, str(u["special_name"]) + "!", Color(1.0, 0.86, 0.30))
-		_emit_sfx("special_charge", float(u["x"]), -3.5)
+		_emit_sfx("spell_cast" if is_ranged else "special_charge", float(u["x"]), -5.0 if is_ranged else -8.5)
 		_play_clip(side, "idle")
 		return
 
@@ -1892,6 +1939,7 @@ func _launch_confetti(ox: float, oy: float, team_col: Color) -> void:
 func _finalize_match() -> void:
 	_phase = 4
 	_active = false
+	_clear_combat_fx()
 	var w_side: int = 0 if _winner_side == 0 else 1
 	var l_side: int = 1 - w_side
 	var ua: Dictionary = _units[0]
@@ -2269,7 +2317,7 @@ func _update_camera(dt: float) -> void:
 		_camera.offset = Vector2.ZERO
 
 
-func _reset_pools() -> void:
+func _clear_combat_fx() -> void:
 	for vd: Dictionary in _vfx_pool:
 		vd["active"] = false
 		(vd["sprite"] as Sprite2D).visible = false
@@ -2279,17 +2327,9 @@ func _reset_pools() -> void:
 	if _shock_ring != null:
 		_shock_ring.visible = false
 	_shock_t = 0.0
-	if _confetti_node != null:
-		_confetti_node.active = false
-		_confetti_node.queue_redraw()
-	if _vignette_node != null:
-		_vignette_node.pulse_alpha = 0.0
-		_vignette_node.queue_redraw()
 	for pd: Dictionary in _popups:
 		pd["active"] = false
 		(pd["label"] as Label).visible = false
-	for dd: Dictionary in _decals:
-		(dd["poly"] as Polygon2D).visible = false
 	for prd: Dictionary in _projectiles:
 		prd["active"] = false
 		(prd["sprite"] as Sprite2D).visible = false
@@ -2299,11 +2339,25 @@ func _reset_pools() -> void:
 		(vd["core"] as Polygon2D).visible = false
 	if _bolt_line != null:
 		_bolt_line.visible = false
+	_bolt_t = 0.0
 	if _reticle_root != null:
 		_reticle_root.visible = false
 	_reticle_t = 0.0
+	_flash_alpha = 0.0
 	if _flash_rect != null:
 		_flash_rect.color = Color(1.0, 1.0, 1.0, 0.0)
+
+
+func _reset_pools() -> void:
+	_clear_combat_fx()
+	if _confetti_node != null:
+		_confetti_node.active = false
+		_confetti_node.queue_redraw()
+	if _vignette_node != null:
+		_vignette_node.pulse_alpha = 0.0
+		_vignette_node.queue_redraw()
+	for dd: Dictionary in _decals:
+		(dd["poly"] as Polygon2D).visible = false
 
 
 func park_arena() -> void:

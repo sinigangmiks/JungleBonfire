@@ -198,7 +198,7 @@ const MAX_PROJECTILES: int = 90
 const MAX_TORNADOES: int = 3
 const MAX_ROAD_PATHS: int = 480
 const MAX_CHRONICLE: int = 60
-const MAX_ROAD_ASTAR_PER_TICK: int = 4
+const MAX_ROAD_ASTAR_PER_TICK: int = 1
 const MAX_LOAD_ROAD_REBUILD: int = 64
 
 const AGGRO_RANGE: float = 140.0
@@ -334,6 +334,7 @@ var diplo_dirty: bool = true
 var max_sim_ms_per_frame: float = 6.5
 var max_substeps_per_frame: int = 4
 var last_sim_ms: float = 0.0
+var last_substeps: int = 0
 
 const _SLIDE_ANGLES_POS: Array[float] = [0.785, -0.785, 1.57, -1.57]
 const _SLIDE_ANGLES_NEG: Array[float] = [-0.785, 0.785, -1.57, 1.57]
@@ -358,6 +359,7 @@ var _dead_indices: Array[int] = []
 var _agent_tick_cursor: int = 0
 var _agent_slice_deadline_usec: int = 0
 var _agent_slice_in_progress: bool = false
+var _border_starve_frames: int = 0
 var _last_hash_agent_count: int = -1
 var _hash_dirty: bool = true
 var _agent_idx_by_id: Dictionary = {}
@@ -1736,6 +1738,7 @@ func step_budgeted(dt: float, speed_mult: float = 1.0, fixed_dt: float = 0.1) ->
 	if speed_mult <= 0.0 or clamped_dt <= 0.0:
 		if border_dirty or _border_slice_active:
 			_step_border_rebuild_slice(24)
+		last_substeps = 0
 		last_sim_ms = float(Time.get_ticks_usec() - t0_usec) * 0.001
 		return 0
 	var cap_steps: int = maxi(1, max_substeps_per_frame)
@@ -1757,10 +1760,26 @@ func step_budgeted(dt: float, speed_mult: float = 1.0, fixed_dt: float = 0.1) ->
 	_agent_slice_deadline_usec = 0
 	if border_dirty or _border_slice_active:
 		var rem_ms: float = max_sim_ms_per_frame - float(Time.get_ticks_usec() - t0_usec) * 0.001
-		var slice_rows: int = 48 if rem_ms >= 2.0 else (24 if rem_ms >= 0.5 else 12)
-		_step_border_rebuild_slice(slice_rows)
+		if rem_ms >= 0.5:
+			_border_starve_frames = 0
+			var slice_rows: int = 48 if rem_ms >= 2.0 else 24
+			_step_border_rebuild_slice(slice_rows)
+		else:
+			_border_starve_frames += 1
+			if _border_starve_frames >= 8:
+				_border_starve_frames = 0
+				_step_border_rebuild_slice(8)
+	last_substeps = steps_done
 	last_sim_ms = float(Time.get_ticks_usec() - t0_usec) * 0.001
 	return steps_done
+
+
+func get_swimming_agent_count() -> int:
+	var cnt: int = 0
+	for a: Dictionary in agents:
+		if int(a.get("hp", 0)) > 0 and str(a.get("anim_state", "")) == "swim":
+			cnt += 1
+	return cnt
 
 
 func step_fast(dt: float, is_fast: bool) -> void:
@@ -2137,7 +2156,7 @@ func _tick_cities_and_expansion() -> void:
 						var bt_new := Vector2i(tx, ty)
 						if _place_city_building(c, bt_new, false):
 							k["wood"] = float(k["wood"]) - 14.0
-							if _road_astar_budget_tick > 0:
+							if _road_astar_budget_tick > 0 and (_agent_slice_deadline_usec <= 0 or Time.get_ticks_usec() < _agent_slice_deadline_usec - 2500):
 								_road_astar_budget_tick -= 1
 								var r_anchor: Vector2i = _find_nearest_road_tile(bt_new, 18)
 								if r_anchor.x < 0 or r_anchor == bt_new:
@@ -3880,7 +3899,7 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 	var sliced_early: bool = false
 
 	for i in range(start_idx, agent_count):
-		if has_deadline and processed >= 32 and (processed & 31) == 0:
+		if has_deadline and processed >= 16 and (processed & 15) == 0:
 			if Time.get_ticks_usec() >= _agent_slice_deadline_usec:
 				next_cursor = i
 				sliced_early = true

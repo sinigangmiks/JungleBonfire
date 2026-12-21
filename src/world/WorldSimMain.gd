@@ -446,6 +446,10 @@ func _ready() -> void:
 	_build_diplo_empty_labels()
 	_prealloc_diplo_pools()
 	_setup_coliseum_modal()
+	var dh: Node = _dbg_hud()
+	if dh != null:
+		dh.call("set_context", sim, audio)
+		dh.call("set_overlay_enabled", _show_perf_overlay)
 	_apply_perf_mode(_perf_mode, false)
 	_apply_graphics_quality(_graphics_quality, false)
 	_update_world_size_btns()
@@ -639,6 +643,10 @@ func _ready() -> void:
 		_bounce_btn(_perf_btn)
 		_show_perf_overlay = not _show_perf_overlay
 		_fps_chip.visible = _show_perf_overlay
+		var dh_p: Node = _dbg_hud()
+		if dh_p != null:
+			dh_p.call("set_overlay_enabled", _show_perf_overlay)
+			_layout_fps_chip()
 		_perf_btn.text = "FPS Overlay: ON" if _show_perf_overlay else "FPS Overlay: OFF"
 		_play_sfx("click", -12.0)
 	)
@@ -1205,6 +1213,9 @@ func _layout_fps_chip() -> void:
 		fx = _era_popover.position.x
 		fy = _era_popover.position.y + _era_popover.size.y + 6.0
 	_set_ctrl_rect(_fps_chip, fx, fy, 268.0, 26.0)
+	var dh_l: Node = _dbg_hud()
+	if dh_l != null:
+		dh_l.call("set_anchor_rect", Rect2(fx, fy, 268.0, 26.0))
 
 
 func _layout_toast_pill() -> void:
@@ -1260,6 +1271,9 @@ func _request_new_world() -> void:
 		sim.set_world_size(_world_size_preset)
 	if _splash != null:
 		_splash.snap_visible("Forging a New Continent...")
+	var dh_n: Node = _dbg_hud()
+	if dh_n != null:
+		dh_n.call("record_action", "new_world")
 	_loader.start_new_world()
 
 
@@ -1272,6 +1286,9 @@ func _request_load_slot(slot_id: String) -> void:
 	_prepare_for_world_swap()
 	if _splash != null:
 		_splash.snap_visible("Restoring Saved Realm...")
+	var dh_s: Node = _dbg_hud()
+	if dh_s != null:
+		dh_s.call("record_action", "save_load")
 	_loader.start_continue(slot_id)
 
 
@@ -1335,6 +1352,9 @@ func _on_loader_finished(ok: bool, msg: String, was_load: bool) -> void:
 	if _diplo_drawer.visible:
 		_refresh_diplo()
 	_has_era_initialized = true
+	var dh_b: Node = _dbg_hud()
+	if dh_b != null:
+		dh_b.call("record_action", "boot_ready")
 
 	if ok and not _shown_crash_recovery and _loader != null and _loader.recovered_from_crash:
 		_shown_crash_recovery = true
@@ -2339,6 +2359,13 @@ func _on_relic_event(kind: String, relic: Dictionary) -> void:
 		director.notify_event(rp, str(relic.get("name", "Relic")), 1.66, 138.0, "relic_drop")
 
 
+func _dbg_hud() -> Node:
+	var tree: SceneTree = get_tree()
+	if tree == null or tree.root == null:
+		return null
+	return tree.root.get_node_or_null("DebugHUD")
+
+
 func _setup_coliseum_modal() -> void:
 	if _coliseum_modal != null or _hud_layer == null:
 		return
@@ -2410,6 +2437,11 @@ func _on_coliseum_closed(_last_results: Array) -> void:
 	_set_hud_chrome_visible(not _title_overlay.visible)
 	if _fps_chip != null:
 		_fps_chip.visible = _show_perf_overlay
+	var dh_c: Node = _dbg_hud()
+	if dh_c != null:
+		dh_c.call("set_arena_mode", false)
+		dh_c.call("record_action", "close_arena")
+		dh_c.call("set_overlay_enabled", _show_perf_overlay)
 	_diplo_dirty = true
 	_refresh_hud()
 	_sync_music_context()
@@ -3591,6 +3623,9 @@ func _ensure_chronicle_search_slot(idx: int) -> Dictionary:
 				_renderer.follow_kingdom_id = -1
 				_renderer.follow_agent_id = -1
 				_renderer.glide_to(wp_s, 1.5)
+			var dh_t: Node = _dbg_hud()
+			if dh_t != null:
+				dh_t.call("record_action", "chronicle_tap")
 			if _chronicle_drawer != null:
 				call_deferred("_hide_panel_animated", _chronicle_drawer)
 		)

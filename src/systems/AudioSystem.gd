@@ -69,8 +69,8 @@ const SFX_COOLDOWN_MS: Dictionary = {
 	"crowd_gasp": 350,
 	"crit_impact": 300,
 	"dodge_whoosh": 260,
-	"special_charge": 350,
-	"body_thud": 260,
+	"special_charge": 3000,
+	"body_thud": 450,
 	"walkout_confirm": 160,
 	"ui_back": 100,
 	"bout_horn": 350,
@@ -249,6 +249,7 @@ var _sfx_groups: Dictionary = {}
 var _music_streams: Dictionary = {}
 var _last_variant_idx: Dictionary = {}
 var _last_play_ms: Dictionary = {}
+var cooldown_blocked_count: int = 0
 var _last_world_event_ms: int = -WORLD_EVENT_THROTTLE_MS
 
 var _players: Array[AudioStreamPlayer] = []
@@ -802,6 +803,7 @@ func toggle_mute() -> bool:
 
 func reset_cooldowns() -> void:
 	_last_play_ms.clear()
+	cooldown_blocked_count = 0
 
 
 func play(sfx_name: String, vol_db: float = -8.0) -> void:
@@ -821,6 +823,7 @@ func play_sfx(id: String, pan: float = 0.0, vol_db: float = 0.0) -> void:
 	var now_ms: int = Time.get_ticks_msec()
 	var cooldown_ms: int = int(SFX_COOLDOWN_MS.get(canon, 250))
 	if _last_play_ms.has(canon) and (now_ms - int(_last_play_ms[canon])) < cooldown_ms:
+		cooldown_blocked_count += 1
 		return
 
 	var is_world_event: bool = WORLD_EVENT_SFX.has(canon)
@@ -828,6 +831,7 @@ func play_sfx(id: String, pan: float = 0.0, vol_db: float = 0.0) -> void:
 	# but throttle routine world chimes unless >= 1.5s elapsed since last world-event SFX.
 	if sim_speed > 2.0 and WORLD_SPEED_THROTTLED_SFX.has(canon):
 		if (now_ms - _last_world_event_ms) < WORLD_EVENT_THROTTLE_MS:
+			cooldown_blocked_count += 1
 			return
 
 	# Cap concurrent world-tier SFX voices (max 2 playing simultaneously).

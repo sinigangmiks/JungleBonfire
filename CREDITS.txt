@@ -48,3 +48,11 @@
 - **RPG Icons Free** — 25 16x16 UI icons packed into `assets/ui/v1531_rpg_icons.png`
 - **AlkaKrab Music (`Loops ogg`)** — `coliseum_battle_2.ogg` & `coliseum_grand_final.ogg` (compact mono loops, `AlkaKrab Music License Info.pdf`)
 - **Minifantasy Dungeon SFX** (Leohpaz) — `special_charge.ogg`; **Kenney Impact/Interface Sounds** (CC0 1.0) — `body_thud.ogg`, `walkout_confirm.ogg`, `ui_back.ogg`
+
+## Coliseum Roster, Banners & Heraldry Atlases (`v15.4.0`)
+- **Elementals Series (`chierit`)** — `fire_knight`, `ground_monk`, `water_priestess`, `wind_hashashin`, `metal_bladekeeper`, `crystal_mauler`, `leaf_ranger` packed into `assets/arena_kitbash/v154_fighters_0.png` (**no LICENSE file bundled in free zips; CC BY 4.0 / chierit attribution credited — verify original itch.io terms before commercial release**)
+- **Free Cthulu v1 (`chierit` style)** — `cthulu` fighter strips packed into `v154_fighters_0.png` (**no LICENSE file bundled in zip; verify original source license before commercial release**)
+- **Mecha-Stone Golem 0.1 & Undead Executioner** — `mecha_golem`, `undead_exec`, and `spirit_wisp` summon packed into `v154_fighters_0.png` (**no LICENSE file bundled in zip; verify original source license before commercial release**)
+- **Flying Colors Free Sample** (Ben Marsh, © 2026) — 6 animated waving flag strips + 2 neutral tintable strips packed into `assets/arena_kitbash/v154_banners_props.png` (commercial use & public repo permitted, credit optional)
+- **Procedural Heraldic Crests** (`tools/regen_procedural_crests.py`) — 6 original 28×28 shield/chevron/cross/star/tower/crown emblems composited into `assets/arena_kitbash/v154_banners_props.png` (no third-party Armorial files included in repo)
+- **CraftPix Free Medieval Fortress Top-Down Pixel Minigame Kit** (`https://craftpix.net/file-licenses/`) — animated `wing_torch`, `wing_fire`, and `wing_chest` props in `assets/arena_kitbash/v154_banners_props.png`

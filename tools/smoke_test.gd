@@ -1,6 +1,6 @@
 extends SceneTree
 
-## Living Realms v15.3.4 — Headless Smoke Test.
+## Living Realms v15.4.0 — Headless Smoke Test.
 ## Validates version constants, export_presets.cfg & project.godot guardrails, curated
 ## assets/fonts & assets/audio manifests, AudioSystem lifecycle/cooldowns/throttling,
 ## rectangular 2:1 WorldGen Compact/Standard/Grand presets, RealmWorldSim step_budgeted()
@@ -922,14 +922,14 @@ func _verify_standalone_splash() -> void:
 
 
 func _run_all() -> void:
-	print("=== Living Realms v15.3.4 Headless Smoke Test ===")
+	print("=== Living Realms v15.4.0 Headless Smoke Test ===")
 
 	# 1. Version & save schema constants
 	var app_ver_var: Variant = _read_script_const("res://src/autoload/GameConstants.gd", "GameConstants", "APP_VERSION")
 	var schema_var: Variant = _read_script_const("res://src/autoload/SaveManager.gd", "SaveManager", "SAVE_SCHEMA_VERSION")
 	var app_ver: String = str(app_ver_var) if app_ver_var != null else ""
 	var save_schema: int = int(schema_var) if schema_var != null else -1
-	_check(app_ver == "15.3.4", "GameConstants.APP_VERSION == 15.3.4", "got '%s'" % app_ver)
+	_check(app_ver == "15.4.0", "GameConstants.APP_VERSION == 15.4.0", "got '%s'" % app_ver)
 	_check(save_schema == 7, "SaveManager.SAVE_SCHEMA_VERSION == 7", "got %d" % save_schema)
 
 	# 1b. v15.2.0 Fonts, Audio assets & AudioSystem lifecycle
@@ -1360,7 +1360,7 @@ func _run_all() -> void:
 	var pg_text: String = pg_file.get_as_text() if pg_file != null else ""
 	if pg_file != null:
 		pg_file.close()
-	_check(pg_text.contains('config/version="15.3.4"'), 'project.godot preserves config/version="15.3.4"')
+	_check(pg_text.contains('config/version="15.4.0"'), 'project.godot preserves config/version="15.4.0"')
 	_check(pg_text.contains("boot_splash/stretch_mode=4"), "project.godot preserves boot_splash/stretch_mode=4")
 	_check(not pg_text.contains("boot_splash/fullsize"), "project.godot omits boot_splash/fullsize")
 	_check(pg_text.contains("viewport/hdr_2d=false"), "project.godot preserves viewport/hdr_2d=false")
@@ -1373,7 +1373,7 @@ func _run_all() -> void:
 	var ep_text: String = ep_file.get_as_text() if ep_file != null else ""
 	if ep_file != null:
 		ep_file.close()
-	_check(ep_text.contains('version/name="15.3.4"'), 'export_presets.cfg has version/name="15.3.4"')
+	_check(ep_text.contains('version/name="15.4.0"'), 'export_presets.cfg has version/name="15.4.0"')
 	_check(ep_text.contains('exclude_filter="addons/*'), 'export_presets.cfg exclude_filter includes "addons/*"')
 	_check(ep_text.contains('include_filter="*.json"'), 'export_presets.cfg has include_filter="*.json"')
 
@@ -1716,6 +1716,81 @@ func _verify_v1533_polish(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	await process_frame
 
 	_verify_v1534_updater_and_cheer()
+	await _verify_v1540_expansion(sim_w, atlas)
+
+
+func _verify_v1540_expansion(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
+	# 1. Every packed v154 atlas page is <= 2048x2048, loads non-null, and has valid foot pivots
+	var f_meta: Dictionary = atlas.get_v154_fighter_meta()
+	var pg_sizes: Array = f_meta.get("page_sizes", []) as Array
+	_check(not pg_sizes.is_empty(), "v15.4.0 v154_fighters atlas has >= 1 page")
+	for pi in range(pg_sizes.size()):
+		var sz_a: Array = pg_sizes[pi] as Array
+		var pt: Texture2D = atlas.get_v154_fighter_page_tex(pi)
+		_check(pt != null and int(sz_a[0]) <= 2048 and int(sz_a[1]) <= 2048, "v15.4.0 fighter page %d valid <= 2048x2048" % pi, "%dx%d" % [int(sz_a[0]), int(sz_a[1])])
+	var bp_tex: Texture2D = atlas.get_v154_banners_tex()
+	_check(bp_tex != null and bp_tex.get_width() <= 2048 and bp_tex.get_height() <= 2048, "v15.4.0 v154_banners_props atlas valid <= 2048x2048")
+	for ci in range(6):
+		_check(atlas.get_v154_crest_tex(ci) != null, "v15.4.0 heraldic crest %d loads non-null" % ci)
+
+	var new_fids: Array[String] = ["fire_knight", "ground_monk", "water_priestess", "wind_hashashin", "metal_bladekeeper", "crystal_mauler", "leaf_ranger", "mecha_golem", "undead_exec", "cthulu", "spirit_wisp"]
+	var manifest: Dictionary = atlas.get_arena_manifest()
+	for fid: String in new_fids:
+		_check(manifest.has(fid), "v15.4.0 manifest includes %s" % fid)
+		_check(atlas.get_arena_clip_tex(fid, "idle") != null, "v15.4.0 %s idle AtlasTexture loads" % fid)
+		var fe: Dictionary = manifest.get(fid, {}) as Dictionary
+		_check(int(fe.get("foot_y", 0)) == int(fe.get("cell_h", 0)) - 2, "v15.4.0 %s foot_y anchored at cell_h-2" % fid)
+
+	# 2. Size-tier hurtbox/mass scaling (Small < Medium < Large)
+	var sz_s: Dictionary = ColiseumSystem.get_fighter_size_profile("imp_red")
+	var sz_m: Dictionary = ColiseumSystem.get_fighter_size_profile("fire_knight")
+	var sz_l: Dictionary = ColiseumSystem.get_fighter_size_profile("mecha_golem")
+	_check(float(sz_s["hurtbox_r"]) < float(sz_m["hurtbox_r"]) and float(sz_m["hurtbox_r"]) < float(sz_l["hurtbox_r"]), "v15.4.0 hurtbox_r scales Small < Medium < Large")
+	_check(float(sz_s["mass"]) < float(sz_m["mass"]) and float(sz_m["mass"]) < float(sz_l["mass"]), "v15.4.0 mass scales Small < Medium < Large")
+
+	# 3. Every new unconventional doctrine resolves properly + has RPG icon
+	for pair in [
+		["fire_knight", "melee_mage"],
+		["mecha_golem", "tank_mage"],
+		["water_priestess", "support_mage"],
+		["metal_bladekeeper", "trap_controller"],
+		["undead_exec", "necro_summoner"],
+		["imp_red", "tiny_swarman"],
+	]:
+		var ad: Dictionary = ColiseumSystem.pick_archetype({"fighter_id": pair[0]})
+		_check(str(ad.get("id", "")) == pair[1], "v15.4.0 %s maps to %s" % [pair[0], pair[1]])
+		_check(atlas.get_archetype_icon(pair[1]) != null, "v15.4.0 archetype icon non-null for %s" % pair[1])
+
+	# 4. Empire martial traditions weight spawns (~65% specialty, still allowing variety)
+	var spec_hits: int = 0
+	var trad_pool: Array = (ColiseumSystem.MARTIAL_TRADITIONS["arcane_conclave"] as Dictionary)["fighters"] as Array
+	for ri in range(100):
+		var pick: String = ColiseumSystem.pick_weighted_fighter_for_tradition("arcane_conclave", float(ri) / 100.0, ri)
+		if trad_pool.has(pick):
+			spec_hits += 1
+	_check(spec_hits >= 60 and spec_hits < 95, "v15.4.0 martial tradition biases spawns toward specialty while preserving variety", "hits=%d/100" % spec_hits)
+
+	# 5. Multi-frame 2v2, 3v3, and 4v4 teamfights tick cleanly to victory with zero lingering summons/VFX
+	var m4 := ColiseumModal.new()
+	root.add_child(m4)
+	m4.setup(sim_w, atlas, null)
+	for mode_s: String in ["2v2", "3v3", "4v4"]:
+		m4.launch_bout(mode_s, 0, 1, "relic_trophy")
+		m4.call("_finish_curtain_to_arena")
+		var an4: ColiseumArena = m4.get("_arena_node") as ColiseumArena
+		an4.skip_walkout()
+		var g4: int = 0
+		while not an4.is_match_done() and g4 < 2600:
+			an4.step_sim(0.05)
+			g4 += 1
+		var dbg4: Dictionary = an4.get_debug_info()
+		_check(an4.is_match_done(), "v15.4.0 %s teamfight finishes cleanly" % mode_s, "g=%d" % g4)
+		_check(int(dbg4.get("vfx", 1)) == 0, "v15.4.0 %s clears all VFX after bout_finished" % mode_s, "vfx=%d" % int(dbg4.get("vfx", -1)))
+		_check(int(dbg4.get("summons_active", 1)) == 0, "v15.4.0 %s clears all summons after bout_finished" % mode_s)
+	m4.close_coliseum()
+	m4.get_parent().remove_child(m4)
+	m4.queue_free()
+	await process_frame
 
 
 func _verify_v1534_updater_and_cheer() -> void:

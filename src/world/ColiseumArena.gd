@@ -75,6 +75,9 @@ const DECAL_POOL_SIZE: int = 28
 const PROJ_POOL_SIZE: int = 12
 const AFTERIMG_PER_UNIT: int = 3
 const CONFETTI_POOL_SIZE: int = 64
+const MAX_UNITS: int = 13           # 0=A0, 1=B0, 2=wild_beast, 3..5=A1..A3, 6..8=B1..B3, 9..10=sumA, 11..12=sumB
+const MAX_SUMMONS_PER_TEAM: int = 2
+const MAX_SNARES: int = 4
 
 # Grand amphitheater fighter scale (~58-62% of v15.3.0 visual height!)
 # [cx, foot_y, vis_h, target_h, hover_y, is_ranged]
@@ -100,6 +103,18 @@ const FIGHTER_METRICS: Dictionary = {
 	"bat": [35.0, 49.0, 35.0, 38.0, 18.0, false],
 	"imp_red": [29.0, 41.0, 32.0, 42.0, 0.0, false],
 	"demon_axe_red": [38.0, 55.0, 40.0, 56.0, 0.0, false],
+	# v15.4.0 packed fighters (exact foot anchors auto-loaded from v154_fighters.json)
+	"fire_knight": [60.0, 78.0, 44.0, 52.0, 0.0, false],
+	"ground_monk": [60.0, 78.0, 34.0, 49.0, 0.0, false],
+	"water_priestess": [60.0, 78.0, 37.0, 50.0, 0.0, true],
+	"wind_hashashin": [60.0, 78.0, 37.0, 50.0, 0.0, false],
+	"metal_bladekeeper": [60.0, 78.0, 42.0, 50.0, 0.0, false],
+	"crystal_mauler": [76.0, 102.0, 44.0, 62.0, 0.0, false],
+	"leaf_ranger": [60.0, 78.0, 44.0, 50.0, 0.0, true],
+	"mecha_golem": [76.0, 102.0, 52.0, 68.0, 0.0, false],
+	"undead_exec": [76.0, 102.0, 60.0, 66.0, 0.0, false],
+	"cthulu": [76.0, 102.0, 63.0, 68.0, 0.0, false],
+	"spirit_wisp": [24.0, 44.0, 24.0, 28.0, 10.0, false],
 }
 
 const COMBAT_FONT_PATH: String = "res://assets/fonts/pixel_combat.ttf"
@@ -262,6 +277,15 @@ var _vignette_tex: ImageTexture = null
 var _vfx_tex: Texture2D = null
 var _vfx_clips: Dictionary = {}
 var _vfx_entries: Dictionary = {}
+var _banners_tex: Texture2D = null
+var _banners_meta: Dictionary = {}
+var _waving_banners_a: Array[Dictionary] = []
+var _waving_banners_b: Array[Dictionary] = []
+var _wing_props: Array[Dictionary] = []
+var _snares: Array[Dictionary] = []
+var _team_size: int = 1
+var _friendly_friction_hits: int = 0
+var _morale_panics: int = 0
 
 # Pooled FX
 var _flash_rect: ColorRect = null
@@ -330,6 +354,10 @@ func get_debug_info() -> Dictionary:
 		"vfx": vfx_cnt,
 		"sfx_blocked": _sfx_blocked_count,
 		"sudden_death": _sudden_death,
+		"team_size": _team_size,
+		"friendly_friction": _friendly_friction_hits,
+		"summons_active": _count_active_summons(),
+		"morale_panics": _morale_panics,
 	}
 
 
@@ -571,13 +599,17 @@ func _build_amphitheater_backdrop() -> void:
 	_portal_sprite.visible = false
 	_backdrop_layer.add_child(_portal_sprite)
 
-	# Empire banners (left = A, right = B)
+	# Empire banners (left = A, right = B) — animated waving flags + heraldic crests!
 	_banner_polys_a.clear()
 	_banner_polys_b.clear()
-	for bx in [118.0, 212.0, 428.0, 522.0]:
+	_waving_banners_a.clear()
+	_waving_banners_b.clear()
+	for bx_i in range(4):
+		var bx: float = [118.0, 212.0, 428.0, 522.0][bx_i]
+		var by: float = 186.0 if (bx < 150.0 or bx > 490.0) else 174.0
 		var bp := Polygon2D.new()
 		bp.polygon = PackedVector2Array([Vector2(-9, 0), Vector2(9, 0), Vector2(9, 26), Vector2(0, 34), Vector2(-9, 26)])
-		bp.position = Vector2(bx, 186.0 if (bx < 150.0 or bx > 490.0) else 174.0)
+		bp.position = Vector2(bx, by)
 		bp.color = Color(0.82, 0.22, 0.18) if bx < OVAL_CX else Color(0.22, 0.56, 0.90)
 		bp.z_index = 13
 		_backdrop_layer.add_child(bp)
@@ -586,10 +618,48 @@ func _build_amphitheater_backdrop() -> void:
 		trim.width = 1.4
 		trim.default_color = Color(0.95, 0.80, 0.34, 0.92)
 		bp.add_child(trim)
+		var wflag := Sprite2D.new()
+		wflag.position = Vector2(bx, by - 14.0)
+		wflag.scale = Vector2(1.15 if bx < OVAL_CX else -1.15, 1.15)
+		wflag.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		wflag.region_enabled = true
+		wflag.z_index = 13
+		wflag.visible = false
+		_backdrop_layer.add_child(wflag)
+		var crest_sp := Sprite2D.new()
+		crest_sp.position = Vector2(bx, by + 13.0)
+		crest_sp.scale = Vector2(0.56, 0.56)
+		crest_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		crest_sp.z_index = 14
+		crest_sp.visible = false
+		_backdrop_layer.add_child(crest_sp)
+		var b_entry := {"sprite": wflag, "crest": crest_sp, "clip": "flag_tintable" if (bx_i % 2 == 0) else "swallowtail_tintable", "phase": float(bx_i) * 1.1}
 		if bx < OVAL_CX:
 			_banner_polys_a.append(bp)
+			_waving_banners_a.append(b_entry)
 		else:
 			_banner_polys_b.append(bp)
+			_waving_banners_b.append(b_entry)
+
+	# Subtle Fortress wing props strictly OUTSIDE the combat oval (z_index = 9 behind columns)
+	_wing_props.clear()
+	for wp_spec in [
+		["wing_torch", 48.0, 212.0, 1.1],
+		["wing_torch", 592.0, 212.0, 1.1],
+		["wing_chest", 70.0, 252.0, 0.92],
+		["wing_chest", 570.0, 252.0, 0.92],
+		["wing_fire", 36.0, 240.0, 0.95],
+		["wing_fire", 604.0, 240.0, 0.95],
+	]:
+		var wsp := Sprite2D.new()
+		wsp.position = Vector2(float(wp_spec[1]), float(wp_spec[2]))
+		wsp.scale = Vector2(float(wp_spec[3]), float(wp_spec[3]))
+		wsp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		wsp.region_enabled = true
+		wsp.z_index = 9
+		wsp.visible = false
+		_backdrop_layer.add_child(wsp)
+		_wing_props.append({"sprite": wsp, "clip": str(wp_spec[0]), "phase": float(_wing_props.size()) * 1.7})
 
 	# Animated Mini Fires braziers along the amphitheater rim + RFCastle sconces
 	_brazier_sprites.clear()
@@ -801,6 +871,24 @@ func _apply_stage_atlas() -> void:
 		if ptex != null:
 			_portal_sprite.texture = ptex
 			_portal_sprite.visible = true
+	# v15.4.0 waving banners, heraldic crests & fortress wing props
+	_banners_tex = _atlas.get_v154_banners_tex()
+	_banners_meta = _atlas.get_v154_banners_meta()
+	if _banners_tex != null:
+		var bp_rects: Dictionary = _banners_meta.get("rects", {}) as Dictionary
+		var bp_clips: Dictionary = _banners_meta.get("clips", {}) as Dictionary
+		for be: Dictionary in _waving_banners_a + _waving_banners_b:
+			var bsp: Sprite2D = be["sprite"] as Sprite2D
+			var bk: String = str(be["clip"])
+			if bp_rects.has(bk) and bp_clips.has(bk):
+				bsp.texture = _banners_tex
+				bsp.visible = true
+		for wp: Dictionary in _wing_props:
+			var wsp: Sprite2D = wp["sprite"] as Sprite2D
+			var wk: String = str(wp["clip"])
+			if bp_rects.has(wk) and bp_clips.has(wk):
+				wsp.texture = _banners_tex
+				wsp.visible = true
 	# Layer subtle existing macro stone/prop accents onto the pit floor & rim
 	var props_tex: Texture2D = _atlas.get_v15_macro_tex("props_sheet")
 	if props_tex != null and _pit_layer != null and not _stage_sprites.has("macro_center_seal"):
@@ -859,9 +947,10 @@ func _build_units() -> void:
 	if _fighter_layer == null:
 		return
 	_units.clear()
-	for i in range(3):
+	for i in range(MAX_UNITS):
+		var def_team: int = 0 if (i == 0 or (i >= 3 and i <= 5) or (i >= 9 and i <= 10)) else (1 if (i == 1 or (i >= 6 and i <= 8) or (i >= 11 and i <= 12)) else 2)
 		var root := Node2D.new()
-		root.position = Vector2(200.0 + float(i) * 120.0, OVAL_CY)
+		root.position = Vector2(200.0 + float(i % 4) * 80.0, OVAL_CY)
 		_fighter_layer.add_child(root)
 
 		var shadow := Polygon2D.new()
@@ -907,8 +996,11 @@ func _build_units() -> void:
 			afterimgs.append({"sprite": ag, "life": 0.0, "max_life": 0.22})
 
 		_units.append({
-			"side": i, "active": false, "data": {}, "fighter_id": "hero_knight_1",
+			"side": i, "team": def_team, "is_summon": (i >= 9), "summon_life": 0.0,
+			"active": false, "data": {}, "fighter_id": "hero_knight_1",
 			"name": "Fighter", "color": Color.WHITE, "arch_id": "warden", "arch_label": "WARDEN",
+			"lane": "center", "chaos": 0.2, "size_tier": "medium",
+			"hurtbox_r": 18.0, "body_r": 14.0, "mass": 1.0, "poise": 0.45, "reach_mult": 1.0,
 			"arch_tint": Color.WHITE, "arch_aura": Color(1, 1, 1, 0),
 			"vfx_slash": "katana_draw", "vfx_proj": "energy_bolt", "special_name": "SPECIAL",
 			"pref_range": 60.0, "min_range": 24.0,
@@ -921,7 +1013,7 @@ func _build_units() -> void:
 			"dmg": 12.0, "agi": 10.0, "str": 10.0, "is_ranged": false,
 			"attack_range": 60.0, "move_speed": 116.0,
 			"attack_cd": 0.4, "dodge_cd": 0.7, "iframe_t": 0.0, "afterimg_emit_t": 0.0,
-			"stealth_t": 0.0, "stealth_cd": 2.4,
+			"stealth_t": 0.0, "stealth_cd": 2.4, "ward_t": 0.0, "root_t": 0.0, "panic_t": 0.0, "rage_t": 0.0,
 			"telegraph_t": 0.0, "pending_special": false,
 			"strafe_dir": 1.0, "strafe_t": 1.0,
 			"clip": "idle", "clip_t": 0.0, "clip_frame": 0, "clip_frames": 1, "clip_fps": 10.0, "clip_loop": true,
@@ -942,6 +1034,18 @@ func _build_fx_pools() -> void:
 		dp.visible = false
 		_decal_layer.add_child(dp)
 		_decals.append({"poly": dp})
+
+	_snares.clear()
+	for _si in range(MAX_SNARES):
+		var sn := Line2D.new()
+		var snpts: PackedVector2Array = _make_ellipse_pts(20.0, 7.5, 14)
+		snpts.append(snpts[0])
+		sn.points = snpts
+		sn.width = 2.0
+		sn.default_color = Color(0.76, 0.86, 0.96, 0.85)
+		sn.visible = false
+		_decal_layer.add_child(sn)
+		_snares.append({"node": sn, "active": false, "team": 0, "x": 0.0, "y": 0.0, "life": 0.0})
 
 	_vfx_pool.clear()
 	for _i in range(VFX_POOL_SIZE):
@@ -1124,17 +1228,55 @@ func setup_match(match_data: Dictionary, atlas: AssetAtlas, stake_id: String) ->
 	_last_sfx_ms.clear()
 	_last_vignette_pulse_kind = ""
 
-	# Fighters start inside opposite gates and walk out to arena marks!
-	_setup_unit(0, fa, 108.0, OVAL_CY + 8.0, 1.0, 186.0, OVAL_CY + 8.0)
-	_setup_unit(1, fb, 532.0, OVAL_CY - 8.0, -1.0, 454.0, OVAL_CY - 8.0)
-	_hide_unit(2)
+	var team_a_arr: Array = _match_data.get("team_a", []) as Array
+	var team_b_arr: Array = _match_data.get("team_b", []) as Array
+	if team_a_arr.is_empty():
+		team_a_arr = [fa]
+	if team_b_arr.is_empty():
+		team_b_arr = [fb]
+	_team_size = clampi(maxi(team_a_arr.size(), team_b_arr.size()), 1, 4)
+
+	var a_slots: Array[int] = [0, 3, 4, 5]
+	var b_slots: Array[int] = [1, 6, 7, 8]
+	var y_offsets: Array[float] = [0.0, -24.0, 24.0, -10.0]
+	for idx in range(MAX_UNITS):
+		_hide_unit(idx)
+	for ti in range(mini(team_a_arr.size(), 4)):
+		var u_idx: int = a_slots[ti]
+		var fd: Dictionary = team_a_arr[ti] as Dictionary
+		var y_off: float = y_offsets[ti] if _team_size > 1 else 8.0
+		var x_st: float = 104.0 - float(ti) * 14.0
+		var x_gl: float = 188.0 - float(ti) * 18.0
+		_setup_unit(u_idx, fd, x_st, OVAL_CY + y_off, 1.0, x_gl, OVAL_CY + y_off, 0)
+	for ti in range(mini(team_b_arr.size(), 4)):
+		var u_idx: int = b_slots[ti]
+		var fd: Dictionary = team_b_arr[ti] as Dictionary
+		var y_off: float = -y_offsets[ti] if _team_size > 1 else -8.0
+		var x_st: float = 536.0 + float(ti) * 14.0
+		var x_gl: float = 452.0 + float(ti) * 18.0
+		_setup_unit(u_idx, fd, x_st, OVAL_CY + y_off, -1.0, x_gl, OVAL_CY + y_off, 1)
 
 	var col_a: Color = _units[0]["color"] as Color
 	var col_b: Color = _units[1]["color"] as Color
+	var crest_a: int = int(fa.get("crest_idx", 0))
+	var crest_b: int = int(fb.get("crest_idx", 1))
 	for bp: Polygon2D in _banner_polys_a:
 		bp.color = col_a
 	for bp: Polygon2D in _banner_polys_b:
 		bp.color = col_b
+	if _atlas != null:
+		var cta: Texture2D = _atlas.get_v154_crest_tex(crest_a)
+		var ctb: Texture2D = _atlas.get_v154_crest_tex(crest_b)
+		for be: Dictionary in _waving_banners_a:
+			(be["sprite"] as Sprite2D).modulate = col_a.lightened(0.18)
+			var ca_sp: Sprite2D = be["crest"] as Sprite2D
+			ca_sp.texture = cta
+			ca_sp.visible = (cta != null)
+		for be: Dictionary in _waving_banners_b:
+			(be["sprite"] as Sprite2D).modulate = col_b.lightened(0.18)
+			var cb_sp: Sprite2D = be["crest"] as Sprite2D
+			cb_sp.texture = ctb
+			cb_sp.visible = (ctb != null)
 	if _crowd_canvas != null:
 		_crowd_canvas.col_a = col_a
 		_crowd_canvas.col_b = col_b
@@ -1151,6 +1293,8 @@ func setup_match(match_data: Dictionary, atlas: AssetAtlas, stake_id: String) ->
 	_beast_toggle = 0
 	_winner_side = -1
 	_sudden_death = false
+	_friendly_friction_hits = 0
+	_morale_panics = 0
 	_summary = {}
 	_elapsed = 0.0
 	_live_frame_count = 0
@@ -1161,6 +1305,11 @@ func setup_match(match_data: Dictionary, atlas: AssetAtlas, stake_id: String) ->
 	_slowmo_t = 0.0
 	_shake_mag = 0.0
 	_cam_zoom_kick = 0.0
+	for sn: Dictionary in _snares:
+		sn["active"] = false
+		(sn["node"] as Line2D).visible = false
+	for si in range(9, _units.size()):
+		_hide_unit(si)
 	_flash_alpha = 0.0
 	_crowd_hype = 0.48
 	_crowd_state = 1
@@ -1174,15 +1323,18 @@ func setup_match(match_data: Dictionary, atlas: AssetAtlas, stake_id: String) ->
 		_camera.enabled = true
 		_camera.make_current()
 
-	_sync_unit_visual(0)
-	_sync_unit_visual(1)
-	arena_log_event.emit("%s [%s] vs %s [%s]" % [
+	for ui in range(MAX_UNITS):
+		if bool(_units[ui]["active"]):
+			_sync_unit_visual(ui)
+	var intro_tag: String = ("%dv%d " % [_team_size, _team_size]) if _team_size > 1 else ""
+	arena_log_event.emit("%s%s [%s] vs %s [%s]" % [
+		intro_tag,
 		str(_units[0]["name"]), str(_units[0]["arch_label"]),
 		str(_units[1]["name"]), str(_units[1]["arch_label"]),
 	], Color(0.98, 0.86, 0.48))
 
 
-func _setup_unit(side: int, data: Dictionary, start_x: float, start_y: float, facing: float, goal_x: float, goal_y: float) -> void:
+func _setup_unit(side: int, data: Dictionary, start_x: float, start_y: float, facing: float, goal_x: float, goal_y: float, team_override: int = -1) -> void:
 	var u: Dictionary = _units[side]
 	var fid: String = str(data.get("fighter_id", "hero_knight_1"))
 	if not FIGHTER_METRICS.has(fid):
@@ -1193,7 +1345,16 @@ func _setup_unit(side: int, data: Dictionary, start_x: float, start_y: float, fa
 	var vis_h: float = maxf(12.0, float(m[2]))
 	var tgt_h: float = float(m[3])
 	var hover_y: float = float(m[4])
-	var sc: float = tgt_h / vis_h
+	# Override exact normalized foot anchor from v154_fighters.json when available!
+	if _manifest.has(fid) and bool((_manifest[fid] as Dictionary).get("packed_v154", false)):
+		var me: Dictionary = _manifest[fid] as Dictionary
+		cx = float(me.get("foot_x", cx))
+		foot_y = float(me.get("foot_y", foot_y))
+	var sz_prof: Dictionary = ColiseumSystem.get_fighter_size_profile(fid)
+	var sc: float = (tgt_h / vis_h) * (1.0 if fid == "spirit_wisp" else clampf(float(sz_prof["scale_mult"]), 0.78, 1.48))
+	if _manifest.has(fid) and bool((_manifest[fid] as Dictionary).get("packed_v154", false)):
+		# Keep large bosses majestic without overflowing the amphitheater ceiling
+		sc = clampf(tgt_h / vis_h, 0.72, 1.32)
 
 	var arch: Dictionary = ColiseumSystem.pick_archetype(data)
 	var is_ranged: bool = bool(m[5]) or bool(arch.get("ranged", false))
@@ -1201,24 +1362,38 @@ func _setup_unit(side: int, data: Dictionary, start_x: float, start_y: float, fa
 	var s_str: float = maxf(4.0, float(stats.get("str", data.get("dmg", 10.0))))
 	var s_agi: float = maxf(4.0, float(stats.get("agi", 10.0)))
 	var max_hp_raw: float = float(data.get("max_hp", 100.0))
-	var norm_hp: float = clampf(160.0 + max_hp_raw * 0.95, 195.0, 320.0) if side < 2 else 140.0
-	var norm_dmg: float = clampf(12.0 + s_str * 0.58, 13.0, 26.0) if side < 2 else 13.0
-	var col_raw: Variant = data.get("color", Color(0.86, 0.62, 0.24) if side == 0 else Color(0.32, 0.64, 0.92))
+	var is_sum: bool = (side >= 9)
+	var team_id: int = team_override if team_override >= 0 else int(u["team"])
+	var tier_hp_mult: float = 1.28 if str(sz_prof["tier"]) == "large" else (0.82 if str(sz_prof["tier"]) == "small" else 1.0)
+	var norm_hp: float = 48.0 if is_sum else (clampf((160.0 + max_hp_raw * 0.95) * tier_hp_mult, 165.0, 390.0) if side != 2 else 140.0)
+	var norm_dmg: float = 7.5 if is_sum else (clampf(12.0 + s_str * 0.58, 13.0, 26.0) if side != 2 else 13.0)
+	var col_raw: Variant = data.get("color", Color(0.86, 0.62, 0.24) if team_id == 0 else Color(0.32, 0.64, 0.92))
 	var col: Color = (col_raw as Color) if (col_raw is Color) else Color.GOLD
 
 	u["active"] = true
+	u["team"] = team_id
+	u["is_summon"] = is_sum
+	u["summon_life"] = 12.0 if is_sum else 0.0
 	u["data"] = data.duplicate(true)
 	u["fighter_id"] = fid
 	u["name"] = str(data.get("name", "Champion"))
 	u["color"] = col
 	u["arch_id"] = str(arch["id"])
 	u["arch_label"] = str(arch["label"])
+	u["lane"] = str(arch.get("lane", "center"))
+	u["chaos"] = float(arch.get("chaos", 0.20))
+	u["size_tier"] = str(sz_prof["tier"])
+	u["hurtbox_r"] = float(sz_prof["hurtbox_r"])
+	u["body_r"] = float(sz_prof["body_r"])
+	u["mass"] = float(sz_prof["mass"])
+	u["poise"] = float(sz_prof["poise"])
+	u["reach_mult"] = float(sz_prof["reach_mult"])
 	u["arch_tint"] = arch["tint"] as Color
 	u["arch_aura"] = arch["aura"] as Color
 	u["vfx_slash"] = str(arch["vfx_slash"])
 	u["vfx_proj"] = str(arch["vfx_proj"])
 	u["special_name"] = str(arch["special_name"])
-	u["pref_range"] = float(arch["pref_range"])
+	u["pref_range"] = float(arch["pref_range"]) * float(sz_prof["reach_mult"])
 	u["min_range"] = float(arch["min_range"])
 	u["dodge_bonus"] = float(arch["dodge_bonus"])
 	u["parry_bonus"] = float(arch["parry_bonus"])
@@ -1235,18 +1410,24 @@ func _setup_unit(side: int, data: Dictionary, start_x: float, start_y: float, fa
 	u["facing"] = facing
 	u["hp"] = norm_hp
 	u["max_hp"] = norm_hp
-	u["fury"] = 22.0 if side < 2 else 45.0
+	u["fury"] = 22.0 if side < 9 else 0.0
 	u["dmg"] = norm_dmg
 	u["agi"] = s_agi
 	u["str"] = s_str
 	u["is_ranged"] = is_ranged
-	u["attack_range"] = float(arch["pref_range"]) + 16.0 if is_ranged else maxf(58.0, float(arch["pref_range"]))
-	u["move_speed"] = clampf(96.0 + s_agi * 2.2, 100.0, 148.0)
+	u["attack_range"] = float(arch["pref_range"]) * float(sz_prof["reach_mult"]) + (16.0 if is_ranged else 0.0)
+	if not is_ranged:
+		u["attack_range"] = maxf(50.0, float(u["attack_range"]))
+	u["move_speed"] = clampf((96.0 + s_agi * 2.2) * float(sz_prof["speed_mult"]), 78.0, 162.0)
 	u["attack_cd"] = 0.45 + _randf() * 0.35
 	u["dodge_cd"] = 0.65 + _randf() * 0.55
 	u["iframe_t"] = 0.0
 	u["stealth_t"] = 0.0
 	u["stealth_cd"] = 2.8 + _randf() * 1.4
+	u["ward_t"] = 0.0
+	u["root_t"] = 0.0
+	u["panic_t"] = 0.0
+	u["rage_t"] = 0.0
 	u["telegraph_t"] = 0.0
 	u["pending_special"] = false
 	u["strafe_dir"] = 1.0 if side == 0 else -1.0
@@ -1361,6 +1542,9 @@ func get_hud_state() -> Dictionary:
 		"interventions_used": _interventions_used,
 		"beast_active": bool(beast["active"]) and not bool(beast["dead"]),
 		"sudden_death": _sudden_death,
+		"team_size": _team_size,
+		"team_a": _get_team_hud_list(0),
+		"team_b": _get_team_hud_list(1),
 		"done": (_phase == 4),
 	}
 
@@ -1535,9 +1719,11 @@ func step_sim(dt: float) -> void:
 		return
 
 	if _phase == 1:
-		# Walkout intro: fighters stride in from opposite gates to arena marks
+		# Walkout intro: all active fighters stride in from opposite gates to formation marks
 		_phase_t -= s_dt
-		for si in range(2):
+		for si in range(MAX_UNITS):
+			if not bool(_units[si]["active"]):
+				continue
 			var uu: Dictionary = _units[si]
 			uu["x"] = move_toward(float(uu["x"]), float(uu["walkout_target_x"]), 62.0 * s_dt)
 			uu["y"] = move_toward(float(uu["y"]), float(uu["walkout_target_y"]), 24.0 * s_dt)
@@ -1547,10 +1733,17 @@ func step_sim(dt: float) -> void:
 			_spawn_popup(OVAL_CX, 148.0, "FIGHT!", Color(1.0, 0.88, 0.36))
 			_emit_sfx("bout_horn", OVAL_CX, -2.0 if _is_grand_final else -4.0)
 	elif _phase == 2:
-		_step_combat_ai(0, s_dt)
-		_step_combat_ai(1, s_dt)
-		if bool(_units[2]["active"]) and not bool(_units[2]["dead"]):
-			_step_combat_ai(2, s_dt)
+		_step_snares(s_dt)
+		for si in range(MAX_UNITS):
+			if bool(_units[si]["active"]) and not bool(_units[si]["dead"]):
+				if bool(_units[si]["is_summon"]):
+					_units[si]["summon_life"] = float(_units[si]["summon_life"]) - s_dt
+					if float(_units[si]["summon_life"]) <= 0.0:
+						_units[si]["dead"] = true
+						_hide_unit(si)
+						continue
+				_step_combat_ai(si, s_dt)
+		_apply_all_body_blocking(s_dt)
 		_step_projectiles(s_dt)
 		if not _sudden_death and _elapsed >= SUDDEN_DEATH_TIME:
 			_sudden_death = true
@@ -1559,12 +1752,12 @@ func step_sim(dt: float) -> void:
 			_emit_sfx("crowd_gasp", OVAL_CX, -3.0)
 			arena_log_event.emit("SUDDEN DEATH! Damage rising & ring closing!", Color(1.0, 0.36, 0.28))
 		if _elapsed >= 75.0:
-			var hp_a_r: float = float(_units[0]["hp"]) / maxf(1.0, float(_units[0]["max_hp"]))
-			var hp_b_r: float = float(_units[1]["hp"]) / maxf(1.0, float(_units[1]["max_hp"]))
+			var hp_a_r: float = _team_hp_ratio(0)
+			var hp_b_r: float = _team_hp_ratio(1)
 			_end_bout(0 if hp_a_r >= hp_b_r else 1)
 	elif _phase == 3:
 		_phase_t -= s_dt
-		for s_i in range(3):
+		for s_i in range(MAX_UNITS):
 			if not bool(_units[s_i]["active"]):
 				continue
 			var uu: Dictionary = _units[s_i]
@@ -1582,10 +1775,9 @@ func step_sim(dt: float) -> void:
 		if _phase_t <= 0.0:
 			_finalize_match()
 
-	_sync_unit_visual(0)
-	_sync_unit_visual(1)
-	if bool(_units[2]["active"]):
-		_sync_unit_visual(2)
+	for ui in range(MAX_UNITS):
+		if bool(_units[ui]["active"]):
+			_sync_unit_visual(ui)
 	_update_camera(s_dt)
 
 
@@ -1596,6 +1788,10 @@ func _step_combat_ai(side: int, dt: float) -> void:
 		return
 
 	u["bless_t"] = maxf(0.0, float(u["bless_t"]) - dt)
+	u["ward_t"] = maxf(0.0, float(u["ward_t"]) - dt)
+	u["root_t"] = maxf(0.0, float(u["root_t"]) - dt)
+	u["panic_t"] = maxf(0.0, float(u["panic_t"]) - dt)
+	u["rage_t"] = maxf(0.0, float(u["rage_t"]) - dt)
 	u["flash_t"] = maxf(0.0, float(u["flash_t"]) - dt)
 	u["stagger_t"] = maxf(0.0, float(u["stagger_t"]) - dt)
 	u["attack_cd"] = maxf(0.0, float(u["attack_cd"]) - dt)
@@ -1675,9 +1871,30 @@ func _step_combat_ai(side: int, dt: float) -> void:
 			_play_clip(side, "attack2", true)
 			u["attack_cd"] = 1.02
 			u["stat_specials"] = int(u["stat_specials"]) + 1
-			if arch_id == "cleric_knight":
-				u["hp"] = minf(float(u["max_hp"]), float(u["hp"]) + 24.0)
-				_spawn_vfx("cast_circle", float(u["x"]), float(u["y"]) - 12.0, 1.15, Color(1.0, 0.88, 0.40))
+			if arch_id == "cleric_knight" or arch_id == "support_mage":
+				var ally_idx: int = _pick_lowest_hp_ally(int(u["team"]))
+				if ally_idx >= 0:
+					var al: Dictionary = _units[ally_idx]
+					al["hp"] = minf(float(al["max_hp"]), float(al["hp"]) + 34.0)
+					al["ward_t"] = 3.2
+					_spawn_vfx("cast_circle", float(al["x"]), float(al["y"]) - 12.0, 1.15, Color(0.42, 0.90, 1.0))
+					_spawn_popup(float(al["x"]), float(al["y"]) - 58.0, "TIDAL WARD!", Color(0.46, 0.94, 1.0))
+			elif arch_id == "melee_mage":
+				# Blink-in gap closer + brief mana shield!
+				var bx_g: Vector2 = _clamp_to_oval(float(tgt["x"]) - float(u["facing"]) * 34.0, float(tgt["y"]))
+				u["x"] = bx_g.x
+				u["y"] = bx_g.y
+				u["ward_t"] = 2.6
+				_spawn_vfx("fire_slash", float(u["x"]), float(u["y"]) - 22.0, 1.35, Color(1.0, 0.62, 0.24))
+				_try_friendly_friction(side, float(u["x"]), float(u["y"]), 38.0, 8.0)
+			elif arch_id == "tank_mage":
+				u["ward_t"] = 3.5
+				_trigger_shockwave(float(u["x"]), float(u["y"]), Color(0.42, 0.78, 1.0, 0.92))
+				_apply_gravity_pull(side, 128.0)
+			elif arch_id == "trap_controller":
+				_spawn_snare(int(u["team"]), float(tgt["x"]), float(tgt["y"]))
+			elif arch_id == "necro_summoner":
+				_spawn_summon(int(u["team"]), float(u["x"]) + float(u["facing"]) * 26.0, float(u["y"]) + _rand_range(-16.0, 16.0))
 			elif not is_ranged:
 				u["vx"] = float(u["facing"]) * (230.0 if arch_id == "spellblade" else 190.0)
 				u["vy"] = clampf(dy * 2.1, -68.0, 68.0)
@@ -1711,7 +1928,8 @@ func _step_combat_ai(side: int, dt: float) -> void:
 
 	u["facing"] = 1.0 if dx >= 0.0 else -1.0
 	var bless_spd: float = 1.24 if float(u["bless_t"]) > 0.0 else 1.0
-	var spd: float = float(u["move_speed"]) * bless_spd * (1.28 if float(u["stealth_t"]) > 0.0 else 1.0)
+	var root_mult: float = 0.28 if float(u["root_t"]) > 0.0 else (0.45 if float(u["panic_t"]) > 0.0 else (1.18 if float(u["rage_t"]) > 0.0 else 1.0))
+	var spd: float = float(u["move_speed"]) * bless_spd * root_mult * (1.28 if float(u["stealth_t"]) > 0.0 else 1.0)
 	var pref_r: float = float(u["pref_range"])
 	var min_r: float = float(u["min_range"])
 
@@ -1851,16 +2069,250 @@ func _spawn_afterimage(side: int) -> void:
 
 
 func _pick_target(side: int) -> int:
-	if side == 2:
-		var a_alive: bool = not bool(_units[0]["dead"])
-		var b_alive: bool = not bool(_units[1]["dead"])
-		if a_alive and b_alive:
-			var da: float = Vector2(float(_units[0]["x"]) - float(_units[2]["x"]), float(_units[0]["y"]) - float(_units[2]["y"])).length_squared()
-			var db: float = Vector2(float(_units[1]["x"]) - float(_units[2]["x"]), float(_units[1]["y"]) - float(_units[2]["y"])).length_squared()
-			return 0 if da <= db else 1
-		return 0 if a_alive else (1 if b_alive else -1)
-	var opp: int = 1 - side
-	return opp if not bool(_units[opp]["dead"]) else -1
+	var my_team: int = int(_units[side]["team"])
+	var my_x: float = float(_units[side]["x"])
+	var my_y: float = float(_units[side]["y"])
+	var arch_id: String = str(_units[side]["arch_id"])
+	var best_idx: int = -1
+	var best_score: float = 9999999.0
+	for ci in range(MAX_UNITS):
+		if ci == side or not bool(_units[ci]["active"]) or bool(_units[ci]["dead"]):
+			continue
+		var c_team: int = int(_units[ci]["team"])
+		if my_team != 2 and c_team == my_team:
+			continue
+		var d2: float = Vector2(float(_units[ci]["x"]) - my_x, (float(_units[ci]["y"]) - my_y) * 1.5).length_squared()
+		var sc: float = d2
+		# Disciplined / swarmer fighters prioritize exposed backline supports & casters!
+		var c_arch: String = str(_units[ci]["arch_id"])
+		if (arch_id == "tiny_swarman" or arch_id == "shadow_lurker" or arch_id == "marksman") and (c_arch == "support_mage" or c_arch == "arcanist"):
+			sc *= 0.45
+		elif bool(_units[ci]["is_summon"]) and float(_units[side]["chaos"]) < 0.35:
+			sc *= 1.55
+		if sc < best_score:
+			best_score = sc
+			best_idx = ci
+	return best_idx
+
+
+func _pick_lowest_hp_ally(team_id: int) -> int:
+	var best_i: int = -1
+	var best_r: float = 2.0
+	for i in range(MAX_UNITS):
+		if not bool(_units[i]["active"]) or bool(_units[i]["dead"]):
+			continue
+		if int(_units[i]["team"]) != team_id or bool(_units[i]["is_summon"]):
+			continue
+		var r: float = float(_units[i]["hp"]) / maxf(1.0, float(_units[i]["max_hp"]))
+		if r < best_r:
+			best_r = r
+			best_i = i
+	return best_i
+
+
+func _team_hp_ratio(team_id: int) -> float:
+	var cur: float = 0.0
+	var mx: float = 0.0
+	for i in range(MAX_UNITS):
+		if not bool(_units[i]["active"]) or bool(_units[i]["is_summon"]):
+			continue
+		if int(_units[i]["team"]) == team_id:
+			cur += maxf(0.0, float(_units[i]["hp"]))
+			mx += maxf(1.0, float(_units[i]["max_hp"]))
+	return cur / maxf(1.0, mx)
+
+
+func _team_alive_count(team_id: int, include_summons: bool = false) -> int:
+	var cnt: int = 0
+	for i in range(MAX_UNITS):
+		if not bool(_units[i]["active"]) or bool(_units[i]["dead"]):
+			continue
+		if (not include_summons) and bool(_units[i]["is_summon"]):
+			continue
+		if int(_units[i]["team"]) == team_id:
+			cnt += 1
+	return cnt
+
+
+func _count_active_summons(team_filter: int = -1) -> int:
+	var cnt: int = 0
+	for i in range(9, MAX_UNITS):
+		if bool(_units[i]["active"]) and not bool(_units[i]["dead"]):
+			if team_filter < 0 or int(_units[i]["team"]) == team_filter:
+				cnt += 1
+	return cnt
+
+
+func _get_team_hud_list(team_id: int) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var slots: Array[int] = [0, 3, 4, 5]
+	if team_id != 0:
+		slots = [1, 6, 7, 8]
+	for si in slots:
+		if si >= _units.size() or not bool(_units[si]["active"]):
+			continue
+		var u: Dictionary = _units[si]
+		out.append({
+			"name": str(u["name"]),
+			"arch": str(u["arch_label"]),
+			"arch_id": str(u["arch_id"]),
+			"hp": maxf(0.0, float(u["hp"])),
+			"max_hp": maxf(1.0, float(u["max_hp"])),
+			"fury": clampf(float(u["fury"]), 0.0, 100.0),
+			"dead": bool(u["dead"]),
+		})
+	return out
+
+
+func _spawn_summon(team_id: int, sx: float, sy: float) -> void:
+	if _count_active_summons(team_id) >= MAX_SUMMONS_PER_TEAM:
+		return
+	var slots: Array[int] = [9, 10]
+	if team_id != 0:
+		slots = [11, 12]
+	var chosen: int = -1
+	for si in slots:
+		if not bool(_units[si]["active"]) or bool(_units[si]["dead"]):
+			chosen = si
+			break
+	if chosen < 0:
+		return
+	var s_data := {
+		"id": 8500 + chosen,
+		"name": "Spirit Wisp",
+		"fighter_id": ColiseumSystem.SUMMON_FIGHTER_ID,
+		"color": Color(0.68, 0.44, 0.96) if team_id == 0 else Color(0.42, 0.88, 0.94),
+		"max_hp": 48.0,
+		"stats": {"str": 8, "agi": 14},
+	}
+	_setup_unit(chosen, s_data, sx, sy, 1.0 if team_id == 0 else -1.0, sx, sy, team_id)
+	_spawn_vfx("smoke_dissipate", sx, sy - 18.0, 1.0, Color(0.68, 0.46, 0.96))
+	_spawn_popup(sx, sy - 44.0, "SUMMON!", Color(0.80, 0.62, 1.0))
+
+
+func _spawn_snare(team_id: int, wx: float, wy: float) -> void:
+	for sn: Dictionary in _snares:
+		if not bool(sn["active"]):
+			var cl: Vector2 = _clamp_to_oval(wx, wy)
+			sn["active"] = true
+			sn["team"] = team_id
+			sn["x"] = cl.x
+			sn["y"] = cl.y
+			sn["life"] = 6.0
+			var nd: Line2D = sn["node"] as Line2D
+			nd.position = cl
+			nd.visible = true
+			_spawn_popup(cl.x, cl.y - 36.0, "SNARE!", Color(0.82, 0.90, 1.0))
+			return
+
+
+func _step_snares(dt: float) -> void:
+	for sn: Dictionary in _snares:
+		if not bool(sn["active"]):
+			continue
+		sn["life"] = float(sn["life"]) - dt
+		if float(sn["life"]) <= 0.0:
+			sn["active"] = false
+			(sn["node"] as Line2D).visible = false
+			continue
+		var s_team: int = int(sn["team"])
+		var sx: float = float(sn["x"])
+		var sy: float = float(sn["y"])
+		for ui in range(MAX_UNITS):
+			if not bool(_units[ui]["active"]) or bool(_units[ui]["dead"]):
+				continue
+			if int(_units[ui]["team"]) == s_team:
+				continue
+			var d: float = Vector2(float(_units[ui]["x"]) - sx, (float(_units[ui]["y"]) - sy) * 1.8).length()
+			if d < 24.0:
+				_units[ui]["root_t"] = maxf(float(_units[ui]["root_t"]), 1.6)
+				sn["active"] = false
+				(sn["node"] as Line2D).visible = false
+				_spawn_popup(float(_units[ui]["x"]), float(_units[ui]["y"]) - 52.0, "ROOTED!", Color(0.76, 0.88, 1.0))
+				break
+
+
+func _apply_gravity_pull(caster_idx: int, radius: float) -> void:
+	var c_team: int = int(_units[caster_idx]["team"])
+	var cx: float = float(_units[caster_idx]["x"])
+	var cy: float = float(_units[caster_idx]["y"])
+	for ui in range(MAX_UNITS):
+		if ui == caster_idx or not bool(_units[ui]["active"]) or bool(_units[ui]["dead"]):
+			continue
+		if int(_units[ui]["team"]) == c_team:
+			continue
+		var dx: float = cx - float(_units[ui]["x"])
+		var dy: float = cy - float(_units[ui]["y"])
+		var dist: float = sqrt(dx * dx + dy * dy)
+		if dist > 8.0 and dist < radius:
+			_units[ui]["vx"] = float(_units[ui]["vx"]) + (dx / dist) * 135.0
+			_units[ui]["vy"] = float(_units[ui]["vy"]) + (dy / dist) * 65.0
+
+
+func _try_friendly_friction(attacker_idx: int, wx: float, wy: float, radius: float, splash_dmg: float) -> void:
+	var a_team: int = int(_units[attacker_idx]["team"])
+	if a_team == 2 or float(_units[attacker_idx]["chaos"]) < 0.50:
+		return
+	for ui in range(MAX_UNITS):
+		if ui == attacker_idx or not bool(_units[ui]["active"]) or bool(_units[ui]["dead"]):
+			continue
+		if int(_units[ui]["team"]) != a_team or bool(_units[ui]["is_summon"]):
+			continue
+		var d: float = Vector2(float(_units[ui]["x"]) - wx, float(_units[ui]["y"]) - wy).length()
+		if d <= radius:
+			_friendly_friction_hits += 1
+			var ux: float = float(_units[ui]["x"]) - wx
+			var uy: float = float(_units[ui]["y"]) - wy
+			var dir: Vector2 = Vector2(ux, uy).normalized() if (ux != 0.0 or uy != 0.0) else Vector2(1.0, 0.0)
+			_units[ui]["hp"] = maxf(1.0, float(_units[ui]["hp"]) - splash_dmg)
+			_units[ui]["vx"] = float(_units[ui]["vx"]) + dir.x * 75.0
+			_units[ui]["vy"] = float(_units[ui]["vy"]) + dir.y * 36.0
+			_spawn_popup(float(_units[ui]["x"]), float(_units[ui]["y"]) - 52.0, "SPLASH!", Color(1.0, 0.62, 0.34))
+
+
+func _trigger_team_morale_shift(fallen_team: int) -> void:
+	for ui in range(MAX_UNITS):
+		if not bool(_units[ui]["active"]) or bool(_units[ui]["dead"]):
+			continue
+		if int(_units[ui]["team"]) != fallen_team or bool(_units[ui]["is_summon"]):
+			continue
+		if str(_units[ui]["arch_id"]) == "berserker":
+			_units[ui]["rage_t"] = 2.4
+			_spawn_popup(float(_units[ui]["x"]), float(_units[ui]["y"]) - 56.0, "ENRAGED!", Color(1.0, 0.36, 0.24))
+		else:
+			_units[ui]["panic_t"] = 1.6
+			_morale_panics += 1
+			_spawn_popup(float(_units[ui]["x"]), float(_units[ui]["y"]) - 56.0, "SHAKEN!", Color(0.92, 0.80, 0.42))
+
+
+func _apply_all_body_blocking(dt: float) -> void:
+	for i in range(MAX_UNITS):
+		if not bool(_units[i]["active"]) or bool(_units[i]["dead"]):
+			continue
+		for j in range(i + 1, MAX_UNITS):
+			if not bool(_units[j]["active"]) or bool(_units[j]["dead"]):
+				continue
+			var ui: Dictionary = _units[i]
+			var uj: Dictionary = _units[j]
+			var dx: float = float(uj["x"]) - float(ui["x"])
+			var dy: float = (float(uj["y"]) - float(ui["y"])) * 1.45
+			var min_sep: float = (float(ui["body_r"]) + float(uj["body_r"])) * 0.85
+			var d: float = sqrt(dx * dx + dy * dy)
+			if d > 0.01 and d < min_sep:
+				var push: float = (min_sep - d) * clampf(dt * 8.0, 0.05, 0.45)
+				var mi: float = float(ui["mass"])
+				var mj: float = float(uj["mass"])
+				var inv_sum: float = 1.0 / maxf(0.1, mi + mj)
+				var wi: float = mj * inv_sum
+				var wj: float = mi * inv_sum
+				var nx: float = dx / d
+				var ny: float = dy / d
+				var pi: Vector2 = _clamp_to_oval(float(ui["x"]) - nx * push * wi, float(ui["y"]) - ny * push * wi * 0.68)
+				var pj: Vector2 = _clamp_to_oval(float(uj["x"]) + nx * push * wj, float(uj["y"]) + ny * push * wj * 0.68)
+				ui["x"] = pi.x
+				ui["y"] = pi.y
+				uj["x"] = pj.x
+				uj["y"] = pj.y
 
 
 func _execute_strike(attacker_side: int, target_side: int, is_special: bool = false) -> void:
@@ -1893,6 +2345,8 @@ func _execute_strike(attacker_side: int, target_side: int, is_special: bool = fa
 	var slash_clip: String = str(att["vfx_slash"])
 	_spawn_vfx(slash_clip, float(att["x"]) + facing * 22.0, float(att["y"]) - 24.0, 1.45 if is_special else 1.05, Color(1.0, 0.90, 0.56) if is_special else Color.WHITE, facing < 0.0)
 	_resolve_hit(attacker_side, target_side, float(att["dmg"]), is_special, false)
+	if is_special or float(att["chaos"]) >= 0.55:
+		_try_friendly_friction(attacker_side, float(att["x"]) + facing * 18.0, float(att["y"]), 34.0, 6.0 if is_special else 3.0)
 
 
 func _resolve_hit(attacker_side: int, target_side: int, base_dmg: float, is_special: bool, from_projectile: bool) -> void:
@@ -1965,13 +2419,15 @@ func _apply_damage(target_side: int, attacker_side: int, amount: float, label_te
 	var tgt: Dictionary = _units[target_side]
 	if bool(tgt["dead"]):
 		return
-	tgt["hp"] = maxf(0.0, float(tgt["hp"]) - amount)
+	var eff_amt: float = amount * (0.58 if float(tgt["ward_t"]) > 0.0 else 1.0)
+	tgt["hp"] = maxf(0.0, float(tgt["hp"]) - eff_amt)
 	if attacker_side >= 0 and attacker_side < _units.size():
-		_units[attacker_side]["stat_dmg"] = float(_units[attacker_side]["stat_dmg"]) + amount
+		_units[attacker_side]["stat_dmg"] = float(_units[attacker_side]["stat_dmg"]) + eff_amt
+	var knock_resist: float = 1.0 - clampf(float(tgt["poise"]) * 0.72, 0.0, 0.65)
 	tgt["flash_t"] = 0.14
-	tgt["vx"] = knock_dir.x * (165.0 if is_heavy else 125.0)
-	tgt["vy"] = knock_dir.y * (100.0 if is_heavy else 58.0)
-	tgt["vz"] = 96.0 if is_heavy else 42.0
+	tgt["vx"] = knock_dir.x * (165.0 if is_heavy else 125.0) * knock_resist
+	tgt["vy"] = knock_dir.y * (100.0 if is_heavy else 58.0) * knock_resist
+	tgt["vz"] = (96.0 if is_heavy else 42.0) * knock_resist
 	_hitstop_t = maxf(_hitstop_t, hitstop)
 	_shake_mag = maxf(_shake_mag, 4.4 if is_heavy else 2.5)
 	_spawn_popup(float(tgt["x"]), float(tgt["y"]) - 58.0, label_text, label_col)
@@ -1988,11 +2444,36 @@ func _apply_damage(target_side: int, attacker_side: int, amount: float, label_te
 		_play_clip(target_side, "death", true)
 		_spawn_decal(float(tgt["x"]), float(tgt["y"]) + 3.0, 20.0, 6.0, Color(0.28, 0.08, 0.06, 0.60))
 		_spawn_spark_burst(float(tgt["x"]), float(tgt["y"]) - 20.0, 20, Color(1.0, 0.74, 0.28), -160.0, 220.0)
-		if target_side < 2 and (_phase == 1 or _phase == 2):
-			_end_bout(1 - target_side)
+		var f_team: int = int(tgt["team"])
+		if (not bool(tgt["is_summon"])) and f_team < 2 and (_phase == 1 or _phase == 2):
+			if str(tgt["lane"]) == "center" and _team_alive_count(f_team) > 0:
+				_trigger_team_morale_shift(f_team)
+			if _team_alive_count(f_team) == 0:
+				_end_bout(1 - f_team)
 	else:
 		tgt["stagger_t"] = 0.24 if is_heavy else 0.16
 		_play_clip(target_side, "hit", true)
+
+
+func _pick_team_mvp(team_id: int) -> int:
+	var slots: Array[int] = [0, 3, 4, 5]
+	if team_id != 0:
+		slots = [1, 6, 7, 8]
+	var best_alive: int = -1
+	var best_alive_dmg: float = -1.0
+	var best_any: int = slots[0]
+	var best_any_dmg: float = -1.0
+	for si in slots:
+		if si >= _units.size() or not bool(_units[si]["active"]):
+			continue
+		var dmg_i: float = float(_units[si]["stat_dmg"])
+		if dmg_i > best_any_dmg:
+			best_any_dmg = dmg_i
+			best_any = si
+		if not bool(_units[si]["dead"]) and dmg_i > best_alive_dmg:
+			best_alive_dmg = dmg_i
+			best_alive = si
+	return best_alive if best_alive >= 0 else best_any
 
 
 func _end_bout(winner_side: int) -> void:
@@ -2008,10 +2489,11 @@ func _end_bout(winner_side: int) -> void:
 	_pulse_vignette(Color(1.0, 0.82, 0.28), 0.36, "victory")
 	_set_crowd_reaction(1, 1.0, 3.0)
 
-	var w: Dictionary = _units[_winner_side]
+	var mvp_idx: int = _pick_team_mvp(_winner_side)
+	var w: Dictionary = _units[mvp_idx]
 	w["vz"] = 175.0
 	w["bless_t"] = 2.5
-	_play_clip(_winner_side, "idle", true)
+	_play_clip(mvp_idx, "idle", true)
 	_trigger_shockwave(float(w["x"]), float(w["y"]), Color(1.0, 0.88, 0.32, 0.96))
 	_launch_confetti(float(w["x"]), float(w["y"]) - 52.0, w["color"] as Color)
 	_spawn_popup(float(w["x"]), float(w["y"]) - 74.0, "K.O.!", Color(1.0, 0.88, 0.30))
@@ -2039,18 +2521,37 @@ func _finalize_match() -> void:
 	_clear_combat_fx()
 	var w_side: int = 0 if _winner_side == 0 else 1
 	var l_side: int = 1 - w_side
-	var ua: Dictionary = _units[0]
-	var ub: Dictionary = _units[1]
+	var w_mvp: int = _pick_team_mvp(w_side)
+	var l_mvp: int = _pick_team_mvp(l_side)
+	var sum_stats := func(team_id: int) -> Dictionary:
+		var slots: Array[int] = [0, 3, 4, 5]
+		if team_id != 0:
+			slots = [1, 6, 7, 8]
+		var tot_dmg: float = 0.0
+		var tot_c: int = 0
+		var tot_d: int = 0
+		var tot_p: int = 0
+		var tot_s: int = 0
+		for si in slots:
+			if si < _units.size() and bool(_units[si]["active"]):
+				tot_dmg += float(_units[si]["stat_dmg"])
+				tot_c += int(_units[si]["stat_crits"])
+				tot_d += int(_units[si]["stat_dodges"])
+				tot_p += int(_units[si]["stat_parries"])
+				tot_s += int(_units[si]["stat_specials"])
+		var m_idx: int = _pick_team_mvp(team_id)
+		return {"name": str(_units[m_idx]["name"]), "dmg": int(roundf(tot_dmg)), "crits": tot_c, "dodges": tot_d, "parries": tot_p, "specials": tot_s}
 	_summary = {
 		"winner_side": w_side,
-		"winner": (_units[w_side]["data"] as Dictionary).duplicate(true),
-		"loser": (_units[l_side]["data"] as Dictionary).duplicate(true),
+		"winner": (_units[w_mvp]["data"] as Dictionary).duplicate(true),
+		"loser": (_units[l_mvp]["data"] as Dictionary).duplicate(true),
 		"duration_sec": _elapsed,
 		"interventions_used": _interventions_used,
 		"ko_lethal": _stake_lethal,
 		"beast_spawned": _beast_spawned,
-		"stats_a": {"name": str(ua["name"]), "dmg": int(roundf(float(ua["stat_dmg"]))), "crits": int(ua["stat_crits"]), "dodges": int(ua["stat_dodges"]), "parries": int(ua["stat_parries"]), "specials": int(ua["stat_specials"])},
-		"stats_b": {"name": str(ub["name"]), "dmg": int(roundf(float(ub["stat_dmg"]))), "crits": int(ub["stat_crits"]), "dodges": int(ub["stat_dodges"]), "parries": int(ub["stat_parries"]), "specials": int(ub["stat_specials"])},
+		"team_size": _team_size,
+		"stats_a": sum_stats.call(0),
+		"stats_b": sum_stats.call(1),
 	}
 	match_finished.emit(_summary.duplicate(true))
 
@@ -2142,6 +2643,26 @@ func _step_atmosphere(dt: float) -> void:
 		_crowd_canvas.hype = _crowd_hype
 		_crowd_canvas.crowd_state = _crowd_state
 		_crowd_canvas.queue_redraw()
+
+	if _banners_tex != null:
+		var bp_rects: Dictionary = _banners_meta.get("rects", {}) as Dictionary
+		var bp_clips: Dictionary = _banners_meta.get("clips", {}) as Dictionary
+		for be: Dictionary in _waving_banners_a + _waving_banners_b:
+			var bsp: Sprite2D = be["sprite"] as Sprite2D
+			var bk: String = str(be["clip"])
+			if bsp.visible and bp_rects.has(bk) and bp_clips.has(bk):
+				var br: Dictionary = bp_rects[bk] as Dictionary
+				var bc: Dictionary = bp_clips[bk] as Dictionary
+				var bfi: int = posmod(int(floor(_elapsed * float(bc["fps"]) + float(be["phase"]) * 2.0)), maxi(1, int(bc["frames"])))
+				bsp.region_rect = Rect2(float(br["x"]) + float(bfi) * float(bc["cw"]), float(br["y"]), float(bc["cw"]), float(bc["ch"]))
+		for wp: Dictionary in _wing_props:
+			var wsp: Sprite2D = wp["sprite"] as Sprite2D
+			var wk: String = str(wp["clip"])
+			if wsp.visible and bp_rects.has(wk) and bp_clips.has(wk):
+				var wr: Dictionary = bp_rects[wk] as Dictionary
+				var wc: Dictionary = bp_clips[wk] as Dictionary
+				var wfi: int = posmod(int(floor(_elapsed * float(wc["fps"]) + float(wp["phase"]) * 2.0)), maxi(1, int(wc["frames"])))
+				wsp.region_rect = Rect2(float(wr["x"]) + float(wfi) * float(wc["cw"]), float(wr["y"]), float(wc["cw"]), float(wc["ch"]))
 
 	if _sudden_death and _phase == 2 and _vignette_node != null:
 		var sd_a: float = 0.10 + 0.08 * (0.5 + 0.5 * sin(_elapsed * 5.0))
@@ -2447,6 +2968,11 @@ func _clear_combat_fx() -> void:
 	if _reticle_root != null:
 		_reticle_root.visible = false
 	_reticle_t = 0.0
+	for sn: Dictionary in _snares:
+		sn["active"] = false
+		(sn["node"] as Line2D).visible = false
+	for si in range(9, _units.size()):
+		_hide_unit(si)
 	_flash_alpha = 0.0
 	if _flash_rect != null:
 		_flash_rect.color = Color(1.0, 1.0, 1.0, 0.0)
@@ -2510,6 +3036,12 @@ func cleanup_arena() -> void:
 		var bs: Sprite2D = bd["sprite"] as Sprite2D
 		if bs != null:
 			bs.texture = null
+	for be: Dictionary in _waving_banners_a + _waving_banners_b:
+		(be["sprite"] as Sprite2D).texture = null
+		(be["crest"] as Sprite2D).texture = null
+	for wp: Dictionary in _wing_props:
+		(wp["sprite"] as Sprite2D).texture = null
+	_banners_tex = null
 	if _portal_sprite != null:
 		_portal_sprite.texture = null
 	if _crowd_canvas != null:

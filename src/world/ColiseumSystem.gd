@@ -26,9 +26,72 @@ const ALL_FIGHTER_IDS: Array[String] = [
 	"bat",
 	"imp_red",
 	"demon_axe_red",
+	# v15.4.0 expanded roster (packed in v154_fighters_0.png)
+	"fire_knight",
+	"ground_monk",
+	"water_priestess",
+	"wind_hashashin",
+	"metal_bladekeeper",
+	"crystal_mauler",
+	"leaf_ranger",
+	"mecha_golem",
+	"undead_exec",
+	"cthulu",
 ]
 
+const SUMMON_FIGHTER_ID: String = "spirit_wisp"
+
 const BEAST_IDS: Array[String] = ["demon_axe_red", "imp_red", "slime", "mimic", "bat"]
+
+## Unified Size-Tier Table driving render scale, hurtbox radius, collision body, reach, mass, poise.
+const SIZE_TIERS: Dictionary = {
+	"small": {
+		"tier": "small", "label": "SMALL",
+		"scale_mult": 0.82, "hurtbox_r": 14.0, "body_r": 10.0,
+		"reach_mult": 0.85, "mass": 0.72, "poise": 0.20, "speed_mult": 1.14,
+	},
+	"medium": {
+		"tier": "medium", "label": "MEDIUM",
+		"scale_mult": 1.00, "hurtbox_r": 18.0, "body_r": 14.0,
+		"reach_mult": 1.00, "mass": 1.00, "poise": 0.45, "speed_mult": 1.00,
+	},
+	"large": {
+		"tier": "large", "label": "LARGE",
+		"scale_mult": 1.42, "hurtbox_r": 26.0, "body_r": 22.0,
+		"reach_mult": 1.28, "mass": 1.65, "poise": 0.82, "speed_mult": 0.82,
+	},
+}
+
+const FIGHTER_SIZE_TIER: Dictionary = {
+	# Small
+	"bat": "small", "slime": "small", "imp_red": "small", "mimic": "small",
+	"huntress_1": "small", "huntress_2": "small", "gh_archer_green": "small",
+	"spirit_wisp": "small",
+	# Large
+	"mecha_golem": "large", "undead_exec": "large", "cthulu": "large",
+	"crystal_mauler": "large", "demon_axe_red": "large",
+	# Medium (default for others)
+}
+
+## Empire Martial Traditions (~65% specialty pool, ~35% any other role).
+const MARTIAL_TRADITIONS: Dictionary = {
+	"arcane_conclave": {
+		"id": "arcane_conclave", "label": "Arcane Conclave",
+		"fighters": ["fire_knight", "water_priestess", "wizard", "evil_wizard_2", "crystal_mauler"],
+	},
+	"iron_bastion": {
+		"id": "iron_bastion", "label": "Iron Bastion",
+		"fighters": ["mecha_golem", "crystal_mauler", "undead_exec", "hero_knight_1", "ground_monk", "medieval_king_1"],
+	},
+	"verdant_nomad": {
+		"id": "verdant_nomad", "label": "Verdant Nomad",
+		"fighters": ["wind_hashashin", "metal_bladekeeper", "leaf_ranger", "huntress_2", "gh_archer_green"],
+	},
+	"ashen_warband": {
+		"id": "ashen_warband", "label": "Ashen Warband",
+		"fighters": ["fire_knight", "demon_axe_red", "cthulu", "imp_red", "martial_hero_3", "fl_warrior_1"],
+	},
+}
 
 const STAKE_ORDER: Array[String] = [
 	"relic_trophy",
@@ -121,6 +184,76 @@ static func get_stake_def(stake_id: String) -> Dictionary:
 	if STAKES.has(stake_id):
 		return (STAKES[stake_id] as Dictionary).duplicate(true)
 	return (STAKES["relic_trophy"] as Dictionary).duplicate(true)
+
+
+static func get_fighter_size_profile(fighter_id: String) -> Dictionary:
+	var tier_key: String = str(FIGHTER_SIZE_TIER.get(fighter_id, "medium"))
+	return (SIZE_TIERS.get(tier_key, SIZE_TIERS["medium"]) as Dictionary).duplicate(true)
+
+
+static func get_empire_martial_tradition(kingdom: Dictionary, fallback_seed: int = 0) -> Dictionary:
+	var kid: int = abs(int(kingdom.get("id", fallback_seed)))
+	var race: int = posmod(int(kingdom.get("race", fallback_seed)), 6)
+	var creed: String = str(kingdom.get("creed", "")).to_lower()
+	var kname: String = str(kingdom.get("name", "")).to_lower()
+	var tid: String = "iron_bastion"
+	if creed.contains("arcane") or creed.contains("wisdom") or race == 2 or kname.contains("spire") or kname.contains("conclave"):
+		tid = "arcane_conclave"
+	elif creed.contains("nature") or creed.contains("hunt") or race == 1 or kname.contains("glade") or kname.contains("nomad"):
+		tid = "verdant_nomad"
+	elif creed.contains("blood") or creed.contains("war") or race in [4, 5] or kname.contains("horde") or kname.contains("ash"):
+		tid = "ashen_warband"
+	elif race == 3 or kname.contains("hold") or kname.contains("bastion"):
+		tid = "iron_bastion"
+	else:
+		var order: Array[String] = ["arcane_conclave", "iron_bastion", "verdant_nomad", "ashen_warband"]
+		tid = order[posmod(kid, order.size())]
+	return (MARTIAL_TRADITIONS[tid] as Dictionary).duplicate(true)
+
+
+static func pick_weighted_fighter_for_tradition(tradition_id: String, roll01: float, variant_idx: int) -> String:
+	var t_def: Dictionary = MARTIAL_TRADITIONS.get(tradition_id, MARTIAL_TRADITIONS["iron_bastion"]) as Dictionary
+	var spec_pool: Array = t_def.get("fighters", []) as Array
+	if roll01 < 0.65 and not spec_pool.is_empty():
+		return str(spec_pool[posmod(variant_idx, spec_pool.size())])
+	# 35% off-specialty variety across the full non-summon roster
+	return ALL_FIGHTER_IDS[posmod(variant_idx * 7 + int(roundf(roll01 * 31.0)), ALL_FIGHTER_IDS.size())]
+
+
+static func compute_team_synergy_tag(team: Array) -> String:
+	if team.size() <= 1:
+		return "Solo Champion"
+	var tanks: int = 0
+	var casters: int = 0
+	var supports: int = 0
+	var berserk: int = 0
+	var swarm: int = 0
+	for fv in team:
+		var fd: Dictionary = fv as Dictionary
+		var aid: String = str(pick_archetype(fd).get("id", "spellblade"))
+		if aid == "tank_mage" or aid == "warden":
+			tanks += 1
+		elif aid == "arcanist" or aid == "melee_mage" or aid == "necro_summoner":
+			casters += 1
+		elif aid == "support_mage" or aid == "cleric_knight":
+			supports += 1
+		elif aid == "berserker":
+			berserk += 1
+		elif aid == "tiny_swarman" or aid == "shadow_lurker":
+			swarm += 1
+	if tanks >= 2:
+		return "Wall of Iron"
+	if tanks >= 1 and supports >= 1:
+		return "Cohesive Phalanx"
+	if casters >= 2 and tanks == 0:
+		return "Arcane Circle"
+	if berserk >= 1 and swarm >= 1:
+		return "Unruly Mob"
+	if tanks == 0 and supports == 0:
+		return "Glass-Cannon Trio" if team.size() == 3 else "Shock Vanguard"
+	if swarm >= 2:
+		return "Shadow Pack"
+	return "Balanced Warband"
 
 
 static func pick_fighter_id(agent: Dictionary, manifest: Dictionary = {}) -> String:
@@ -239,6 +372,80 @@ static func pick_archetype(data: Dictionary) -> Dictionary:
 	var race: int = posmod(int(data.get("race", 0)), 6)
 	var aid: int = abs(int(data.get("id", 1)))
 	var traits: Array = data.get("traits", []) as Array
+
+	# v15.4.0 Unconventional Combat Doctrines
+	if fid == "fire_knight":
+		return {
+			"id": "melee_mage", "label": "MELEE MAGE", "lane": "flank", "chaos": 0.65,
+			"tint": Color(1.0, 0.92, 0.86), "aura": Color(1.0, 0.44, 0.14, 0.36),
+			"ranged": false, "pref_range": 66.0, "min_range": 22.0,
+			"dodge_bonus": 0.08, "parry_bonus": 0.06, "crit_bonus": 0.12,
+			"special_name": "BLINK FLARE", "vfx_slash": "fire_slash", "vfx_proj": "energy_bolt",
+		}
+	if fid == "mecha_golem" or fid == "crystal_mauler":
+		return {
+			"id": "tank_mage", "label": "TANK MAGE", "lane": "center", "chaos": 0.20,
+			"tint": Color(0.88, 0.94, 1.0), "aura": Color(0.38, 0.72, 0.98, 0.36),
+			"ranged": false, "pref_range": 74.0, "min_range": 26.0,
+			"dodge_bonus": 0.01, "parry_bonus": 0.14, "crit_bonus": 0.05,
+			"special_name": "GRAVITY PULSE", "vfx_slash": "dark_slash", "vfx_proj": "energy_bolt",
+		}
+	if fid == "water_priestess":
+		return {
+			"id": "support_mage", "label": "SUPPORT MAGE", "lane": "back", "chaos": 0.10,
+			"tint": Color(0.84, 0.96, 1.0), "aura": Color(0.36, 0.88, 0.98, 0.34),
+			"ranged": true, "pref_range": 144.0, "min_range": 86.0,
+			"dodge_bonus": 0.10, "parry_bonus": 0.04, "crit_bonus": 0.04,
+			"special_name": "TIDAL WARD", "vfx_slash": "dark_slash", "vfx_proj": "magic_missile",
+		}
+	if fid == "metal_bladekeeper":
+		return {
+			"id": "trap_controller", "label": "TRAP CONTROLLER", "lane": "flank", "chaos": 0.28,
+			"tint": Color(0.92, 0.95, 0.98), "aura": Color(0.76, 0.82, 0.92, 0.30),
+			"ranged": false, "pref_range": 84.0, "min_range": 30.0,
+			"dodge_bonus": 0.12, "parry_bonus": 0.08, "crit_bonus": 0.12,
+			"special_name": "SNARE BLADES", "vfx_slash": "katana_draw", "vfx_proj": "arrow_trail",
+		}
+	if fid == "undead_exec" or fid == "cthulu":
+		return {
+			"id": "necro_summoner", "label": "NECRO-SUMMONER", "lane": "back", "chaos": 0.45,
+			"tint": Color(0.84, 0.80, 0.96), "aura": Color(0.58, 0.28, 0.88, 0.38),
+			"ranged": false, "pref_range": 82.0, "min_range": 28.0,
+			"dodge_bonus": 0.04, "parry_bonus": 0.04, "crit_bonus": 0.10,
+			"special_name": "SOUL SUMMON", "vfx_slash": "dark_slash", "vfx_proj": "dark_curse",
+		}
+	if fid == "imp_red" or fid == "bat" or fid == "slime" or fid == "mimic" or fid == "spirit_wisp":
+		return {
+			"id": "tiny_swarman", "label": "TINY SWARMAN", "lane": "flank", "chaos": 0.72,
+			"tint": Color(1.0, 0.90, 0.84), "aura": Color(0.96, 0.48, 0.22, 0.26),
+			"ranged": false, "pref_range": 46.0, "min_range": 16.0,
+			"dodge_bonus": 0.15, "parry_bonus": 0.0, "crit_bonus": 0.10,
+			"special_name": "FRENZY DIVE", "vfx_slash": "dark_slash", "vfx_proj": "energy_bolt",
+		}
+	if fid == "leaf_ranger":
+		return {
+			"id": "marksman", "label": "MARKSMAN", "lane": "back", "chaos": 0.15,
+			"tint": Color(0.86, 1.0, 0.84), "aura": Color(0.46, 0.92, 0.50, 0.28),
+			"ranged": true, "pref_range": 158.0, "min_range": 96.0,
+			"dodge_bonus": 0.14, "parry_bonus": 0.02, "crit_bonus": 0.12,
+			"special_name": "THORN VOLLEY", "vfx_slash": "katana_draw", "vfx_proj": "arrow_trail",
+		}
+	if fid == "wind_hashashin":
+		return {
+			"id": "shadow_lurker", "label": "SHADOW LURKER", "lane": "flank", "chaos": 0.35,
+			"tint": Color(0.84, 0.94, 0.96), "aura": Color(0.44, 0.84, 0.78, 0.34),
+			"ranged": false, "pref_range": 56.0, "min_range": 20.0,
+			"dodge_bonus": 0.16, "parry_bonus": 0.06, "crit_bonus": 0.18,
+			"special_name": "GALE AMBUSH", "vfx_slash": "katana_draw", "vfx_proj": "magick_arrow",
+		}
+	if fid == "ground_monk":
+		return {
+			"id": "warden", "label": "WARDEN", "lane": "center", "chaos": 0.12,
+			"tint": Color(0.96, 0.92, 0.84), "aura": Color(0.88, 0.68, 0.36, 0.30),
+			"ranged": false, "pref_range": 60.0, "min_range": 24.0,
+			"dodge_bonus": 0.06, "parry_bonus": 0.18, "crit_bonus": 0.06,
+			"special_name": "EARTH BREAKER", "vfx_slash": "fire_slash", "vfx_proj": "energy_bolt",
+		}
 
 	if fid == "wizard" or fid == "evil_wizard_1" or fid == "evil_wizard_2" or wpn == "staff":
 		return {
@@ -380,6 +587,9 @@ static func _build_fighter_entry(
 		stats_dict = {"str": 10, "agi": 10, "int": 10, "vit": 10, "mor": 75}
 
 	var fid: String = pick_fighter_id(agent)
+	var k_dict: Dictionary = sim.get_kingdom(kid) if (sim != null and kid >= 0) else {}
+	var trad: Dictionary = get_empire_martial_tradition(k_dict, kid)
+	var sz_prof: Dictionary = get_fighter_size_profile(fid)
 	return {
 		"id": aid,
 		"kingdom_id": kid,
@@ -396,6 +606,10 @@ static func _build_fighter_entry(
 		"weapon_id": str(agent.get("weapon_id", "sword")),
 		"relic_id": relic_id,
 		"fighter_id": fid,
+		"size_tier": str(sz_prof["tier"]),
+		"tradition_id": str(trad["id"]),
+		"tradition_label": str(trad["label"]),
+		"crest_idx": posmod(abs(kid), 6),
 		"stats": stats_dict,
 		"color": k_col,
 		"arena_wins": maxi(0, int(agent.get("arena_wins", 0))),
@@ -503,6 +717,70 @@ static func _make_synthetic_champion(kid: int, k_name: String, race: int, col: C
 		"arena_losses": 0,
 		"is_synthetic": true,
 	}
+
+
+static func build_team_match(
+	sim: RealmWorldSim,
+	mode: String,
+	kid_a: int,
+	kid_b: int,
+	stake_id: String,
+	hero_off_a: int = 0,
+	hero_off_b: int = 0
+) -> Dictionary:
+	var norm_mode: String = mode.strip_edges().to_lower()
+	var team_sz: int = 2
+	if norm_mode == "3v3":
+		team_sz = 3
+	elif norm_mode == "4v4" or norm_mode == "emp_clash":
+		team_sz = 4
+	var team_a: Array[Dictionary] = _build_weighted_squad(sim, kid_a, team_sz, hero_off_a, 0)
+	var team_b: Array[Dictionary] = _build_weighted_squad(sim, kid_b, team_sz, hero_off_b, 1)
+	var clean_stake: String = stake_id if STAKES.has(stake_id) else "relic_trophy"
+	return {
+		"match_id": abs(kid_a * 31 + kid_b * 17 + team_sz * 101 + hero_off_a * 7 + hero_off_b * 13),
+		"mode": norm_mode,
+		"round": 0,
+		"team_size": team_sz,
+		"fighter_a": team_a[0],
+		"fighter_b": team_b[0],
+		"team_a": team_a,
+		"team_b": team_b,
+		"synergy_a": compute_team_synergy_tag(team_a),
+		"synergy_b": compute_team_synergy_tag(team_b),
+		"winner_side": -1,
+		"stake_id": clean_stake,
+	}
+
+
+static func _build_weighted_squad(sim: RealmWorldSim, kid: int, team_sz: int, base_off: int, side: int) -> Array[Dictionary]:
+	var squad: Array[Dictionary] = []
+	var k_dict: Dictionary = sim.get_kingdom(kid) if (sim != null and kid >= 0) else {}
+	var trad: Dictionary = get_empire_martial_tradition(k_dict, kid + side)
+	var roster: Array[Dictionary] = get_empire_fighters(sim, kid)
+	var k_name: String = str(k_dict.get("name", "Empire %d" % (side + 1))) if not k_dict.is_empty() else ("Solar Remnant" if side == 0 else "Void Conclave")
+	var k_col: Color = (k_dict["color"] as Color) if (k_dict.has("color") and k_dict["color"] is Color) else (Color(0.88, 0.64, 0.24) if side == 0 else Color(0.32, 0.66, 0.94))
+	var k_race: int = posmod(int(k_dict.get("race", side * 2)), 6)
+	var crest_idx: int = posmod(abs(kid + side * 3), 6)
+	var seed_v: int = maxi(1, abs(kid * 97 + base_off * 31 + side * 53 + 17))
+	for si in range(team_sz):
+		seed_v = int((seed_v * 1103515245 + 12345) & 0x7FFFFFFF)
+		var roll01: float = float(seed_v % 1000) / 1000.0
+		var base_e: Dictionary = roster[posmod(base_off + si, roster.size())].duplicate(true) if not roster.is_empty() else _make_synthetic_champion(kid, k_name, k_race, k_col, si + side * 4)
+		# Keep leader slot authentic; apply martial-tradition weighted fighter variety to squad slots
+		if si > 0 or bool(base_e.get("is_synthetic", false)):
+			var w_fid: String = pick_weighted_fighter_for_tradition(str(trad["id"]), roll01, si + base_off + side * 5)
+			base_e["fighter_id"] = w_fid
+			if bool(base_e.get("is_synthetic", false)) or str(base_e.get("name", "")).contains("Champion"):
+				base_e["name"] = "%s %s" % [k_name.split(" ")[0], str(pick_archetype(base_e)["label"]).capitalize()]
+		base_e["size_tier"] = str(get_fighter_size_profile(str(base_e["fighter_id"]))["tier"])
+		base_e["tradition_id"] = str(trad["id"])
+		base_e["tradition_label"] = str(trad["label"])
+		base_e["crest_idx"] = crest_idx
+		base_e["team_idx"] = side
+		base_e["slot_idx"] = si
+		squad.append(base_e)
+	return squad
 
 
 static func build_bracket(

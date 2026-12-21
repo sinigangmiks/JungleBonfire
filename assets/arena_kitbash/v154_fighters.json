@@ -1,0 +1,971 @@
+{
+  "pages": [
+    "v154_fighters_0.png"
+  ],
+  "page_sizes": [
+    [
+      2046,
+      1852
+    ]
+  ],
+  "rects": {
+    "fire_knight_attack2": {
+      "page": 0,
+      "x": 2,
+      "y": 2,
+      "w": 928,
+      "h": 80
+    },
+    "crystal_mauler_attack2": {
+      "page": 0,
+      "x": 934,
+      "y": 2,
+      "w": 928,
+      "h": 80
+    },
+    "fire_knight_attack1": {
+      "page": 0,
+      "x": 2,
+      "y": 86,
+      "w": 812,
+      "h": 80
+    },
+    "fire_knight_death": {
+      "page": 0,
+      "x": 818,
+      "y": 86,
+      "w": 812,
+      "h": 80
+    },
+    "crystal_mauler_death": {
+      "page": 0,
+      "x": 2,
+      "y": 170,
+      "w": 812,
+      "h": 80
+    },
+    "undead_exec_death": {
+      "page": 0,
+      "x": 818,
+      "y": 170,
+      "w": 812,
+      "h": 80
+    },
+    "metal_bladekeeper_attack2": {
+      "page": 0,
+      "x": 2,
+      "y": 254,
+      "w": 784,
+      "h": 80
+    },
+    "metal_bladekeeper_death": {
+      "page": 0,
+      "x": 790,
+      "y": 254,
+      "w": 784,
+      "h": 80
+    },
+    "fire_knight_idle": {
+      "page": 0,
+      "x": 2,
+      "y": 338,
+      "w": 696,
+      "h": 80
+    },
+    "fire_knight_run": {
+      "page": 0,
+      "x": 702,
+      "y": 338,
+      "w": 696,
+      "h": 80
+    },
+    "crystal_mauler_idle": {
+      "page": 0,
+      "x": 2,
+      "y": 422,
+      "w": 696,
+      "h": 80
+    },
+    "crystal_mauler_run": {
+      "page": 0,
+      "x": 702,
+      "y": 422,
+      "w": 696,
+      "h": 80
+    },
+    "crystal_mauler_attack1": {
+      "page": 0,
+      "x": 2,
+      "y": 506,
+      "w": 696,
+      "h": 80
+    },
+    "undead_exec_run": {
+      "page": 0,
+      "x": 702,
+      "y": 506,
+      "w": 696,
+      "h": 80
+    },
+    "undead_exec_attack1": {
+      "page": 0,
+      "x": 2,
+      "y": 590,
+      "w": 696,
+      "h": 80
+    },
+    "metal_bladekeeper_idle": {
+      "page": 0,
+      "x": 702,
+      "y": 590,
+      "w": 672,
+      "h": 80
+    },
+    "metal_bladekeeper_run": {
+      "page": 0,
+      "x": 2,
+      "y": 674,
+      "w": 672,
+      "h": 80
+    },
+    "metal_bladekeeper_attack1": {
+      "page": 0,
+      "x": 678,
+      "y": 674,
+      "w": 672,
+      "h": 80
+    },
+    "undead_exec_attack2": {
+      "page": 0,
+      "x": 1354,
+      "y": 674,
+      "w": 580,
+      "h": 80
+    },
+    "fire_knight_hit": {
+      "page": 0,
+      "x": 2,
+      "y": 758,
+      "w": 464,
+      "h": 80
+    },
+    "crystal_mauler_hit": {
+      "page": 0,
+      "x": 470,
+      "y": 758,
+      "w": 464,
+      "h": 80
+    },
+    "undead_exec_idle": {
+      "page": 0,
+      "x": 938,
+      "y": 758,
+      "w": 464,
+      "h": 80
+    },
+    "metal_bladekeeper_hit": {
+      "page": 0,
+      "x": 1406,
+      "y": 758,
+      "w": 448,
+      "h": 80
+    },
+    "undead_exec_hit": {
+      "page": 0,
+      "x": 2,
+      "y": 842,
+      "w": 232,
+      "h": 80
+    },
+    "cthulu_attack2": {
+      "page": 0,
+      "x": 238,
+      "y": 842,
+      "w": 1036,
+      "h": 74
+    },
+    "cthulu_death": {
+      "page": 0,
+      "x": 2,
+      "y": 926,
+      "w": 1036,
+      "h": 74
+    },
+    "cthulu_idle": {
+      "page": 0,
+      "x": 1042,
+      "y": 926,
+      "w": 888,
+      "h": 74
+    },
+    "cthulu_run": {
+      "page": 0,
+      "x": 2,
+      "y": 1004,
+      "w": 888,
+      "h": 74
+    },
+    "cthulu_attack1": {
+      "page": 0,
+      "x": 894,
+      "y": 1004,
+      "w": 888,
+      "h": 74
+    },
+    "cthulu_hit": {
+      "page": 0,
+      "x": 2,
+      "y": 1082,
+      "w": 592,
+      "h": 74
+    },
+    "leaf_ranger_attack2": {
+      "page": 0,
+      "x": 598,
+      "y": 1082,
+      "w": 812,
+      "h": 65
+    },
+    "leaf_ranger_death": {
+      "page": 0,
+      "x": 2,
+      "y": 1160,
+      "w": 812,
+      "h": 65
+    },
+    "leaf_ranger_idle": {
+      "page": 0,
+      "x": 818,
+      "y": 1160,
+      "w": 696,
+      "h": 65
+    },
+    "leaf_ranger_run": {
+      "page": 0,
+      "x": 2,
+      "y": 1229,
+      "w": 696,
+      "h": 65
+    },
+    "leaf_ranger_attack1": {
+      "page": 0,
+      "x": 702,
+      "y": 1229,
+      "w": 696,
+      "h": 65
+    },
+    "leaf_ranger_hit": {
+      "page": 0,
+      "x": 1402,
+      "y": 1229,
+      "w": 464,
+      "h": 65
+    },
+    "wind_hashashin_attack2": {
+      "page": 0,
+      "x": 2,
+      "y": 1298,
+      "w": 812,
+      "h": 60
+    },
+    "wind_hashashin_death": {
+      "page": 0,
+      "x": 818,
+      "y": 1298,
+      "w": 812,
+      "h": 60
+    },
+    "wind_hashashin_idle": {
+      "page": 0,
+      "x": 2,
+      "y": 1362,
+      "w": 696,
+      "h": 60
+    },
+    "wind_hashashin_run": {
+      "page": 0,
+      "x": 702,
+      "y": 1362,
+      "w": 696,
+      "h": 60
+    },
+    "wind_hashashin_attack1": {
+      "page": 0,
+      "x": 2,
+      "y": 1426,
+      "w": 696,
+      "h": 60
+    },
+    "wind_hashashin_hit": {
+      "page": 0,
+      "x": 702,
+      "y": 1426,
+      "w": 464,
+      "h": 60
+    },
+    "mecha_golem_attack2": {
+      "page": 0,
+      "x": 1170,
+      "y": 1426,
+      "w": 574,
+      "h": 54
+    },
+    "mecha_golem_death": {
+      "page": 0,
+      "x": 2,
+      "y": 1490,
+      "w": 574,
+      "h": 54
+    },
+    "mecha_golem_run": {
+      "page": 0,
+      "x": 580,
+      "y": 1490,
+      "w": 492,
+      "h": 54
+    },
+    "mecha_golem_attack1": {
+      "page": 0,
+      "x": 1076,
+      "y": 1490,
+      "w": 492,
+      "h": 54
+    },
+    "mecha_golem_idle": {
+      "page": 0,
+      "x": 1572,
+      "y": 1490,
+      "w": 328,
+      "h": 54
+    },
+    "mecha_golem_hit": {
+      "page": 0,
+      "x": 2,
+      "y": 1548,
+      "w": 328,
+      "h": 54
+    },
+    "water_priestess_attack2": {
+      "page": 0,
+      "x": 334,
+      "y": 1548,
+      "w": 812,
+      "h": 53
+    },
+    "water_priestess_death": {
+      "page": 0,
+      "x": 1150,
+      "y": 1548,
+      "w": 812,
+      "h": 53
+    },
+    "water_priestess_idle": {
+      "page": 0,
+      "x": 2,
+      "y": 1606,
+      "w": 696,
+      "h": 53
+    },
+    "water_priestess_run": {
+      "page": 0,
+      "x": 702,
+      "y": 1606,
+      "w": 696,
+      "h": 53
+    },
+    "water_priestess_attack1": {
+      "page": 0,
+      "x": 2,
+      "y": 1663,
+      "w": 696,
+      "h": 53
+    },
+    "water_priestess_hit": {
+      "page": 0,
+      "x": 702,
+      "y": 1663,
+      "w": 464,
+      "h": 53
+    },
+    "fire_knight_portrait": {
+      "page": 0,
+      "x": 1170,
+      "y": 1663,
+      "w": 48,
+      "h": 48
+    },
+    "ground_monk_portrait": {
+      "page": 0,
+      "x": 1222,
+      "y": 1663,
+      "w": 48,
+      "h": 48
+    },
+    "water_priestess_portrait": {
+      "page": 0,
+      "x": 1274,
+      "y": 1663,
+      "w": 48,
+      "h": 48
+    },
+    "wind_hashashin_portrait": {
+      "page": 0,
+      "x": 1326,
+      "y": 1663,
+      "w": 48,
+      "h": 48
+    },
+    "metal_bladekeeper_portrait": {
+      "page": 0,
+      "x": 1378,
+      "y": 1663,
+      "w": 48,
+      "h": 48
+    },
+    "crystal_mauler_portrait": {
+      "page": 0,
+      "x": 1430,
+      "y": 1663,
+      "w": 48,
+      "h": 48
+    },
+    "leaf_ranger_portrait": {
+      "page": 0,
+      "x": 1482,
+      "y": 1663,
+      "w": 48,
+      "h": 48
+    },
+    "cthulu_portrait": {
+      "page": 0,
+      "x": 1534,
+      "y": 1663,
+      "w": 48,
+      "h": 48
+    },
+    "mecha_golem_portrait": {
+      "page": 0,
+      "x": 1586,
+      "y": 1663,
+      "w": 48,
+      "h": 48
+    },
+    "undead_exec_portrait": {
+      "page": 0,
+      "x": 1638,
+      "y": 1663,
+      "w": 48,
+      "h": 48
+    },
+    "spirit_wisp_portrait": {
+      "page": 0,
+      "x": 1690,
+      "y": 1663,
+      "w": 48,
+      "h": 48
+    },
+    "ground_monk_attack2": {
+      "page": 0,
+      "x": 2,
+      "y": 1720,
+      "w": 672,
+      "h": 46
+    },
+    "ground_monk_death": {
+      "page": 0,
+      "x": 678,
+      "y": 1720,
+      "w": 672,
+      "h": 46
+    },
+    "ground_monk_idle": {
+      "page": 0,
+      "x": 1354,
+      "y": 1720,
+      "w": 576,
+      "h": 46
+    },
+    "ground_monk_run": {
+      "page": 0,
+      "x": 2,
+      "y": 1770,
+      "w": 576,
+      "h": 46
+    },
+    "ground_monk_attack1": {
+      "page": 0,
+      "x": 582,
+      "y": 1770,
+      "w": 576,
+      "h": 46
+    },
+    "ground_monk_hit": {
+      "page": 0,
+      "x": 1162,
+      "y": 1770,
+      "w": 384,
+      "h": 46
+    },
+    "spirit_wisp_idle": {
+      "page": 0,
+      "x": 1550,
+      "y": 1770,
+      "w": 128,
+      "h": 28
+    },
+    "spirit_wisp_run": {
+      "page": 0,
+      "x": 1682,
+      "y": 1770,
+      "w": 128,
+      "h": 28
+    },
+    "spirit_wisp_attack1": {
+      "page": 0,
+      "x": 1814,
+      "y": 1770,
+      "w": 128,
+      "h": 28
+    },
+    "spirit_wisp_hit": {
+      "page": 0,
+      "x": 1946,
+      "y": 1770,
+      "w": 96,
+      "h": 28
+    },
+    "spirit_wisp_death": {
+      "page": 0,
+      "x": 2,
+      "y": 1820,
+      "w": 96,
+      "h": 28
+    }
+  },
+  "fighters": {
+    "fire_knight": {
+      "cell_w": 116,
+      "cell_h": 80,
+      "foot_x": 58,
+      "foot_y": 78,
+      "clips": {
+        "idle": {
+          "key": "fire_knight_idle",
+          "frames": 6,
+          "fps": 8
+        },
+        "run": {
+          "key": "fire_knight_run",
+          "frames": 6,
+          "fps": 11
+        },
+        "attack1": {
+          "key": "fire_knight_attack1",
+          "frames": 7,
+          "fps": 13
+        },
+        "attack2": {
+          "key": "fire_knight_attack2",
+          "frames": 8,
+          "fps": 13
+        },
+        "hit": {
+          "key": "fire_knight_hit",
+          "frames": 4,
+          "fps": 10
+        },
+        "death": {
+          "key": "fire_knight_death",
+          "frames": 7,
+          "fps": 9
+        }
+      },
+      "portrait_key": "fire_knight_portrait"
+    },
+    "ground_monk": {
+      "cell_w": 96,
+      "cell_h": 46,
+      "foot_x": 48,
+      "foot_y": 44,
+      "clips": {
+        "idle": {
+          "key": "ground_monk_idle",
+          "frames": 6,
+          "fps": 8
+        },
+        "run": {
+          "key": "ground_monk_run",
+          "frames": 6,
+          "fps": 11
+        },
+        "attack1": {
+          "key": "ground_monk_attack1",
+          "frames": 6,
+          "fps": 12
+        },
+        "attack2": {
+          "key": "ground_monk_attack2",
+          "frames": 7,
+          "fps": 13
+        },
+        "hit": {
+          "key": "ground_monk_hit",
+          "frames": 4,
+          "fps": 10
+        },
+        "death": {
+          "key": "ground_monk_death",
+          "frames": 7,
+          "fps": 9
+        }
+      },
+      "portrait_key": "ground_monk_portrait"
+    },
+    "water_priestess": {
+      "cell_w": 116,
+      "cell_h": 53,
+      "foot_x": 58,
+      "foot_y": 51,
+      "clips": {
+        "idle": {
+          "key": "water_priestess_idle",
+          "frames": 6,
+          "fps": 8
+        },
+        "run": {
+          "key": "water_priestess_run",
+          "frames": 6,
+          "fps": 10
+        },
+        "attack1": {
+          "key": "water_priestess_attack1",
+          "frames": 6,
+          "fps": 12
+        },
+        "attack2": {
+          "key": "water_priestess_attack2",
+          "frames": 7,
+          "fps": 12
+        },
+        "hit": {
+          "key": "water_priestess_hit",
+          "frames": 4,
+          "fps": 10
+        },
+        "death": {
+          "key": "water_priestess_death",
+          "frames": 7,
+          "fps": 9
+        }
+      },
+      "portrait_key": "water_priestess_portrait"
+    },
+    "wind_hashashin": {
+      "cell_w": 116,
+      "cell_h": 60,
+      "foot_x": 58,
+      "foot_y": 58,
+      "clips": {
+        "idle": {
+          "key": "wind_hashashin_idle",
+          "frames": 6,
+          "fps": 9
+        },
+        "run": {
+          "key": "wind_hashashin_run",
+          "frames": 6,
+          "fps": 12
+        },
+        "attack1": {
+          "key": "wind_hashashin_attack1",
+          "frames": 6,
+          "fps": 14
+        },
+        "attack2": {
+          "key": "wind_hashashin_attack2",
+          "frames": 7,
+          "fps": 14
+        },
+        "hit": {
+          "key": "wind_hashashin_hit",
+          "frames": 4,
+          "fps": 10
+        },
+        "death": {
+          "key": "wind_hashashin_death",
+          "frames": 7,
+          "fps": 10
+        }
+      },
+      "portrait_key": "wind_hashashin_portrait"
+    },
+    "metal_bladekeeper": {
+      "cell_w": 112,
+      "cell_h": 80,
+      "foot_x": 56,
+      "foot_y": 78,
+      "clips": {
+        "idle": {
+          "key": "metal_bladekeeper_idle",
+          "frames": 6,
+          "fps": 8
+        },
+        "run": {
+          "key": "metal_bladekeeper_run",
+          "frames": 6,
+          "fps": 11
+        },
+        "attack1": {
+          "key": "metal_bladekeeper_attack1",
+          "frames": 6,
+          "fps": 13
+        },
+        "attack2": {
+          "key": "metal_bladekeeper_attack2",
+          "frames": 7,
+          "fps": 12
+        },
+        "hit": {
+          "key": "metal_bladekeeper_hit",
+          "frames": 4,
+          "fps": 10
+        },
+        "death": {
+          "key": "metal_bladekeeper_death",
+          "frames": 7,
+          "fps": 9
+        }
+      },
+      "portrait_key": "metal_bladekeeper_portrait"
+    },
+    "crystal_mauler": {
+      "cell_w": 116,
+      "cell_h": 80,
+      "foot_x": 58,
+      "foot_y": 78,
+      "clips": {
+        "idle": {
+          "key": "crystal_mauler_idle",
+          "frames": 6,
+          "fps": 7
+        },
+        "run": {
+          "key": "crystal_mauler_run",
+          "frames": 6,
+          "fps": 9
+        },
+        "attack1": {
+          "key": "crystal_mauler_attack1",
+          "frames": 6,
+          "fps": 11
+        },
+        "attack2": {
+          "key": "crystal_mauler_attack2",
+          "frames": 8,
+          "fps": 12
+        },
+        "hit": {
+          "key": "crystal_mauler_hit",
+          "frames": 4,
+          "fps": 10
+        },
+        "death": {
+          "key": "crystal_mauler_death",
+          "frames": 7,
+          "fps": 8
+        }
+      },
+      "portrait_key": "crystal_mauler_portrait"
+    },
+    "leaf_ranger": {
+      "cell_w": 116,
+      "cell_h": 65,
+      "foot_x": 58,
+      "foot_y": 63,
+      "clips": {
+        "idle": {
+          "key": "leaf_ranger_idle",
+          "frames": 6,
+          "fps": 8
+        },
+        "run": {
+          "key": "leaf_ranger_run",
+          "frames": 6,
+          "fps": 11
+        },
+        "attack1": {
+          "key": "leaf_ranger_attack1",
+          "frames": 6,
+          "fps": 13
+        },
+        "attack2": {
+          "key": "leaf_ranger_attack2",
+          "frames": 7,
+          "fps": 12
+        },
+        "hit": {
+          "key": "leaf_ranger_hit",
+          "frames": 4,
+          "fps": 10
+        },
+        "death": {
+          "key": "leaf_ranger_death",
+          "frames": 7,
+          "fps": 9
+        }
+      },
+      "portrait_key": "leaf_ranger_portrait"
+    },
+    "cthulu": {
+      "cell_w": 148,
+      "cell_h": 74,
+      "foot_x": 74,
+      "foot_y": 72,
+      "clips": {
+        "idle": {
+          "key": "cthulu_idle",
+          "frames": 6,
+          "fps": 7
+        },
+        "run": {
+          "key": "cthulu_run",
+          "frames": 6,
+          "fps": 8
+        },
+        "attack1": {
+          "key": "cthulu_attack1",
+          "frames": 6,
+          "fps": 10
+        },
+        "attack2": {
+          "key": "cthulu_attack2",
+          "frames": 7,
+          "fps": 11
+        },
+        "hit": {
+          "key": "cthulu_hit",
+          "frames": 4,
+          "fps": 9
+        },
+        "death": {
+          "key": "cthulu_death",
+          "frames": 7,
+          "fps": 8
+        }
+      },
+      "portrait_key": "cthulu_portrait"
+    },
+    "mecha_golem": {
+      "cell_w": 82,
+      "cell_h": 54,
+      "foot_x": 41,
+      "foot_y": 52,
+      "clips": {
+        "idle": {
+          "key": "mecha_golem_idle",
+          "frames": 4,
+          "fps": 6
+        },
+        "run": {
+          "key": "mecha_golem_run",
+          "frames": 6,
+          "fps": 8
+        },
+        "attack1": {
+          "key": "mecha_golem_attack1",
+          "frames": 6,
+          "fps": 10
+        },
+        "attack2": {
+          "key": "mecha_golem_attack2",
+          "frames": 7,
+          "fps": 10
+        },
+        "hit": {
+          "key": "mecha_golem_hit",
+          "frames": 4,
+          "fps": 9
+        },
+        "death": {
+          "key": "mecha_golem_death",
+          "frames": 7,
+          "fps": 8
+        }
+      },
+      "portrait_key": "mecha_golem_portrait"
+    },
+    "undead_exec": {
+      "cell_w": 116,
+      "cell_h": 80,
+      "foot_x": 58,
+      "foot_y": 78,
+      "clips": {
+        "idle": {
+          "key": "undead_exec_idle",
+          "frames": 4,
+          "fps": 6
+        },
+        "run": {
+          "key": "undead_exec_run",
+          "frames": 6,
+          "fps": 8
+        },
+        "attack1": {
+          "key": "undead_exec_attack1",
+          "frames": 6,
+          "fps": 11
+        },
+        "attack2": {
+          "key": "undead_exec_attack2",
+          "frames": 5,
+          "fps": 10
+        },
+        "hit": {
+          "key": "undead_exec_hit",
+          "frames": 2,
+          "fps": 10
+        },
+        "death": {
+          "key": "undead_exec_death",
+          "frames": 7,
+          "fps": 8
+        }
+      },
+      "portrait_key": "undead_exec_portrait"
+    },
+    "spirit_wisp": {
+      "cell_w": 32,
+      "cell_h": 28,
+      "foot_x": 16,
+      "foot_y": 26,
+      "clips": {
+        "idle": {
+          "key": "spirit_wisp_idle",
+          "frames": 4,
+          "fps": 8
+        },
+        "run": {
+          "key": "spirit_wisp_run",
+          "frames": 4,
+          "fps": 10
+        },
+        "attack1": {
+          "key": "spirit_wisp_attack1",
+          "frames": 4,
+          "fps": 10
+        },
+        "hit": {
+          "key": "spirit_wisp_hit",
+          "frames": 3,
+          "fps": 10
+        },
+        "death": {
+          "key": "spirit_wisp_death",
+          "frames": 3,
+          "fps": 9
+        }
+      },
+      "portrait_key": "spirit_wisp_portrait"
+    }
+  }
+}

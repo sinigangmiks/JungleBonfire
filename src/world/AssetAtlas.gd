@@ -45,6 +45,11 @@ var _v1531_vfx_tex: Texture2D = null
 var _v1531_vfx_meta: Dictionary = {}
 var _v1531_icons_tex: Texture2D = null
 var _v1531_icons_cache: Dictionary = {}
+var _v154_fighter_pages: Array[Texture2D] = []
+var _v154_fighter_meta: Dictionary = {}
+var _v154_banners_tex: Texture2D = null
+var _v154_banners_meta: Dictionary = {}
+var _v154_crest_cache: Dictionary = {}
 
 var crown_tex: ImageTexture = null
 var swords_tex: ImageTexture = null
@@ -1197,6 +1202,40 @@ func get_arena_manifest() -> Dictionary:
 	var err: Error = parser.parse(raw)
 	if err == OK and parser.data is Dictionary:
 		_arena_manifest = parser.data as Dictionary
+	# Merge v15.4.0 packed fighter atlas entries seamlessly into _arena_manifest
+	if _v154_fighter_meta.is_empty():
+		_load_v154_atlases()
+	var f_rects: Dictionary = _v154_fighter_meta.get("rects", {}) as Dictionary
+	var f_entries: Dictionary = _v154_fighter_meta.get("fighters", {}) as Dictionary
+	for fk_var in f_entries.keys():
+		var fid: String = str(fk_var)
+		var fd: Dictionary = f_entries[fk_var] as Dictionary
+		var src_clips: Dictionary = fd.get("clips", {}) as Dictionary
+		var out_clips: Dictionary = {}
+		for ck_var in src_clips.keys():
+			var cname: String = str(ck_var)
+			var cd: Dictionary = src_clips[ck_var] as Dictionary
+			var skey: String = str(cd.get("key", ""))
+			var r_d: Dictionary = f_rects.get(skey, {}) as Dictionary
+			out_clips[cname] = {
+				"packed_key": skey,
+				"page": int(r_d.get("page", 0)),
+				"x": float(r_d.get("x", 0)),
+				"y": float(r_d.get("y", 0)),
+				"w": float(r_d.get("w", 0)),
+				"h": float(r_d.get("h", 0)),
+				"frames": int(cd.get("frames", 1)),
+				"fps": float(cd.get("fps", 10.0)),
+			}
+		_arena_manifest[fid] = {
+			"packed_v154": true,
+			"cell_w": int(fd.get("cell_w", 64)),
+			"cell_h": int(fd.get("cell_h", 64)),
+			"foot_x": int(fd.get("foot_x", 32)),
+			"foot_y": int(fd.get("foot_y", 62)),
+			"portrait_key": str(fd.get("portrait_key", "")),
+			"clips": out_clips,
+		}
 	return _arena_manifest
 
 
@@ -1212,6 +1251,20 @@ func get_arena_portrait_tex(fighter_id: String) -> Texture2D:
 	if not (entry_var is Dictionary):
 		return null
 	var entry: Dictionary = entry_var as Dictionary
+	if bool(entry.get("packed_v154", false)):
+		var pkey: String = str(entry.get("portrait_key", ""))
+		var f_rects: Dictionary = _v154_fighter_meta.get("rects", {}) as Dictionary
+		if f_rects.has(pkey):
+			var rd: Dictionary = f_rects[pkey] as Dictionary
+			var pg_tex: Texture2D = get_v154_fighter_page_tex(int(rd.get("page", 0)))
+			if pg_tex != null:
+				var at := AtlasTexture.new()
+				at.atlas = pg_tex
+				at.region = Rect2(float(rd["x"]), float(rd["y"]), float(rd["w"]), float(rd["h"]))
+				at.filter_clip = true
+				_arena_portrait_cache[fighter_id] = at
+				return at
+		return null
 	var port_file: String = str(entry.get("portrait", ""))
 	if port_file.is_empty():
 		return null
@@ -1246,7 +1299,18 @@ func get_arena_clip_tex(fighter_id: String, clip_name: String) -> Texture2D:
 	var clip_var: Variant = clips[clip_name]
 	if not (clip_var is Dictionary):
 		return null
-	var clip_file: String = str((clip_var as Dictionary).get("file", ""))
+	var clip_d: Dictionary = clip_var as Dictionary
+	if bool(entry.get("packed_v154", false)):
+		var pg_tex: Texture2D = get_v154_fighter_page_tex(int(clip_d.get("page", 0)))
+		if pg_tex != null and float(clip_d.get("w", 0)) > 0.0:
+			var at := AtlasTexture.new()
+			at.atlas = pg_tex
+			at.region = Rect2(float(clip_d["x"]), float(clip_d["y"]), float(clip_d["w"]), float(clip_d["h"]))
+			at.filter_clip = true
+			_arena_clip_cache[ckey] = at
+			return at
+		return null
+	var clip_file: String = str(clip_d.get("file", ""))
 	if clip_file.is_empty():
 		return null
 	var full: String = V15_ARENA_DIR + clip_file
@@ -1393,6 +1457,78 @@ func _load_v1531_atlases() -> void:
 			if not _ui_icons.has(ikey):
 				_ui_icons[ikey] = iat
 
+	_load_v154_atlases()
+
+
+func _load_v154_atlases() -> void:
+	if _v154_fighter_pages.is_empty() and FileAccess.file_exists("res://assets/arena_kitbash/v154_fighters.json"):
+		var fd: Dictionary = _read_json_dict("res://assets/arena_kitbash/v154_fighters.json")
+		_v154_fighter_meta = fd
+		var pages_arr: Array = fd.get("pages", []) as Array
+		for pg_v in pages_arr:
+			var pg_name: String = str(pg_v)
+			var pg_tex: Texture2D = _load_tex("arena_kitbash/" + pg_name)
+			_v154_fighter_pages.append(pg_tex)
+	if _v154_banners_tex == null and FileAccess.file_exists("res://assets/arena_kitbash/v154_banners_props.json"):
+		_v154_banners_tex = _load_tex("arena_kitbash/v154_banners_props.png")
+		_v154_banners_meta = _read_json_dict("res://assets/arena_kitbash/v154_banners_props.json")
+
+
+func get_v154_fighter_page_tex(page_idx: int) -> Texture2D:
+	if _v154_fighter_pages.is_empty():
+		_load_v154_atlases()
+	if page_idx >= 0 and page_idx < _v154_fighter_pages.size():
+		return _v154_fighter_pages[page_idx]
+	return null
+
+
+func get_v154_fighter_meta() -> Dictionary:
+	if _v154_fighter_meta.is_empty():
+		_load_v154_atlases()
+	return _v154_fighter_meta
+
+
+func get_v154_banners_tex() -> Texture2D:
+	if _v154_banners_tex == null:
+		_load_v154_atlases()
+	return _v154_banners_tex
+
+
+func get_v154_banners_meta() -> Dictionary:
+	if _v154_banners_meta.is_empty():
+		_load_v154_atlases()
+	return _v154_banners_meta
+
+
+func get_v154_banner_rect(key: String) -> Rect2:
+	var rects: Dictionary = get_v154_banners_meta().get("rects", {}) as Dictionary
+	if not rects.has(key):
+		return Rect2()
+	var d: Dictionary = rects[key] as Dictionary
+	return Rect2(float(d["x"]), float(d["y"]), float(d["w"]), float(d["h"]))
+
+
+func get_v154_crest_tex(crest_idx: int) -> Texture2D:
+	var tex: Texture2D = get_v154_banners_tex()
+	if tex == null:
+		return null
+	var crests: Array = get_v154_banners_meta().get("crests", []) as Array
+	if crests.is_empty():
+		return null
+	var ci: int = posmod(crest_idx, crests.size())
+	if _v154_crest_cache.has(ci):
+		return _v154_crest_cache[ci] as Texture2D
+	var key: String = str(crests[ci])
+	var r: Rect2 = get_v154_banner_rect(key)
+	if r.size.x <= 1.0:
+		return null
+	var at := AtlasTexture.new()
+	at.atlas = tex
+	at.region = r
+	at.filter_clip = true
+	_v154_crest_cache[ci] = at
+	return at
+
 
 func get_v1531_stage_tex() -> Texture2D:
 	return _v1531_stage_tex
@@ -1436,14 +1572,20 @@ func get_archetype_icon(arch_id: String) -> Texture2D:
 			icon_key = "bow"
 		"berserker":
 			icon_key = "axe"
-		"cleric_knight":
+		"cleric_knight", "support_mage":
 			icon_key = "large_full_flask"
-		"shadow_lurker":
+		"shadow_lurker", "tiny_swarman":
 			icon_key = "scissors"
 		"warden":
 			icon_key = "wooden_shield"
-		"spellblade":
+		"tank_mage":
+			icon_key = "iron_armor"
+		"melee_mage", "spellblade":
 			icon_key = "sword"
+		"trap_controller":
+			icon_key = "nails"
+		"necro_summoner":
+			icon_key = "torch"
 	return get_rpg_icon(icon_key)
 
 

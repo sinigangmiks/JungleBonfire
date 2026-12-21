@@ -100,6 +100,10 @@ var _hud_b_fury: ProgressBar = null
 var _graphics_quality: int = 1
 var _round_lbl: Label = null
 var _base_round_text: String = "1v1 DUEL"
+var _team_a_strip_wrap: VBoxContainer = null
+var _team_b_strip_wrap: VBoxContainer = null
+var _team_a_strips: Array[Dictionary] = []
+var _team_b_strips: Array[Dictionary] = []
 var _timer_lbl: Label = null
 var _speed_btn: Button = null
 var _target_btn: Button = null
@@ -305,13 +309,26 @@ func launch_bout(mode: String, kid_a: int, kid_b: int, stake_id: String, hero_of
 	_apply_safe_margins()
 
 	var norm_mode: String = mode.strip_edges().to_lower()
-	if norm_mode != "1v1" and norm_mode != "4emp" and norm_mode != "8emp":
+	if not (norm_mode in ["1v1", "2v2", "3v3", "4v4", "emp_clash", "4emp", "8emp"]):
 		norm_mode = "1v1"
 	_selected_mode = norm_mode
 	_selected_stake = stake_id if ColiseumSystem.STAKES.has(stake_id) else "relic_trophy"
 
-	var seeds: Array[int] = _build_seed_order(kid_a, kid_b)
-	_bracket = ColiseumSystem.build_bracket(_sim, _selected_mode, seeds, _selected_stake, kid_a, kid_b, hero_off_a, hero_off_b)
+	if norm_mode in ["2v2", "3v3", "4v4", "emp_clash"]:
+		var tm: Dictionary = ColiseumSystem.build_team_match(_sim, norm_mode, kid_a, kid_b, _selected_stake, hero_off_a, hero_off_b)
+		_bracket = {
+			"mode": norm_mode,
+			"stake_id": _selected_stake,
+			"current_round": 0,
+			"current_match_idx": 0,
+			"rounds": 1,
+			"matches": [tm],
+			"champion": {},
+			"completed": false,
+		}
+	else:
+		var seeds: Array[int] = _build_seed_order(kid_a, kid_b)
+		_bracket = ColiseumSystem.build_bracket(_sim, _selected_mode, seeds, _selected_stake, kid_a, kid_b, hero_off_a, hero_off_b)
 	_last_results.clear()
 
 	var was_open: bool = _is_open
@@ -735,6 +752,18 @@ func _build_arena_view() -> void:
 	_hud_b_hp_lbl = hud_b["hp_lbl"] as Label
 	_hud_b_fury = hud_b["fury_bar"] as ProgressBar
 
+	# Compact stacked Team HP/Fury strips (visible only in 2v2 / 3v3 / 4v4 / Emp Clash!)
+	var strips_row := HBoxContainer.new()
+	strips_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	strips_row.add_theme_constant_override("separation", 12)
+	overlay.add_child(strips_row)
+	_team_a_strip_wrap = _build_team_strips(strips_row, true, _team_a_strips)
+	var strip_gap := Control.new()
+	strip_gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	strip_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	strips_row.add_child(strip_gap)
+	_team_b_strip_wrap = _build_team_strips(strips_row, false, _team_b_strips)
+
 	# Open middle spacer (MOUSE_FILTER_IGNORE so tap-to-aim goes straight to ArenaStageRect!)
 	var mid_spacer := Control.new()
 	mid_spacer.name = "MiddleTapSpacer"
@@ -984,14 +1013,16 @@ func _build_lobby_view() -> void:
 	close_top.pressed.connect(close_coliseum)
 	hdr.add_child(close_top)
 
-	# Mode selector
-	var mode_row := HBoxContainer.new()
-	mode_row.add_theme_constant_override("separation", 8)
-	mode_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	# Mode selector (wrapped cleanly for phone landscape safe areas)
+	var mode_row := HFlowContainer.new()
+	mode_row.add_theme_constant_override("h_separation", 6)
+	mode_row.add_theme_constant_override("v_separation", 6)
+	mode_row.alignment = FlowContainer.ALIGNMENT_CENTER
 	vb.add_child(mode_row)
-	for pair in [["1v1", "1v1 Duel"], ["4emp", "4-Empire Cup"], ["8emp", "8-Empire Cup"]]:
+	for pair in [["1v1", "1v1 Duel"], ["2v2", "2v2"], ["3v3", "3v3"], ["4v4", "4v4"], ["emp_clash", "Emp Clash"], ["4emp", "4-Emp Cup"], ["8emp", "8-Emp Cup"]]:
 		var m_id: String = str(pair[0])
-		var btn: Button = _make_btn(str(pair[1]), 136.0, 44.0, false, 13)
+		var min_bw: float = 74.0 if m_id in ["2v2", "3v3", "4v4"] else 104.0
+		var btn: Button = _make_btn(str(pair[1]), min_bw, 42.0, false, 12)
 		btn.pressed.connect(_on_select_mode.bind(m_id))
 		mode_row.add_child(btn)
 		_mode_btns[m_id] = btn
@@ -1620,8 +1651,16 @@ func _populate_walkout_card(is_gf: bool, cur_r: int, tot_r: int) -> void:
 		rlbl = "GRAND FINAL" if is_gf else ("SEMIFINAL" if (tot_r - cur_r == 1) else "QUARTERFINAL")
 	var arch_a: String = str(ColiseumSystem.pick_archetype(fa).get("label", "FIGHTER"))
 	var arch_b: String = str(ColiseumSystem.pick_archetype(fb).get("label", "FIGHTER"))
-	_walkout_round_lbl.text = rlbl
-	_walkout_vs_lbl.text = "%s (%s)  VS  %s (%s)" % [str(fa.get("name", "A")), arch_a, str(fb.get("name", "B")), arch_b]
+	var t_sz: int = int(_active_match.get("team_size", 1))
+	if t_sz > 1:
+		rlbl = "%dv%d %s" % [t_sz, t_sz, "EMPIRE CLASH" if str(_active_match.get("mode", "")) == "emp_clash" else "SQUAD BOUT"]
+		var syn_a: String = str(_active_match.get("synergy_a", "Warband"))
+		var syn_b: String = str(_active_match.get("synergy_b", "Warband"))
+		_walkout_round_lbl.text = rlbl
+		_walkout_vs_lbl.text = "%s (%s)  VS  %s (%s)" % [str(fa.get("kingdom_name", "A")), syn_a, str(fb.get("kingdom_name", "B")), syn_b]
+	else:
+		_walkout_round_lbl.text = rlbl
+		_walkout_vs_lbl.text = "%s (%s)  VS  %s (%s)" % [str(fa.get("name", "A")), arch_a, str(fb.get("name", "B")), arch_b]
 	_walkout_flavor_lbl.text = ColiseumSystem.build_walkout_flavor(str(_active_match.get("stake_id", _selected_stake)), fa, fb, rlbl)
 
 
@@ -1696,6 +1735,11 @@ func _refresh_lobby() -> void:
 		_lobby_note_lbl.text = "Single duel between your two chosen empire champions."
 		if _lobby_ladder_wrap != null:
 			_lobby_ladder_wrap.visible = false
+	elif _selected_mode in ["2v2", "3v3", "4v4", "emp_clash"]:
+		var lbl_m: String = "4v4 Empire vs Empire Clash" if _selected_mode == "emp_clash" else ("%s Squad Skirmish" % _selected_mode.to_upper())
+		_lobby_note_lbl.text = "%s · Weighted by each empire's Martial Tradition & banner crest." % lbl_m
+		if _lobby_ladder_wrap != null:
+			_lobby_ladder_wrap.visible = false
 	else:
 		if _selected_mode == "4emp":
 			_lobby_note_lbl.text = "4-Empire knockout cup: additional empires join automatically."
@@ -1731,8 +1775,11 @@ func _populate_fighter_card(
 	var relic_tag: String = " | Relic" if int(ch.get("relic_id", -1)) >= 0 else ""
 	var syn_tag: String = " (Stand-in)" if bool(ch.get("is_synthetic", false)) else ""
 	var hero_tag: String = (" · Hero %d/%d" % [hero_idx + 1, roster_sz]) if roster_sz > 1 else ""
-	meta_l.text = "%s%s%s\nLv.%d %s · %s\nHP %.0f · DMG %.0f · %dW-%dL%s" % [
+	var trad_str: String = str(ch.get("tradition_label", ""))
+	var trad_tag: String = (" · " + trad_str) if not trad_str.is_empty() else ""
+	meta_l.text = "%s%s%s%s\nLv.%d %s · %s\nHP %.0f · DMG %.0f · %dW-%dL%s" % [
 		str(ch.get("kingdom_name", "Empire")),
+		trad_tag,
 		syn_tag,
 		hero_tag,
 		int(ch.get("level", 1)),
@@ -1769,7 +1816,10 @@ func _prepare_arena_hud() -> void:
 
 	var cur_r: int = int(_bracket.get("current_round", 0)) + 1
 	var tot_r: int = maxi(1, int(_bracket.get("rounds", 1)))
-	if tot_r == 1:
+	var t_sz_h: int = int(_active_match.get("team_size", 1))
+	if t_sz_h > 1:
+		_base_round_text = "%dv%d CLASH" % [t_sz_h, t_sz_h]
+	elif tot_r == 1:
 		_base_round_text = "1v1 DUEL"
 	elif cur_r == tot_r:
 		_base_round_text = "GRAND FINAL"
@@ -1813,6 +1863,8 @@ func _refresh_arena_hud() -> void:
 		_hud_a_fury.value = float(st.get("a_fury", 0.0))
 	if _hud_b_fury != null:
 		_hud_b_fury.value = float(st.get("b_fury", 0.0))
+	_update_team_strips(st.get("team_a", []) as Array, _team_a_strip_wrap, _team_a_strips)
+	_update_team_strips(st.get("team_b", []) as Array, _team_b_strip_wrap, _team_b_strips)
 
 	var secs: int = maxi(0, int(floor(float(st.get("timer", 0.0)))))
 	_timer_lbl.text = "%02d:%02d" % [secs / 60, secs % 60]
@@ -1823,6 +1875,76 @@ func _refresh_arena_hud() -> void:
 		else:
 			_round_lbl.text = _base_round_text
 			_round_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
+
+
+func _build_team_strips(parent: HBoxContainer, is_left: bool, out_arr: Array[Dictionary]) -> VBoxContainer:
+	var vb := VBoxContainer.new()
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.custom_minimum_size = Vector2(184.0, 0.0)
+	vb.add_theme_constant_override("separation", 2)
+	vb.visible = false
+	parent.add_child(vb)
+	out_arr.clear()
+	for _i in range(4):
+		var box := PanelContainer.new()
+		box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		box.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(4, Color(0.06, 0.04, 0.028, 0.72), PixelTheme.COL_BORDER_SUBTLE, 0, 5.0, 2.0))
+		box.visible = false
+		vb.add_child(box)
+		var row := HBoxContainer.new()
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_theme_constant_override("separation", 4)
+		box.add_child(row)
+		var nm := Label.new()
+		nm.custom_minimum_size = Vector2(68.0, 0.0)
+		nm.clip_text = true
+		nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		nm.add_theme_font_size_override("font_size", 10)
+		nm.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
+		nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if is_left else HORIZONTAL_ALIGNMENT_RIGHT
+		var bar := ProgressBar.new()
+		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bar.custom_minimum_size = Vector2(76.0, 8.0)
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		bar.show_percentage = false
+		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bar.add_theme_stylebox_override("background", PixelTheme.make_bar_bg())
+		bar.add_theme_stylebox_override("fill", PixelTheme.make_bar_fill(PixelTheme.COL_EMERALD))
+		if is_left:
+			row.add_child(nm)
+			row.add_child(bar)
+		else:
+			row.add_child(bar)
+			row.add_child(nm)
+		out_arr.append({"box": box, "name": nm, "bar": bar})
+	return vb
+
+
+func _update_team_strips(list: Array, wrap: VBoxContainer, pool: Array[Dictionary]) -> void:
+	if wrap == null:
+		return
+	var show_team: bool = (list.size() > 1)
+	wrap.visible = show_team
+	if not show_team:
+		return
+	for i in range(pool.size()):
+		var slot: Dictionary = pool[i]
+		var box: Control = slot["box"] as Control
+		if i >= list.size():
+			box.visible = false
+			continue
+		var td: Dictionary = list[i] as Dictionary
+		box.visible = true
+		var nm: Label = slot["name"] as Label
+		var bar: ProgressBar = slot["bar"] as ProgressBar
+		var dead: bool = bool(td.get("dead", false))
+		nm.text = ("KO " if dead else "") + str(td.get("name", "Unit"))
+		nm.modulate = Color(0.6, 0.55, 0.5, 0.65) if dead else Color.WHITE
+		var mx: float = maxf(1.0, float(td.get("max_hp", 1.0)))
+		var hp: float = maxf(0.0, float(td.get("hp", 0.0)))
+		bar.max_value = mx
+		bar.value = hp
+		bar.add_theme_stylebox_override("fill", PixelTheme.make_bar_fill(_hp_color(hp / mx)))
 
 
 func _hp_color(ratio: float) -> Color:

@@ -38,11 +38,11 @@ void fragment() {
 	vec3 grade_col = clamp(grade_tint.rgb, vec3(0.0), vec3(1.0));
 
 	float sum_a = vig + parch_outer + parch_rim + top_a + bot_a + grade_a;
+	if (sum_a <= 0.002) {
+		discard;
+	}
 	float total_a = clamp(sum_a, 0.0, 0.66);
 
-	vec3 col = vig_col;
-	if (sum_a > 0.001) {
-		col = (vig_col * (vig + parch_outer) + parch_col * parch_rim + warm_top * top_a + cool_bot * bot_a + grade_col * grade_a) / sum_a;
-	}
+	vec3 col = (vig_col * (vig + parch_outer) + parch_col * parch_rim + warm_top * top_a + cool_bot * bot_a + grade_col * grade_a) / sum_a;
 	COLOR = vec4(col, total_a);
 }

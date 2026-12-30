@@ -304,8 +304,9 @@ func migrate_legacy_auto_if_needed() -> String:
 	meta["size_bytes"] = _get_file_size(dst_path)
 	meta["migrated_from"] = LEGACY_AUTO_SLOT + (".bak" if migrated_from_bak else "")
 	if not _write_meta_atomic(target_slot, meta):
-		append_boot_trace("legacy_auto meta write failed for %s (keeping legacy backup)" % target_slot)
-		return target_slot
+		append_boot_trace("legacy_auto meta write failed for %s (rolling back dst, keeping legacy)" % target_slot)
+		_remove_if_exists(dst_path)
+		return ""
 	# Archive legacy auto slot safely instead of deleting blindly.
 	var archive_ok: bool = true
 	if FileAccess.file_exists(auto_path):
@@ -316,12 +317,38 @@ func migrate_legacy_auto_if_needed() -> String:
 		var aerr: Error = DirAccess.rename_absolute(abs_auto, abs_mig)
 		archive_ok = (aerr == OK)
 		if not archive_ok:
-			append_boot_trace("legacy_auto archive rename failed (err %d); keeping backup" % aerr)
+			# Verify dst_path is intact before removing auto_path so next boot doesn't clone into another slot
+			if _verify_compressed_slot(dst_path) > 0:
+				DirAccess.remove_absolute(abs_auto)
+				archive_ok = not FileAccess.file_exists(auto_path)
+			append_boot_trace("legacy_auto archive rename failed (err %d); cleaned=%s" % [aerr, str(archive_ok)])
 	if archive_ok:
 		_remove_if_exists(auto_bak)
 		_remove_if_exists(get_meta_path(LEGACY_AUTO_SLOT))
 	append_boot_trace("migrated legacy auto%s -> %s" % [".bak" if migrated_from_bak else "", target_slot])
 	return target_slot
+
+
+func precheck_slot_readable(slot_id: String) -> bool:
+	if not _is_loadable_slot_id(slot_id):
+		return false
+	var path: String = get_slot_path(slot_id)
+	var bak_path: String = path + ".bak"
+	var p_exists: bool = FileAccess.file_exists(path)
+	var b_exists: bool = FileAccess.file_exists(bak_path)
+	if not p_exists and not b_exists:
+		return false
+	if p_exists and _verify_compressed_slot(path) > 0:
+		return true
+	if b_exists and _verify_compressed_slot(bak_path) > 0:
+		return true
+	if p_exists:
+		_quarantine_corrupt_slot(slot_id)
+	if b_exists:
+		_quarantine_corrupt_bak(slot_id)
+	if active_slot_id == slot_id and not has_realm_slot(slot_id):
+		active_slot_id = ""
+	return false
 
 
 func _get_effective_slot_bytes(slot_id: String) -> int:
@@ -598,47 +625,58 @@ func load_realm_slot_async(slot_id: String, sim_override: RefCounted = null, pro
 	var bak_existed: bool = FileAccess.file_exists(bak_path)
 	var env: Dictionary = await _read_compressed_slot_sliced_async(path, progress)
 	var used_bak: bool = false
-	if env.is_empty():
-		if primary_existed:
+	var fail_msg: String = "Save slot empty or unreadable."
+
+	# Validate primary envelope (gzip-valid primary with corrupt payload/grids must also fall back to .bak!)
+	var primary_valid: bool = false
+	var schema_ver: int = 2
+	var sim_data: Dictionary = {}
+	if not env.is_empty():
+		schema_ver = int(env.get("schema_version", 2))
+		var data_var: Variant = env.get("data", {})
+		if schema_ver < 1 or schema_ver > SAVE_SCHEMA_VERSION:
+			fail_msg = "Unsupported save schema (v%d)." % schema_ver
+		elif not (data_var is Dictionary) or (data_var as Dictionary).is_empty():
+			fail_msg = "Corrupt save payload."
 			_quarantine_corrupt_slot(slot_id)
-		if bak_existed:
-			if progress.is_valid():
-				progress.call(0.10, "Recovering backup save...")
-			env = await _read_compressed_slot_sliced_async(bak_path, progress)
-			used_bak = not env.is_empty()
-			if not used_bak:
+		elif not _has_valid_world_grids(data_var as Dictionary):
+			fail_msg = "Save missing required world grids."
+			_quarantine_corrupt_slot(slot_id)
+		else:
+			sim_data = data_var as Dictionary
+			primary_valid = true
+	elif primary_existed:
+		_quarantine_corrupt_slot(slot_id)
+
+	if not primary_valid and bak_existed:
+		if progress.is_valid():
+			progress.call(0.10, "Recovering backup save...")
+		var bak_env: Dictionary = await _read_compressed_slot_sliced_async(bak_path, progress)
+		if bak_env.is_empty():
+			_quarantine_corrupt_bak(slot_id)
+		else:
+			var b_ver: int = int(bak_env.get("schema_version", 2))
+			var b_data: Variant = bak_env.get("data", {})
+			if b_ver < 1 or b_ver > SAVE_SCHEMA_VERSION:
+				fail_msg = "Unsupported save schema (v%d)." % b_ver
+			elif not (b_data is Dictionary) or (b_data as Dictionary).is_empty():
+				fail_msg = "Corrupt save payload."
 				_quarantine_corrupt_bak(slot_id)
-	if env.is_empty():
+			elif not _has_valid_world_grids(b_data as Dictionary):
+				fail_msg = "Save missing required world grids."
+				_quarantine_corrupt_bak(slot_id)
+			else:
+				schema_ver = b_ver
+				sim_data = b_data as Dictionary
+				used_bak = true
+				primary_valid = true
+
+	if not primary_valid:
 		if active_slot_id == slot_id and not has_realm_slot(slot_id):
 			active_slot_id = ""
 		_loading_in_progress = false
 		load_completed.emit(false, {})
-		return {"ok": false, "msg": "Save slot empty or unreadable.", "data": {}}
-
-	var schema_ver: int = int(env.get("schema_version", 2))
-	if schema_ver < 1 or schema_ver > SAVE_SCHEMA_VERSION:
-		_loading_in_progress = false
-		load_completed.emit(false, {})
-		return {"ok": false, "msg": "Unsupported save schema (v%d)." % schema_ver, "data": {}}
-
-	var data_var: Variant = env.get("data", {})
-	if not (data_var is Dictionary) or (data_var as Dictionary).is_empty():
-		if used_bak:
-			_quarantine_corrupt_bak(slot_id)
-		else:
-			_quarantine_corrupt_slot(slot_id)
-		_loading_in_progress = false
-		load_completed.emit(false, {})
-		return {"ok": false, "msg": "Corrupt save payload.", "data": {}}
-	var sim_data: Dictionary = data_var as Dictionary
-	if not _has_valid_world_grids(sim_data):
-		if used_bak:
-			_quarantine_corrupt_bak(slot_id)
-		else:
-			_quarantine_corrupt_slot(slot_id)
-		_loading_in_progress = false
-		load_completed.emit(false, {})
-		return {"ok": false, "msg": "Save missing required world grids.", "data": {}}
+		return {"ok": false, "msg": fail_msg, "data": {}}
 	if schema_ver <= 3 and sim_data.has("cam_pos") and sim_data["cam_pos"] is Vector2:
 		sim_data["cam_pos"] = (sim_data["cam_pos"] as Vector2) * 1.2
 
@@ -697,39 +735,54 @@ func load_realm_slot(slot_id: String, sim_override: RefCounted = null) -> Dictio
 	var bak_existed: bool = FileAccess.file_exists(bak_path)
 	var env: Dictionary = _read_compressed_slot(path)
 	var used_bak: bool = false
-	if env.is_empty():
-		if primary_existed:
+	var fail_msg: String = "Save slot empty or unreadable."
+	var primary_valid: bool = false
+	var schema_ver: int = 2
+	var sim_data: Dictionary = {}
+
+	if not env.is_empty():
+		schema_ver = int(env.get("schema_version", 2))
+		var data_var: Variant = env.get("data", {})
+		if schema_ver < 1 or schema_ver > SAVE_SCHEMA_VERSION:
+			fail_msg = "Unsupported save schema (v%d)." % schema_ver
+		elif not (data_var is Dictionary) or (data_var as Dictionary).is_empty():
+			fail_msg = "Corrupt save payload."
 			_quarantine_corrupt_slot(slot_id)
-		if bak_existed:
-			env = _read_compressed_slot(bak_path)
-			used_bak = not env.is_empty()
-			if not used_bak:
+		elif not _has_valid_world_grids(data_var as Dictionary):
+			fail_msg = "Save missing required world grids."
+			_quarantine_corrupt_slot(slot_id)
+		else:
+			sim_data = data_var as Dictionary
+			primary_valid = true
+	elif primary_existed:
+		_quarantine_corrupt_slot(slot_id)
+
+	if not primary_valid and bak_existed:
+		var bak_env: Dictionary = _read_compressed_slot(bak_path)
+		if bak_env.is_empty():
+			_quarantine_corrupt_bak(slot_id)
+		else:
+			var b_ver: int = int(bak_env.get("schema_version", 2))
+			var b_data: Variant = bak_env.get("data", {})
+			if b_ver < 1 or b_ver > SAVE_SCHEMA_VERSION:
+				fail_msg = "Unsupported save schema (v%d)." % b_ver
+			elif not (b_data is Dictionary) or (b_data as Dictionary).is_empty():
+				fail_msg = "Corrupt save payload."
 				_quarantine_corrupt_bak(slot_id)
-	if env.is_empty():
-		load_completed.emit(false, {})
-		return {"ok": false, "msg": "Save slot empty or unreadable.", "data": {}}
+			elif not _has_valid_world_grids(b_data as Dictionary):
+				fail_msg = "Save missing required world grids."
+				_quarantine_corrupt_bak(slot_id)
+			else:
+				schema_ver = b_ver
+				sim_data = b_data as Dictionary
+				used_bak = true
+				primary_valid = true
 
-	var schema_ver: int = int(env.get("schema_version", 2))
-	if schema_ver < 1 or schema_ver > SAVE_SCHEMA_VERSION:
+	if not primary_valid:
+		if active_slot_id == slot_id and not has_realm_slot(slot_id):
+			active_slot_id = ""
 		load_completed.emit(false, {})
-		return {"ok": false, "msg": "Unsupported save schema (v%d)." % schema_ver, "data": {}}
-
-	var data_var: Variant = env.get("data", {})
-	if not (data_var is Dictionary):
-		if used_bak:
-			_quarantine_corrupt_bak(slot_id)
-		else:
-			_quarantine_corrupt_slot(slot_id)
-		load_completed.emit(false, {})
-		return {"ok": false, "msg": "Corrupt save payload.", "data": {}}
-	var sim_data: Dictionary = data_var as Dictionary
-	if not _has_valid_world_grids(sim_data):
-		if used_bak:
-			_quarantine_corrupt_bak(slot_id)
-		else:
-			_quarantine_corrupt_slot(slot_id)
-		load_completed.emit(false, {})
-		return {"ok": false, "msg": "Save missing required world grids.", "data": {}}
+		return {"ok": false, "msg": fail_msg, "data": {}}
 	if schema_ver <= 3 and sim_data.has("cam_pos") and sim_data["cam_pos"] is Vector2:
 		sim_data["cam_pos"] = (sim_data["cam_pos"] as Vector2) * 1.2
 

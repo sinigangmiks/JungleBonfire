@@ -2149,7 +2149,7 @@ func set_tile_biome(x: int, y: int, biome_id: int) -> void:
 	if cur_b == biome_id or cur_b == Biome.VOLCANO_LAVA or cur_b == Biome.VOLCANIC_ASH:
 		return
 	biomes[idx] = biome_id
-	var bc: Color = _biome_color(biome_id, elevation[idx], x, y, coast_dist[idx])
+	var bc: Color = _compute_shaded_tile_color(biome_id, elevation[idx], x, y, idx)
 	_tile_r[idx] = clampi(int(bc.r * 255.0), 0, 255)
 	_tile_g[idx] = clampi(int(bc.g * 255.0), 0, 255)
 	_tile_b[idx] = clampi(int(bc.b * 255.0), 0, 255)
@@ -2562,29 +2562,12 @@ func prepare_chunk_bake_async(progress: Callable = Callable()) -> void:
 	_tile_g.resize(total)
 	_tile_b.resize(total)
 
-	# Sliced RGB + NW directional hillshade & river wet-bank precomputation
+	# Sliced RGB + NW directional hillshade, dual-noise macro variation, auto-slope scree & river wet-bank
 	for y in range(map_h):
 		var row: int = y * map_w
-		var row_nw: int = maxi(y - 1, 0) * map_w
-		var row_se: int = mini(y + 1, map_h - 1) * map_w
 		for x in range(map_w):
 			var idx: int = row + x
-			var b: int = biomes[idx]
-			var e: float = elevation[idx]
-			var col: Color = _biome_color(b, e, x, y, coast_dist[idx])
-			if b != Biome.DEEP_OCEAN and b != Biome.SHALLOW_WATER and b != Biome.RIVER and b != Biome.VOLCANO_LAVA:
-				var e_nw: float = elevation[row_nw + maxi(x - 1, 0)]
-				var e_se: float = elevation[row_se + mini(x + 1, map_w - 1)]
-				var shade: float = clampf((e - e_nw) * 4.2 - (e_se - e) * 1.4, -0.22, 0.24)
-				col.r = clampf(col.r + shade, 0.0, 1.0)
-				col.g = clampf(col.g + shade, 0.0, 1.0)
-				col.b = clampf(col.b + shade, 0.0, 1.0)
-				if b == Biome.SNOW_PEAK and e_nw > e + 0.004:
-					col = col.lerp(Color(0.561, 0.663, 0.784), 0.50)
-				# Wet-soil darkened river bank tint
-				var near_riv: bool = (x > 0 and biomes[idx - 1] == Biome.RIVER) or (x < map_w - 1 and biomes[idx + 1] == Biome.RIVER) or (y > 0 and biomes[idx - map_w] == Biome.RIVER) or (y < map_h - 1 and biomes[idx + map_w] == Biome.RIVER)
-				if near_riv:
-					col = col.lerp(Color(0.18, 0.22, 0.14), 0.26)
+			var col: Color = _compute_shaded_tile_color(biomes[idx], elevation[idx], x, y, idx)
 			_tile_r[idx] = clampi(int(col.r * 255.0), 0, 255)
 			_tile_g[idx] = clampi(int(col.g * 255.0), 0, 255)
 			_tile_b[idx] = clampi(int(col.b * 255.0), 0, 255)
@@ -2623,28 +2606,12 @@ func _prepare_chunk_bake() -> void:
 	_tile_g.resize(total)
 	_tile_b.resize(total)
 
-	# Tight RGB byte precomputation (matching async hillshade & river wet-bank recipe)
+	# Tight RGB byte precomputation (shared Terrain3D-inspired hillshade, macro variation & slope scree recipe)
 	for y in range(map_h):
 		var row: int = y * map_w
-		var row_nw: int = maxi(y - 1, 0) * map_w
-		var row_se: int = mini(y + 1, map_h - 1) * map_w
 		for x in range(map_w):
 			var idx: int = row + x
-			var b: int = biomes[idx]
-			var e: float = elevation[idx]
-			var col: Color = _biome_color(b, e, x, y, coast_dist[idx])
-			if b != Biome.DEEP_OCEAN and b != Biome.SHALLOW_WATER and b != Biome.RIVER and b != Biome.VOLCANO_LAVA:
-				var e_nw: float = elevation[row_nw + maxi(x - 1, 0)]
-				var e_se: float = elevation[row_se + mini(x + 1, map_w - 1)]
-				var shade: float = clampf((e - e_nw) * 4.2 - (e_se - e) * 1.4, -0.22, 0.24)
-				col.r = clampf(col.r + shade, 0.0, 1.0)
-				col.g = clampf(col.g + shade, 0.0, 1.0)
-				col.b = clampf(col.b + shade, 0.0, 1.0)
-				if b == Biome.SNOW_PEAK and e_nw > e + 0.004:
-					col = col.lerp(Color(0.561, 0.663, 0.784), 0.50)
-				var near_riv: bool = (x > 0 and biomes[idx - 1] == Biome.RIVER) or (x < map_w - 1 and biomes[idx + 1] == Biome.RIVER) or (y > 0 and biomes[idx - map_w] == Biome.RIVER) or (y < map_h - 1 and biomes[idx + map_w] == Biome.RIVER)
-				if near_riv:
-					col = col.lerp(Color(0.18, 0.22, 0.14), 0.26)
+			var col: Color = _compute_shaded_tile_color(biomes[idx], elevation[idx], x, y, idx)
 			_tile_r[idx] = clampi(int(col.r * 255.0), 0, 255)
 			_tile_g[idx] = clampi(int(col.g * 255.0), 0, 255)
 			_tile_b[idx] = clampi(int(col.b * 255.0), 0, 255)
@@ -3108,6 +3075,46 @@ func _paint_single_tile_on_chunk(cim: Image, tx: int, ty: int) -> void:
 					1.0
 				)
 			)
+
+
+func _compute_shaded_tile_color(b: int, e: float, x: int, y: int, idx: int) -> Color:
+	var col: Color = _biome_color(b, e, x, y, coast_dist[idx])
+	if b == Biome.DEEP_OCEAN or b == Biome.SHALLOW_WATER or b == Biome.RIVER or b == Biome.VOLCANO_LAVA:
+		return col
+	var x_w: int = maxi(x - 1, 0)
+	var x_e: int = mini(x + 1, map_w - 1)
+	var row_nw: int = maxi(y - 1, 0) * map_w
+	var row_se: int = mini(y + 1, map_h - 1) * map_w
+	var e_nw: float = elevation[row_nw + x_w]
+	var e_se: float = elevation[row_se + x_e]
+	var shade: float = clampf((e - e_nw) * 4.2 - (e_se - e) * 1.4, -0.22, 0.24)
+	# Dual-noise rotated macro variation breaks large flat biome expanses (bake-time, zero GPU cost)
+	if _n_macro != null and (b == Biome.GRASSLAND or b == Biome.DESERT or b == Biome.SAVANNA or b == Biome.TUNDRA or b == Biome.HIGHLAND or b == Biome.RAINFOREST):
+		var rx: float = float(x) * 0.866 - float(y) * 0.500
+		var ry: float = float(x) * 0.500 + float(y) * 0.866
+		var mv: float = _n_macro.get_noise_2d(rx * 0.55 + 137.0, ry * 0.55 - 89.0)
+		var warm_shift: float = mv * 0.055
+		col.r = clampf(col.r + warm_shift * 0.9, 0.0, 1.0)
+		col.g = clampf(col.g + warm_shift * 0.55, 0.0, 1.0)
+		col.b = clampf(col.b - warm_shift * 0.45, 0.0, 1.0)
+	# Auto-slope exposed rock/scree tint on steep elevation gradients (with gentle height attenuation)
+	var row_c: int = y * map_w
+	var gx: float = absf(elevation[row_c + x_e] - elevation[row_c + x_w])
+	var gy: float = absf(elevation[row_se + x] - elevation[row_nw + x])
+	var slope: float = maxf(gx, gy)
+	if slope > 0.036 and b != Biome.SNOW_PEAK and b != Biome.SAND_BEACH:
+		var scree_w: float = clampf((slope - 0.036) * 7.5, 0.0, 0.42) * clampf(1.25 - maxf(0.0, e - 0.72) * 1.5, 0.45, 1.0)
+		var scree_col := Color(0.42, 0.41, 0.43) if b != Biome.DESERT and b != Biome.BADLANDS else Color(0.56, 0.42, 0.30)
+		col = col.lerp(scree_col, scree_w)
+	col.r = clampf(col.r + shade, 0.0, 1.0)
+	col.g = clampf(col.g + shade, 0.0, 1.0)
+	col.b = clampf(col.b + shade, 0.0, 1.0)
+	if b == Biome.SNOW_PEAK and e_nw > e + 0.004:
+		col = col.lerp(Color(0.561, 0.663, 0.784), 0.50)
+	var near_riv: bool = (x > 0 and biomes[idx - 1] == Biome.RIVER) or (x < map_w - 1 and biomes[idx + 1] == Biome.RIVER) or (y > 0 and biomes[idx - map_w] == Biome.RIVER) or (y < map_h - 1 and biomes[idx + map_w] == Biome.RIVER)
+	if near_riv:
+		col = col.lerp(Color(0.18, 0.22, 0.14), 0.26)
+	return col
 
 
 func _biome_color(b: int, e: float, x: int, y: int, cd: int) -> Color:

@@ -87,6 +87,9 @@ var _stake_desc_lbl: Label = null
 var _lobby_note_lbl: Label = null
 var _lobby_ladder_wrap: VBoxContainer = null
 var _lobby_ladder_pool: Dictionary = {}
+var _lobby_bracket_section: VBoxContainer = null
+var _pit_history_panel: PanelContainer = null
+var _pit_history_lbl: Label = null
 var _card_a_port: TextureRect = null
 var _card_a_bar: ColorRect = null
 var _card_a_name: Label = null
@@ -136,6 +139,7 @@ var _team_b_strips: Array[Dictionary] = []
 var _timer_lbl: Label = null
 var _speed_btn: Button = null
 var _target_btn: Button = null
+var _bless_btn: Button = null
 var _bolt_btn: Button = null
 var _lava_btn: Button = null
 var _ticker_panel: PanelContainer = null
@@ -351,6 +355,57 @@ func open_lobby() -> void:
 	_play_sfx("tap")
 	if not was_open:
 		coliseum_opened.emit()
+
+
+## Opens the Coliseum Lobby pre-loaded with a specific Empire (+ optional Hero) in Slot A
+## and their sworn Nemesis or active War rival in Slot B (one-tap Overworld-to-Coliseum bridge!).
+func open_lobby_for(kid: int, agent_id: int = -1) -> void:
+	_ensure_built()
+	_enforce_full_rect()
+	_refresh_kingdom_choices()
+	if not _kingdom_choices.is_empty():
+		var idx_a: int = _kingdom_choices.find(kid)
+		if idx_a >= 0:
+			_pick_idx_a = idx_a
+		var chosen_kid_a: int = _kingdom_choices[posmod(_pick_idx_a, _kingdom_choices.size())]
+		_hero_offset_a = 0
+		var nem_kid: int = -1
+		if agent_id >= 0 and _sim != null:
+			var roster_a: Array[Dictionary] = ColiseumSystem.get_empire_fighters(_sim, chosen_kid_a)
+			for ri in range(roster_a.size()):
+				if int(roster_a[ri].get("id", -1)) == agent_id:
+					_hero_offset_a = ri
+					break
+			var ag: Dictionary = _sim.get_agent_by_id(agent_id)
+			if not ag.is_empty():
+				var nem_id: int = int(ag.get("nemesis_id", -1))
+				if nem_id >= 0:
+					var nem_a: Dictionary = _sim.get_agent_by_id(nem_id)
+					if not nem_a.is_empty() and float(nem_a.get("hp", 0.0)) > 0.0:
+						nem_kid = int(nem_a.get("kingdom_id", -1))
+		# Pick Slot B: Nemesis's empire -> active WAR rival -> next distinct empire
+		var idx_b: int = -1
+		if nem_kid >= 0 and nem_kid != chosen_kid_a:
+			idx_b = _kingdom_choices.find(nem_kid)
+		if idx_b < 0 and _sim != null and chosen_kid_a >= 0:
+			for ci in range(_kingdom_choices.size()):
+				var ok_id: int = _kingdom_choices[ci]
+				if ok_id != chosen_kid_a and ok_id >= 0 and _sim.get_relation(chosen_kid_a, ok_id) == RealmWorldSim.Relation.WAR:
+					idx_b = ci
+					break
+		if idx_b < 0 and _kingdom_choices.size() > 1:
+			idx_b = posmod(_pick_idx_a + 1, _kingdom_choices.size())
+		if idx_b >= 0:
+			_pick_idx_b = idx_b
+			_hero_offset_b = 0
+		if agent_id >= 0:
+			_selected_mode = "1v1"
+			if _draft_mode != "manual":
+				_draft_mode = "manual"
+				_update_draft_btn_label()
+				draft_mode_changed.emit(_draft_mode)
+	_lobby_tab_mode = "setup"
+	open_lobby()
 
 
 func close_coliseum() -> void:
@@ -1043,10 +1098,10 @@ func _build_arena_view() -> void:
 	_target_btn.pressed.connect(_on_toggle_target)
 	_bottom_dock_wrap.add_child(_target_btn)
 
-	var bless_btn: Button = _make_btn("Bless", 76.0, 48.0)
-	bless_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bless_btn.pressed.connect(_on_intervention_pressed.bind("bless"))
-	_bottom_dock_wrap.add_child(bless_btn)
+	_bless_btn = _make_btn("Bless", 76.0, 48.0)
+	_bless_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bless_btn.pressed.connect(_on_intervention_pressed.bind("bless"))
+	_bottom_dock_wrap.add_child(_bless_btn)
 
 	_bolt_btn = _make_btn("Lightning", 92.0, 48.0)
 	_bolt_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1362,10 +1417,38 @@ func _build_lobby_view() -> void:
 	_stake_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	setup_vb.add_child(_stake_desc_lbl)
 
-	# Compact bracket ladder preview (lives on Bracket tab so 4v4 8T never crowds Setup!)
-	var lobby_ladder: Dictionary = _build_ladder_widget(vb)
+	# Bracket & Recent Pit History tab container (keeps Setup uncluttered on 960x540!)
+	_lobby_bracket_section = VBoxContainer.new()
+	_lobby_bracket_section.name = "LobbyBracketSection"
+	_lobby_bracket_section.add_theme_constant_override("separation", 8)
+	_lobby_bracket_section.visible = false
+	vb.add_child(_lobby_bracket_section)
+
+	var lobby_ladder: Dictionary = _build_ladder_widget(_lobby_bracket_section)
 	_lobby_ladder_wrap = lobby_ladder["wrap"] as VBoxContainer
 	_lobby_ladder_pool = lobby_ladder
+
+	_pit_history_panel = PanelContainer.new()
+	_pit_history_panel.name = "RecentPitHistoryPanel"
+	_pit_history_panel.add_theme_stylebox_override("panel", PixelTheme.make_subcard_box())
+	_pit_history_panel.visible = false
+	_lobby_bracket_section.add_child(_pit_history_panel)
+
+	var hist_vb := VBoxContainer.new()
+	hist_vb.add_theme_constant_override("separation", 4)
+	_pit_history_panel.add_child(hist_vb)
+
+	var hist_hdr: Label = _make_heading_label("RECENT PIT HISTORY", 13, PixelTheme.COL_GOLD, false)
+	hist_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hist_vb.add_child(hist_hdr)
+
+	_pit_history_lbl = Label.new()
+	_pit_history_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_pit_history_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_pit_history_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+	_pit_history_lbl.add_theme_constant_override("line_spacing", 3)
+	_pit_history_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
+	hist_vb.add_child(_pit_history_lbl)
 
 	# Sticky bottom action bar strictly OUTSIDE ScrollContainer — always visible & tappable!
 	_sticky_cta_bar = PanelContainer.new()
@@ -2059,6 +2142,7 @@ func _refresh_lobby() -> void:
 		var preview: Dictionary = ColiseumSystem.build_bracket(_sim, _selected_mode, seeds, _selected_stake, kid_a, kid_b, _hero_offset_a, _hero_offset_b)
 		_populate_ladder_widget(_lobby_ladder_pool, preview)
 	_update_draft_btn_label()
+	_refresh_pit_history()
 	_apply_lobby_tab_visibility()
 
 
@@ -2148,6 +2232,10 @@ func _prepare_arena_hud() -> void:
 
 
 func _refresh_hazard_highlights() -> void:
+	if _bless_btn != null:
+		var is_bless: bool = (_armed_tap_hazard == "bless")
+		_bless_btn.add_theme_stylebox_override("normal", PixelTheme.make_active_gold_btn_box() if is_bless else PixelTheme.make_normal_btn_box())
+		_bless_btn.add_theme_color_override("font_color", PixelTheme.COL_GOLD if is_bless else PixelTheme.COL_TEXT)
 	if _bolt_btn != null:
 		var is_bolt: bool = (_armed_tap_hazard == "lightning")
 		_bolt_btn.add_theme_stylebox_override("normal", PixelTheme.make_active_gold_btn_box() if is_bolt else PixelTheme.make_normal_btn_box())
@@ -2247,7 +2335,8 @@ func _build_team_strips(parent: HBoxContainer, is_left: bool, out_arr: Array[Dic
 	vb.visible = false
 	parent.add_child(vb)
 	out_arr.clear()
-	for _i in range(4):
+	# Only 3 squadmate strips (indices 1..3); slot-0 captain is already displayed in the top Captain HUD card!
+	for _i in range(3):
 		var box := PanelContainer.new()
 		box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		box.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(4, Color(0.06, 0.04, 0.028, 0.72), PixelTheme.COL_BORDER_SUBTLE, 0, 5.0, 2.0))
@@ -2285,17 +2374,20 @@ func _build_team_strips(parent: HBoxContainer, is_left: bool, out_arr: Array[Dic
 func _update_team_strips(list: Array, wrap: VBoxContainer, pool: Array[Dictionary]) -> void:
 	if wrap == null:
 		return
-	var show_team: bool = (list.size() > 1)
+	var sub_count: int = maxi(0, list.size() - 1)
+	var show_team: bool = (sub_count > 0)
 	wrap.visible = show_team
 	if not show_team:
 		return
+	# Skip index 0 (already shown in the large top Captain HUD card) to reclaim vertical arena sightline!
 	for i in range(pool.size()):
 		var slot: Dictionary = pool[i]
 		var box: Control = slot["box"] as Control
-		if i >= list.size():
+		var src_idx: int = i + 1
+		if src_idx >= list.size():
 			box.visible = false
 			continue
-		var td: Dictionary = list[i] as Dictionary
+		var td: Dictionary = list[src_idx] as Dictionary
 		box.visible = true
 		var nm: Label = slot["name"] as Label
 		var bar: ProgressBar = slot["bar"] as ProgressBar
@@ -2383,18 +2475,49 @@ func _on_cycle_hero(side: int, delta: int) -> void:
 	_refresh_lobby()
 
 
+func _refresh_pit_history() -> void:
+	if _pit_history_panel == null or _pit_history_lbl == null:
+		return
+	if _sim == null or _sim.weather_creed == null or _sim.weather_creed.coliseum_history.is_empty():
+		_pit_history_panel.visible = false
+		_pit_history_lbl.text = ""
+		return
+	var hist: Array = _sim.weather_creed.coliseum_history
+	var lines: Array[String] = []
+	var start_i: int = maxi(0, hist.size() - 4)
+	for i in range(hist.size() - 1, start_i - 1, -1):
+		var h: Dictionary = hist[i] as Dictionary
+		var yr: int = int(h.get("year", 1))
+		var w_kid: int = int(h.get("winner_kid", -1))
+		var l_kid: int = int(h.get("loser_kid", -1))
+		var w_k: Dictionary = _sim.get_kingdom(w_kid) if w_kid >= 0 else {}
+		var l_k: Dictionary = _sim.get_kingdom(l_kid) if l_kid >= 0 else {}
+		var w_nm: String = str(w_k.get("name", "Champion")) if not w_k.is_empty() else "Champion"
+		var l_nm: String = str(l_k.get("name", "Rival")) if not l_k.is_empty() else "Rival"
+		var diplo: String = str(h.get("diplomacy_outcome", ""))
+		var tag_s: String = (" · " + diplo.replace("_", " ").capitalize()) if not diplo.is_empty() else (" · Lethal" if bool(h.get("lethal", false)) else "")
+		lines.append("• Y%d [%s]: %s def. %s%s" % [yr, str(h.get("mode", "1v1")).to_upper(), w_nm, l_nm, tag_s])
+	_pit_history_lbl.text = "\n".join(lines)
+	_pit_history_panel.visible = not lines.is_empty()
+
+
 func _apply_lobby_tab_visibility() -> void:
 	var has_bracket: bool = (_selected_mode in ["4emp", "8emp", "2v2_4", "2v2_8", "3v3_4", "3v3_8", "4v4_4", "4v4_8"])
+	var has_history: bool = (_pit_history_panel != null and _pit_history_panel.visible)
+	var allow_second_tab: bool = has_bracket or has_history
 	if _lobby_tab_bracket_btn != null:
-		_lobby_tab_bracket_btn.visible = has_bracket
-		_lobby_tab_bracket_btn.disabled = not has_bracket
-	if not has_bracket:
+		_lobby_tab_bracket_btn.text = "Bracket" if has_bracket else "History"
+		_lobby_tab_bracket_btn.visible = allow_second_tab
+		_lobby_tab_bracket_btn.disabled = not allow_second_tab
+	if not allow_second_tab:
 		_lobby_tab_mode = "setup"
-	var show_bracket: bool = (has_bracket and _lobby_tab_mode == "bracket")
+	var show_bracket: bool = (allow_second_tab and _lobby_tab_mode == "bracket")
 	if _lobby_setup_section != null:
 		_lobby_setup_section.visible = not show_bracket
+	if _lobby_bracket_section != null:
+		_lobby_bracket_section.visible = show_bracket
 	if _lobby_ladder_wrap != null:
-		_lobby_ladder_wrap.visible = show_bracket
+		_lobby_ladder_wrap.visible = show_bracket and has_bracket
 	if _lobby_tab_setup_btn != null:
 		_lobby_tab_setup_btn.add_theme_stylebox_override("normal", PixelTheme.make_solid_gold_btn_box() if (not show_bracket) else PixelTheme.make_normal_btn_box())
 		_lobby_tab_setup_btn.add_theme_color_override("font_color", PixelTheme.COL_TEXT_DARK if (not show_bracket) else PixelTheme.COL_TEXT)
@@ -2444,7 +2567,7 @@ func _on_toggle_speed() -> void:
 
 
 func _on_intervention_pressed(kind: String) -> void:
-	if kind == "lightning" or kind == "lava_vent":
+	if kind == "bless" or kind == "lightning" or kind == "lava_vent":
 		_armed_tap_hazard = kind
 		_refresh_hazard_highlights()
 	if _arena_node == null or not is_instance_valid(_arena_node):
@@ -2525,6 +2648,20 @@ func _on_arena_sfx_event(sfx_key: String, world_x: float, vol_db: float) -> void
 	if _audio == null:
 		return
 	var pan: float = clampf((world_x - 320.0) / 260.0, -0.85, 0.85)
+	if sfx_key == "ko_boom":
+		if _audio.has_method("set_music_duck"):
+			_audio.set_music_duck(-6.0, 0.55)
+		if _audio.has_method("play_sfx"):
+			_audio.play_sfx("ko_boom", pan, vol_db, true)
+		else:
+			_audio.play("ko_boom")
+		return
+	if sfx_key == "coliseum_victory":
+		if _audio.has_method("play_sfx"):
+			_audio.play_sfx("coliseum_victory", pan, vol_db, true)
+		else:
+			_audio.play("coliseum_victory")
+		return
 	if sfx_key == "ko_cheer":
 		if _audio.has_method("play_sfx"):
 			_audio.play_sfx("crowd_cheer", pan, vol_db, true)
@@ -2544,7 +2681,8 @@ func _on_arena_match_finished(summary: Dictionary) -> void:
 	var result: Dictionary = ColiseumSystem.apply_match_fallout(_sim, payload)
 	var win_mvp: Dictionary = summary.get("winner", {}) as Dictionary
 	var lose_mvp: Dictionary = summary.get("loser", {}) as Dictionary
-	_bracket = ColiseumSystem.advance_bracket(_bracket, w_side, win_mvp, lose_mvp, bool(payload.get("lethal", false)))
+	var dead_w_ids: Array = summary.get("dead_winner_ids", []) as Array
+	_bracket = ColiseumSystem.advance_bracket(_bracket, w_side, win_mvp, lose_mvp, bool(payload.get("lethal", false)), dead_w_ids)
 	_last_results.append(result)
 	_last_fallout_summary = summary.duplicate(true)
 	_last_fallout_result = result.duplicate(true)
@@ -2560,11 +2698,10 @@ func _on_arena_match_finished(summary: Dictionary) -> void:
 	_apply_safe_margins()
 	_populate_fallout_view(summary, payload, result)
 	_show_view("fallout")
-	_play_sfx("ko_boom")
 	if _audio != null and _audio.has_method("set_music_context"):
 		_audio.set_music_context("victory")
 		if _audio.has_method("set_music_duck"):
-			_audio.set_music_duck(-3.0, 0.35)
+			_audio.set_music_duck(-2.5, 0.30)
 	fallout_applied.emit(result)
 
 

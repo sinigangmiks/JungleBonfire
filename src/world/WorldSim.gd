@@ -332,6 +332,7 @@ var capital_pos_map: Dictionary = {}
 var truce_years: Dictionary = {} # "min_max" -> years remaining
 
 var border_image: Image = null
+var border_frontier_image: Image = null
 var border_dirty: bool = true
 var border_version: int = 0
 var diplomacy_version: int = 0
@@ -380,6 +381,7 @@ var _agent_idx_by_id: Dictionary = {}
 var _hash_buckets: Array = []
 var _dirty_buckets: Array[int] = []
 var _border_buf: PackedByteArray = PackedByteArray()
+var _border_frontier_buf: PackedByteArray = PackedByteArray()
 var _border_slice_active: bool = false
 var _border_slice_y: int = 0
 var _border_slice_r: PackedByteArray = PackedByteArray()
@@ -422,6 +424,9 @@ func _ensure_world_sized_buffers() -> void:
 	var b_len: int = world.map_w * world.map_h * 4
 	if _border_buf.size() != b_len:
 		_border_buf.resize(b_len)
+	var f_len: int = world.map_w * world.map_h
+	if _border_frontier_buf.size() != f_len:
+		_border_frontier_buf.resize(f_len)
 	_border_slice_active = false
 	_border_slice_y = 0
 
@@ -591,6 +596,8 @@ func release_world_memory() -> void:
 	_road_prune_cooldown = 0.0
 	_sim_frame_accum = 0.0
 	border_image = null
+	border_frontier_image = null
+	_border_frontier_buf.clear()
 	_mark_all_dirty()
 
 
@@ -721,6 +728,8 @@ func _reset_sim_state() -> void:
 
 	border_image = Image.create(world.map_w, world.map_h, false, Image.FORMAT_RGBA8)
 	border_image.fill(Color(0, 0, 0, 0))
+	border_frontier_image = Image.create(world.map_w, world.map_h, false, Image.FORMAT_L8)
+	border_frontier_image.fill(Color(0, 0, 0, 1))
 	_border_slice_active = false
 	_border_slice_y = 0
 	_mark_all_dirty()
@@ -1564,6 +1573,56 @@ func _ensure_agent_brain_fields(ad: Dictionary) -> void:
 		ad["stagger_t"] = 0.0
 	if not ad.has("rally_cd"):
 		ad["rally_cd"] = 0.0
+	if not ad.has("cooldown"):
+		ad["cooldown"] = 0.0
+	if not ad.has("atk_timer"):
+		ad["atk_timer"] = 0.0
+	if not ad.has("flash"):
+		ad["flash"] = 0.0
+	if not ad.has("speed"):
+		ad["speed"] = 36.0 if (role == "soldier" or is_hero) else 28.0
+	if not ad.has("anim_state"):
+		ad["anim_state"] = "walk"
+	if not ad.has("combat_target_id"):
+		ad["combat_target_id"] = -1
+	if not ad.has("dmg"):
+		ad["dmg"] = 14.0 if is_hero else (8.0 if role == "soldier" else 4.0)
+	if not ad.has("kills"):
+		ad["kills"] = 0
+	if not ad.has("level"):
+		ad["level"] = 1
+	if not ad.has("is_hero"):
+		ad["is_hero"] = is_hero
+	if not ad.has("role"):
+		ad["role"] = role
+	if not ad.has("race"):
+		ad["race"] = race
+	if not ad.has("kingdom_id"):
+		ad["kingdom_id"] = -1
+	if not ad.has("species"):
+		ad["species"] = sp_id
+	if not ad.has("prev_pos") or not (ad["prev_pos"] is Vector2):
+		ad["prev_pos"] = ad.get("pos", Vector2.ZERO)
+	if not ad.has("target") or not (ad["target"] is Vector2):
+		ad["target"] = ad.get("pos", Vector2.ZERO)
+	if not ad.has("facing") or not (ad["facing"] is Vector2):
+		ad["facing"] = Vector2.RIGHT
+	if not ad.has("traits") or not (ad["traits"] is Array):
+		ad["traits"] = traits
+	if not ad.has("think_timer"):
+		ad["think_timer"] = 0.0
+	if not ad.has("passive_timer"):
+		ad["passive_timer"] = 1.5
+	if not ad.has("xp"):
+		ad["xp"] = 0
+	if not ad.has("mood"):
+		ad["mood"] = "Calm"
+	if not ad.has("city_id"):
+		ad["city_id"] = -1
+	if not ad.has("id"):
+		ad["id"] = aid
+	if not ad.has("last_tick_t"):
+		ad["last_tick_t"] = total_sim_time
 
 
 func _pick_agent_species(race: int, role: String, is_hero: bool, is_captain: bool) -> String:
@@ -1838,15 +1897,16 @@ func _step_fast_internal(dt: float, is_fast: bool) -> void:
 		_road_prune_cooldown = maxf(0.0, _road_prune_cooldown - dt)
 
 	for c: Dictionary in cities:
-		var st: float = float(c["siege_timer"])
+		var st: float = float(c.get("siege_timer", 0.0))
 		if st > 0.0:
 			st = maxf(0.0, st - dt)
 			c["siege_timer"] = st
 			c["under_siege"] = (st > 0.0)
-		elif bool(c["under_siege"]):
+		elif bool(c.get("under_siege", false)):
 			c["under_siege"] = false
-		if float(c["siege_flash"]) > 0.0:
-			c["siege_flash"] = maxf(0.0, float(c["siege_flash"]) - dt * 1.4)
+		var sf: float = float(c.get("siege_flash", 0.0))
+		if sf > 0.0:
+			c["siege_flash"] = maxf(0.0, sf - dt * 1.4)
 
 	# Stagger heavy systems across tick buckets so economy, diplomacy, and road pruning never spike on the same tick!
 	var did_heavy_tick: bool = false
@@ -2933,7 +2993,7 @@ func is_open_water(tx: int, ty: int) -> bool:
 	return world.is_open_water(tx, ty)
 
 
-func _load_ships_from_dict(d: Dictionary, need_rescale: bool, world_scale: float) -> void:
+func _load_ships_from_dict(d: Dictionary, need_rescale: bool, world_scale_x: float, world_scale_y: float = -1.0) -> void:
 	ships.clear()
 	_ship_name_used.clear()
 	_next_ship_id = maxi(0, int(d.get("next_ship_id", 0)))
@@ -2941,6 +3001,8 @@ func _load_ships_from_dict(d: Dictionary, need_rescale: bool, world_scale: float
 		return
 	var max_wx: float = float(world.world_w_px) - 8.0
 	var max_wy: float = float(world.world_h_px) - 8.0
+	var sc_x: float = world_scale_x if need_rescale else 1.0
+	var sc_y: float = (world_scale_y if world_scale_y > 0.0 else world_scale_x) if need_rescale else 1.0
 	for sv in (d["ships"] as Array):
 		if ships.size() >= MAX_SHIPS_TOTAL:
 			break
@@ -2949,14 +3011,13 @@ func _load_ships_from_dict(d: Dictionary, need_rescale: bool, world_scale: float
 		var sd: Dictionary = (sv as Dictionary).duplicate(true)
 		if not (sd.get("pos", null) is Vector2):
 			continue
-		var sc_s: float = world_scale if need_rescale else 1.0
 		for skey: String in ["pos", "prev_pos", "dest"]:
 			if sd.has(skey) and sd[skey] is Vector2:
 				var raw_sp: Vector2 = sd[skey] as Vector2
 				if not (is_finite(raw_sp.x) and is_finite(raw_sp.y)):
 					sd[skey] = Vector2(max_wx * 0.5, max_wy * 0.5)
 				else:
-					var sp_n: Vector2 = raw_sp * sc_s
+					var sp_n := Vector2(raw_sp.x * sc_x, raw_sp.y * sc_y)
 					sd[skey] = Vector2(clampf(sp_n.x, 8.0, max_wx), clampf(sp_n.y, 8.0, max_wy))
 		var st_i: Vector2i = world.world_to_tile(sd["pos"] as Vector2)
 		if not world.is_water(st_i.x, st_i.y):
@@ -3520,20 +3581,20 @@ func _tick_caravans(dt: float) -> void:
 		cv["prev_pos"] = pos
 		var diff: Vector2 = dest - pos
 		if diff.length() <= 24.0:
-			var k1: Dictionary = get_kingdom(int(cv["kid"]))
-			var k2: Dictionary = get_kingdom(int(cv["dest_kid"]))
+			var k1: Dictionary = get_kingdom(int(cv.get("kid", -1)))
+			var k2: Dictionary = get_kingdom(int(cv.get("dest_kid", -1)))
 			if not k1.is_empty():
-				k1["gold"] = float(k1["gold"]) + 18.0
+				k1["gold"] = float(k1.get("gold", 0.0)) + 18.0
 			if not k2.is_empty():
-				k2["gold"] = float(k2["gold"]) + 14.0
-				k2["food"] = float(k2["food"]) + 10.0
+				k2["gold"] = float(k2.get("gold", 0.0)) + 14.0
+				k2["food"] = float(k2.get("food", 0.0)) + 10.0
 			caravans.remove_at(i)
 		else:
 			var dir: Vector2 = diff.normalized()
 			var cur_ct: Vector2i = world.world_to_tile(pos)
-			var is_boat: bool = (str(cv["kind"]) == "boat")
+			var is_boat: bool = (str(cv.get("kind", "cart")) == "boat")
 			var on_road_cv: bool = (not is_boat) and _is_tile_road_or_bridge(cur_ct.x, cur_ct.y)
-			var spd: float = float(cv["speed"]) * (1.35 if on_road_cv else 1.0)
+			var spd: float = float(cv.get("speed", 46.0 if is_boat else 32.0)) * (1.35 if on_road_cv else 1.0)
 			var steer_dir: Vector2 = dir
 			if (not is_boat) and diff.length() > 48.0:
 				steer_dir = _bias_caravan_toward_road(pos, dir)
@@ -3917,7 +3978,18 @@ func apply_deferred_impact(kind: String, pos: Vector2, radius: float) -> void:
 		world_event_fx.emit("meteor", pos, Color(1.0, 0.56, 0.18))
 
 
-func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bool = false) -> Dictionary:
+func cast_power(power_id: String, world_pos: Vector2, charge_or_instant: Variant = 1.0, charge_mult_arg: float = 1.0) -> Dictionary:
+	var apply_instant_if_no_fx: bool = false
+	var charge_mult: float = 1.0
+	if charge_or_instant is bool:
+		apply_instant_if_no_fx = bool(charge_or_instant)
+		if is_finite(charge_mult_arg):
+			charge_mult = clampf(charge_mult_arg, 1.0, 2.4)
+	elif charge_or_instant is float or charge_or_instant is int:
+		var raw_cm: float = float(charge_or_instant)
+		if is_finite(raw_cm):
+			charge_mult = clampf(raw_cm, 1.0, 2.4)
+	var cm01: float = clampf((charge_mult - 1.0) / 1.4, 0.0, 1.0)
 	var clamped_wp := Vector2(
 		clampf(world_pos.x, 16.0, float(world.world_w_px) - 16.0),
 		clampf(world_pos.y, 16.0, float(world.world_h_px) - 16.0)
@@ -3927,8 +3999,9 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 
 	match power_id:
 		"meteor_shower":
-			var shower_r: float = 115.0
-			var cnt: int = rng.randi_range(6, 8)
+			var shower_r: float = 115.0 * lerpf(1.0, 1.45, cm01)
+			var cnt: int = clampi(int(round(float(rng.randi_range(6, 8)) * lerpf(1.0, 1.75, cm01))), 6, 14)
+			var sub_r: float = 52.0 * lerpf(1.0, 1.35, cm01)
 			var subs: Array[Dictionary] = []
 			for i in range(cnt):
 				var ang: float = rng.randf() * TAU
@@ -3937,45 +4010,47 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 					clampf(clamped_wp.x + cos(ang) * dist_r, 24.0, float(world.world_w_px) - 24.0),
 					clampf(clamped_wp.y + sin(ang) * dist_r, 24.0, float(world.world_h_px) - 24.0)
 				)
-				var dly: float = float(i) * rng.randf_range(0.11, 0.19)
-				subs.append({"pos": ip, "delay": dly, "radius": 52.0})
+				var dly: float = float(i) * rng.randf_range(0.10, 0.17)
+				subs.append({"pos": ip, "delay": dly, "radius": sub_r})
 			var pcol := Color(1.0, 0.48, 0.20)
 			pre_impact_cue.emit("meteor_shower", clamped_wp, shower_r, 0.3)
-			_emit_power_fx("meteor_shower", clamped_wp, shower_r, pcol, cnt, Vector2(-1, -1), 0.0, subs)
+			_emit_power_fx("meteor_shower", clamped_wp, shower_r, pcol, cnt, Vector2(-1, -1), 0.0, subs, charge_mult)
 			if apply_instant_if_no_fx:
 				for si: Dictionary in subs:
 					apply_deferred_impact("meteor", si["pos"] as Vector2, float(si["radius"]))
-			weather_creed.record_power_cast(self, "meteor_shower", clamped_wp, 1.0)
+			weather_creed.record_power_cast(self, "meteor_shower", clamped_wp, charge_mult)
 			_log("Y%d: Meteor shower tore across the sky!" % year, pcol, clamped_wp, "ember")
-			return {"ok": true, "msg": "Meteor Shower!", "color": pcol, "city_id": -1}
+			return {"ok": true, "msg": "Meteor Shower!" if charge_mult < 1.25 else "Cataclysmic Meteors (%.1fx)!" % charge_mult, "color": pcol, "city_id": -1}
 
 		"lightning":
-			pre_impact_cue.emit("lightning", clamped_wp, 46.0, 0.3)
+			var l_rad: float = 46.0 * lerpf(1.0, 1.65, cm01)
+			pre_impact_cue.emit("lightning", clamped_wp, l_rad, 0.3)
 			if world.in_bounds(base_tile.x, base_tile.y):
 				world.stamp_scorch(base_tile.x, base_tile.y)
 				atlas_dirty = true
-			_damage_units_aoe(clamped_wp, 46.0, 95.0, 52.0, 25.0, false, -1, "Survived Sky-Bolt")
+			_damage_units_aoe(clamped_wp, l_rad, 95.0 * charge_mult, 52.0 * lerpf(1.0, 1.4, cm01), 25.0 * charge_mult, false, -1, "Survived Sky-Bolt")
 			var lcol := Color(0.45, 0.88, 1.0)
-			_emit_power_fx("lightning", clamped_wp, 46.0, lcol, 1)
-			weather_creed.record_power_cast(self, "lightning", clamped_wp, 1.0)
+			_emit_power_fx("lightning", clamped_wp, l_rad, lcol, 1, Vector2(-1, -1), 0.0, [], charge_mult)
+			weather_creed.record_power_cast(self, "lightning", clamped_wp, charge_mult)
 			_log("Y%d: Sky-bolt smote the realm!" % year, lcol, clamped_wp, "storm")
-			return {"ok": true, "msg": "Lightning Strike!", "color": lcol, "city_id": -1}
+			return {"ok": true, "msg": "Lightning Strike!" if charge_mult < 1.25 else "Thunderbolt (%.1fx)!" % charge_mult, "color": lcol, "city_id": -1}
 
 		"quake":
-			pre_impact_cue.emit("quake", clamped_wp, 130.0, 0.3)
-			_damage_units_aoe(clamped_wp, 130.0, 24.0, 110.0, 45.0, false, -1, "Survived Quake")
+			var q_rad: float = 130.0 * lerpf(1.0, 1.50, cm01)
+			pre_impact_cue.emit("quake", clamped_wp, q_rad, 0.3)
+			_damage_units_aoe(clamped_wp, q_rad, 24.0 * charge_mult, 110.0 * lerpf(1.0, 1.45, cm01), 45.0 * charge_mult, false, -1, "Survived Quake")
 			var qcol := Color(0.78, 0.56, 0.34)
-			_emit_power_fx("quake", clamped_wp, 130.0, qcol, 1)
-			weather_creed.record_power_cast(self, "quake", clamped_wp, 1.0)
+			_emit_power_fx("quake", clamped_wp, q_rad, qcol, 1, Vector2(-1, -1), 0.0, [], charge_mult)
+			weather_creed.record_power_cast(self, "quake", clamped_wp, charge_mult)
 			_log("Y%d: Great earthquake shook the continent!" % year, qcol, clamped_wp, "flame")
-			return {"ok": true, "msg": "Earthquake!", "color": qcol, "city_id": -1}
+			return {"ok": true, "msg": "Earthquake!" if charge_mult < 1.25 else "Continental Quake (%.1fx)!" % charge_mult, "color": qcol, "city_id": -1}
 
 		"storm":
-			set_weather_state((weather_creed.weather_state + 1) % 6, 30.0)
+			set_weather_state((weather_creed.weather_state + 1) % 6, 30.0 * lerpf(1.0, 1.5, cm01))
 			var wlabel: String = weather_creed.get_weather_name()
 			var scol := Color(0.56, 0.78, 1.0)
-			_emit_power_fx("storm", clamped_wp, 160.0, scol, 1)
-			weather_creed.record_power_cast(self, "storm", clamped_wp, 1.0)
+			_emit_power_fx("storm", clamped_wp, 160.0 * lerpf(1.0, 1.35, cm01), scol, 1, Vector2(-1, -1), 0.0, [], charge_mult)
+			weather_creed.record_power_cast(self, "storm", clamped_wp, charge_mult)
 			_log("Y%d: Weather shifted to %s." % [year, wlabel], scol, clamped_wp, "storm")
 			return {"ok": true, "msg": wlabel, "color": scol, "city_id": -1}
 
@@ -3983,20 +4058,21 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 			var gk: Dictionary = _find_kingdom_near(clamped_wp)
 			if gk.is_empty():
 				return {"ok": false, "msg": "No living kingdom found.", "color": Color(0.72, 0.70, 0.65), "city_id": -1}
-			gk["food"] = float(gk["food"]) + 120.0
-			gk["gold"] = float(gk["gold"]) + 120.0
-			gk["wood"] = float(gk["wood"]) + 60.0
+			gk["food"] = float(gk["food"]) + 120.0 * charge_mult
+			gk["gold"] = float(gk["gold"]) + 120.0 * charge_mult
+			gk["wood"] = float(gk["wood"]) + 60.0 * charge_mult
 			var gwp: Vector2 = capital_pos_map.get(int(gk["id"]), clamped_wp) as Vector2
 			var heal_p: Vector2 = clamped_wp if gwp.distance_to(clamped_wp) > 200.0 else gwp
-			_heal_units_and_cities(heal_p, 120.0, 55.0, 75.0, "Touched by Solar Blessing", "Inspired")
+			var g_rad: float = 120.0 * lerpf(1.0, 1.50, cm01)
+			_heal_units_and_cities(heal_p, g_rad, 55.0 * charge_mult, 75.0 * charge_mult, "Touched by Solar Blessing", "Inspired")
 			var gcol := Color(1.0, 0.86, 0.36)
-			_emit_power_fx("golden_age", clamped_wp, 120.0, gcol, 1)
-			weather_creed.record_power_cast(self, "golden_age", clamped_wp, 1.0)
+			_emit_power_fx("golden_age", clamped_wp, g_rad, gcol, 1, Vector2(-1, -1), 0.0, [], charge_mult)
+			weather_creed.record_power_cast(self, "golden_age", clamped_wp, charge_mult)
 			_log("Y%d: Golden Age blessed %s!" % [year, str(gk["name"])], gcol, clamped_wp, "crown")
 			return {"ok": true, "msg": "Blessed %s!" % str(gk["name"]), "color": gcol, "city_id": int(gk["capital_id"])}
 
 		"bloom":
-			var rad_b: int = 22
+			var rad_b: int = clampi(int(round(22.0 * lerpf(1.0, 1.45, cm01))), 22, 34)
 			var cleansed: int = 0
 			for dy in range(-rad_b, rad_b + 1):
 				for dx in range(-rad_b, rad_b + 1):
@@ -4013,9 +4089,9 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 						atlas_dirty = true
 						minimap_dirty = true
 			var planted: int = 0
-			var target_trees: int = rng.randi_range(4, 7)
+			var target_trees: int = clampi(int(round(float(rng.randi_range(4, 7)) * lerpf(1.0, 1.75, cm01))), 4, 14)
 			var tree_choices: Array[int] = [51, 52, 53, 54, 55, 1, 2, 3, 4, 5, 6]
-			for _p in range(42):
+			for _p in range(target_trees * 7):
 				if planted >= target_trees:
 					break
 				var px_t: int = base_tile.x + rng.randi_range(-rad_b, rad_b)
@@ -4026,10 +4102,10 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 				if world.road_grid[pi] == 0 and world.prop_grid[pi] == 0:
 					world.prop_grid[pi] = tree_choices[rng.randi() % tree_choices.size()]
 					planted += 1
-			_heal_units_and_cities(clamped_wp, 160.0, 60.0, 30.0, "Blessed by Bloom", "Joyful")
+			_heal_units_and_cities(clamped_wp, 160.0 * lerpf(1.0, 1.4, cm01), 60.0 * charge_mult, 30.0 * charge_mult, "Blessed by Bloom", "Joyful")
 			var bcol := Color(0.42, 0.92, 0.50)
-			_emit_power_fx("bloom", clamped_wp, float(rad_b * RealmWorldGen.TILE_PX), bcol, 1)
-			weather_creed.record_power_cast(self, "bloom", clamped_wp, 1.0)
+			_emit_power_fx("bloom", clamped_wp, float(rad_b * RealmWorldGen.TILE_PX), bcol, 1, Vector2(-1, -1), 0.0, [], charge_mult)
+			weather_creed.record_power_cast(self, "bloom", clamped_wp, charge_mult)
 			_log("Y%d: Lush Bloom planted %d trees (%d cleansed)!" % [year, planted, cleansed], bcol, clamped_wp, "magic")
 			return {"ok": true, "msg": "Lush Bloom! +%d trees" % planted, "color": bcol, "city_id": -1}
 
@@ -4043,9 +4119,13 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 			var hwp: Vector2 = world.tile_to_world(land_t.x, land_t.y)
 			var hero: Dictionary = _spawn_agent(int(ck["id"]), int(ck["capital_id"]), int(ck["race"]), "hero", hwp, true, false)
 			var ccol: Color = ck["color"] as Color
-			_emit_power_fx("spawn_champion", hwp, 56.0, ccol, 1)
-			weather_creed.record_power_cast(self, "spawn_champion", hwp, 1.0)
+			_emit_power_fx("spawn_champion", hwp, 56.0 * lerpf(1.0, 1.35, cm01), ccol, 1, Vector2(-1, -1), 0.0, [], charge_mult)
+			weather_creed.record_power_cast(self, "spawn_champion", hwp, charge_mult)
 			if not hero.is_empty():
+				if charge_mult >= 1.35:
+					hero["max_hp"] = float(hero["max_hp"]) * lerpf(1.0, 1.35, cm01)
+					hero["hp"] = hero["max_hp"]
+					hero["dmg"] = float(hero["dmg"]) * lerpf(1.0, 1.30, cm01)
 				hero["mood"] = "Inspired"
 				add_agent_deed(hero, "Descended from the Heavens")
 				_log("Y%d: %s, champion of %s, descended!" % [year, str(hero["name"]), str(ck["name"])], ccol, hwp, "crown")
@@ -4074,13 +4154,13 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 			# Connect newly raised city to 1-2 nearest reachable same-kingdom / allied / trade cities via A*
 			_connect_city_highways(nc, 2)
 			var rcol := Color(0.96, 0.80, 0.36)
-			_emit_power_fx("raise_city", nwp, 72.0, rcol, 1)
-			weather_creed.record_power_cast(self, "raise_city", nwp, 1.0)
+			_emit_power_fx("raise_city", nwp, 72.0, rcol, 1, Vector2(-1, -1), 0.0, [], charge_mult)
+			weather_creed.record_power_cast(self, "raise_city", nwp, charge_mult)
 			_log("Y%d: %s raised %s!" % [year, str(rk["name"]), str(nc["name"])], rcol, nwp, "gold")
 			return {"ok": true, "msg": "Founded %s!" % str(nc["name"]), "color": rcol, "city_id": ncid}
 
 		"blight_seed":
-			var brad: int = 8
+			var brad: int = clampi(int(round(8.0 * lerpf(1.0, 1.45, cm01))), 8, 13)
 			for dy in range(-brad, brad + 1):
 				for dx in range(-brad, brad + 1):
 					if dx * dx + dy * dy <= brad * brad and rng.randf() < 0.22:
@@ -4105,17 +4185,17 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 						world.prop_grid[f_idx] = rng.randi_range(33, 42)
 						flora_placed += 1
 			var bkid: int = _find_blight_kingdom_id()
-			var r_cnt: int = rng.randi_range(2, 3)
+			var r_cnt: int = clampi(int(round(float(rng.randi_range(2, 3)) * lerpf(1.0, 1.6, cm01))), 2, 5)
 			for _ri in range(r_cnt):
 				var off_b := Vector2(rng.randf_range(-28.0, 28.0), rng.randf_range(-28.0, 28.0))
 				var ra: Dictionary = _spawn_agent(bkid, -1, Race.BLIGHT, "soldier", clamped_wp + off_b, false, false)
 				if not ra.is_empty():
 					ra["species"] = "slime3" if rng.randf() < 0.5 else "spore_boar"
-			_damage_units_aoe(clamped_wp, 110.0, 22.0, 24.0, 0.0, true, bkid)
+			_damage_units_aoe(clamped_wp, 110.0 * lerpf(1.0, 1.35, cm01), 22.0 * charge_mult, 24.0, 0.0, true, bkid)
 			var pcol_b := Color(0.58, 0.96, 0.24)
 			visual_fx_cue.emit("decal_blight_pool", clamped_wp, pcol_b)
-			_emit_power_fx("blight_seed", clamped_wp, float(12 * RealmWorldGen.TILE_PX), pcol_b, r_cnt)
-			weather_creed.record_power_cast(self, "blight_seed", clamped_wp, 1.0)
+			_emit_power_fx("blight_seed", clamped_wp, float(brad * RealmWorldGen.TILE_PX), pcol_b, r_cnt, Vector2(-1, -1), 0.0, [], charge_mult)
+			weather_creed.record_power_cast(self, "blight_seed", clamped_wp, charge_mult)
 			_log("Y%d: Blight spore cloud bloomed!" % year, pcol_b, clamped_wp, "skull")
 			return {"ok": true, "msg": "Blight Seeded!", "color": pcol_b, "city_id": -1}
 
@@ -4134,17 +4214,17 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 				boss["scale_mult"] = 1.15
 				boss["mood"] = "Furious"
 				add_agent_deed(boss, "Tore through a Rift")
-				boss["hp"] = 280.0
-				boss["max_hp"] = 280.0
-				boss["dmg"] = 26.0
+				boss["hp"] = 280.0 * lerpf(1.0, 1.35, cm01)
+				boss["max_hp"] = boss["hp"]
+				boss["dmg"] = 26.0 * lerpf(1.0, 1.25, cm01)
 			for vi in range(2):
 				var voff := Vector2(-24.0 if vi == 0 else 24.0, 12.0)
 				var vg: Dictionary = _spawn_agent(bkid_a, -1, Race.BLIGHT, "soldier", awp + voff, false, false)
 				if not vg.is_empty():
 					vg["species"] = "slime3" if vi == 0 else "orc2"
 			var acol := Color(0.92, 0.24, 0.30)
-			_emit_power_fx("apex_raid", awp, 68.0, acol, 3)
-			weather_creed.record_power_cast(self, "apex_raid", awp, 1.0)
+			_emit_power_fx("apex_raid", awp, 68.0, acol, 3, Vector2(-1, -1), 0.0, [], charge_mult)
+			weather_creed.record_power_cast(self, "apex_raid", awp, charge_mult)
 			_log("Y%d: APEX ALPHA tore through a rift!" % year, acol, awp, "skull")
 			return {"ok": true, "msg": "Apex Raid!", "color": acol, "city_id": -1}
 
@@ -4172,14 +4252,14 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 			if was_war:
 				set_relation(ida, idb, Relation.TRUCE)
 				var tcol := Color(0.38, 0.92, 0.62)
-				_emit_power_fx("spark_war", cap_a, 64.0, tcol, 0, cap_b)
-				weather_creed.record_power_cast(self, "spark_war", cap_a, 1.0)
+				_emit_power_fx("spark_war", cap_a, 64.0, tcol, 0, cap_b, 0.0, [], charge_mult)
+				weather_creed.record_power_cast(self, "spark_war", cap_a, charge_mult)
 				_log("Y%d: Truce forged: %s & %s!" % [year, str(ka["name"]), str(kb["name"])], tcol, cap_a, "scroll")
 				return {"ok": true, "msg": "Truce: %s & %s" % [str(ka["name"]), str(kb["name"])], "color": tcol, "city_id": int(ka["capital_id"])}
 			set_relation(ida, idb, Relation.WAR)
 			var wcol := Color(0.96, 0.30, 0.28)
-			_emit_power_fx("spark_war", cap_a, 64.0, wcol, 1, cap_b)
-			weather_creed.record_power_cast(self, "spark_war", cap_a, 1.0)
+			_emit_power_fx("spark_war", cap_a, 64.0, wcol, 1, cap_b, 0.0, [], charge_mult)
+			weather_creed.record_power_cast(self, "spark_war", cap_a, charge_mult)
 			_log("Y%d: %s vs %s erupted!" % [year, str(ka["name"]), str(kb["name"])], wcol, cap_a, "flame")
 			return {"ok": true, "msg": "War: %s vs %s!" % [str(ka["name"]), str(kb["name"])], "color": wcol, "city_id": int(ka["capital_id"])}
 
@@ -4189,15 +4269,15 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 				return {"ok": false, "msg": "Must cast on land.", "color": Color(0.75, 0.72, 0.65), "city_id": -1}
 			var h_bm: int = world.get_biome(land_h.x, land_h.y)
 			var h_wp: Vector2 = world.tile_to_world(land_h.x, land_h.y)
-			var h_cnt: int = rng.randi_range(4, 5)
+			var h_cnt: int = clampi(int(round(float(rng.randi_range(4, 5)) * lerpf(1.0, 1.5, cm01))), 4, 8)
 			for _hi in range(h_cnt):
 				var sp_h: String = _pick_biome_wildlife_species(h_bm)
 				var ha: Dictionary = _spawn_agent(-1, -1, -1, "wildlife", h_wp + Vector2(rng.randf_range(-28.0, 28.0), rng.randf_range(-28.0, 28.0)), false, false)
 				if not ha.is_empty():
 					_apply_wildlife_stats(ha, sp_h)
 			var hcol := Color(0.86, 0.76, 0.52)
-			_emit_power_fx("spawn_herd", h_wp, 56.0, hcol, h_cnt)
-			weather_creed.record_power_cast(self, "spawn_herd", h_wp, 1.0)
+			_emit_power_fx("spawn_herd", h_wp, 56.0, hcol, h_cnt, Vector2(-1, -1), 0.0, [], charge_mult)
+			weather_creed.record_power_cast(self, "spawn_herd", h_wp, charge_mult)
 			_log("Y%d: Wild herd gathered (%d creatures)." % [year, h_cnt], hcol, h_wp, "scroll")
 			return {"ok": true, "msg": "Spawned %d creatures" % h_cnt, "color": hcol, "city_id": -1}
 
@@ -4206,18 +4286,19 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 			var t_vel := Vector2(cos(t_ang), sin(t_ang)) * rng.randf_range(34.0, 52.0)
 			if tornadoes.size() >= MAX_TORNADOES:
 				tornadoes.pop_front()
+			var t_rad: float = 64.0 * lerpf(1.0, 1.40, cm01)
 			tornadoes.append({
 				"pos": clamped_wp,
 				"vel": t_vel,
 				"age": 0.0,
-				"ttl": 7.5,
-				"radius": 64.0,
+				"ttl": 7.5 * lerpf(1.0, 1.45, cm01),
+				"radius": t_rad,
 				"phase": rng.randf() * TAU,
 			})
 			var tcol := Color(0.76, 0.86, 0.94)
 			visual_fx_cue.emit("tornado", clamped_wp, tcol)
-			_emit_power_fx("tornado", clamped_wp, 64.0, tcol, 1)
-			weather_creed.record_power_cast(self, "tornado", clamped_wp, 1.0)
+			_emit_power_fx("tornado", clamped_wp, t_rad, tcol, 1, Vector2(-1, -1), 0.0, [], charge_mult)
+			weather_creed.record_power_cast(self, "tornado", clamped_wp, charge_mult)
 			sound_cue.emit("thunder")
 			_log("Y%d: A swirling tornado swept across the realm!" % year, tcol, clamped_wp, "storm")
 			return {"ok": true, "msg": "Tornado Unleashed!", "color": tcol, "city_id": -1}
@@ -4228,7 +4309,7 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 				return {"ok": false, "msg": "No city found nearby.", "color": Color(0.72, 0.70, 0.65), "city_id": -1}
 			var fres: Dictionary = city_feast(int(fc["id"]))
 			if bool(fres.get("ok", false)):
-				weather_creed.record_power_cast(self, "festival", clamped_wp, 1.0)
+				weather_creed.record_power_cast(self, "festival", clamped_wp, charge_mult)
 			return {"ok": bool(fres["ok"]), "msg": str(fres["msg"]), "color": fres["color"] as Color, "city_id": int(fres.get("city_id", -1))}
 
 		"erupt":
@@ -4245,17 +4326,18 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 						e_tile = vt_e
 						found_volc = true
 			var ewp: Vector2 = world.tile_to_world(e_tile.x, e_tile.y)
-			pre_impact_cue.emit("erupt", ewp, 110.0, 0.3)
+			var e_rad: float = 110.0 * lerpf(1.0, 1.40, cm01)
+			pre_impact_cue.emit("erupt", ewp, e_rad, 0.3)
 			if world.in_bounds(e_tile.x, e_tile.y):
 				world.stamp_scorch(e_tile.x, e_tile.y)
 				atlas_dirty = true
 				if world.is_land(e_tile.x, e_tile.y):
 					fertility_years["%d_%d" % [e_tile.x, e_tile.y]] = 2
-			_damage_units_aoe(ewp, 72.0, 28.0, 48.0, 18.0, false, -1, "Survived Eruption")
+			_damage_units_aoe(ewp, 72.0 * lerpf(1.0, 1.40, cm01), 28.0 * charge_mult, 48.0 * lerpf(1.0, 1.35, cm01), 18.0 * charge_mult, false, -1, "Survived Eruption")
 			var ecol := Color(1.0, 0.44, 0.14)
 			visual_fx_cue.emit("erupt", ewp, ecol)
-			_emit_power_fx("erupt", ewp, 110.0, ecol, 5)
-			weather_creed.record_power_cast(self, "erupt", ewp, 1.0)
+			_emit_power_fx("erupt", ewp, e_rad, ecol, 5, Vector2(-1, -1), 0.0, [], charge_mult)
+			weather_creed.record_power_cast(self, "erupt", ewp, charge_mult)
 			world_event_fx.emit("eruption", ewp, ecol)
 			sound_cue.emit("quake")
 			_unlock_milestone("volcano_watcher", "Volcano Watcher", "Witnessed a magma eruption & ash bloom!", ewp)
@@ -4266,13 +4348,14 @@ func cast_power(power_id: String, world_pos: Vector2, apply_instant_if_no_fx: bo
 	return {"ok": false, "msg": "Unknown power.", "color": Color.GRAY, "city_id": -1}
 
 
-func _emit_power_fx(kind: String, pos: Vector2, radius: float, col: Color, count: int = 1, target_pos: Vector2 = Vector2(-1, -1), delay: float = 0.0, sub_impacts: Array[Dictionary] = []) -> void:
+func _emit_power_fx(kind: String, pos: Vector2, radius: float, col: Color, count: int = 1, target_pos: Vector2 = Vector2(-1, -1), delay: float = 0.0, sub_impacts: Array[Dictionary] = [], charge_mult: float = 1.0) -> void:
 	power_fx_triggered.emit({
 		"kind": kind,
 		"pos": pos,
 		"radius": radius,
 		"color": col,
 		"count": count,
+		"charge_mult": charge_mult,
 		"target_pos": target_pos,
 		"delay": delay,
 		"sub_impacts": sub_impacts,
@@ -4552,12 +4635,15 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 		var eff_dt: float = clampf(total_sim_time - last_t, dt, 0.50)
 		a["last_tick_t"] = total_sim_time
 		a["prev_pos"] = a["pos"]
-		if float(a["cooldown"]) > 0.0:
-			a["cooldown"] = maxf(0.0, float(a["cooldown"]) - eff_dt)
-		if float(a["atk_timer"]) > 0.0:
-			a["atk_timer"] = maxf(0.0, float(a["atk_timer"]) - eff_dt)
-		if float(a["flash"]) > 0.0:
-			a["flash"] = maxf(0.0, float(a["flash"]) - eff_dt * 3.0)
+		var cd_a: float = float(a.get("cooldown", 0.0))
+		if cd_a > 0.0:
+			a["cooldown"] = maxf(0.0, cd_a - eff_dt)
+		var atk_a: float = float(a.get("atk_timer", 0.0))
+		if atk_a > 0.0:
+			a["atk_timer"] = maxf(0.0, atk_a - eff_dt)
+		var fl_a: float = float(a.get("flash", 0.0))
+		if fl_a > 0.0:
+			a["flash"] = maxf(0.0, fl_a - eff_dt * 3.0)
 		if float(a.get("rally_cd", 0.0)) > 0.0:
 			a["rally_cd"] = maxf(0.0, float(a["rally_cd"]) - eff_dt)
 
@@ -5631,6 +5717,17 @@ func _tick_projectiles(dt: float) -> void:
 			projectiles.remove_at(i)
 
 
+func _mark_frontier_3x3(x: int, y: int, mw: int, mh: int) -> void:
+	var y0: int = maxi(0, y - 1)
+	var y1: int = mini(mh - 1, y + 1)
+	var x0: int = maxi(0, x - 1)
+	var x1: int = mini(mw - 1, x + 1)
+	for fy in range(y0, y1 + 1):
+		var frow: int = fy * mw
+		for fx in range(x0, x1 + 1):
+			_border_frontier_buf[frow + fx] = 255
+
+
 func _step_border_rebuild_slice(max_rows: int = 32) -> bool:
 	# Incremental zero-alloc row-sliced border builder driven inside step_budgeted().
 	# Returns true when a full border image pass completes and swaps border_version.
@@ -5647,6 +5744,9 @@ func _step_border_rebuild_slice(max_rows: int = 32) -> bool:
 	if _border_buf.size() != total * 4:
 		_border_buf.resize(total * 4)
 		_border_slice_active = false
+	if _border_frontier_buf.size() != total:
+		_border_frontier_buf.resize(total)
+		_border_slice_active = false
 	if _border_slice_r.size() != 256:
 		_border_slice_r.resize(256)
 		_border_slice_g.resize(256)
@@ -5657,6 +5757,7 @@ func _step_border_rebuild_slice(max_rows: int = 32) -> bool:
 		border_dirty = false
 		_border_slice_active = true
 		_border_slice_y = 0
+		_border_frontier_buf.fill(0)
 		for kid_var in kingdom_color_map.keys():
 			var kid_i: int = int(kid_var)
 			if kid_i >= 0 and kid_i < 254:
@@ -5667,6 +5768,7 @@ func _step_border_rebuild_slice(max_rows: int = 32) -> bool:
 	var y_end: int = mini(_border_slice_y + maxi(1, max_rows), mh)
 	for y in range(_border_slice_y, y_end):
 		var row: int = y * mw
+		var at_y_edge: bool = (y == 0 or y == mh - 1)
 		for x in range(mw):
 			var idx: int = row + x
 			var off: int = idx * 4
@@ -5682,11 +5784,16 @@ func _step_border_rebuild_slice(max_rows: int = 32) -> bool:
 				_border_buf[off + 1] = _border_slice_g[slot]
 				_border_buf[off + 2] = _border_slice_b[slot]
 				_border_buf[off + 3] = slot
+				if at_y_edge or x == 0 or x == mw - 1 or owners[idx - 1] != kid or owners[idx + 1] != kid or owners[idx - mw] != kid or owners[idx + mw] != kid:
+					_mark_frontier_3x3(x, y, mw, mh)
 	_border_slice_y = y_end
 	if _border_slice_y >= mh:
 		_border_slice_active = false
 		_border_slice_y = 0
 		border_image.set_data(mw, mh, false, Image.FORMAT_RGBA8, _border_buf)
+		if border_frontier_image == null or border_frontier_image.get_width() != mw or border_frontier_image.get_height() != mh:
+			border_frontier_image = Image.create(mw, mh, false, Image.FORMAT_L8)
+		border_frontier_image.set_data(mw, mh, false, Image.FORMAT_L8, _border_frontier_buf)
 		border_version += 1
 		atlas_dirty = true
 		minimap_dirty = true
@@ -5700,8 +5807,7 @@ func _rebuild_border_image() -> void:
 	_border_slice_y = 0
 	if border_image == null:
 		return
-	# v8.0.0 GPU-driven anti-aliased borders: encode raw (R, G, B, kid+1) ONLY when dirty!
-	# Zero CPU neighbor loops; territory_border.gdshader handles smooth rounded SDF edges on GPU!
+	# v8.0.0 GPU-driven anti-aliased borders + L8 2-tile frontier early-out mask!
 	var mw: int = world.map_w
 	var mh: int = world.map_h
 	var total: int = mw * mh
@@ -5710,6 +5816,9 @@ func _rebuild_border_image() -> void:
 		return
 	if _border_buf.size() != total * 4:
 		_border_buf.resize(total * 4)
+	if _border_frontier_buf.size() != total:
+		_border_frontier_buf.resize(total)
+	_border_frontier_buf.fill(0)
 	if _border_slice_r.size() != 256:
 		_border_slice_r.resize(256)
 		_border_slice_g.resize(256)
@@ -5721,21 +5830,30 @@ func _rebuild_border_image() -> void:
 			_border_slice_r[kid_i + 1] = clampi(int(cc.r * 255.0), 0, 255)
 			_border_slice_g[kid_i + 1] = clampi(int(cc.g * 255.0), 0, 255)
 			_border_slice_b[kid_i + 1] = clampi(int(cc.b * 255.0), 0, 255)
-	for idx in range(total):
-		var off: int = idx * 4
-		var kid: int = owners[idx]
-		if kid < 0 or kid >= 254:
-			_border_buf[off] = 0
-			_border_buf[off + 1] = 0
-			_border_buf[off + 2] = 0
-			_border_buf[off + 3] = 0
-		else:
-			var slot: int = kid + 1
-			_border_buf[off] = _border_slice_r[slot]
-			_border_buf[off + 1] = _border_slice_g[slot]
-			_border_buf[off + 2] = _border_slice_b[slot]
-			_border_buf[off + 3] = slot
+	for y in range(mh):
+		var row: int = y * mw
+		var at_y_edge: bool = (y == 0 or y == mh - 1)
+		for x in range(mw):
+			var idx: int = row + x
+			var off: int = idx * 4
+			var kid: int = owners[idx]
+			if kid < 0 or kid >= 254:
+				_border_buf[off] = 0
+				_border_buf[off + 1] = 0
+				_border_buf[off + 2] = 0
+				_border_buf[off + 3] = 0
+			else:
+				var slot: int = kid + 1
+				_border_buf[off] = _border_slice_r[slot]
+				_border_buf[off + 1] = _border_slice_g[slot]
+				_border_buf[off + 2] = _border_slice_b[slot]
+				_border_buf[off + 3] = slot
+				if at_y_edge or x == 0 or x == mw - 1 or owners[idx - 1] != kid or owners[idx + 1] != kid or owners[idx - mw] != kid or owners[idx + mw] != kid:
+					_mark_frontier_3x3(x, y, mw, mh)
 	border_image.set_data(mw, mh, false, Image.FORMAT_RGBA8, _border_buf)
+	if border_frontier_image == null or border_frontier_image.get_width() != mw or border_frontier_image.get_height() != mh:
+		border_frontier_image = Image.create(mw, mh, false, Image.FORMAT_L8)
+	border_frontier_image.set_data(mw, mh, false, Image.FORMAT_L8, _border_frontier_buf)
 	border_version += 1
 
 
@@ -5753,6 +5871,9 @@ func _rebuild_border_image_async() -> void:
 		return
 	if _border_buf.size() != total * 4:
 		_border_buf.resize(total * 4)
+	if _border_frontier_buf.size() != total:
+		_border_frontier_buf.resize(total)
+	_border_frontier_buf.fill(0)
 	if _border_slice_r.size() != 256:
 		_border_slice_r.resize(256)
 		_border_slice_g.resize(256)
@@ -5764,23 +5885,32 @@ func _rebuild_border_image_async() -> void:
 			_border_slice_r[kid_i + 1] = clampi(int(cc.r * 255.0), 0, 255)
 			_border_slice_g[kid_i + 1] = clampi(int(cc.g * 255.0), 0, 255)
 			_border_slice_b[kid_i + 1] = clampi(int(cc.b * 255.0), 0, 255)
-	for idx in range(total):
-		var off: int = idx * 4
-		var kid: int = owners[idx]
-		if kid < 0 or kid >= 254:
-			_border_buf[off] = 0
-			_border_buf[off + 1] = 0
-			_border_buf[off + 2] = 0
-			_border_buf[off + 3] = 0
-		else:
-			var slot: int = kid + 1
-			_border_buf[off] = _border_slice_r[slot]
-			_border_buf[off + 1] = _border_slice_g[slot]
-			_border_buf[off + 2] = _border_slice_b[slot]
-			_border_buf[off + 3] = slot
-		if (idx & 16383) == 16383:
+	for y in range(mh):
+		var row: int = y * mw
+		var at_y_edge: bool = (y == 0 or y == mh - 1)
+		for x in range(mw):
+			var idx: int = row + x
+			var off: int = idx * 4
+			var kid: int = owners[idx]
+			if kid < 0 or kid >= 254:
+				_border_buf[off] = 0
+				_border_buf[off + 1] = 0
+				_border_buf[off + 2] = 0
+				_border_buf[off + 3] = 0
+			else:
+				var slot: int = kid + 1
+				_border_buf[off] = _border_slice_r[slot]
+				_border_buf[off + 1] = _border_slice_g[slot]
+				_border_buf[off + 2] = _border_slice_b[slot]
+				_border_buf[off + 3] = slot
+				if at_y_edge or x == 0 or x == mw - 1 or owners[idx - 1] != kid or owners[idx + 1] != kid or owners[idx - mw] != kid or owners[idx + mw] != kid:
+					_mark_frontier_3x3(x, y, mw, mh)
+		if (y & 31) == 31:
 			await _slice_yield()
 	border_image.set_data(mw, mh, false, Image.FORMAT_RGBA8, _border_buf)
+	if border_frontier_image == null or border_frontier_image.get_width() != mw or border_frontier_image.get_height() != mh:
+		border_frontier_image = Image.create(mw, mh, false, Image.FORMAT_L8)
+	border_frontier_image.set_data(mw, mh, false, Image.FORMAT_L8, _border_frontier_buf)
 	border_version += 1
 
 
@@ -6362,6 +6492,12 @@ func _sanitize_save_vec2(raw: Vector2, max_x: float, max_y: float, min_pad: floa
 	return Vector2(clampf(fx, min_pad, maxf(min_pad, max_x)), clampf(fy, min_pad, maxf(min_pad, max_y)))
 
 
+func _scale_save_vec2(raw: Vector2, do_scale: bool, sx: float, sy: float, max_x: float, max_y: float, min_pad: float = 8.0) -> Vector2:
+	var fx: float = (max_x * 0.5) if not is_finite(raw.x) else (raw.x * sx if do_scale else raw.x)
+	var fy: float = (max_y * 0.5) if not is_finite(raw.y) else (raw.y * sy if do_scale else raw.y)
+	return Vector2(clampf(fx, min_pad, maxf(min_pad, max_x)), clampf(fy, min_pad, maxf(min_pad, max_y)))
+
+
 func _resample_byte_grid(src: PackedByteArray, src_w: int, dst_w: int, src_h: int = -1, dst_h: int = -1) -> PackedByteArray:
 	var sh: int = src_h if src_h > 0 else src_w
 	var dh: int = dst_h if dst_h > 0 else dst_w
@@ -6682,6 +6818,14 @@ func get_save_data() -> Dictionary:
 		var bc: Dictionary = b.duplicate(false)
 		bc.erase("tex_ref") # never serialize Texture2D objects!
 		bld_saved.append(bc)
+	var agents_saved: Array[Dictionary] = []
+	for a: Dictionary in agents:
+		var ac: Dictionary = a.duplicate(true)
+		ac.erase("_tex_sp")
+		ac.erase("_tex_st")
+		ac.erase("_tex_key")
+		ac.erase("_tex_mode")
+		agents_saved.append(ac)
 	var total_pop_m: int = 0
 	for c: Dictionary in cities:
 		total_pop_m += int(c["pop"])
@@ -6725,7 +6869,7 @@ func get_save_data() -> Dictionary:
 		"kingdoms": kingdoms.duplicate(true),
 		"cities": cities.duplicate(true),
 		"buildings": bld_saved,
-		"agents": agents.duplicate(true),
+		"agents": agents_saved,
 		"caravans": caravans.duplicate(true),
 		"ships": ships.duplicate(true),
 		"next_ship_id": _next_ship_id,
@@ -6766,10 +6910,10 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 	year = maxi(1, int(d.get("year", 1)))
 	month = clampi(int(d.get("month", 1)), 1, 12)
 	var st_raw: float = float(d.get("season_time", 0.0))
-	season_time = 0.0 if is_nan(st_raw) else maxf(0.0, st_raw)
+	season_time = 0.0 if not is_finite(st_raw) else maxf(0.0, st_raw)
 	weather = clampi(int(d.get("weather", 0)), 0, 2)
 	var tst_raw: float = float(d.get("total_sim_time", 0.0))
-	total_sim_time = 0.0 if is_nan(tst_raw) else maxf(0.0, tst_raw)
+	total_sim_time = 0.0 if not is_finite(tst_raw) else maxf(0.0, tst_raw)
 	total_wars = maxi(0, int(d.get("total_wars", 0)))
 	total_deaths = maxi(0, int(d.get("total_deaths", 0)))
 	era_name = str(d.get("era_name", "Age of Dawn"))
@@ -6808,9 +6952,12 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 	)
 	var tile_scale: float = float(target_w) / maxf(float(src_w), 1.0)
 	var tile_scale_y: float = float(target_h) / maxf(float(src_h), 1.0)
-	var src_world_px: float = float(src_w * (16 if src_w == 320 else RealmWorldGen.TILE_PX))
+	var src_tile_px: float = float(16 if src_w == 320 else RealmWorldGen.TILE_PX)
+	var src_world_px: float = float(src_w) * src_tile_px
+	var src_world_h_px: float = float(src_h) * src_tile_px
 	var world_scale: float = float(world.world_w_px) / maxf(src_world_px, 1.0)
-	var do_pos_scale: bool = need_rescale or not is_equal_approx(world_scale, 1.0)
+	var world_scale_y: float = float(world.world_h_px) / maxf(src_world_h_px, 1.0)
+	var do_pos_scale: bool = need_rescale or not is_equal_approx(world_scale, 1.0) or not is_equal_approx(world_scale_y, 1.0)
 	var max_w: float = float(world.world_w_px) - 8.0
 	var max_h: float = float(world.world_h_px) - 8.0
 
@@ -6869,10 +7016,10 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 			if need_rescale:
 				br["tile"] = Vector2i(clampi(int(round(float(bt_old.x) * tile_scale)), 0, target_sz - 1), clampi(int(round(float(bt_old.y) * tile_scale_y)), 0, target_h - 1))
 				br["span"] = maxi(1, int(round(float(int(br.get("span", 1))) * tile_scale)))
-				if br.has("center_wp") and br["center_wp"] is Vector2:
-					br["center_wp"] = (br["center_wp"] as Vector2) * world_scale
 			else:
 				br["tile"] = Vector2i(clampi(bt_old.x, 0, target_sz - 1), clampi(bt_old.y, 0, target_h - 1))
+			if br.has("center_wp") and br["center_wp"] is Vector2:
+				br["center_wp"] = _scale_save_vec2(br["center_wp"] as Vector2, do_pos_scale, world_scale, world_scale_y, max_w, max_h)
 			var bsx: int = 1 if str(br.get("dir", "h")) == "h" else 0
 			var bsy: int = 0 if bsx == 1 else 1
 			var btile: Vector2i = br["tile"] as Vector2i
@@ -6955,6 +7102,12 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 			cd["pop"] = maxi(1, int(cd.get("pop", 6)))
 			cd["max_hp"] = maxf(20.0, float(cd.get("max_hp", 140.0)))
 			cd["hp"] = clampf(float(cd.get("hp", cd["max_hp"])), 1.0, float(cd["max_hp"]))
+			if not cd.has("siege_timer"):
+				cd["siege_timer"] = 0.0
+			if not cd.has("under_siege"):
+				cd["under_siege"] = false
+			if not cd.has("siege_flash"):
+				cd["siege_flash"] = 0.0
 			cities.append(cd)
 			city_map[int(cd["id"])] = cd
 			if bool(cd.get("is_capital", false)):
@@ -6983,8 +7136,7 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 				if need_rescale or not (bd.get("pos", null) is Vector2):
 					bd["pos"] = world.tile_to_world(bt_n.x, bt_n.y)
 			elif bd.has("pos") and bd["pos"] is Vector2:
-				var bp_raw: Vector2 = (bd["pos"] as Vector2) * (world_scale if do_pos_scale else 1.0)
-				bd["pos"] = _sanitize_save_vec2(bp_raw, max_w, max_h)
+				bd["pos"] = _scale_save_vec2(bd["pos"] as Vector2, do_pos_scale, world_scale, world_scale_y, max_w, max_h)
 				bd["tile"] = world.world_to_tile(bd["pos"] as Vector2)
 			else:
 				continue
@@ -7029,8 +7181,7 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 			ad["hp"] = clampf(hp_l, 0.5, hp_max_l)
 			for pkey: String in ["pos", "prev_pos", "target"]:
 				if ad.has(pkey) and ad[pkey] is Vector2:
-					var np: Vector2 = (ad[pkey] as Vector2) * (world_scale if do_pos_scale else 1.0)
-					ad[pkey] = _sanitize_save_vec2(np, max_w, max_h)
+					ad[pkey] = _scale_save_vec2(ad[pkey] as Vector2, do_pos_scale, world_scale, world_scale_y, max_w, max_h)
 			if str(ad.get("species", "")) == "rpg_npc":
 				var arace: int = int(ad.get("race", Race.HUMANS))
 				var bank: Array = CITIZEN_KEYS_BY_RACE.get(arace, CITIZEN_KEYS_BY_RACE[Race.HUMANS]) as Array
@@ -7051,15 +7202,26 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 				continue
 			for ckey: String in ["pos", "prev_pos", "dest"]:
 				if cvd.has(ckey) and cvd[ckey] is Vector2:
-					var cp_n: Vector2 = (cvd[ckey] as Vector2) * (world_scale if do_pos_scale else 1.0)
-					cvd[ckey] = _sanitize_save_vec2(cp_n, max_w, max_h)
+					cvd[ckey] = _scale_save_vec2(cvd[ckey] as Vector2, do_pos_scale, world_scale, world_scale_y, max_w, max_h)
+			if not cvd.has("prev_pos"):
+				cvd["prev_pos"] = cvd["pos"]
+			if not cvd.has("kid"):
+				cvd["kid"] = -1
+			if not cvd.has("dest_kid"):
+				cvd["dest_kid"] = -1
+			if not cvd.has("kind"):
+				cvd["kind"] = "cart"
+			if not cvd.has("speed"):
+				cvd["speed"] = 46.0 if str(cvd["kind"]) == "boat" else 32.0
+			if not cvd.has("facing") or not (cvd["facing"] is Vector2):
+				cvd["facing"] = Vector2.RIGHT
 			if not cvd.has("id") or int(cvd["id"]) <= 0:
 				cvd["id"] = _next_caravan_id
 				_next_caravan_id += 1
 			else:
 				_next_caravan_id = maxi(_next_caravan_id, int(cvd["id"]) + 1)
 			caravans.append(cvd)
-	_load_ships_from_dict(d, do_pos_scale, world_scale)
+	_load_ships_from_dict(d, do_pos_scale, world_scale, world_scale_y)
 	birds.clear()
 	if d.has("birds") and d["birds"] is Array:
 		for bv3 in (d["birds"] as Array):
@@ -7068,8 +7230,13 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 			var bvd: Dictionary = (bv3 as Dictionary).duplicate(true)
 			if not (bvd.get("pos", null) is Vector2):
 				continue
-			var bp_n: Vector2 = (bvd["pos"] as Vector2) * (world_scale if do_pos_scale else 1.0)
-			bvd["pos"] = _sanitize_save_vec2(bp_n, max_w - 20.0, max_h - 20.0, 28.0)
+			bvd["pos"] = _scale_save_vec2(bvd["pos"] as Vector2, do_pos_scale, world_scale, world_scale_y, max_w - 20.0, max_h - 20.0, 28.0)
+			if bvd.has("vel") and bvd["vel"] is Vector2:
+				var bvel: Vector2 = bvd["vel"] as Vector2
+				if not (is_finite(bvel.x) and is_finite(bvel.y)):
+					bvd["vel"] = Vector2(22.0, 6.0)
+			else:
+				bvd["vel"] = Vector2(22.0, 6.0)
 			birds.append(bvd)
 	cats.clear()
 	if d.has("cats") and d["cats"] is Array:
@@ -7081,8 +7248,7 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 				continue
 			for k_ct: String in ["pos", "target"]:
 				if ctd.has(k_ct) and ctd[k_ct] is Vector2:
-					var ctp: Vector2 = (ctd[k_ct] as Vector2) * (world_scale if do_pos_scale else 1.0)
-					ctd[k_ct] = _sanitize_save_vec2(ctp, max_w, max_h)
+					ctd[k_ct] = _scale_save_vec2(ctd[k_ct] as Vector2, do_pos_scale, world_scale, world_scale_y, max_w, max_h)
 			cats.append(ctd)
 	dogs.clear()
 	_next_dog_id = 0
@@ -7099,8 +7265,7 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 			dgd["breed"] = br_s
 			for k_dg: String in ["pos", "target"]:
 				if dgd.has(k_dg) and dgd[k_dg] is Vector2:
-					var dgp: Vector2 = (dgd[k_dg] as Vector2) * (world_scale if do_pos_scale else 1.0)
-					dgd[k_dg] = _sanitize_save_vec2(dgp, max_w, max_h)
+					dgd[k_dg] = _scale_save_vec2(dgd[k_dg] as Vector2, do_pos_scale, world_scale, world_scale_y, max_w, max_h)
 			_next_dog_id = maxi(_next_dog_id, int(dgd.get("id", 0)) + 1)
 			dogs.append(dgd)
 	else:
@@ -7125,8 +7290,8 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 			if not (chv is Dictionary):
 				continue
 			var chd: Dictionary = (chv as Dictionary).duplicate(true)
-			if need_rescale and chd.has("pos") and chd["pos"] is Vector2:
-				chd["pos"] = (chd["pos"] as Vector2) * world_scale
+			if chd.has("pos") and chd["pos"] is Vector2:
+				chd["pos"] = _scale_save_vec2(chd["pos"] as Vector2, do_pos_scale, world_scale, world_scale_y, max_w, max_h)
 			chronicle.append(chd)
 			if chronicle.size() >= MAX_CHRONICLE:
 				break
@@ -7242,9 +7407,10 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 		world._bake_all_chunks()
 
 	_report_progress(progress, 0.95, "Painting borders...")
-	weather_creed.load_from_dict(d, weather, do_pos_scale, tile_scale, world_scale, target_sz, max_w, target_h, max_h)
+	weather_creed.load_from_dict(d, weather, do_pos_scale, tile_scale, world_scale, target_sz, max_w, target_h, max_h, tile_scale_y, world_scale_y)
 	weather = weather_creed.get_legacy_weather_code()
 	border_image = Image.create(world.map_w, world.map_h, false, Image.FORMAT_RGBA8)
+	border_frontier_image = Image.create(world.map_w, world.map_h, false, Image.FORMAT_L8)
 	_recount_wars()
 	await _rebuild_border_image_async()
 	_mark_all_dirty()
@@ -7309,9 +7475,12 @@ func load_save_data(d: Dictionary) -> bool:
 	)
 	var tile_scale: float = float(target_w) / maxf(float(src_w), 1.0)
 	var tile_scale_y: float = float(target_h) / maxf(float(src_h), 1.0)
-	var src_world_px: float = float(src_w * (16 if src_w == 320 else RealmWorldGen.TILE_PX))
+	var src_tile_px: float = float(16 if src_w == 320 else RealmWorldGen.TILE_PX)
+	var src_world_px: float = float(src_w) * src_tile_px
+	var src_world_h_px: float = float(src_h) * src_tile_px
 	var world_scale: float = float(world.world_w_px) / maxf(src_world_px, 1.0)
-	var do_pos_scale: bool = need_rescale or not is_equal_approx(world_scale, 1.0)
+	var world_scale_y: float = float(world.world_h_px) / maxf(src_world_h_px, 1.0)
+	var do_pos_scale: bool = need_rescale or not is_equal_approx(world_scale, 1.0) or not is_equal_approx(world_scale_y, 1.0)
 	var max_w: float = float(world.world_w_px) - 8.0
 	var max_h: float = float(world.world_h_px) - 8.0
 
@@ -7363,10 +7532,10 @@ func load_save_data(d: Dictionary) -> bool:
 			if need_rescale:
 				br["tile"] = Vector2i(clampi(int(round(float(bt_old.x) * tile_scale)), 0, target_sz - 1), clampi(int(round(float(bt_old.y) * tile_scale_y)), 0, target_h - 1))
 				br["span"] = maxi(1, int(round(float(int(br.get("span", 1))) * tile_scale)))
-				if br.has("center_wp") and br["center_wp"] is Vector2:
-					br["center_wp"] = (br["center_wp"] as Vector2) * world_scale
 			else:
 				br["tile"] = Vector2i(clampi(bt_old.x, 0, target_sz - 1), clampi(bt_old.y, 0, target_h - 1))
+			if br.has("center_wp") and br["center_wp"] is Vector2:
+				br["center_wp"] = _scale_save_vec2(br["center_wp"] as Vector2, do_pos_scale, world_scale, world_scale_y, max_w, max_h)
 			var bsx: int = 1 if str(br.get("dir", "h")) == "h" else 0
 			var bsy: int = 0 if bsx == 1 else 1
 			var btile: Vector2i = br["tile"] as Vector2i
@@ -7450,6 +7619,12 @@ func load_save_data(d: Dictionary) -> bool:
 			cd["pop"] = maxi(1, int(cd.get("pop", 6)))
 			cd["max_hp"] = maxf(20.0, float(cd.get("max_hp", 140.0)))
 			cd["hp"] = clampf(float(cd.get("hp", cd["max_hp"])), 1.0, float(cd["max_hp"]))
+			if not cd.has("siege_timer"):
+				cd["siege_timer"] = 0.0
+			if not cd.has("under_siege"):
+				cd["under_siege"] = false
+			if not cd.has("siege_flash"):
+				cd["siege_flash"] = 0.0
 			cities.append(cd)
 			city_map[int(cd["id"])] = cd
 			if bool(cd.get("is_capital", false)):
@@ -7475,8 +7650,7 @@ func load_save_data(d: Dictionary) -> bool:
 				if need_rescale or not (bd.get("pos", null) is Vector2):
 					bd["pos"] = world.tile_to_world(bt_n.x, bt_n.y)
 			elif bd.has("pos") and bd["pos"] is Vector2:
-				var bp_raw: Vector2 = (bd["pos"] as Vector2) * (world_scale if do_pos_scale else 1.0)
-				bd["pos"] = _sanitize_save_vec2(bp_raw, max_w, max_h)
+				bd["pos"] = _scale_save_vec2(bd["pos"] as Vector2, do_pos_scale, world_scale, world_scale_y, max_w, max_h)
 				bd["tile"] = world.world_to_tile(bd["pos"] as Vector2)
 			else:
 				continue
@@ -7516,8 +7690,7 @@ func load_save_data(d: Dictionary) -> bool:
 			ad["hp"] = clampf(hp_l, 0.5, hp_max_l)
 			for pkey: String in ["pos", "prev_pos", "target"]:
 				if ad.has(pkey) and ad[pkey] is Vector2:
-					var np: Vector2 = (ad[pkey] as Vector2) * (world_scale if do_pos_scale else 1.0)
-					ad[pkey] = _sanitize_save_vec2(np, max_w, max_h)
+					ad[pkey] = _scale_save_vec2(ad[pkey] as Vector2, do_pos_scale, world_scale, world_scale_y, max_w, max_h)
 			# Migrate legacy static rpg_npc citizens to animated v10 cit_* sheets!
 			if str(ad.get("species", "")) == "rpg_npc":
 				var arace: int = int(ad.get("race", Race.HUMANS))
@@ -7536,15 +7709,26 @@ func load_save_data(d: Dictionary) -> bool:
 				continue
 			for ckey: String in ["pos", "prev_pos", "dest"]:
 				if cvd.has(ckey) and cvd[ckey] is Vector2:
-					var cp_n: Vector2 = (cvd[ckey] as Vector2) * (world_scale if do_pos_scale else 1.0)
-					cvd[ckey] = _sanitize_save_vec2(cp_n, max_w, max_h)
+					cvd[ckey] = _scale_save_vec2(cvd[ckey] as Vector2, do_pos_scale, world_scale, world_scale_y, max_w, max_h)
+			if not cvd.has("prev_pos"):
+				cvd["prev_pos"] = cvd["pos"]
+			if not cvd.has("kid"):
+				cvd["kid"] = -1
+			if not cvd.has("dest_kid"):
+				cvd["dest_kid"] = -1
+			if not cvd.has("kind"):
+				cvd["kind"] = "cart"
+			if not cvd.has("speed"):
+				cvd["speed"] = 46.0 if str(cvd["kind"]) == "boat" else 32.0
+			if not cvd.has("facing") or not (cvd["facing"] is Vector2):
+				cvd["facing"] = Vector2.RIGHT
 			if not cvd.has("id") or int(cvd["id"]) <= 0:
 				cvd["id"] = _next_caravan_id
 				_next_caravan_id += 1
 			else:
 				_next_caravan_id = maxi(_next_caravan_id, int(cvd["id"]) + 1)
 			caravans.append(cvd)
-	_load_ships_from_dict(d, do_pos_scale, world_scale)
+	_load_ships_from_dict(d, do_pos_scale, world_scale, world_scale_y)
 	birds.clear()
 	if d.has("birds") and d["birds"] is Array:
 		for bv3 in (d["birds"] as Array):
@@ -7553,8 +7737,13 @@ func load_save_data(d: Dictionary) -> bool:
 			var bvd: Dictionary = (bv3 as Dictionary).duplicate(true)
 			if not (bvd.get("pos", null) is Vector2):
 				continue
-			var bp_n: Vector2 = (bvd["pos"] as Vector2) * (world_scale if do_pos_scale else 1.0)
-			bvd["pos"] = _sanitize_save_vec2(bp_n, max_w - 20.0, max_h - 20.0, 28.0)
+			bvd["pos"] = _scale_save_vec2(bvd["pos"] as Vector2, do_pos_scale, world_scale, world_scale_y, max_w - 20.0, max_h - 20.0, 28.0)
+			if bvd.has("vel") and bvd["vel"] is Vector2:
+				var bvel2: Vector2 = bvd["vel"] as Vector2
+				if not (is_finite(bvel2.x) and is_finite(bvel2.y)):
+					bvd["vel"] = Vector2(22.0, 6.0)
+			else:
+				bvd["vel"] = Vector2(22.0, 6.0)
 			birds.append(bvd)
 	cats.clear()
 	if d.has("cats") and d["cats"] is Array:
@@ -7566,8 +7755,7 @@ func load_save_data(d: Dictionary) -> bool:
 				continue
 			for k_ct: String in ["pos", "target"]:
 				if ctd.has(k_ct) and ctd[k_ct] is Vector2:
-					var ctp: Vector2 = (ctd[k_ct] as Vector2) * (world_scale if do_pos_scale else 1.0)
-					ctd[k_ct] = _sanitize_save_vec2(ctp, max_w, max_h)
+					ctd[k_ct] = _scale_save_vec2(ctd[k_ct] as Vector2, do_pos_scale, world_scale, world_scale_y, max_w, max_h)
 			cats.append(ctd)
 	dogs.clear()
 	_next_dog_id = 0
@@ -7584,8 +7772,7 @@ func load_save_data(d: Dictionary) -> bool:
 			dgd["breed"] = br_s2
 			for k_dg2: String in ["pos", "target"]:
 				if dgd.has(k_dg2) and dgd[k_dg2] is Vector2:
-					var dgp2: Vector2 = (dgd[k_dg2] as Vector2) * (world_scale if do_pos_scale else 1.0)
-					dgd[k_dg2] = _sanitize_save_vec2(dgp2, max_w, max_h)
+					dgd[k_dg2] = _scale_save_vec2(dgd[k_dg2] as Vector2, do_pos_scale, world_scale, world_scale_y, max_w, max_h)
 			_next_dog_id = maxi(_next_dog_id, int(dgd.get("id", 0)) + 1)
 			dogs.append(dgd)
 	else:
@@ -7609,8 +7796,8 @@ func load_save_data(d: Dictionary) -> bool:
 			if not (chv is Dictionary):
 				continue
 			var chd: Dictionary = (chv as Dictionary).duplicate(true)
-			if do_pos_scale and chd.has("pos") and chd["pos"] is Vector2:
-				chd["pos"] = _sanitize_save_vec2((chd["pos"] as Vector2) * world_scale, max_w, max_h)
+			if chd.has("pos") and chd["pos"] is Vector2:
+				chd["pos"] = _scale_save_vec2(chd["pos"] as Vector2, do_pos_scale, world_scale, world_scale_y, max_w, max_h)
 			chronicle.append(chd)
 			if chronicle.size() >= MAX_CHRONICLE:
 				break
@@ -7712,9 +7899,10 @@ func load_save_data(d: Dictionary) -> bool:
 
 	world.rebuild_region_fields(true)
 	world._bake_all_chunks()
-	weather_creed.load_from_dict(d, weather, do_pos_scale, tile_scale, world_scale, target_sz, max_w, target_h, max_h)
+	weather_creed.load_from_dict(d, weather, do_pos_scale, tile_scale, world_scale, target_sz, max_w, target_h, max_h, tile_scale_y, world_scale_y)
 	weather = weather_creed.get_legacy_weather_code()
 	border_image = Image.create(world.map_w, world.map_h, false, Image.FORMAT_RGBA8)
+	border_frontier_image = Image.create(world.map_w, world.map_h, false, Image.FORMAT_L8)
 	_recount_wars()
 	_rebuild_border_image()
 	_mark_all_dirty()

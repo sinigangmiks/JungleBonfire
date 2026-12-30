@@ -967,7 +967,7 @@ static func build_bracket(
 	}
 
 
-static func advance_bracket(bracket: Dictionary, winner_side: int, winner_mvp: Dictionary = {}, loser_mvp: Dictionary = {}, is_lethal_bout: bool = false) -> Dictionary:
+static func advance_bracket(bracket: Dictionary, winner_side: int, winner_mvp: Dictionary = {}, loser_mvp: Dictionary = {}, is_lethal_bout: bool = false, dead_winner_ids: Array = []) -> Dictionary:
 	if bracket.is_empty() or bool(bracket.get("completed", false)):
 		return bracket
 	var matches: Array = bracket.get("matches", []) as Array
@@ -999,7 +999,61 @@ static func advance_bracket(bracket: Dictionary, winner_side: int, winner_mvp: D
 				var mvp_entry: Dictionary = wt[found_idx] as Dictionary
 				wt.remove_at(found_idx)
 				wt.push_front(mvp_entry)
-				cur_match[w_team_key] = wt
+			# In lethal bouts (blood_feud), replace fallen teammates (including demoted dead slot-0)
+			# with fresh reserve gladiators so a killed fighter NEVER fights again in the next round!
+			if is_lethal_bout and wt.size() > 1:
+				var used_nm: Dictionary = {}
+				for ue in wt:
+					if ue is Dictionary:
+						used_nm[str((ue as Dictionary).get("name", ""))] = true
+				var lead_d: Dictionary = wt[0] as Dictionary
+				var l_kid: int = int(lead_d.get("kingdom_id", -1))
+				var l_kname: String = str(lead_d.get("kingdom_name", "Empire"))
+				var l_race: int = posmod(int(lead_d.get("race", 0)), 6)
+				var l_col: Color = (lead_d.get("color", Color.GOLD) as Color) if (lead_d.get("color", null) is Color) else Color.GOLD
+				var l_trad_id: String = str(lead_d.get("tradition_id", "iron_bastion"))
+				var l_trad_lbl: String = str(lead_d.get("tradition_label", "Iron Bastion"))
+				var l_crest: int = int(lead_d.get("crest_idx", 0))
+				for wi2 in range(1, wt.size()):
+					var mem: Dictionary = wt[wi2] as Dictionary
+					var mem_id: int = int(mem.get("id", -1))
+					var mem_nm: String = str(mem.get("name", ""))
+					var is_dead_mem: bool = false
+					if not dead_winner_ids.is_empty():
+						for dv in dead_winner_ids:
+							if dv is Dictionary:
+								var d_id: int = int((dv as Dictionary).get("id", -2))
+								var d_nm: String = str((dv as Dictionary).get("name", ""))
+								if (mem_id >= 0 and d_id == mem_id) or (not d_nm.is_empty() and d_nm == mem_nm):
+									is_dead_mem = true
+									break
+							elif dv is int and mem_id >= 0 and int(dv) == mem_id:
+								is_dead_mem = true
+								break
+							elif dv is String and str(dv) == mem_nm:
+								is_dead_mem = true
+								break
+					elif found_idx > 0 and wi2 == 1:
+						# Backward-compatible path: former slot-0 was demoted to index 1 after dying
+						is_dead_mem = true
+					if is_dead_mem:
+						var rep: Dictionary = _make_synthetic_champion(l_kid, l_kname, l_race, l_col, wi2 + cur_idx * 3 + 7)
+						var r_fid: String = pick_weighted_fighter_for_tradition(l_trad_id, 0.35, cur_idx * 7 + wi2 * 5 + 3)
+						rep["fighter_id"] = r_fid
+						var r_arch: String = str(pick_archetype(rep).get("id", "warden"))
+						rep["name"] = NameGenerator.make_gladiator_name(l_trad_id, r_arch, abs(l_kid * 11 + wi2 * 17 + cur_idx * 23 + 5), used_nm)
+						rep["title"] = "Reserve Gladiator"
+						rep["size_tier"] = str(get_fighter_size_profile(r_fid)["tier"])
+						rep["tradition_id"] = l_trad_id
+						rep["tradition_label"] = l_trad_lbl
+						rep["crest_idx"] = l_crest
+						rep["team_idx"] = side
+						rep["slot_idx"] = wi2
+						wt[wi2] = rep
+			for wi3 in range(wt.size()):
+				if wt[wi3] is Dictionary:
+					(wt[wi3] as Dictionary)["slot_idx"] = wi3
+			cur_match[w_team_key] = wt
 	if is_lethal_bout and not loser_mvp.is_empty():
 		cur_match["loser_mvp"] = loser_mvp.duplicate(true)
 	matches[cur_idx] = cur_match

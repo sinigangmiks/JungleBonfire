@@ -11,6 +11,8 @@ uniform vec2 map_size_v = vec2(512.0, 256.0);
 uniform float show_borders = 1.0;
 uniform float inner_glow_strength = 0.34;
 uniform float atlas_boost = 0.0;
+uniform sampler2D frontier_mask : filter_nearest, repeat_disable;
+uniform float use_frontier_mask = 0.0;
 
 bool in_grid(vec2 cell) {
 	return cell.x >= 0.0 && cell.y >= 0.0 && cell.x < map_size_v.x && cell.y < map_size_v.y;
@@ -24,8 +26,13 @@ void fragment() {
 	vec2 gpos = UV * map_size_v;
 	vec2 cell = floor(gpos);
 	vec2 f = fract(gpos);
+	vec2 center_uv = (cell + 0.5) * texel;
 
-	vec4 me = texture(TEXTURE, (cell + 0.5) * texel);
+	if (use_frontier_mask > 0.5 && texture(frontier_mask, center_uv).r < 0.5) {
+		discard;
+	}
+
+	vec4 me = texture(TEXTURE, center_uv);
 	float id = me.a;
 	if (id < 0.002) {
 		discard;
@@ -44,31 +51,31 @@ void fragment() {
 	float d = 3.0;
 	if (b_n > 0.5) {
 		d = min(d, f.y);
-	} else {
+	}
+	if (b_s > 0.5) {
+		d = min(d, 1.0 - f.y);
+	}
+	if (b_w > 0.5) {
+		d = min(d, f.x);
+	}
+	if (b_e > 0.5) {
+		d = min(d, 1.0 - f.x);
+	}
+
+	// Only fetch distance-2 cardinals when no immediate cardinal edge already puts d <= 1.0!
+	if (d > 1.0) {
 		vec2 cn2 = cell + vec2(0.0, -2.0);
 		if (step(0.002, abs((in_grid(cn2) ? texture(TEXTURE, (cn2 + 0.5) * texel).a : 0.0) - id)) > 0.5) {
 			d = min(d, 1.0 + f.y);
 		}
-	}
-	if (b_s > 0.5) {
-		d = min(d, 1.0 - f.y);
-	} else {
 		vec2 cs2 = cell + vec2(0.0, 2.0);
 		if (step(0.002, abs((in_grid(cs2) ? texture(TEXTURE, (cs2 + 0.5) * texel).a : 0.0) - id)) > 0.5) {
 			d = min(d, 1.0 + (1.0 - f.y));
 		}
-	}
-	if (b_w > 0.5) {
-		d = min(d, f.x);
-	} else {
 		vec2 cw2 = cell + vec2(-2.0, 0.0);
 		if (step(0.002, abs((in_grid(cw2) ? texture(TEXTURE, (cw2 + 0.5) * texel).a : 0.0) - id)) > 0.5) {
 			d = min(d, 1.0 + f.x);
 		}
-	}
-	if (b_e > 0.5) {
-		d = min(d, 1.0 - f.x);
-	} else {
 		vec2 ce2 = cell + vec2(2.0, 0.0);
 		if (step(0.002, abs((in_grid(ce2) ? texture(TEXTURE, (ce2 + 0.5) * texel).a : 0.0) - id)) > 0.5) {
 			d = min(d, 1.0 + (1.0 - f.x));
@@ -87,29 +94,31 @@ void fragment() {
 		d = corner_r - length(vec2(f.x - (1.0 - corner_r), f.y - (1.0 - corner_r)));
 	}
 
-	// Concave diagonal inner rounding (sample diagonals only when both cardinals match)
-	if (b_n < 0.5 && b_w < 0.5) {
-		vec2 cnw = cell + vec2(-1.0, -1.0);
-		if (step(0.002, abs((in_grid(cnw) ? texture(TEXTURE, (cnw + 0.5) * texel).a : 0.0) - id)) > 0.5) {
-			d = min(d, length(vec2(f.x, f.y)));
+	// Concave diagonal inner rounding (skip when already inside opaque outer rim d < 0.25!)
+	if (d >= 0.25) {
+		if (b_n < 0.5 && b_w < 0.5) {
+			vec2 cnw = cell + vec2(-1.0, -1.0);
+			if (step(0.002, abs((in_grid(cnw) ? texture(TEXTURE, (cnw + 0.5) * texel).a : 0.0) - id)) > 0.5) {
+				d = min(d, length(vec2(f.x, f.y)));
+			}
 		}
-	}
-	if (b_n < 0.5 && b_e < 0.5) {
-		vec2 cne = cell + vec2(1.0, -1.0);
-		if (step(0.002, abs((in_grid(cne) ? texture(TEXTURE, (cne + 0.5) * texel).a : 0.0) - id)) > 0.5) {
-			d = min(d, length(vec2(1.0 - f.x, f.y)));
+		if (b_n < 0.5 && b_e < 0.5) {
+			vec2 cne = cell + vec2(1.0, -1.0);
+			if (step(0.002, abs((in_grid(cne) ? texture(TEXTURE, (cne + 0.5) * texel).a : 0.0) - id)) > 0.5) {
+				d = min(d, length(vec2(1.0 - f.x, f.y)));
+			}
 		}
-	}
-	if (b_s < 0.5 && b_w < 0.5) {
-		vec2 csw = cell + vec2(-1.0, 1.0);
-		if (step(0.002, abs((in_grid(csw) ? texture(TEXTURE, (csw + 0.5) * texel).a : 0.0) - id)) > 0.5) {
-			d = min(d, length(vec2(f.x, 1.0 - f.y)));
+		if (b_s < 0.5 && b_w < 0.5) {
+			vec2 csw = cell + vec2(-1.0, 1.0);
+			if (step(0.002, abs((in_grid(csw) ? texture(TEXTURE, (csw + 0.5) * texel).a : 0.0) - id)) > 0.5) {
+				d = min(d, length(vec2(f.x, 1.0 - f.y)));
+			}
 		}
-	}
-	if (b_s < 0.5 && b_e < 0.5) {
-		vec2 cse = cell + vec2(1.0, 1.0);
-		if (step(0.002, abs((in_grid(cse) ? texture(TEXTURE, (cse + 0.5) * texel).a : 0.0) - id)) > 0.5) {
-			d = min(d, length(vec2(1.0 - f.x, 1.0 - f.y)));
+		if (b_s < 0.5 && b_e < 0.5) {
+			vec2 cse = cell + vec2(1.0, 1.0);
+			if (step(0.002, abs((in_grid(cse) ? texture(TEXTURE, (cse + 0.5) * texel).a : 0.0) - id)) > 0.5) {
+				d = min(d, length(vec2(1.0 - f.x, 1.0 - f.y)));
+			}
 		}
 	}
 

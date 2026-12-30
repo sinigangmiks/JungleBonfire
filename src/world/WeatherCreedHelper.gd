@@ -1287,12 +1287,14 @@ func to_save_dict() -> Dictionary:
 	}
 
 
-func load_from_dict(d: Dictionary, legacy_weather: int, need_rescale: bool, tile_scale: float, world_scale: float, target_w: int, max_w: float, target_h: int = -1, max_h: float = -1.0) -> void:
+func load_from_dict(d: Dictionary, legacy_weather: int, need_rescale: bool, tile_scale: float, world_scale: float, target_w: int, max_w: float, target_h: int = -1, max_h: float = -1.0, tile_scale_y: float = -1.0, world_scale_y: float = -1.0) -> void:
 	reset()
 	var eff_tw: int = maxi(1, target_w)
 	var eff_th: int = maxi(1, target_h if target_h > 0 else eff_tw)
 	var eff_mw: float = maxf(8.0, max_w)
 	var eff_mh: float = maxf(8.0, max_h if max_h > 0.0 else eff_mw)
+	var eff_tsy: float = tile_scale_y if tile_scale_y > 0.0 else tile_scale
+	var eff_wsy: float = world_scale_y if world_scale_y > 0.0 else world_scale
 	var mid_p := Vector2(eff_mw * 0.5, eff_mh * 0.5)
 	if d.has("weather_state"):
 		weather_state = clampi(int(d.get("weather_state", 0)), WeatherState.CLEAR, WeatherState.DROUGHT)
@@ -1319,7 +1321,8 @@ func load_from_dict(d: Dictionary, legacy_weather: int, need_rescale: bool, tile
 				continue
 			var rd: Dictionary = (rv as Dictionary).duplicate(true)
 			if rd.get("pos", null) is Vector2:
-				var rp: Vector2 = (rd["pos"] as Vector2) * (world_scale if need_rescale else 1.0)
+				var rp_raw: Vector2 = rd["pos"] as Vector2
+				var rp := Vector2(rp_raw.x * (world_scale if need_rescale else 1.0), rp_raw.y * (eff_wsy if need_rescale else 1.0))
 				rd["pos"] = Vector2(clampf(_sanitize_float(rp.x, mid_p.x), 8.0, eff_mw), clampf(_sanitize_float(rp.y, mid_p.y), 8.0, eff_mh))
 			else:
 				rd["pos"] = mid_p
@@ -1327,7 +1330,7 @@ func load_from_dict(d: Dictionary, legacy_weather: int, need_rescale: bool, tile
 				var rt: Vector2i = rd["tile"] as Vector2i
 				rd["tile"] = Vector2i(
 					clampi(int(round(float(rt.x) * tile_scale)) if need_rescale else rt.x, 0, eff_tw - 1),
-					clampi(int(round(float(rt.y) * tile_scale)) if need_rescale else rt.y, 0, eff_th - 1)
+					clampi(int(round(float(rt.y) * eff_tsy)) if need_rescale else rt.y, 0, eff_th - 1)
 				)
 			else:
 				rd["tile"] = Vector2i(0, 0)
@@ -1345,12 +1348,13 @@ func load_from_dict(d: Dictionary, legacy_weather: int, need_rescale: bool, tile
 				var rut: Vector2i = rud["tile"] as Vector2i
 				rud["tile"] = Vector2i(
 					clampi(int(round(float(rut.x) * tile_scale)) if need_rescale else rut.x, 0, eff_tw - 1),
-					clampi(int(round(float(rut.y) * tile_scale)) if need_rescale else rut.y, 0, eff_th - 1)
+					clampi(int(round(float(rut.y) * eff_tsy)) if need_rescale else rut.y, 0, eff_th - 1)
 				)
 			else:
 				continue
 			if rud.get("pos", null) is Vector2:
-				var rup: Vector2 = (rud["pos"] as Vector2) * (world_scale if need_rescale else 1.0)
+				var rup_raw: Vector2 = rud["pos"] as Vector2
+				var rup := Vector2(rup_raw.x * (world_scale if need_rescale else 1.0), rup_raw.y * (eff_wsy if need_rescale else 1.0))
 				rud["pos"] = Vector2(clampf(_sanitize_float(rup.x, mid_p.x), 8.0, eff_mw), clampf(_sanitize_float(rup.y, mid_p.y), 8.0, eff_mh))
 			else:
 				var t_fix: Vector2i = rud["tile"] as Vector2i

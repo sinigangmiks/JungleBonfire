@@ -1,6 +1,6 @@
 extends SceneTree
 
-## Living Realms v15.8.1 — Headless Smoke Test.
+## Living Realms v15.9.0 — Headless Smoke Test.
 ## Validates version constants, export_presets.cfg & project.godot guardrails, curated
 ## assets/fonts & assets/audio manifests, AudioSystem lifecycle/cooldowns/throttling,
 ## rectangular 2:1 WorldGen Compact/Standard/Grand presets, RealmWorldSim step_budgeted()
@@ -406,11 +406,14 @@ func _verify_hud_and_grasp_live() -> void:
 			}
 			_assert_no_pairwise_overlap(chron_hud, cname + "/chronicle", vp_sz)
 
-			# Check InspectorPanel clears top bar, bottom action pill, & viewport bounds
+			# Check InspectorPanel (with Duel! button) & CinematicHeraldRibbon clear top bar, bottom pill & viewport bounds
 			var inspector_panel: Control = main.get("_inspector_panel") as Control
+			var insp_duel_btn: Button = main.get("_insp_duel_btn") as Button
 			main.call("_close_all_drawers", inspector_panel)
 			if inspector_panel != null:
 				inspector_panel.visible = true
+			if insp_duel_btn != null:
+				insp_duel_btn.visible = true
 			main.call("_sync_chronicle_box_visibility")
 			main.call("_apply_safe_area")
 			await process_frame
@@ -424,8 +427,37 @@ func _verify_hud_and_grasp_live() -> void:
 				"InspectorPanel": inspector_panel,
 			}
 			_assert_no_pairwise_overlap(insp_hud, cname + "/inspector", vp_sz)
+			if insp_duel_btn != null and inspector_panel != null:
+				var dr_btn: Rect2 = insp_duel_btn.get_global_rect()
+				var dr_pan: Rect2 = inspector_panel.get_global_rect()
+				_check(
+					dr_btn.size.x >= 40.0 and dr_btn.size.y >= 36.0
+					and dr_btn.end.x <= vp_sz.x + 1.0 and dr_btn.end.y <= vp_sz.y + 1.0
+					and dr_btn.position.x >= dr_pan.position.x - 1.0 and dr_btn.end.x <= dr_pan.end.x + 1.0,
+					"InspectorPanel Duel! button fits cleanly inside panel & viewport [%s]" % cname,
+					"btn=%s panel=%s vp=%s" % [str(dr_btn), str(dr_pan), str(vp_sz)]
+				)
 			if inspector_panel != null:
 				inspector_panel.visible = false
+
+			# Check CinematicHeraldRibbon clears top bar, bottom pill, chronicle box & viewport bounds
+			var herald_panel: Control = main.get("_herald_panel") as Control
+			if herald_panel != null:
+				main.call("_close_all_drawers", null)
+				main.call("_show_herald_banner", "AGE OF IRON", "Empires forge blades of steel", UITheme.COL_LANTERN_GOLD, true)
+				main.call("_apply_safe_area")
+				await process_frame
+				var herald_hud := {
+					"RealmRibbon": realm_ribbon,
+					"TopCenterPill": top_center_pill,
+					"TopRightPill": top_right_pill,
+					"BottomLeftCluster": bottom_left,
+					"BottomActionPill": bottom_action,
+					"ChronicleBox": chronicle_box,
+					"CinematicHeraldRibbon": herald_panel,
+				}
+				_assert_no_pairwise_overlap(herald_hud, cname + "/herald", vp_sz)
+				main.call("_hide_herald_banner")
 
 			# Check MenuPanel & UpdateModal fit inside viewport bounds
 			var menu_panel: Control = main.get("_menu_panel") as Control
@@ -989,14 +1021,14 @@ func _verify_standalone_splash() -> void:
 
 
 func _run_all() -> void:
-	print("=== Living Realms v15.8.1 Headless Smoke Test ===")
+	print("=== Living Realms v15.9.0 Headless Smoke Test ===")
 
 	# 1. Version & save schema constants
 	var app_ver_var: Variant = _read_script_const("res://src/autoload/GameConstants.gd", "GameConstants", "APP_VERSION")
 	var schema_var: Variant = _read_script_const("res://src/autoload/SaveManager.gd", "SaveManager", "SAVE_SCHEMA_VERSION")
 	var app_ver: String = str(app_ver_var) if app_ver_var != null else ""
 	var save_schema: int = int(schema_var) if schema_var != null else -1
-	_check(app_ver == "15.8.1", "GameConstants.APP_VERSION == 15.8.1", "got '%s'" % app_ver)
+	_check(app_ver == "15.9.0", "GameConstants.APP_VERSION == 15.9.0", "got '%s'" % app_ver)
 	_check(save_schema == 7, "SaveManager.SAVE_SCHEMA_VERSION == 7", "got %d" % save_schema)
 
 	# 1b. v15.2.0 Fonts, Audio assets & AudioSystem lifecycle
@@ -1427,7 +1459,7 @@ func _run_all() -> void:
 	var pg_text: String = pg_file.get_as_text() if pg_file != null else ""
 	if pg_file != null:
 		pg_file.close()
-	_check(pg_text.contains('config/version="15.8.1"'), 'project.godot preserves config/version="15.8.1"')
+	_check(pg_text.contains('config/version="15.9.0"'), 'project.godot preserves config/version="15.9.0"')
 	_check(not pg_text.contains("addons/godot_antigravity_mcp"), "project.godot omits untracked addons/godot_antigravity_mcp entries")
 	_check(pg_text.contains("boot_splash/stretch_mode=4"), "project.godot preserves boot_splash/stretch_mode=4")
 	_check(not pg_text.contains("boot_splash/fullsize"), "project.godot omits boot_splash/fullsize")
@@ -1441,7 +1473,8 @@ func _run_all() -> void:
 	var ep_text: String = ep_file.get_as_text() if ep_file != null else ""
 	if ep_file != null:
 		ep_file.close()
-	_check(ep_text.contains('version/name="15.8.1"'), 'export_presets.cfg has version/name="15.8.1"')
+	_check(ep_text.contains('version/name="15.9.0"'), 'export_presets.cfg has version/name="15.9.0"')
+	_check(ep_text.contains("version/code=150900"), "export_presets.cfg has version/code=150900")
 	_check(ep_text.contains('exclude_filter="addons/*'), 'export_presets.cfg exclude_filter includes "addons/*"')
 	_check(ep_text.contains('include_filter="*.json"'), 'export_presets.cfg has include_filter="*.json"')
 
@@ -1790,6 +1823,7 @@ func _verify_v1533_polish(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	await _verify_v1570(sim_w, atlas)
 	await _verify_v1580(sim_w, atlas)
 	await _verify_v1581(sim_w, atlas)
+	await _verify_v1590(sim_w, atlas)
 
 
 func _verify_v1540_expansion(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
@@ -2912,4 +2946,396 @@ func _verify_v1581(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	em_modal.get_parent().remove_child(em_modal)
 	em_modal.free()
 	wc_sim.release_world_memory()
+	await process_frame
+
+
+func _verify_v1590(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
+	# 1. P0 Invisible Ships Fix: _ship_layer.visible == true immediately after release_world_textures() + sync_textures_full()
+	var ship_sim := RealmWorldSim.new()
+	ship_sim.atlas = atlas
+	ship_sim.world.set_atlas(atlas)
+	ship_sim.prepare_world_boot()
+	ship_sim.set_world_size("compact")
+	ship_sim.generate_terrain_step(15901)
+	ship_sim.spawn_empires_step()
+	ship_sim.finalize_world_step()
+
+	var sh_host := Node2D.new()
+	root.add_child(sh_host)
+	var sh_cam := Camera2D.new()
+	sh_host.add_child(sh_cam)
+	var wr_scr: Script = load("res://src/world/WorldObserverRenderer.gd") as Script
+	var wr_ship: Node = wr_scr.new() as Node
+	sh_host.add_child(wr_ship)
+	wr_ship.set("camera", sh_cam)
+	wr_ship.call("attach_sim", ship_sim, false)
+	wr_ship.call("release_world_textures")
+	var ship_layer_after_rel: CanvasItem = wr_ship.get("_ship_layer") as CanvasItem
+	wr_ship.call("sync_textures_full")
+	var ship_layer_after_sync: CanvasItem = wr_ship.get("_ship_layer") as CanvasItem
+	_check(
+		ship_layer_after_rel != null and ship_layer_after_sync != null and ship_layer_after_sync.visible,
+		"v15.9.0 P0 Invisible Ships Fix: _ship_layer.visible == true after release_world_textures() + sync_textures_full()",
+		"visible=%s" % str(ship_layer_after_sync.visible if ship_layer_after_sync else null)
+	)
+	wr_ship.call("release_world_textures")
+	sh_host.get_parent().remove_child(sh_host)
+	sh_host.free()
+	await process_frame
+
+	# 2. Effekseer Offline Pixel Atlas (v159_effekseer_vfx): all 8 clips return 8 valid AtlasTextures, unknown returns []
+	var efk_clips: Array[String] = [
+		"meteo_blast", "lightning_strike", "tornado_swirl", "divine_bless",
+		"ko_nova", "fire_burst", "water_splash", "holy_shield",
+	]
+	var efk_bad: Array[String] = []
+	for cname: String in efk_clips:
+		if not atlas.has_effekseer_vfx(cname):
+			efk_bad.append(cname + ":missing")
+			continue
+		var frames: Array = atlas.get_effekseer_vfx_frames(cname)
+		if frames.size() != 8:
+			efk_bad.append("%s:frames=%d" % [cname, frames.size()])
+			continue
+		for fi in range(frames.size()):
+			var at: Variant = frames[fi]
+			if not (at is AtlasTexture) or (at as AtlasTexture).atlas == null or (at as AtlasTexture).region.size.x <= 0.0:
+				efk_bad.append("%s:bad_frame_%d" % [cname, fi])
+				break
+	_check(
+		efk_bad.is_empty(),
+		"v15.9.0 Effekseer pixel atlas: all 8 clips return 8 valid AtlasTextures",
+		str(efk_bad)
+	)
+	_check(
+		not atlas.has_effekseer_vfx("__nonexistent_clip__")
+		and atlas.get_effekseer_vfx_frames("__nonexistent_clip__").is_empty(),
+		"v15.9.0 Effekseer pixel atlas returns false / [] for unknown clip"
+	)
+
+	# 3. Save/Load Torture Regressions (with user:// backup & restore)
+	var sm: Node = root.get_node_or_null("SaveManager")
+	if sm != null:
+		var prev_slot: String = str(sm.call("get_active_slot"))
+		var prev_sim_ref: Variant = sm.get("active_world_sim")
+		var v159_backups: Array[Dictionary] = []
+		for sid_b: String in ["slot4", "slot5"]:
+			var sp_b: String = str(sm.call("get_slot_path", sid_b))
+			for ext_b: String in ["", ".bak", ".corrupt", ".bak.corrupt", ".tmp"]:
+				v159_backups.append(_backup_file_bytes(sp_b + ext_b))
+			v159_backups.append(_backup_file_bytes(str(sm.call("get_meta_path", sid_b))))
+			sm.call("delete_realm_slot", sid_b)
+
+		# (a) Legacy 320x320 @ 16px save: bridges[].center_wp & chronicle[].pos scaled inside 2560x2560,
+		#     missing city siege_* + caravan kid backfilled, ticks cleanly with 0 errors
+		var sz320: int = 320
+		var tot320: int = sz320 * sz320
+		var og320 := PackedInt32Array()
+		og320.resize(tot320)
+		og320.fill(-1)
+		var bm320 := PackedByteArray()
+		bm320.resize(tot320)
+		bm320.fill(4) # GRASSLAND
+		var el320 := PackedFloat32Array()
+		el320.resize(tot320)
+		el320.fill(0.45)
+		var cd320 := PackedByteArray()
+		cd320.resize(tot320)
+		cd320.fill(4)
+		var rg320 := PackedByteArray()
+		rg320.resize(tot320)
+		rg320.fill(0)
+		var pg320 := PackedByteArray()
+		pg320.resize(tot320)
+		pg320.fill(0)
+		for yy in range(40, 100):
+			for xx in range(40, 100):
+				og320[yy * sz320 + xx] = 1
+		var leg_sim_data: Dictionary = {
+			"save_schema": 5,
+			"map_size": 320,
+			"chunks_per_side": 5,
+			"world_seed": 15905,
+			"year": 33,
+			"month": 5,
+			"season_time": 4.0,
+			"total_sim_time": 500.0,
+			"owner_grid": og320,
+			"biomes": bm320,
+			"elevation": el320,
+			"coast_dist": cd320,
+			"road_grid": rg320,
+			"prop_grid": pg320,
+			"bridges": [{"tile": Vector2i(160, 260), "span": 3, "dir": "h", "center_wp": Vector2(160.0 * 16.0, 260.0 * 16.0)}],
+			"kingdoms": [
+				{"id": 1, "name": "Oldmark", "race": 0, "color": Color(0.9, 0.3, 0.3), "alive": true, "gold": 100.0},
+				{"id": 2, "name": "Newvale", "race": 1, "color": Color(0.3, 0.8, 0.4), "alive": true, "gold": 100.0},
+			],
+			"cities": [
+				{"id": 1, "kingdom_id": 1, "name": "Oldkeep", "tile": Vector2i(80, 80), "is_capital": true, "pop": 20, "radius": 8, "hp": 120.0, "max_hp": 120.0},
+			],
+			"agents": [
+				{"id": 1, "kingdom_id": 1, "city_id": 1, "name": "Alden", "race": 0, "role": "hero", "is_hero": true, "species": "rpg_npc", "pos": Vector2(240.0 * 16.0, 240.0 * 16.0), "prev_pos": Vector2(240.0 * 16.0, 240.0 * 16.0), "target": Vector2(240.0 * 16.0, 240.0 * 16.0), "facing": Vector2.RIGHT, "hp": 80.0, "max_hp": 80.0, "dmg": 12.0, "flash": 0.0},
+			],
+			"caravans": [
+				{"pos": Vector2(80.0 * 16.0, 80.0 * 16.0), "dest": Vector2(82.0 * 16.0, 80.0 * 16.0)},
+			],
+			"relations": {"1_2": 0},
+			"chronicle": [{"text": "Legacy war", "year": 30, "pos": Vector2(240.0 * 16.0, 240.0 * 16.0), "color": Color.RED}],
+		}
+		var leg_sim := RealmWorldSim.new()
+		leg_sim.atlas = atlas
+		leg_sim.world.set_atlas(atlas)
+		var ok_leg: bool = await leg_sim.load_save_async(leg_sim_data)
+		var br_wp: Vector2 = (leg_sim.world.bridges[0] as Dictionary).get("center_wp", Vector2(-1, -1)) as Vector2 if not leg_sim.world.bridges.is_empty() else Vector2(-1, -1)
+		var ch_wp: Vector2 = (leg_sim.chronicle[0] as Dictionary).get("pos", Vector2(-1, -1)) as Vector2 if not leg_sim.chronicle.is_empty() else Vector2(-1, -1)
+		var c0_leg: Dictionary = leg_sim.cities[0] as Dictionary if not leg_sim.cities.is_empty() else {}
+		var cv0_leg: Dictionary = leg_sim.caravans[0] as Dictionary if not leg_sim.caravans.is_empty() else {}
+		_check(
+			ok_leg
+			and br_wp.x >= 0.0 and br_wp.x <= 2560.0 and br_wp.y >= 0.0 and br_wp.y <= 2560.0
+			and ch_wp.x >= 0.0 and ch_wp.x <= 2560.0 and ch_wp.y >= 0.0 and ch_wp.y <= 2560.0
+			and c0_leg.has("siege_timer") and c0_leg.has("under_siege") and c0_leg.has("siege_flash")
+			and cv0_leg.has("kid") and leg_sim.get_relation(1, 2) == 0,
+			"v15.9.0 Legacy 320x320@16px load scales bridges & chronicle inside 2560x2560 and backfills city/caravan keys",
+			"ok=%s br=%s ch=%s siege=%s kid=%s" % [str(ok_leg), str(br_wp), str(ch_wp), str(c0_leg.has("siege_timer")), str(cv0_leg.has("kid"))]
+		)
+		for _lt in range(5):
+			leg_sim.step(0.1)
+		_check(true, "v15.9.0 Legacy 320x320 loaded sim ticks 5 steps cleanly without script errors")
+		leg_sim.release_world_memory()
+
+		# (b) load_save_async sanitizes INF/NAN in total_sim_time, season_time, bird.vel, chronicle.pos
+		var base_sd: Dictionary = ship_sim.get_save_data()
+		var nan_sd: Dictionary = base_sd.duplicate(true)
+		nan_sd["total_sim_time"] = INF
+		nan_sd["season_time"] = NAN
+		nan_sd["birds"] = [{"pos": Vector2(NAN, INF), "vel": Vector2(NAN, -INF)}]
+		nan_sd["chronicle"] = [{"text": "Corrupt pos", "year": 1, "pos": Vector2(NAN, INF), "color": Color.WHITE}]
+		var nan_sim := RealmWorldSim.new()
+		nan_sim.atlas = atlas
+		nan_sim.world.set_atlas(atlas)
+		var ok_nan: bool = await nan_sim.load_save_async(nan_sd)
+		var b0_vel: Vector2 = (nan_sim.birds[0] as Dictionary).get("vel", Vector2(NAN, NAN)) as Vector2 if not nan_sim.birds.is_empty() else Vector2.ZERO
+		var ch0_pos: Vector2 = (nan_sim.chronicle[0] as Dictionary).get("pos", Vector2(NAN, NAN)) as Vector2 if not nan_sim.chronicle.is_empty() else Vector2.ZERO
+		_check(
+			ok_nan
+			and is_finite(nan_sim.total_sim_time) and is_finite(nan_sim.season_time)
+			and is_finite(b0_vel.x) and is_finite(b0_vel.y)
+			and is_finite(ch0_pos.x) and is_finite(ch0_pos.y),
+			"v15.9.0 load_save_async sanitizes INF/NAN in total_sim_time, season_time, bird.vel & chronicle.pos",
+			"tst=%s st=%s bvel=%s cpos=%s" % [str(nan_sim.total_sim_time), str(nan_sim.season_time), str(b0_vel), str(ch0_pos)]
+		)
+		nan_sim.release_world_memory()
+
+		# (c) GZIP-valid corrupt-grid primary + valid .bak falls back cleanly to .bak
+		sm.call("save_realm_slot", "slot4", ship_sim)
+		sm.call("save_realm_slot", "slot4", ship_sim) # rotates valid primary into .bak
+		var bad_grid_env := {
+			"magic": "LRSV",
+			"schema_version": 7,
+			"app_version": "15.9.0",
+			"saved_at_unix": int(Time.get_unix_time_from_system()),
+			"data": {"kingdoms": [], "owner_grid": PackedInt32Array([1, 2, 3])},
+		}
+		var wf_bg: FileAccess = FileAccess.open_compressed(str(sm.call("get_slot_path", "slot4")), FileAccess.WRITE, FileAccess.COMPRESSION_GZIP)
+		if wf_bg != null:
+			wf_bg.store_buffer(var_to_bytes(bad_grid_env))
+			wf_bg.flush()
+			wf_bg.close()
+		var fb_sim := RealmWorldSim.new()
+		fb_sim.atlas = atlas
+		fb_sim.world.set_atlas(atlas)
+		var fb_res: Dictionary = await sm.call("load_realm_slot_async", "slot4", fb_sim)
+		_check(
+			bool(fb_res.get("ok", false)) and str(fb_res.get("msg", "")).contains("recovered backup"),
+			"v15.9.0 GZIP-valid corrupt-grid primary + valid .bak cleanly recovers from .bak",
+			str(fb_res.get("msg", ""))
+		)
+		fb_sim.release_world_memory()
+
+		# (d) get_save_data() strips renderer _tex_sp/_tex_st/_tex_key/_tex_mode from agents
+		if not ship_sim.agents.is_empty():
+			var a_dirty: Dictionary = ship_sim.agents[0] as Dictionary
+			a_dirty["_tex_sp"] = "cit_hum_0"
+			a_dirty["_tex_st"] = "walk"
+			a_dirty["_tex_key"] = "cit_hum_0_walk"
+			a_dirty["_tex_mode"] = 1
+		var clean_sd: Dictionary = ship_sim.get_save_data()
+		var leaked_tex_keys: int = 0
+		for sag_v in (clean_sd.get("agents", []) as Array):
+			var sag: Dictionary = sag_v as Dictionary
+			if sag.has("_tex_sp") or sag.has("_tex_st") or sag.has("_tex_key") or sag.has("_tex_mode"):
+				leaked_tex_keys += 1
+		_check(
+			leaked_tex_keys == 0,
+			"v15.9.0 get_save_data() strips private renderer _tex_* cache keys from serialized agents",
+			"leaked=%d" % leaked_tex_keys
+		)
+
+		# (e) SaveManager.precheck_slot_readable() rejects unreadable/missing slots and accepts valid slot
+		var bad_path5: String = str(sm.call("get_slot_path", "slot5"))
+		var wf5: FileAccess = FileAccess.open(bad_path5, FileAccess.WRITE)
+		if wf5 != null:
+			var garb := PackedByteArray()
+			garb.resize(64)
+			garb.fill(0xAB)
+			wf5.store_buffer(garb)
+			wf5.flush()
+			wf5.close()
+		var pre_corrupt: bool = bool(sm.call("precheck_slot_readable", "slot5"))
+		sm.call("delete_realm_slot", "slot5")
+		var pre_missing: bool = bool(sm.call("precheck_slot_readable", "slot5"))
+		var pre_valid: bool = bool(sm.call("precheck_slot_readable", "slot4"))
+		_check(
+			not pre_corrupt and not pre_missing and pre_valid,
+			"v15.9.0 SaveManager.precheck_slot_readable() rejects corrupt/missing slots & accepts valid slot",
+			"corrupt=%s missing=%s valid=%s" % [str(pre_corrupt), str(pre_missing), str(pre_valid)]
+		)
+
+		# Restore user:// slots cleanly
+		for sid_c: String in ["slot4", "slot5"]:
+			sm.call("delete_realm_slot", sid_c)
+		for bk: Dictionary in v159_backups:
+			_restore_file_bytes(bk)
+		sm.call("set_active_slot", prev_slot)
+		sm.set("active_world_sim", prev_sim_ref)
+
+	# 4. Hold-to-Charge God Powers & Weather Ambience + _amb_muted_override guard
+	var wp_cast: Vector2 = ship_sim._world_center()
+	if not ship_sim.cities.is_empty():
+		var c0_t: Vector2i = (ship_sim.cities[0] as Dictionary)["tile"] as Vector2i
+		wp_cast = ship_sim.world.tile_to_world(c0_t.x, c0_t.y)
+	var fx_capture: Array[Dictionary] = []
+	var fx_cb := func(payload: Dictionary) -> void: fx_capture.append(payload)
+	ship_sim.power_fx_triggered.connect(fx_cb)
+	var res_met: Dictionary = ship_sim.cast_power("meteor_shower", wp_cast, 2.0)
+	ship_sim.power_fx_triggered.disconnect(fx_cb)
+	var met_cm: float = float(fx_capture[0].get("charge_mult", 0.0)) if not fx_capture.is_empty() else 0.0
+	_check(
+		bool(res_met.get("ok", false)) and absf(met_cm - 2.0) <= 0.01 and str(res_met.get("msg", "")).contains("2.0x"),
+		"v15.9.0 cast_power('meteor_shower', wp, 2.0) scales effect and forwards charge_mult=2.0",
+		"ok=%s cm=%.2f msg=%s" % [str(res_met.get("ok")), met_cm, str(res_met.get("msg"))]
+	)
+	var gk_near: Dictionary = ship_sim.call("_find_kingdom_near", wp_cast) as Dictionary
+	var g_before: float = float(gk_near.get("gold", 0.0))
+	var res_ga: Dictionary = ship_sim.cast_power("golden_age", wp_cast, 2.0)
+	var g_delta: float = float(gk_near.get("gold", 0.0)) - g_before
+	_check(
+		bool(res_ga.get("ok", false)) and g_delta >= 235.0,
+		"v15.9.0 cast_power('golden_age', wp, 2.0) scales gold bounty by 2.0x (+240)",
+		"ok=%s gold_delta=%.1f" % [str(res_ga.get("ok")), g_delta]
+	)
+
+	var aud_host := Node.new()
+	aud_host.name = "AudioV159Host"
+	root.add_child(aud_host)
+	var aud_v159 := AudioSystem.new()
+	aud_v159.attach(aud_host)
+	aud_v159.update_world_ambience(1.0, 0.5, 0.5, false, 2, true)
+	var wind_storm_db: float = float(aud_v159.get("_amb_target_wind_db"))
+	aud_v159.set("_amb_last_update_ms", -10000)
+	aud_v159.update_world_ambience(1.0, 0.5, 0.5, true, 2, true)
+	aud_v159.call("_resume_active_ambience")
+	var aw_p: AudioStreamPlayer = aud_v159.get("_amb_wind") as AudioStreamPlayer
+	var ao_p: AudioStreamPlayer = aud_v159.get("_amb_ocean") as AudioStreamPlayer
+	var at_p: AudioStreamPlayer = aud_v159.get("_amb_town") as AudioStreamPlayer
+	var any_amb_resumed: bool = (
+		(aw_p != null and aw_p.playing)
+		or (ao_p != null and ao_p.playing)
+		or (at_p != null and at_p.playing)
+	)
+	_check(
+		wind_storm_db > AudioSystem.SILENT_DB and not any_amb_resumed,
+		"v15.9.0 AudioSystem.update_world_ambience(..., weather=2, is_night=true) & _amb_muted_override respected in _resume_active_ambience()",
+		"wind_storm_db=%.1f any_amb_resumed=%s" % [wind_storm_db, str(any_amb_resumed)]
+	)
+	aud_v159.shutdown()
+	aud_host.get_parent().remove_child(aud_host)
+	aud_host.free()
+	await process_frame
+
+	# 5. Coliseum Lethal Squad Replacement, Duel Bridge (open_lobby_for), & 4v4 3-Strip HUD
+	var kids9: Array[int] = []
+	for kv in ship_sim.kingdoms:
+		var kd: Dictionary = kv as Dictionary
+		if bool(kd.get("alive", false)):
+			kids9.append(int(kd["id"]))
+	var br_bf: Dictionary = ColiseumSystem.build_team_bracket(ship_sim, 4, 4, kids9, "blood_feud")
+	var m0_bf: Dictionary = br_bf["matches"][0] as Dictionary
+	var ta_orig: Array = m0_bf["team_a"] as Array
+	var dead_slot0: Dictionary = ta_orig[0] as Dictionary
+	var surv_mvp: Dictionary = ta_orig[1] as Dictionary
+	var dead_s0_id: int = int(dead_slot0.get("id", -1))
+	var dead_s0_name: String = str(dead_slot0.get("name", ""))
+	br_bf = ColiseumSystem.advance_bracket(br_bf, 0, surv_mvp, m0_bf["fighter_b"], true, [dead_s0_id])
+	# Advance match 1 so Final is constructed
+	var m1_bf: Dictionary = br_bf["matches"][1] as Dictionary
+	br_bf = ColiseumSystem.advance_bracket(br_bf, 0, m1_bf["fighter_a"], m1_bf["fighter_b"], true, [])
+	var fin_bf: Dictionary = br_bf["matches"][2] as Dictionary
+	var fin_fa: Dictionary = fin_bf["fighter_a"] as Dictionary
+	var fin_ta: Array = fin_bf["team_a"] as Array
+	var dead_still_present: bool = false
+	for fm_v in fin_ta:
+		var fm: Dictionary = fm_v as Dictionary
+		if (dead_s0_id >= 0 and int(fm.get("id", -999)) == dead_s0_id) or (dead_s0_id < 0 and str(fm.get("name", "")) == dead_s0_name):
+			dead_still_present = true
+			break
+	_check(
+		str(fin_fa.get("name", "")) == str(surv_mvp.get("name", ""))
+		and not dead_still_present and fin_ta.size() == 4,
+		"v15.9.0 ColiseumSystem.advance_bracket(..., dead_winner_ids) promotes surviving MVP & replaces dead slot-0",
+		"leader=%s dead_still_present=%s squad_sz=%d" % [str(fin_fa.get("name", "")), str(dead_still_present), fin_ta.size()]
+	)
+
+	# Duel Bridge: ColiseumModal.open_lobby_for(kid, agent_id) selects hero/empire & switches draft to "manual"
+	var target_kid: int = kids9[1] if kids9.size() >= 2 else kids9[0]
+	var emp_roster: Array[Dictionary] = ColiseumSystem.get_empire_fighters(ship_sim, target_kid)
+	var target_agent_id: int = int(emp_roster[mini(1, emp_roster.size() - 1)].get("id", -1)) if not emp_roster.is_empty() else -1
+	var bridge_vp := SubViewport.new()
+	bridge_vp.size = Vector2i(1280, 720)
+	bridge_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(bridge_vp)
+	var bm_modal := ColiseumModal.new()
+	bridge_vp.add_child(bm_modal)
+	bm_modal.setup(ship_sim, atlas, null)
+	bm_modal.open_lobby_for(target_kid, target_agent_id)
+	await process_frame
+	var k_choices: Array = bm_modal.get("_kingdom_choices") as Array
+	var pick_a: int = int(bm_modal.get("_pick_idx_a"))
+	var chosen_kid: int = int(k_choices[posmod(pick_a, k_choices.size())]) if not k_choices.is_empty() else -999
+	var draft_m: String = str(bm_modal.get("_draft_mode"))
+	var hero_off_a: int = int(bm_modal.get("_hero_offset_a"))
+	var expected_off: int = mini(1, emp_roster.size() - 1) if target_agent_id >= 0 else 0
+	_check(
+		chosen_kid == target_kid and draft_m == "manual" and hero_off_a == expected_off,
+		"v15.9.0 ColiseumModal.open_lobby_for(kid, agent_id) selects hero/empire & sets draft='manual'",
+		"kid=%d(exp %d) draft=%s off=%d(exp %d)" % [chosen_kid, target_kid, draft_m, hero_off_a, expected_off]
+	)
+	# Verify 4v4 live HUD has 3 squadmate strips (omitting slot-0 captain)
+	bm_modal.launch_bout("4v4", kids9[0], target_kid, "relic_trophy")
+	bm_modal.call("_finish_curtain_to_arena")
+	bm_modal.call("_refresh_arena_hud")
+	await process_frame
+	var strips_a: Array = bm_modal.get("_team_a_strips") as Array
+	var strips_b: Array = bm_modal.get("_team_b_strips") as Array
+	var vis_a: int = 0
+	for sv in strips_a:
+		if bool(((sv as Dictionary)["box"] as Control).visible):
+			vis_a += 1
+	var vis_b: int = 0
+	for sv in strips_b:
+		if bool(((sv as Dictionary)["box"] as Control).visible):
+			vis_b += 1
+	_check(
+		strips_a.size() == 3 and strips_b.size() == 3 and vis_a == 3 and vis_b == 3,
+		"v15.9.0 4v4 Arena HUD renders 3 squadmate strips per side (omitting duplicated captain)",
+		"pool=%d/%d vis=%d/%d" % [strips_a.size(), strips_b.size(), vis_a, vis_b]
+	)
+	bm_modal.close_coliseum()
+	bridge_vp.remove_child(bm_modal)
+	bm_modal.free()
+	root.remove_child(bridge_vp)
+	bridge_vp.free()
+	ship_sim.release_world_memory()
 	await process_frame

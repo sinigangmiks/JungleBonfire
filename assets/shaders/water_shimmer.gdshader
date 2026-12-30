@@ -6,39 +6,38 @@ uniform sampler2D water_mask_tex : filter_linear, repeat_disable;
 uniform sampler2D caustic_tex : filter_linear, repeat_enable;
 uniform float caustic_scale = 110.0;
 uniform float shimmer_strength = 1.0;
+uniform vec2 map_aspect = vec2(2.0, 1.0);
 
 void fragment() {
 	if (shimmer_strength <= 0.01) {
 		discard;
 	}
 	vec4 m = texture(water_mask_tex, UV);
-	if (m.a < 0.05) {
+	if (m.a <= 0.35) {
 		discard;
 	}
 	float water_a = smoothstep(0.35, 0.72, m.a);
-	if (water_a <= 0.004) {
-		discard;
-	}
 
 	float shallow = clamp(m.r, 0.0, 1.0);
 	float deep = clamp(m.g, 0.0, 1.0);
 	float shore = clamp(m.b, 0.0, 1.0);
 
-	// Dual counter-scrolling caustic layers (GLES3 Compatibility safe)
-	vec2 uv_a = UV * caustic_scale + vec2(TIME * 0.045, TIME * 0.028);
-	vec2 uv_b = UV * (caustic_scale * 0.72) + vec2(-TIME * 0.031, TIME * 0.038);
+	// Dual counter-scrolling caustic layers (isotropic UV on 2:1 maps, GLES3 Compatibility safe)
+	vec2 uv_iso = UV * map_aspect;
+	vec2 uv_a = uv_iso * (caustic_scale * 0.5) + vec2(TIME * 0.045, TIME * 0.028);
+	vec2 uv_b = uv_iso * (caustic_scale * 0.36) + vec2(-TIME * 0.031, TIME * 0.038);
 	float c_a = dot(texture(caustic_tex, uv_a).rgb, vec3(0.25, 0.55, 0.20));
 	float c_b = dot(texture(caustic_tex, uv_b).rgb, vec3(0.25, 0.55, 0.20));
 	float caustics = smoothstep(0.52, 0.92, (c_a + c_b) * 0.55);
 
 	// Lean mobile-friendly swell, crest & caustic-driven sparkle (no nested sin())
-	float swell = 0.5 + 0.5 * sin(UV.x * 165.0 + UV.y * 92.0 - TIME * 1.15);
+	float swell = 0.5 + 0.5 * sin(uv_iso.x * 82.0 + uv_iso.y * 92.0 - TIME * 1.15);
 	float crest_ridge = smoothstep(0.76, 0.98, swell) * (0.30 + 0.70 * deep);
-	float sun_band = smoothstep(0.72, 0.98, sin(UV.x * 38.0 - UV.y * 24.0 - TIME * 0.42));
+	float sun_band = smoothstep(0.72, 0.98, sin(uv_iso.x * 19.0 - uv_iso.y * 24.0 - TIME * 0.42));
 	float glint = smoothstep(0.78, 0.97, c_a * c_b * 1.45) * (0.45 + 0.55 * shallow) * (0.55 + 0.85 * sun_band);
 
 	// Rolling animated shoreline white surf foam + crisp wet-edge crest
-	float surf_phase = sin(shore * 20.0 + (UV.x * 36.0 - UV.y * 28.0) + TIME * 2.25);
+	float surf_phase = sin(shore * 20.0 + (uv_iso.x * 18.0 - uv_iso.y * 28.0) + TIME * 2.25);
 	float rolling_foam = smoothstep(0.32, 0.88, shore) * smoothstep(0.28, 0.88, surf_phase);
 	float edge_crest = smoothstep(0.32, 0.52, m.a) * (1.0 - smoothstep(0.60, 0.92, m.a));
 	float foam = clamp(rolling_foam * 0.72 + edge_crest * 0.58, 0.0, 1.0);

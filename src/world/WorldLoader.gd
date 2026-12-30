@@ -218,6 +218,14 @@ func _exec_load_slot(slot_id: String, fallback_to_new: bool) -> void:
 		busy = false
 		finished.emit(false, "Save system unavailable.", false)
 		return
+	# Validate target slot readability BEFORE releasing an active in-memory realm!
+	if not fallback_to_new and SaveManager.has_method("precheck_slot_readable"):
+		if not bool(SaveManager.call("precheck_slot_readable", slot_id)):
+			_trace("loader:precheck_failed slot=%s" % slot_id)
+			clear_boot_lock()
+			busy = false
+			finished.emit(false, "Save slot empty or unreadable.", true)
+			return
 	progress.emit(0.03, "Releasing old realm...")
 	_sim.is_generating = true
 	_release_old_world()

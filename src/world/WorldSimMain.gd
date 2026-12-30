@@ -194,6 +194,12 @@ var _insp_details_lbl: Label = null
 var _toast_pill: PanelContainer = null
 var _toast_lbl: Label = null
 var _toast_t: float = 0.0
+var _herald_panel: PanelContainer = null
+var _herald_title: Label = null
+var _herald_sub: Label = null
+var _herald_tw: Tween = null
+var _last_herald_msec: int = -10000
+var _insp_duel_btn: Button = null
 var _saves_panel: PanelContainer = null
 var _saves_title_lbl: Label = null
 var _saves_scroll: ScrollContainer = null
@@ -828,6 +834,9 @@ func _exit_tree() -> void:
 	if _title_action_tw != null and is_instance_valid(_title_action_tw):
 		_title_action_tw.kill()
 		_title_action_tw = null
+	if _herald_tw != null and is_instance_valid(_herald_tw):
+		_herald_tw.kill()
+		_herald_tw = null
 	for tw_v in _panel_tweens.values():
 		var tw: Tween = tw_v as Tween
 		if tw != null and is_instance_valid(tw):
@@ -857,6 +866,10 @@ func _input(event: InputEvent) -> void:
 				_clear_hover_cue()
 		return
 	if _is_busy() or _title_overlay.visible:
+		return
+	if (_update_modal != null and _update_modal.visible) or (_modal_scrim != null and _modal_scrim.visible):
+		if event is InputEventMouseMotion:
+			_clear_hover_cue()
 		return
 
 	if event is InputEventMouseMotion:
@@ -912,6 +925,8 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		elif event is InputEventScreenTouch:
 			var st_g := event as InputEventScreenTouch
+			if st_g.device == InputEvent.DEVICE_ID_EMULATION:
+				return
 			if st_g.pressed and not _grasp_dragging and not _is_screen_pos_over_hud(st_g.position):
 				var wp_st: Vector2 = _screen_to_world(st_g.position)
 				_grasp_last_wp = wp_st
@@ -942,6 +957,8 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 		elif event is InputEventScreenDrag and _grasp_dragging:
 			var sd_g := event as InputEventScreenDrag
+			if sd_g.device == InputEvent.DEVICE_ID_EMULATION:
+				return
 			if sd_g.index == _grasp_pointer_idx:
 				_grasp_last_screen_pos = sd_g.position
 				var wp_sd: Vector2 = _screen_to_world(sd_g.position)
@@ -982,6 +999,8 @@ func _input(event: InputEvent) -> void:
 				_update_power_charge_visuals(_armed_power, 0.0, 1.0)
 		elif event is InputEventScreenTouch:
 			var st_p := event as InputEventScreenTouch
+			if st_p.device == InputEvent.DEVICE_ID_EMULATION:
+				return
 			if st_p.pressed and not _map_hold_active and not _is_screen_pos_over_hud(st_p.position):
 				_map_hold_active = true
 				_map_hold_pointer_idx = st_p.index
@@ -1003,6 +1022,8 @@ func _input(event: InputEvent) -> void:
 					get_viewport().set_input_as_handled()
 		elif event is InputEventScreenDrag and _map_hold_active:
 			var sd_p := event as InputEventScreenDrag
+			if sd_p.device == InputEvent.DEVICE_ID_EMULATION:
+				return
 			if sd_p.index == _map_hold_pointer_idx and sd_p.position.distance_to(_map_hold_start_sp) > 18.0:
 				_map_hold_active = false
 				_map_hold_pointer_idx = -1
@@ -1322,6 +1343,7 @@ func _apply_safe_area() -> void:
 		var vm_end: float = _compute_right_edge(vm_base, cutouts, vp_size, safe_right)
 		_set_ctrl_rect(_version_mark, vm_end - vm_w, vp_size.y - 8.0 - vm_h, vm_w, vm_h)
 	_sync_chronicle_box_visibility()
+	_layout_toast_pill()
 
 
 func _layout_fps_chip() -> void:
@@ -1339,12 +1361,16 @@ func _layout_fps_chip() -> void:
 
 
 func _layout_toast_pill() -> void:
-	if _toast_pill == null:
-		return
 	var vp_size: Vector2 = get_viewport().get_visible_rect().size
-	var tw: float = minf(360.0, maxf(220.0, vp_size.x - 48.0))
-	var ty: float = _top_bar_bottom + (60.0 if (_armed_pill != null and _armed_pill.visible) else 8.0)
-	_set_ctrl_rect(_toast_pill, roundf((vp_size.x - tw) * 0.5), ty, tw, 36.0)
+	if _toast_pill != null:
+		var tw: float = minf(360.0, maxf(220.0, vp_size.x - 48.0))
+		var ty: float = _top_bar_bottom + (60.0 if (_armed_pill != null and _armed_pill.visible) else 8.0)
+		_set_ctrl_rect(_toast_pill, roundf((vp_size.x - tw) * 0.5), ty, tw, 36.0)
+	if _herald_panel != null:
+		var hw: float = minf(460.0, maxf(280.0, vp_size.x - 64.0))
+		var hh: float = 64.0
+		var hy: float = _top_bar_bottom + (62.0 if (_armed_pill != null and _armed_pill.visible) else 12.0)
+		_set_ctrl_rect(_herald_panel, roundf((vp_size.x - hw) * 0.5), hy, hw, hh)
 
 
 func _start_boot_load() -> void:
@@ -1477,6 +1503,9 @@ func _on_loader_finished(ok: bool, msg: String, was_load: bool) -> void:
 		if dh_fail != null:
 			dh_fail.call("set_overlay_enabled", false)
 		if _title_overlay != null:
+			if _title_fade_tw != null and is_instance_valid(_title_fade_tw):
+				_title_fade_tw.kill()
+				_title_fade_tw = null
 			_title_overlay.visible = true
 			_title_overlay.modulate.a = 1.0
 			_title_revealed = true
@@ -1541,7 +1570,9 @@ func _on_loader_finished(ok: bool, msg: String, was_load: bool) -> void:
 
 	_sync_music_context()
 	if ok and audio != null and _renderer != null:
-		audio.update_world_ambience(_renderer.zoom_tier, _renderer.water_ratio, _renderer.city_proximity, _coliseum_open)
+		var w_st_l: int = sim.get_weather_state() if sim != null else 0
+		var is_n_l: bool = _is_world_night()
+		audio.update_world_ambience(_renderer.zoom_tier, _renderer.water_ratio, _renderer.city_proximity, _coliseum_open, w_st_l, is_n_l)
 	if ok and (was_load or enter_now or not _title_overlay.visible):
 		_play_sfx("era_chime", -8.0)
 
@@ -1659,6 +1690,7 @@ func _return_to_title() -> void:
 	_toast_t = 0.0
 	if _toast_pill != null:
 		_toast_pill.visible = false
+	_hide_herald_banner()
 	if _confirm_modal != null:
 		_confirm_cb = Callable()
 		_confirm_modal.visible = false
@@ -1785,6 +1817,7 @@ func _show_confirm_dialog(msg: String, ok_label: String, on_ok: Callable) -> voi
 		vb.add_child(row)
 		_confirm_modal.add_child(vb)
 		_hud_root.add_child(_confirm_modal)
+		_apply_safe_area()
 	_confirm_lbl.text = msg
 	_confirm_ok_btn.text = ok_label
 	_confirm_cb = on_ok
@@ -2425,6 +2458,53 @@ func _build_studio_overlays() -> void:
 	_toast_pill.add_child(_toast_lbl)
 	_hud_root.add_child(_toast_pill)
 
+	# 2b. Preallocated non-blocking Cinematic Herald Ribbon (Era shifts, Empire Falls, Wonders, Legends)
+	_herald_panel = PanelContainer.new()
+	_herald_panel.name = "CinematicHeraldRibbon"
+	_herald_panel.visible = false
+	_herald_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_herald_panel.add_theme_stylebox_override("panel", UITheme.make_ribbon_header(22.0, 8.0))
+	var h_vb := VBoxContainer.new()
+	h_vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	h_vb.add_theme_constant_override("separation", 2)
+	h_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_herald_title = Label.new()
+	_herald_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_herald_title.add_theme_font_override("font", UITheme.get_display_font_bold())
+	_herald_title.add_theme_font_size_override("font_size", 22)
+	_herald_title.add_theme_color_override("font_color", UITheme.COL_LANTERN_GOLD)
+	_herald_title.add_theme_color_override("font_outline_color", Color(0.03, 0.02, 0.01, 0.95))
+	_herald_title.add_theme_constant_override("outline_size", 3)
+	_herald_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h_vb.add_child(_herald_title)
+	_herald_sub = Label.new()
+	_herald_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_herald_sub.add_theme_font_override("font", UITheme.get_ui_font_bold())
+	_herald_sub.add_theme_font_size_override("font_size", 14)
+	_herald_sub.add_theme_color_override("font_color", UITheme.COL_PARCHMENT)
+	_herald_sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h_vb.add_child(_herald_sub)
+	_herald_panel.add_child(h_vb)
+	_hud_root.add_child(_herald_panel)
+
+	# 2c. One-Tap "Duel!" button in InspectorPanel/Margin/VBox/Actions (zero vertical height added!)
+	var actions_row: Node = _insp_follow_btn.get_parent() if _insp_follow_btn != null else null
+	if actions_row != null and _insp_duel_btn == null:
+		_insp_duel_btn = Button.new()
+		_insp_duel_btn.name = "DuelBtn"
+		_insp_duel_btn.text = "Duel!"
+		_insp_duel_btn.icon = PixelTheme.get_hud_icon("coliseum")
+		_insp_duel_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_insp_duel_btn.custom_minimum_size = Vector2(0, 42)
+		UITheme.style_button(_insp_duel_btn, "primary", 14, 42.0)
+		_insp_duel_btn.add_theme_constant_override("icon_max_width", 18)
+		_insp_duel_btn.pressed.connect(func() -> void:
+			_bounce_btn(_insp_duel_btn)
+			_open_coliseum_for(_inspected_kingdom_id, _inspected_agent_id)
+		)
+		actions_row.add_child(_insp_duel_btn)
+		actions_row.move_child(_insp_duel_btn, _insp_close_btn.get_index())
+
 	# 3. Unified 5-Slot Saves & Storage Manager Modal
 	_saves_panel = PanelContainer.new()
 	_saves_panel.name = "SavesPanel"
@@ -2551,6 +2631,75 @@ func _show_toast(msg: String, duration: float = 2.6) -> void:
 	else:
 		_toast_pill.modulate.a = 1.0
 	_toast_t = duration
+
+
+func _hide_herald_banner() -> void:
+	if _herald_tw != null and is_instance_valid(_herald_tw):
+		_herald_tw.kill()
+		_herald_tw = null
+	if _herald_panel != null:
+		_herald_panel.visible = false
+		_herald_panel.modulate.a = 1.0
+
+
+func _show_herald_banner(title: String, subtitle: String, accent: Color = UITheme.COL_LANTERN_GOLD, force: bool = false) -> void:
+	if _herald_panel == null or _herald_title == null or _herald_sub == null:
+		return
+	if _coliseum_open or _title_overlay.visible or _is_busy():
+		return
+	var now_ms: int = Time.get_ticks_msec()
+	if not force and (now_ms - _last_herald_msec) < 3500:
+		return
+	_last_herald_msec = now_ms
+	_layout_toast_pill()
+	_herald_title.text = title.to_upper()
+	_herald_title.add_theme_color_override("font_color", accent.lightened(0.18))
+	_herald_sub.text = subtitle
+	_herald_sub.visible = not subtitle.is_empty()
+	_herald_panel.visible = true
+	_herald_panel.move_to_front()
+	if _herald_tw != null and is_instance_valid(_herald_tw):
+		_herald_tw.kill()
+	if not is_inside_tree():
+		_herald_panel.modulate.a = 1.0
+		return
+	var rest_y: float = _herald_panel.position.y
+	_herald_panel.modulate.a = 0.0
+	_herald_panel.position.y = rest_y - 8.0
+	_herald_tw = create_tween()
+	_herald_tw.set_parallel(true)
+	_herald_tw.tween_property(_herald_panel, "modulate:a", 1.0, 0.24).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	_herald_tw.tween_property(_herald_panel, "position:y", rest_y, 0.24).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	_herald_tw.chain().tween_interval(2.2)
+	_herald_tw.chain().tween_property(_herald_panel, "modulate:a", 0.0, 0.35).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_CUBIC)
+	_herald_tw.chain().tween_callback(func() -> void:
+		_herald_tw = null
+		if is_instance_valid(_herald_panel):
+			_herald_panel.visible = false
+			_herald_panel.modulate.a = 1.0
+	)
+
+
+func _era_herald_subtitle(era_t: String) -> String:
+	match era_t:
+		"Age of Expansion":
+			return "Borders widen · Roads & trade flourish"
+		"Age of Empires":
+			return "Great realms rise · Trade & tech surge"
+		"Age of Blood & Iron":
+			return "Warfare intensifies · Siege & combat surged"
+		"Age of Legends":
+			return "Heroes ascend · Relics & glory abound"
+		"Age of Cataclysm":
+			return "Skies darken · Disasters & ruin loom"
+		_:
+			return "A new chapter dawns across the realm"
+
+
+func _is_world_night() -> bool:
+	if _renderer != null and _renderer.has_method("is_night"):
+		return bool(_renderer.call("is_night"))
+	return _renderer != null and _renderer.show_day_night and sim != null and (sim.month >= 10 or sim.month <= 2)
 
 
 func _world_center() -> Vector2:
@@ -2937,6 +3086,19 @@ func _open_coliseum() -> void:
 	_coliseum_modal.open_lobby()
 
 
+func _open_coliseum_for(kid: int, agent_id: int = -1) -> void:
+	if _coliseum_modal == null:
+		_setup_coliseum_modal()
+	if _coliseum_modal == null or _coliseum_modal.is_open():
+		return
+	if _renderer != null:
+		_coliseum_modal.set_graphics_quality(_renderer.graphics_quality)
+	if _coliseum_modal.has_method("open_lobby_for"):
+		_coliseum_modal.open_lobby_for(kid, agent_id)
+	else:
+		_coliseum_modal.open_lobby()
+
+
 func _on_coliseum_opened() -> void:
 	_coliseum_open = true
 	_pending_coliseum_toast = ""
@@ -2952,6 +3114,7 @@ func _on_coliseum_opened() -> void:
 	if _toast_pill != null:
 		_toast_pill.visible = false
 	_toast_t = 0.0
+	_hide_herald_banner()
 	if _chronicle_box != null:
 		_chronicle_box.visible = false
 	if _world_canvas != null:
@@ -2991,7 +3154,7 @@ func _on_coliseum_closed(_last_results: Array) -> void:
 	_last_music_ctx = ""
 	_sync_music_context()
 	if audio != null and _renderer != null and audio.has_method("update_world_ambience"):
-		audio.update_world_ambience(_renderer.zoom_tier, _renderer.water_ratio, _renderer.city_proximity, false)
+		audio.update_world_ambience(_renderer.zoom_tier, _renderer.water_ratio, _renderer.city_proximity, false, sim.get_weather_state(), _is_world_night())
 	if not _pending_coliseum_toast.is_empty():
 		var msg_p: String = _pending_coliseum_toast
 		_pending_coliseum_toast = ""
@@ -3537,7 +3700,7 @@ func _disarm_power() -> void:
 func _cast_armed_power_at(wp: Vector2, charge_mult: float) -> void:
 	if _armed_power.is_empty():
 		return
-	var res: Dictionary = sim.cast_power(_armed_power, wp)
+	var res: Dictionary = sim.cast_power(_armed_power, wp, clampf(charge_mult, 1.0, 2.2))
 	var base_msg: String = str(res.get("msg", _armed_power_label))
 	var msg: String = ("%s (%.1fx)" % [base_msg, charge_mult]) if charge_mult > 1.05 else base_msg
 	if bool(res.get("ok", false)):
@@ -3897,7 +4060,9 @@ func _process(delta: float) -> void:
 					_renderer.zoom_tier,
 					_renderer.water_ratio,
 					_renderer.city_proximity,
-					_coliseum_open
+					_coliseum_open,
+					sim.get_weather_state(),
+					_is_world_night()
 				)
 			elif audio.has_method("update_weather_mix"):
 				var is_night_now: bool = bool(_renderer.call("is_night")) if (_renderer != null and _renderer.has_method("is_night")) else (_renderer != null and _renderer.show_day_night and (sim.month >= 10 or sim.month <= 2))
@@ -4073,6 +4238,8 @@ func _refresh_hud() -> void:
 	if era_t != _last_era_txt:
 		if _has_era_initialized and not _last_era_txt.is_empty() and not _title_overlay.visible and not _coliseum_open:
 			_play_sfx("era_chime", -7.0)
+			var era_col: Color = Color(0.98, 0.38, 0.30) if (era_t == "Age of Blood & Iron" or era_t == "Age of Cataclysm") else UITheme.COL_LANTERN_GOLD
+			_show_herald_banner(era_t, _era_herald_subtitle(era_t), era_col, true)
 		_era_lbl.text = era_t
 		_last_era_txt = era_t
 		var em: Dictionary = sim.get_era_modifiers()
@@ -4334,6 +4501,12 @@ func _on_chronicle_added(entry: Dictionary) -> void:
 			_play_sfx("city_founded", -8.0)
 		elif msg_lc.contains("declared war") or msg_lc.contains("civil war") or msg_lc.contains("war erupts"):
 			_play_sfx("war_horn", -7.0)
+		if msg_lc.contains("has fallen") or msg_lc.contains("annihilated") or msg_lc.contains("empire collapsed"):
+			_show_herald_banner("EMPIRE FALLEN", msg, Color(0.98, 0.36, 0.30))
+		elif msg_lc.contains("wonder") and (msg_lc.contains("claimed") or msg_lc.contains("built") or msg_lc.contains("seized")):
+			_show_herald_banner("WONDER CLAIMED", msg, UITheme.COL_LANTERN_GOLD)
+		elif msg_lc.contains("became a legend") or msg_lc.contains("immortal") or msg_lc.contains("ascended"):
+			_show_herald_banner("LEGEND ASCENDED", msg, Color(1.0, 0.90, 0.44))
 	if director.enabled:
 		var ev_kind: String = ""
 		if msg_lc.contains("civil war"):
@@ -4544,6 +4717,8 @@ func _render_kingdom_city_inspector(kid: int, near_city: Dictionary) -> void:
 				int(cm.get("roads", 0)), int(cm.get("farms", 0)), int(cm.get("trade_routes", 0)),
 				int(cm.get("bridges", 0)), float(cm.get("crop_bonus", 1.0)), fert_tag,
 			]
+	if _insp_duel_btn != null:
+		_insp_duel_btn.visible = true
 	_insp_body.text = "%s%s · %s (Age %d · %s)\nTech %s · Stability %d%% · Exh %d%% · %s\nCities %d · Pop %s · Kills %d · Wins %d\nFood %d · Wood %d · Stone %d · Gold %d\nAllies: %s\nWars: %s" % [
 		city_line, str(k["leader"]), str(k.get("dynasty", "House")), int(k.get("ruler_age", 30)), str(k.get("temperament", "Balanced")),
 		tech_s, int(round(stab_v)), exh_v, str(k["archetype"]),
@@ -4679,6 +4854,8 @@ func _render_agent_inspector(a: Dictionary) -> void:
 	if _insp_details_lbl != null:
 		_insp_details_lbl.text = "Ambition: %s%s\nTraits: %s%s" % [amb_s, nem_line, trait_line, deeds_block]
 	_apply_insp_stats_collapse()
+	if _insp_duel_btn != null:
+		_insp_duel_btn.visible = (kid >= 0 and role != "farm" and role != "wildlife" and float(a.get("hp", 0.0)) > 0.0)
 	_insp_follow_btn.text = "Following" if _renderer.follow_agent_id == aid else "Follow Unit"
 
 

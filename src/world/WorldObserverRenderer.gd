@@ -184,10 +184,12 @@ var _vig_last: float = 0.30
 
 var _border_sprite: Sprite2D = null
 var _border_tex: ImageTexture = null
+var _border_frontier_tex: ImageTexture = null
 var _border_mat: ShaderMaterial = null
 var _last_border_ver: int = -1
 var _last_show_borders: int = -1
 var _last_cloud_strength: float = -1.0
+var _last_water_shimmer: float = -1.0
 var _road_mesh_inst: MeshInstance2D = null
 var _road_mat: ShaderMaterial = null
 var _road_atlas_tex: Texture2D = null
@@ -1113,14 +1115,18 @@ func _sync_world_dims(force: bool = false) -> bool:
 				_chunk_vis[i] = 0
 
 	var ref_scale: float = maxf(_world_w_px, _world_h_px) / 6144.0
+	var min_dim_px: float = maxf(minf(_world_w_px, _world_h_px), 1.0)
+	var map_aspect := Vector2(_world_w_px / min_dim_px, _world_h_px / min_dim_px)
 	if _water_sprite != null:
 		_water_sprite.scale = Vector2(_world_w_px, _world_h_px)
 	if _water_mat != null:
 		_water_mat.set_shader_parameter("caustic_scale", 132.0 * ref_scale)
+		_water_mat.set_shader_parameter("map_aspect", map_aspect)
 	if _cloud_sprite != null:
 		_cloud_sprite.scale = Vector2(_world_w_px, _world_h_px)
 	if _cloud_mat != null:
 		_cloud_mat.set_shader_parameter("world_scale", ref_scale)
+		_cloud_mat.set_shader_parameter("map_aspect", map_aspect)
 	if _border_mat != null:
 		_border_mat.set_shader_parameter("map_size_v", Vector2(float(_map_w), float(_map_h)))
 	if _atlas_sprite != null and _atlas_base_tex != null:
@@ -1456,11 +1462,6 @@ func release_world_textures() -> void:
 	_hide_from(_crown_pool, 0)
 	_hide_from(_siege_pool, 0)
 	_hide_from(_relic_pool, 0)
-	_hide_from(_decal_pool, 0)
-	_hide_from(_ring_pool, 0)
-	_hide_from(_impact_pool, 0)
-	_hide_from(_sky_fx_pool, 0)
-	_hide_from(_meteor_shadow_pool, 0)
 	if _ship_layer != null:
 		_ship_layer.visible = false
 	if _reticle_sprite != null:
@@ -1503,6 +1504,10 @@ func sync_textures_full() -> void:
 	_atlas_overlay_last_z = -1.0
 	_atlas_overlay_last_w = -1.0
 	_atlas_was_full = false
+	_last_water_shimmer = -1.0
+	_last_cloud_strength = -1.0
+	if _ship_layer != null:
+		_ship_layer.visible = true
 	for _al_i2 in range(_atlas_lbl_pool.size()):
 		if _atlas_lbl_pool[_al_i2].visible:
 			_atlas_lbl_pool[_al_i2].visible = false
@@ -1540,6 +1545,7 @@ func sync_textures_full() -> void:
 			_border_tex = ImageTexture.create_from_image(sim.border_image)
 		if _border_sprite.texture != _border_tex:
 			_border_sprite.texture = _border_tex
+		_sync_border_frontier_tex()
 		_last_border_ver = sim.border_version
 
 	if _water_sprite != null and _water_mat != null:
@@ -1561,6 +1567,21 @@ func sync_textures_full() -> void:
 			if cimg != null and not cimg.is_empty():
 				_water_mat.set_shader_parameter("caustic_tex", ImageTexture.create_from_image(cimg))
 	_rebuild_campfire_cache()
+
+
+func _sync_border_frontier_tex() -> void:
+	if _border_mat == null or sim == null:
+		return
+	var fim: Image = sim.border_frontier_image
+	if fim != null and not fim.is_empty() and fim.get_width() > 0 and fim.get_height() > 0:
+		if _border_frontier_tex != null and _border_frontier_tex.get_width() == fim.get_width() and _border_frontier_tex.get_height() == fim.get_height():
+			_border_frontier_tex.update(fim)
+		else:
+			_border_frontier_tex = ImageTexture.create_from_image(fim)
+		_border_mat.set_shader_parameter("frontier_mask", _border_frontier_tex)
+		_border_mat.set_shader_parameter("use_frontier_mask", 1.0)
+	else:
+		_border_mat.set_shader_parameter("use_frontier_mask", 0.0)
 
 
 func _rebuild_campfire_cache() -> void:
@@ -2018,6 +2039,8 @@ func _on_power_fx(payload: Dictionary) -> void:
 	var target_pos: Vector2 = payload.get("target_pos", pos) as Vector2
 	var radius: float = float(payload.get("radius", 64.0))
 	var col: Color = payload.get("color", Color(1.0, 0.78, 0.32)) as Color
+	var cm: float = clampf(float(payload.get("charge_mult", 1.0)), 1.0, 2.4)
+	var cm_sc: float = lerpf(1.0, 1.38, clampf((cm - 1.0) / 1.4, 0.0, 1.0))
 
 	if kind == "meteor_shower":
 		var subs_var: Variant = payload.get("sub_impacts", [])
@@ -2039,44 +2062,47 @@ func _on_power_fx(payload: Dictionary) -> void:
 					"age": 0.0,
 					"dur": _fx_rng.randf_range(0.58, 0.88),
 					"radius": irad,
+					"charge_mult": cm,
 					"whistled": false,
 					"emit_t": 0.0,
 					"seed": i,
 				})
 	elif kind == "lightning":
-		_spawn_sky_fx("lightning", pos, 0.38, 1.15, Vector2(0.0, -66.0))
+		_spawn_sky_fx("lightning", pos, 0.38, 1.15 * cm_sc, Vector2(0.0, -66.0))
+		_spawn_impact(pos, 1.55 * cm_sc, 0.44, "lightning_strike")
 		_trigger_sky_flash(Color(1.55, 1.65, 1.95), 0.14)
-		_spawn_ring(pos, 140.0, Color(0.72, 0.94, 1.0, 0.95), 0.40)
-		_spawn_fx_glow("amber", pos, 140.0, 0.95, 0.28)
-		_spawn_decal("decal_crater", pos, 0.68, 18.0, 0.0)
-		_burst_particles_3d(pos, 14, 118.0, Color(0.78, 0.95, 1.0, 0.96), 3.0, 0.52, 92.0, 260.0, true)
-		_shake_mag = maxf(_shake_mag, 7.0)
-		_zoom_punch = maxf(_zoom_punch, 0.032)
+		_spawn_ring(pos, 140.0 * cm_sc, Color(0.72, 0.94, 1.0, 0.95), 0.40)
+		_spawn_fx_glow("amber", pos, 140.0 * cm_sc, 0.95, 0.28)
+		_spawn_decal("decal_crater", pos, 0.68 * cm_sc, 18.0, 0.0)
+		_burst_particles_3d(pos, 14, 118.0 * cm_sc, Color(0.78, 0.95, 1.0, 0.96), 3.0, 0.52, 92.0, 260.0, true)
+		_shake_mag = maxf(_shake_mag, 7.0 * cm_sc)
+		_zoom_punch = maxf(_zoom_punch, 0.032 * cm_sc)
 		sim.sound_cue.emit("thunder")
 	elif kind == "quake":
-		_quake_t = 0.9
-		_quake_dur = 0.9
-		_quake_mag = 6.8
-		_zoom_punch = maxf(_zoom_punch, 0.045)
-		_spawn_decal("decal_fissure", pos, 1.55, 22.0, 0.0)
+		_quake_t = 0.9 * lerpf(1.0, 1.25, clampf((cm - 1.0) / 1.4, 0.0, 1.0))
+		_quake_dur = _quake_t
+		_quake_mag = 6.8 * cm_sc
+		_zoom_punch = maxf(_zoom_punch, 0.045 * cm_sc)
+		_spawn_decal("decal_fissure", pos, 1.55 * cm_sc, 22.0, 0.0)
 		_spawn_ring(pos, maxf(radius * 2.2, 200.0), Color(0.86, 0.74, 0.56, 0.88), 0.65)
-		_burst_particles_3d(pos, 18, 102.0, Color(0.68, 0.56, 0.42, 0.95), 4.4, 0.85, 105.0, 280.0, true)
+		_burst_particles_3d(pos, 18, 102.0 * cm_sc, Color(0.68, 0.56, 0.42, 0.95), 4.4, 0.85, 105.0, 280.0, true)
 		sim.sound_cue.emit("quake")
 	elif kind == "storm":
 		_trigger_sky_flash(Color(0.62, 0.70, 0.86), 0.45)
-		_spawn_ring(pos, 180.0, Color(0.66, 0.80, 0.96, 0.62), 0.55)
+		_spawn_ring(pos, 180.0 * cm_sc, Color(0.66, 0.80, 0.96, 0.62), 0.55)
 		sim.sound_cue.emit("thunder")
 	elif kind == "golden_age" or kind == "spawn_champion":
-		_spawn_sky_fx("sunbeam", pos, 0.80, 1.30, Vector2(0.0, -56.0))
-		_spawn_decal("decal_rune_gold", pos, 1.15, 5.0, 0.9)
-		_spawn_fx_glow("amber", pos + Vector2(0.0, -14.0), 150.0, 0.80, 0.85)
-		_burst_particles(pos, 14, 55.0, Color(1.0, 0.88, 0.42, 0.95), 2.6, 0.85, -52.0)
+		_spawn_sky_fx("sunbeam", pos, 0.80, 1.30 * cm_sc, Vector2(0.0, -56.0))
+		_spawn_impact(pos, 1.55 * cm_sc, 0.62, "divine_bless")
+		_spawn_decal("decal_rune_gold", pos, 1.15 * cm_sc, 5.0, 0.9)
+		_spawn_fx_glow("amber", pos + Vector2(0.0, -14.0), 150.0 * cm_sc, 0.80, 0.85)
+		_burst_particles(pos, 14, 55.0 * cm_sc, Color(1.0, 0.88, 0.42, 0.95), 2.6, 0.85, -52.0)
 		sim.sound_cue.emit("bless")
 	elif kind == "bloom":
-		_spawn_sky_fx("bloom", pos, 0.72, 1.45, Vector2(0.0, -8.0))
-		_spawn_ring(pos, 160.0, Color(0.45, 0.92, 0.52, 0.90), 0.55)
-		_spawn_fx_glow("emerald", pos, 130.0, 0.68, 0.65)
-		_burst_particles(pos, 16, 68.0, Color(0.62, 0.96, 0.56, 0.92), 3.0, 0.88, -42.0)
+		_spawn_sky_fx("bloom", pos, 0.72, 1.45 * cm_sc, Vector2(0.0, -8.0))
+		_spawn_ring(pos, 160.0 * cm_sc, Color(0.45, 0.92, 0.52, 0.90), 0.55)
+		_spawn_fx_glow("emerald", pos, 130.0 * cm_sc, 0.68, 0.65)
+		_burst_particles(pos, 16, 68.0 * cm_sc, Color(0.62, 0.96, 0.56, 0.92), 3.0, 0.88, -42.0)
 		sim.sound_cue.emit("bloom")
 	elif kind == "raise_city":
 		_spawn_decal("decal_rune_gold", pos, 1.05, 5.0, 0.6)
@@ -2183,10 +2209,10 @@ func _spawn_sky_fx(kind: String, pos: Vector2, dur: float, sc: float, off: Vecto
 	})
 
 
-func _spawn_impact(pos: Vector2, sc: float, dur: float) -> void:
+func _spawn_impact(pos: Vector2, sc: float, dur: float, eff_clip: String = "") -> void:
 	if _active_impacts.size() >= MAX_IMPACT_FX:
 		_active_impacts.remove_at(0)
-	_active_impacts.append({"pos": pos, "age": 0.0, "dur": dur, "scale": sc, "seed": _fx_rng.randi_range(0, 64)})
+	_active_impacts.append({"pos": pos, "age": 0.0, "dur": dur, "scale": sc, "seed": _fx_rng.randi_range(0, 64), "eff_clip": eff_clip})
 
 
 func _spawn_ring(pos: Vector2, end_diameter: float, col: Color, dur: float) -> void:
@@ -2316,8 +2342,10 @@ func set_graphics_quality(q: int) -> void:
 		_glow_cap = MAX_GLOW_SPRITES
 		_shadow_cap = MAX_SHADOW_INSTANCES
 	if _water_mat != null:
-		var shimmer_v: float = 0.55 if graphics_quality == 0 else (0.90 if graphics_quality == 1 else 1.0)
+		_last_water_shimmer = -1.0
+		var shimmer_v: float = (0.55 if graphics_quality == 0 else (0.90 if graphics_quality == 1 else 1.0)) * (1.0 - _w_atlas)
 		_water_mat.set_shader_parameter("shimmer_strength", shimmer_v)
+		_last_water_shimmer = shimmer_v
 	if graphics_quality == 0:
 		if _weather_mm != null and _weather_mm.multimesh != null:
 			_weather_mm.multimesh.visible_instance_count = mini(_weather_mm.multimesh.visible_instance_count, 48)
@@ -2603,13 +2631,19 @@ func render_frame(delta: float, alpha: float) -> void:
 			_atlas_backdrop_dirty = false
 			_atlas_backdrop.queue_redraw()
 
-	# Fade water shimmer & cloud shadows smoothly into Atlas view
+	# Smoothly crossfade water shimmer & cloud shadows into Atlas view (zero hard pop at 0.99!)
+	if _water_mat != null:
+		var q_shim: float = 0.55 if graphics_quality == 0 else (0.90 if graphics_quality == 1 else 1.0)
+		var eff_shim: float = q_shim * (1.0 - _w_atlas)
+		if absf(eff_shim - _last_water_shimmer) > 0.015 or (eff_shim <= 0.01 and _last_water_shimmer > 0.01):
+			_last_water_shimmer = eff_shim
+			_water_mat.set_shader_parameter("shimmer_strength", eff_shim)
 	if _water_sprite != null:
-		var w_vis: bool = (_water_mask_tex != null) and (not full_atlas)
+		var w_vis: bool = (_water_mask_tex != null) and (not full_atlas) and (_last_water_shimmer > 0.01)
 		if _water_sprite.visible != w_vis:
 			_water_sprite.visible = w_vis
 	if _cloud_sprite != null:
-		var c_vis: bool = (not full_atlas) and (_cloud_mat != null)
+		var c_vis: bool = (not full_atlas) and (_cloud_mat != null) and (_last_cloud_strength > 0.005)
 		if _cloud_sprite.visible != c_vis:
 			_cloud_sprite.visible = c_vis
 
@@ -2683,6 +2717,7 @@ func render_frame(delta: float, alpha: float) -> void:
 		else:
 			_border_tex = ImageTexture.create_from_image(sim.border_image)
 			_border_sprite.texture = _border_tex
+		_sync_border_frontier_tex()
 		_last_border_ver = sim.border_version
 
 	var sh_idx: int = 0
@@ -2710,6 +2745,8 @@ func render_frame(delta: float, alpha: float) -> void:
 	_update_tree_accents(cull_vp, z, delta)
 	sh_idx = _update_caravans(cull_vp, alpha, z, sh_idx)
 	if _ship_layer != null:
+		if not _ship_layer.visible:
+			_ship_layer.visible = true
 		var has_ships: bool = (sim != null and not sim.ships.is_empty())
 		if has_ships or _ship_last_had_ships:
 			_ship_render_alpha = alpha
@@ -2992,19 +3029,33 @@ func _rebuild_atlas_base(w: RealmWorldGen, bake_borders: bool) -> void:
 
 			var grain: float = (float(((ax * 37 + ay * 17) ^ (ax * 7)) & 15) / 15.0 - 0.5) * 0.032
 			if not is_w and has_elev:
+				var e_here: float = w.elevation[idx]
 				var e_nw: float = w.elevation[row_n + tx_w]
 				var e_se: float = w.elevation[row_s + tx_e]
 				var shade: float = clampf((e_nw - e_se) * 2.8, -0.18, 0.18)
 				r += shade * 0.90 + grain
 				g += shade * 0.85 + grain
 				b += shade * 0.72 + grain * 0.8
+				# Subtle cartographic elevation contour bands (bake-time, zero GPU cost)
+				var b_here: int = int(floor(e_here * 8.5))
+				var b_e_c: int = int(floor(w.elevation[row + tx_e] * 8.5))
+				var b_s_c: int = int(floor(w.elevation[row_s + tx] * 8.5))
+				if b_here != b_e_c or b_here != b_s_c:
+					r = lerpf(r, 0.24, 0.20)
+					g = lerpf(g, 0.18, 0.20)
+					b = lerpf(b, 0.12, 0.20)
 			else:
 				r += grain * 0.6
 				g += grain * 0.6
 				b += grain * 0.5
 				if bm == RealmWorldGen.Biome.SHALLOW_WATER and has_coast:
 					var cd: int = int(w.coast_dist[idx])
-					if cd > 0 and (cd & 3) == 0:
+					if cd == 1:
+						# Subtle hand-illuminated golden coast-line rim in shallow water
+						r = lerpf(r, 0.84, 0.24)
+						g = lerpf(g, 0.74, 0.22)
+						b = lerpf(b, 0.48, 0.18)
+					elif cd > 0 and (cd & 3) == 0:
 						r *= 1.07; g *= 1.06; b *= 1.04
 
 			if not is_w:
@@ -3599,8 +3650,8 @@ func _update_day_night_tint(delta: float) -> void:
 	mod_tint.color = mod_tint.color.lerp(target_tint, clampf(delta * 1.4, 0.0, 1.0))
 	if _cloud_mat != null:
 		var q_cloud: float = 0.38 if graphics_quality == 0 else (0.85 if graphics_quality == 1 else 1.0)
-		var eff_cs: float = cloud_s * q_cloud * (1.0 - _w_atlas * 0.65)
-		if absf(eff_cs - _last_cloud_strength) > 0.005:
+		var eff_cs: float = cloud_s * q_cloud * (1.0 - _w_atlas)
+		if absf(eff_cs - _last_cloud_strength) > 0.015 or (eff_cs <= 0.005 and _last_cloud_strength > 0.005):
 			_last_cloud_strength = eff_cs
 			_cloud_mat.set_shader_parameter("cloud_strength", eff_cs)
 
@@ -3662,7 +3713,7 @@ func _update_power_fx(delta: float, gl_idx: int) -> int:
 	_active_rings.resize(r_write)
 	_hide_from(_ring_pool, r_write)
 
-	# 3. Impact fireball explosions (fx_explosion 8f)
+	# 3. Impact fireball explosions (Effekseer pixel bursts when available, graceful fx_explosion fallback)
 	var imp_write: int = 0
 	for i in range(_active_impacts.size()):
 		var im: Dictionary = _active_impacts[i]
@@ -3674,7 +3725,15 @@ func _update_power_fx(delta: float, gl_idx: int) -> int:
 		_active_impacts[imp_write] = im
 		if imp_write < _impact_pool.size():
 			var u: float = clampf(age / maxf(dur, 0.01), 0.0, 1.0)
-			var etex: Texture2D = _atlas.get_fx_frame("fx_explosion", u * 0.999 * 8.0, 1.0, 0)
+			var etex: Texture2D = null
+			var eff_clip: String = str(im.get("eff_clip", ""))
+			if not eff_clip.is_empty() and _atlas != null and _atlas.has_method("get_effekseer_vfx_frames"):
+				var eframes: Array = _atlas.call("get_effekseer_vfx_frames", eff_clip) as Array
+				if not eframes.is_empty():
+					var eidx: int = clampi(int(floor(u * float(eframes.size()))), 0, eframes.size() - 1)
+					etex = eframes[eidx] as Texture2D
+			if etex == null and (eff_clip.is_empty() or eff_clip == "meteo_blast" or eff_clip == "fire_burst"):
+				etex = _atlas.get_fx_frame("fx_explosion", u * 0.999 * 8.0, 1.0, 0)
 			if etex != null:
 				var sc_f: float = float(im["scale"])
 				_apply_sp(_impact_pool[imp_write], etex, im["pos"] as Vector2, Vector2(sc_f, sc_f), Vector2(0.0, -14.0), Color(1.0, 1.0, 1.0, 1.0 - smoothstep(0.75, 1.0, u)))
@@ -3704,7 +3763,9 @@ func _update_power_fx(delta: float, gl_idx: int) -> int:
 			var end_p: Vector2 = fx["end_pos"] as Vector2
 			if age >= dur:
 				var irad: float = float(fx["radius"])
-				_spawn_impact(end_p, clampf(irad / 26.0, 1.2, 2.2), 0.56)
+				var m_cm: float = clampf(float(fx.get("charge_mult", 1.0)), 1.0, 2.4)
+				var m_sc: float = lerpf(1.0, 1.32, clampf((m_cm - 1.0) / 1.4, 0.0, 1.0))
+				_spawn_impact(end_p, clampf(irad / 26.0, 1.2, 2.4) * m_sc, 0.56, "meteo_blast")
 				_spawn_ring(end_p, irad * 2.8, Color(1.0, 0.58, 0.24, 0.96), 0.48)
 				_spawn_fx_glow("amber", end_p, irad * 3.0, 0.95, 0.45)
 				_spawn_fx_glow("crimson", end_p, irad * 2.4, 0.85, 0.55)
@@ -3712,8 +3773,8 @@ func _update_power_fx(delta: float, gl_idx: int) -> int:
 				_burst_particles_3d(end_p, 14, 128.0, Color(1.0, 0.64, 0.22, 0.96), 3.6, 0.78, 126.0, 290.0, true)
 				_burst_particles_3d(end_p, 6, 86.0, Color(0.32, 0.24, 0.22, 0.95), 4.2, 0.92, 108.0, 290.0, true)
 				_burst_particles(end_p, 6, 48.0, Color(0.24, 0.20, 0.20, 0.72), 4.8, 0.88, -34.0)
-				_shake_mag = maxf(_shake_mag, 9.5)
-				_zoom_punch = maxf(_zoom_punch, 0.042)
+				_shake_mag = maxf(_shake_mag, 9.5 * m_sc)
+				_zoom_punch = maxf(_zoom_punch, 0.042 * m_sc)
 				sim.sound_cue.emit("explosion")
 				sim.apply_deferred_impact("meteor", end_p, irad)
 				continue
@@ -3751,7 +3812,7 @@ func _update_power_fx(delta: float, gl_idx: int) -> int:
 			var b_dur: float = float(fx["dur"])
 			var b_end: Vector2 = fx["end_pos"] as Vector2
 			if b_age >= b_dur:
-				_spawn_impact(b_end, 1.05, 0.44)
+				_spawn_impact(b_end, 1.05, 0.44, "fire_burst")
 				_spawn_ring(b_end, 78.0, Color(1.0, 0.50, 0.16, 0.90), 0.38)
 				_spawn_fx_glow("amber", b_end, 92.0, 0.85, 0.40)
 				_spawn_decal("decal_crater", b_end, 0.68, 20.0, 0.0)
@@ -3833,18 +3894,27 @@ func _update_power_fx(delta: float, gl_idx: int) -> int:
 				var tsc: float = (0.95 + 0.12 * sin(_anim_time * 9.0 + float(ti))) * fade_t
 				_apply_sp(_meteor_shadow_pool[msh_idx], _meteor_shadow_tex, tpos, Vector2(tsc, tsc * 0.75), Vector2.ZERO, Color(1.0, 1.0, 1.0, 0.46 * fade_t))
 				msh_idx += 1
-			for ring_i in range(3):
-				if sky_sp_idx >= _sky_fx_pool.size():
-					break
-				var ftex: Texture2D = _atlas.get_fx_frame("smoke", _anim_time * 1.4, 9.0, ti * 7 + ring_i * 3)
-				if ftex == null:
-					break
-				var phase_t: float = _anim_time * (10.5 - float(ring_i) * 1.8) + float(ti) * 2.1 + float(ring_i) * 1.6
-				var sway := Vector2(sin(phase_t) * (3.0 + float(ring_i) * 3.5), -6.0 - float(ring_i) * 17.0)
-				var fsc: float = (0.92 + float(ring_i) * 0.48) * fade_t
-				var fcol := Color(0.86, 0.84, 0.78, (0.86 - float(ring_i) * 0.12) * fade_t)
-				_apply_sp(_sky_fx_pool[sky_sp_idx], ftex, tpos + sway, Vector2(fsc * 1.25, fsc * 0.85), Vector2.ZERO, fcol, (int(floor(_anim_time * 14.0)) + ring_i) % 2 == 1)
-				sky_sp_idx += 1
+			var eff_torn: Array = (_atlas.call("get_effekseer_vfx_frames", "tornado_swirl") as Array) if (_atlas != null and _atlas.has_method("get_effekseer_vfx_frames")) else []
+			if not eff_torn.is_empty() and sky_sp_idx < _sky_fx_pool.size():
+				var tf_i: int = posmod(int(floor(_anim_time * 12.0)) + ti * 3, eff_torn.size())
+				var eff_t_tex: Texture2D = eff_torn[tf_i] as Texture2D
+				if eff_t_tex != null:
+					var ef_sc: float = 1.65 * fade_t
+					_apply_sp(_sky_fx_pool[sky_sp_idx], eff_t_tex, tpos + Vector2(0.0, -22.0), Vector2(ef_sc, ef_sc), Vector2.ZERO, Color(0.95, 0.97, 1.0, 0.92 * fade_t))
+					sky_sp_idx += 1
+			else:
+				for ring_i in range(3):
+					if sky_sp_idx >= _sky_fx_pool.size():
+						break
+					var ftex: Texture2D = _atlas.get_fx_frame("smoke", _anim_time * 1.4, 9.0, ti * 7 + ring_i * 3)
+					if ftex == null:
+						break
+					var phase_t: float = _anim_time * (10.5 - float(ring_i) * 1.8) + float(ti) * 2.1 + float(ring_i) * 1.6
+					var sway := Vector2(sin(phase_t) * (3.0 + float(ring_i) * 3.5), -6.0 - float(ring_i) * 17.0)
+					var fsc: float = (0.92 + float(ring_i) * 0.48) * fade_t
+					var fcol := Color(0.86, 0.84, 0.78, (0.86 - float(ring_i) * 0.12) * fade_t)
+					_apply_sp(_sky_fx_pool[sky_sp_idx], ftex, tpos + sway, Vector2(fsc * 1.25, fsc * 0.85), Vector2.ZERO, fcol, (int(floor(_anim_time * 14.0)) + ring_i) % 2 == 1)
+					sky_sp_idx += 1
 			if do_dust:
 				var orbit_a: float = _anim_time * 9.0 + float(ti) * 1.7
 				var dust_p: Vector2 = tpos + Vector2(cos(orbit_a) * 18.0, sin(orbit_a) * 9.0)
@@ -4444,6 +4514,31 @@ func _update_landmarks(vp: Rect2, _z: float, sh_idx: int, gl_idx: int) -> Vector
 			sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(wp, sw, sw * 0.36))
 			sh_mm.set_instance_color(sh_idx, Color(_shadow_col.r, _shadow_col.g, _shadow_col.b, _shadow_col.a * (_w_diorama if is_wonder else _w_trees)))
 			sh_idx += 1
+	# Render visible razed city ruins from sim.weather_creed.ruins using existing _landmark_pool!
+	if sim.weather_creed != null and not sim.weather_creed.ruins.is_empty():
+		var ruin_keys: Array[String] = ["brown_gray_1", "brown_1", "blue_gray_1", "arch1"]
+		for ru: Dictionary in sim.weather_creed.ruins:
+			if idx >= _landmark_pool.size():
+				break
+			var rwp: Vector2 = ru.get("pos", Vector2.ZERO) as Vector2
+			if not padded.has_point(rwp):
+				continue
+			var rid: int = int(ru.get("id", idx))
+			var rtex: Texture2D = _atlas.get_ruin_tex(ruin_keys[posmod(rid, ruin_keys.size())])
+			if rtex == null:
+				rtex = _atlas.get_ruin_tex("brown_gray_1")
+			if rtex == null:
+				continue
+			var rprog: float = clampf(float(ru.get("rebuild_prog", 0.0)), 0.0, 1.0)
+			var rth: float = maxf(float(rtex.get_height()), 1.0)
+			var rsc: float = clampf(48.0 / rth, 0.45, 1.35)
+			var rmod := Color(lerpf(0.76, 0.96, rprog), lerpf(0.72, 0.94, rprog), lerpf(0.70, 0.92, rprog), _w_diorama)
+			_apply_sp(_landmark_pool[idx], rtex, rwp, Vector2(rsc, rsc), Vector2(0.0, -rth * 0.32), rmod)
+			idx += 1
+			if sh_mm != null and sh_idx < _shadow_cap:
+				sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(rwp, 28.0, 11.0))
+				sh_mm.set_instance_color(sh_idx, Color(_shadow_col.r, _shadow_col.g, _shadow_col.b, _shadow_col.a * _w_diorama))
+				sh_idx += 1
 	_hide_from(_landmark_pool, idx)
 	return Vector2i(sh_idx, gl_idx)
 
@@ -4519,6 +4614,30 @@ func _update_buildings_and_smoke(vp: Rect2, z: float, sh_idx: int) -> int:
 						sm_idx += 1
 		if b_idx >= _bld_pool.size():
 			break
+
+	# Faint smoldering smoke wisps over razed city ruins (fades out as rebuild_prog -> 1.0)
+	if show_smoke and sim.weather_creed != null and not sim.weather_creed.ruins.is_empty():
+		var wind_r: float = clampf(_wind_vec_cur.x * 16.0, -24.0, 24.0)
+		for ru_s: Dictionary in sim.weather_creed.ruins:
+			if sm_idx >= _smoke_pool.size():
+				break
+			var rprog_s: float = clampf(float(ru_s.get("rebuild_prog", 0.0)), 0.0, 1.0)
+			if rprog_s >= 0.92:
+				continue
+			var rpos_s: Vector2 = ru_s.get("pos", Vector2.ZERO) as Vector2
+			if not padded.has_point(rpos_s):
+				continue
+			var rid_s: int = int(ru_s.get("id", sm_idx))
+			var rstex: Texture2D = _atlas.get_fx_frame("smoke", _anim_time, 5.0, rid_s + 17)
+			if rstex == null:
+				continue
+			var rp_ph: float = fposmod(_anim_time * 0.34 + float(rid_s) * 0.43, 1.0)
+			var r_sway: float = sin(_anim_time * 1.1 + float(rid_s)) * 3.0
+			var rs_pos: Vector2 = rpos_s + Vector2(wind_r * rp_ph + r_sway, -16.0 - rp_ph * 26.0)
+			var rs_sc: float = lerpf(0.58, 1.05, rp_ph) * sm_trim
+			var rs_a: float = (1.0 - rp_ph) * (1.0 - rprog_s) * 0.56 * _w_diorama
+			_apply_sp(_smoke_pool[sm_idx], rstex, rs_pos, Vector2(rs_sc, rs_sc), Vector2(0.0, -12.0), Color(0.32, 0.28, 0.26, rs_a))
+			sm_idx += 1
 
 	_hide_from(_bld_pool, b_idx)
 	_hide_from(_smoke_pool, sm_idx)
@@ -5462,6 +5581,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if mb.device == InputEvent.DEVICE_ID_EMULATION:
+			return
 		if mb.pressed and hud_block_check.is_valid() and bool(hud_block_check.call(mb.position)):
 			if mb.button_index == MOUSE_BUTTON_LEFT:
 				_mouse_dragging = false
@@ -5498,6 +5619,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_drag_moved = false
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
+		if mm.device == InputEvent.DEVICE_ID_EMULATION:
+			return
 		if not _armed_power_id.is_empty() and not (hud_block_check.is_valid() and bool(hud_block_check.call(mm.position))):
 			_reticle_world_pos = _to_world(mm.position)
 			_reticle_has_pos = true
@@ -5517,6 +5640,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_last_pan = mm.position
 	elif event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
+		if st.device == InputEvent.DEVICE_ID_EMULATION:
+			return
 		if st.pressed:
 			if hud_block_check.is_valid() and bool(hud_block_check.call(st.position)):
 				return
@@ -5559,6 +5684,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_pinch_dist = 0.0
 	elif event is InputEventScreenDrag:
 		var sd := event as InputEventScreenDrag
+		if sd.device == InputEvent.DEVICE_ID_EMULATION:
+			return
 		if _touches.has(sd.index):
 			var prev: Vector2 = _touches[sd.index]["pos"]
 			_touches[sd.index]["pos"] = sd.position

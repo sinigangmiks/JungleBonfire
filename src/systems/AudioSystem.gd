@@ -673,7 +673,7 @@ func get_active_sfx_count_for_key(id: String) -> int:
 	return cnt
 
 
-func update_world_ambience(zoom_tier: float, water_ratio: float, city_proximity: float, is_muted: bool = false) -> void:
+func update_world_ambience(zoom_tier: float, water_ratio: float, city_proximity: float, is_muted: bool = false, weather_state: int = 0, is_night: bool = false) -> void:
 	var now_ms: int = Time.get_ticks_msec()
 	if is_muted == _amb_muted_override and (now_ms - _amb_last_update_ms) < AMBIENCE_THROTTLE_MS:
 		return
@@ -689,22 +689,27 @@ func update_world_ambience(zoom_tier: float, water_ratio: float, city_proximity:
 	var z: float = clampf(zoom_tier, 0.0, 2.5)
 	var wr: float = clampf(water_ratio, 0.0, 1.0)
 	var cp: float = clampf(city_proximity, 0.0, 1.0)
+	var ws: int = clampi(weather_state, 0, 5)
 
-	# Soft wind prominent at Atlas zoom (zoom_tier < 0.75)
+	# Soft wind prominent at Atlas zoom, audibly swelling during rainstorms / blizzards / snow
 	var wind_amt: float = clampf((0.85 - z) / 0.55, 0.12, 1.0) if z < 0.75 else 0.10
-	_amb_target_wind_db = lerpf(-34.0, -17.0, wind_amt)
+	var weather_wind_boost: float = 5.5 if ws == 1 else (3.0 if ws == 2 else (4.0 if ws == 4 else (1.5 if ws == 3 else 0.0)))
+	var night_wind_delta: float = -2.0 if is_night else 0.0
+	_amb_target_wind_db = clampf(lerpf(-34.0, -17.0, wind_amt) + weather_wind_boost + night_wind_delta, SILENT_DB, -12.0)
 
-	# Ocean surf proportional to visible water ratio
+	# Ocean surf proportional to visible water ratio (gentle swell in storms)
 	if wr > 0.04:
-		_amb_target_ocean_db = lerpf(-36.0, -16.5, pow(wr, 0.72))
+		var storm_surf_boost: float = 2.0 if (ws == 1 or ws == 4) else 0.0
+		_amb_target_ocean_db = clampf(lerpf(-36.0, -16.5, pow(wr, 0.72)) + storm_surf_boost, SILENT_DB, -13.0)
 	else:
 		_amb_target_ocean_db = SILENT_DB
 
-	# Faint town murmur when zoomed into cities
+	# Faint town murmur when zoomed into cities (softens at night)
 	var close_factor: float = clampf((z - 0.65) / 0.75, 0.0, 1.0)
 	var town_amt: float = cp * close_factor
 	if town_amt > 0.04:
-		_amb_target_town_db = lerpf(-38.0, -18.5, town_amt)
+		var night_town_delta: float = -5.5 if is_night else 0.0
+		_amb_target_town_db = clampf(lerpf(-38.0, -18.5, town_amt) + night_town_delta, SILENT_DB, -16.0)
 	else:
 		_amb_target_town_db = SILENT_DB
 
@@ -832,6 +837,8 @@ func set_music_enabled(enabled: bool) -> void:
 
 
 func _resume_active_ambience() -> void:
+	if _amb_muted_override:
+		return
 	var targets: Array[float] = [_amb_target_wind_db, _amb_target_ocean_db, _amb_target_town_db]
 	var nodes: Array[AudioStreamPlayer] = [_amb_wind, _amb_ocean, _amb_town]
 	for i in range(3):

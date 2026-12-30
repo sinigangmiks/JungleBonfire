@@ -84,7 +84,7 @@ horizontal_alignment = 1
 [node name="CurrentVersionLabel" type="Label" parent="Center/Panel/Margin/VBox/VersionRow/CurrentBox/CurrentVBox"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 18
-text = "v15.8.1"
+text = "v15.9.0"
 horizontal_alignment = 1
 
 [node name="ArrowLabel" type="Label" parent="Center/Panel/Margin/VBox/VersionRow"]

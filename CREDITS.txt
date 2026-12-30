@@ -56,3 +56,6 @@
 - **Flying Colors Free Sample** (Ben Marsh, © 2026) — 6 animated waving flag strips + 2 neutral tintable strips packed into `assets/arena_kitbash/v154_banners_props.png` (commercial use & public repo permitted, credit optional)
 - **Procedural Heraldic Crests** (`tools/regen_procedural_crests.py`) — 6 original 28×28 shield/chevron/cross/star/tower/crown emblems composited into `assets/arena_kitbash/v154_banners_props.png` (no third-party Armorial files included in repo)
 - **CraftPix Free Medieval Fortress Top-Down Pixel Minigame Kit** (`https://craftpix.net/file-licenses/`) — animated `wing_torch`, `wing_fire`, and `wing_chest` props in `assets/arena_kitbash/v154_banners_props.png`
+
+## Offline-Baked Pixel VFX Atlas (`v15.9.0`)
+- **Effekseer 1.80.5 Sample Pack** (Effekseer Project & contributors) — CC-0 (`Sample/readme.txt`); 8 effects offline-rendered & pixel-quantized into `assets/fx/v159_effekseer_vfx.png` (`MagicMeteo`, `MagicThunder`, `MagicTornade`, `Benediction`, `ToonHit`, `FireBall`, `ToonWater`, `Barrior01`)

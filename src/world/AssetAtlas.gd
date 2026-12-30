@@ -53,6 +53,11 @@ var _v154_crest_cache: Dictionary = {}
 var _v157_vfx_tex: Texture2D = null
 var _v157_vfx_meta: Dictionary = {}
 var _v157_vfx_clips_cache: Dictionary = {}
+var _v159_efk_loaded: bool = false
+var _v159_efk_tex: Texture2D = null
+var _v159_efk_meta: Dictionary = {}
+var _v159_efk_frames_cache: Dictionary = {} # clip_name -> Array[AtlasTexture]
+const _EMPTY_VFX_FRAMES: Array = []
 
 var crown_tex: ImageTexture = null
 var swords_tex: ImageTexture = null
@@ -1489,6 +1494,63 @@ func _load_v154_atlases() -> void:
 				vat.region = Rect2(float(cd["x"]), float(cd["y"]), float(cd["w"]), float(cd["h"]))
 				vat.filter_clip = true
 				_v157_vfx_clips_cache[str(vk)] = vat
+	_load_v159_effekseer_vfx()
+
+
+func _load_v159_effekseer_vfx() -> void:
+	if _v159_efk_loaded:
+		return
+	_v159_efk_loaded = true
+	_v159_efk_frames_cache.clear()
+	if not FileAccess.file_exists("res://assets/fx/v159_effekseer_vfx.json"):
+		return
+	_v159_efk_tex = _load_tex("fx/v159_effekseer_vfx.png")
+	if _v159_efk_tex == null:
+		return
+	_v159_efk_meta = _read_json_dict("res://assets/fx/v159_effekseer_vfx.json")
+	var clips: Dictionary = _v159_efk_meta.get("clips", {}) as Dictionary
+	for ck_var in clips.keys():
+		var ckey: String = str(ck_var)
+		var cd: Dictionary = clips[ck_var] as Dictionary
+		var frames_arr: Array = []
+		var rects_var: Variant = cd.get("frames_rects", null)
+		if rects_var is Array and not (rects_var as Array).is_empty():
+			for rv in (rects_var as Array):
+				var rd: Dictionary = rv as Dictionary
+				var at := AtlasTexture.new()
+				at.atlas = _v159_efk_tex
+				at.region = Rect2(float(rd["x"]), float(rd["y"]), float(rd["w"]), float(rd["h"]))
+				at.filter_clip = true
+				frames_arr.append(at)
+		else:
+			var fcount: int = maxi(0, int(cd.get("frames", 0)))
+			var cw: float = float(cd.get("cw", 48))
+			var ch: float = float(cd.get("ch", 48))
+			var pad: float = float(cd.get("pad", 2))
+			var x0: float = float(cd.get("x", 0))
+			var y0: float = float(cd.get("y", 0))
+			for fi in range(fcount):
+				var at := AtlasTexture.new()
+				at.atlas = _v159_efk_tex
+				at.region = Rect2(x0 + float(fi) * (cw + pad), y0, cw, ch)
+				at.filter_clip = true
+				frames_arr.append(at)
+		if not frames_arr.is_empty():
+			_v159_efk_frames_cache[ckey] = frames_arr
+
+
+func has_effekseer_vfx(clip_name: String) -> bool:
+	if not _v159_efk_loaded:
+		_load_v159_effekseer_vfx()
+	return _v159_efk_frames_cache.has(clip_name)
+
+
+func get_effekseer_vfx_frames(clip_name: String) -> Array:
+	if not _v159_efk_loaded:
+		_load_v159_effekseer_vfx()
+	if _v159_efk_frames_cache.has(clip_name):
+		return _v159_efk_frames_cache[clip_name] as Array
+	return _EMPTY_VFX_FRAMES
 
 
 func get_v154_fighter_page_tex(page_idx: int) -> Texture2D:

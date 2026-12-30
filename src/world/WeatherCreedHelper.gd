@@ -121,6 +121,7 @@ var _wind_target: Vector2 = Vector2(0.85, 0.35)
 var _empty_hover: Dictionary = {}
 var _hover_buf: Dictionary = {"kind": "", "id": -1, "label": "", "pos": Vector2.ZERO}
 var _next_bout_id: int = 1
+var _orphan_sweep_t: float = 0.0
 
 
 func reset() -> void:
@@ -136,10 +137,12 @@ func reset() -> void:
 	grasp_state["kind"] = ""
 	grasp_state["id"] = -1
 	grasp_state["hold_pos"] = Vector2.ZERO
+	grasp_state["origin_pos"] = Vector2.ZERO
 	grasp_state["charge_sec"] = 0.0
 	next_relic_id = 1
 	next_ruin_id = 1
 	_next_bout_id = 1
+	_orphan_sweep_t = 0.0
 
 
 static func build_weather_particle_image(kind: String) -> Image:
@@ -213,29 +216,36 @@ static func build_weather_particle_image(kind: String) -> Image:
 	return fb
 
 
-func _get_world_map_size(world_ref: RealmWorldGen) -> int:
+func _get_world_dims(world_ref: RealmWorldGen) -> Vector2i:
 	if world_ref != null:
-		var v: Variant = world_ref.get("map_size")
-		if v is int and int(v) > 0:
-			return int(v)
-	return RealmWorldGen.MAP_SIZE
+		var vw: Variant = world_ref.get("map_w")
+		var vh: Variant = world_ref.get("map_h")
+		var vs: Variant = world_ref.get("map_size")
+		var mw: int = int(vw) if (vw is int and int(vw) > 0) else (int(vs) if (vs is int and int(vs) > 0) else RealmWorldGen.MAP_SIZE)
+		var mh: int = int(vh) if (vh is int and int(vh) > 0) else (int(vs) if (vs is int and int(vs) > 0) else mw)
+		return Vector2i(mw, mh)
+	return Vector2i(RealmWorldGen.MAP_SIZE, RealmWorldGen.MAP_SIZE)
 
 
-func _get_world_px(world_ref: RealmWorldGen) -> float:
+func _get_world_px_vec(world_ref: RealmWorldGen) -> Vector2:
 	if world_ref != null:
-		var v: Variant = world_ref.get("world_px")
-		if (v is int or v is float) and float(v) > 0.0:
-			return float(v)
-	return float(RealmWorldGen.WORLD_PX)
+		var vw: Variant = world_ref.get("world_w_px")
+		var vh: Variant = world_ref.get("world_h_px")
+		var vp: Variant = world_ref.get("world_px")
+		var dims: Vector2i = _get_world_dims(world_ref)
+		var wx: float = float(vw) if ((vw is int or vw is float) and float(vw) > 0.0) else (float(vp) if ((vp is int or vp is float) and float(vp) > 0.0) else float(dims.x * RealmWorldGen.TILE_PX))
+		var wy: float = float(vh) if ((vh is int or vh is float) and float(vh) > 0.0) else float(dims.y * RealmWorldGen.TILE_PX)
+		return Vector2(wx, wy)
+	return Vector2(float(RealmWorldGen.WORLD_PX), float(RealmWorldGen.WORLD_PX))
 
 
 func _sanitize_pos(p: Vector2, world_ref: RealmWorldGen = null) -> Vector2:
-	var wpx: float = _get_world_px(world_ref)
-	var max_w: float = wpx - 8.0
-	var mid_w: float = wpx * 0.5
-	var sx: float = mid_w if (is_nan(p.x) or is_inf(p.x)) else p.x
-	var sy: float = mid_w if (is_nan(p.y) or is_inf(p.y)) else p.y
-	return Vector2(clampf(sx, 8.0, max_w), clampf(sy, 8.0, max_w))
+	var wpx: Vector2 = _get_world_px_vec(world_ref)
+	var max_w: float = maxf(8.0, wpx.x - 8.0)
+	var max_h: float = maxf(8.0, wpx.y - 8.0)
+	var sx: float = wpx.x * 0.5 if (is_nan(p.x) or is_inf(p.x)) else p.x
+	var sy: float = wpx.y * 0.5 if (is_nan(p.y) or is_inf(p.y)) else p.y
+	return Vector2(clampf(sx, 8.0, max_w), clampf(sy, 8.0, max_h))
 
 
 func _sanitize_float(v: float, fallback: float = 0.0) -> float:
@@ -330,6 +340,22 @@ func tick_weather(sim: RefCounted, dt: float) -> void:
 	if sim == null or dt <= 0.0:
 		return
 	var step_dt: float = minf(dt, 1.0)
+	_orphan_sweep_t += step_dt
+	if _orphan_sweep_t >= 2.0:
+		_orphan_sweep_t = 0.0
+		if not relics.is_empty():
+			var world_sw: RealmWorldGen = sim.get("world") as RealmWorldGen
+			for r: Dictionary in relics:
+				var cid_sw: int = int(r.get("carrier_id", -1))
+				if cid_sw >= 0:
+					var holder: Dictionary = sim.call("get_agent_by_id", cid_sw) as Dictionary
+					if holder.is_empty() or float(holder.get("hp", 0.0)) <= 0.0:
+						r["carrier_id"] = -1
+						var rpos_sw: Vector2 = _sanitize_pos(r.get("pos", _get_world_px_vec(world_sw) * 0.5) as Vector2, world_sw)
+						r["pos"] = rpos_sw
+						if world_sw != null:
+							r["tile"] = world_sw.world_to_tile(rpos_sw)
+						sim.emit_signal("relic_event", "dropped", r)
 	wind_vec = wind_vec.lerp(_wind_target, clampf(step_dt * 0.45, 0.0, 1.0))
 	if weather_state == WeatherState.DROUGHT:
 		drought_heat = clampf(drought_heat + step_dt * 0.035, 0.0, 1.0)
@@ -437,6 +463,8 @@ func record_power_cast(sim: RefCounted, power_id: String, world_pos: Vector2, ch
 	var dev_mult: float = float(era_mods.get("devotion_mult", 1.0))
 	var scale: float = clampf(_sanitize_float(charge_mult, 1.0), 1.0, 2.2)
 	var cap_map: Dictionary = sim.get("capital_pos_map") as Dictionary
+	var world_p: RealmWorldGen = sim.get("world") as RealmWorldGen
+	var fallback_center: Vector2 = _get_world_px_vec(world_p) * 0.5
 	var hit_any: bool = false
 	if aoe_mode:
 		for kv in k_arr:
@@ -444,7 +472,7 @@ func record_power_cast(sim: RefCounted, power_id: String, world_pos: Vector2, ch
 			if not bool(k.get("alive", false)):
 				continue
 			var kid: int = int(k["id"])
-			var kp: Vector2 = cap_map.get(kid, WORLD_CENTER_POS) as Vector2
+			var kp: Vector2 = cap_map.get(kid, fallback_center) as Vector2
 			if kp.distance_squared_to(world_pos) <= 460.0 * 460.0:
 				_apply_miracle_to_kingdom(sim, k, power_id, kind_lbl, dev_d * dev_mult * scale, dread_d * scale)
 				hit_any = true
@@ -510,10 +538,11 @@ func on_agent_death(sim: RefCounted, victim: Dictionary) -> Dictionary:
 	var world_ref: RealmWorldGen = sim.get("world") as RealmWorldGen
 	var vid: int = int(victim.get("id", -1))
 	var cur_year: int = int(sim.get("year"))
-	var drop_pos: Vector2 = _sanitize_pos(victim.get("pos", WORLD_CENTER_POS) as Vector2)
+	var drop_pos: Vector2 = _sanitize_pos(victim.get("pos", _get_world_px_vec(world_ref) * 0.5) as Vector2, world_ref)
 	var drop_tile: Vector2i = world_ref.world_to_tile(drop_pos) if world_ref != null else Vector2i.ZERO
 
-	# First drop any carried relic back onto the ground
+	# First drop ALL carried relics back onto the ground
+	var first_dropped: Dictionary = {}
 	for r: Dictionary in relics:
 		if int(r.get("carrier_id", -1)) == vid:
 			r["carrier_id"] = -1
@@ -521,7 +550,10 @@ func on_agent_death(sim: RefCounted, victim: Dictionary) -> Dictionary:
 			r["tile"] = drop_tile
 			sim.emit_signal("relic_event", "dropped", r)
 			sim.call("_log", "Y%d: %s fell to the ground!" % [cur_year, str(r["name"])], Color(1.0, 0.84, 0.36), drop_pos, "crown")
-			return r
+			if first_dropped.is_empty():
+				first_dropped = r
+	if not first_dropped.is_empty():
+		return first_dropped
 
 	# Forge a new Runed/Mythic relic when a Legend or Immortal falls
 	var title: String = str(victim.get("title", ""))
@@ -563,7 +595,7 @@ func on_city_razed(sim: RefCounted, city: Dictionary, attacker_kid: int, old_kid
 	var world_ref: RealmWorldGen = sim.get("world") as RealmWorldGen
 	var cur_year: int = int(sim.get("year"))
 	var c_tile: Vector2i = city.get("tile", Vector2i.ZERO) as Vector2i
-	var c_wp: Vector2 = _sanitize_pos(world_ref.tile_to_world(c_tile.x, c_tile.y) if world_ref != null else WORLD_CENTER_POS)
+	var c_wp: Vector2 = _sanitize_pos(world_ref.tile_to_world(c_tile.x, c_tile.y) if world_ref != null else _get_world_px_vec(world_ref) * 0.5, world_ref)
 	var old_k: Dictionary = sim.call("get_kingdom", old_kid) as Dictionary
 	var orig_race: int = int(old_k.get("race", 0)) if not old_k.is_empty() else 0
 	var ruin_rec: Dictionary = {}
@@ -606,13 +638,13 @@ func on_city_razed(sim: RefCounted, city: Dictionary, attacker_kid: int, old_kid
 			var ox: float = rng_obj.randf_range(-20.0, 20.0) if rng_obj != null else 10.0
 			var oy: float = rng_obj.randf_range(-20.0, 20.0) if rng_obj != null else -10.0
 			var off := Vector2(ox, oy)
-			var ref_a: Dictionary = sim.call("_spawn_agent", old_kid, -1, orig_race, "citizen", _sanitize_pos(c_wp + off), false, false) as Dictionary
+			var ref_a: Dictionary = sim.call("_spawn_agent", old_kid, -1, orig_race, "citizen", _sanitize_pos(c_wp + off, world_ref), false, false) as Dictionary
 			if not ref_a.is_empty():
 				ref_a["is_refugee"] = true
 				ref_a["goal"] = "FLEE"
 				ref_a["goal_label"] = "Fleeing %s" % str(city.get("name", "Ruins"))
 				ref_a["mood"] = "Shaken"
-				ref_a["target"] = _sanitize_pos(escape_pos + off * 1.4)
+				ref_a["target"] = _sanitize_pos(escape_pos + off * 1.4, world_ref)
 				ref_a["morale"] = 26.0
 				sim.call("add_agent_deed", ref_a, "Fled %s" % str(city.get("name", "Ruins")))
 	return ruin_rec
@@ -624,9 +656,11 @@ func tick_ruins(sim: RefCounted, dt: float) -> void:
 	var world_ref: RealmWorldGen = sim.get("world") as RealmWorldGen
 	if world_ref == null:
 		return
-	var sz: int = _get_world_map_size(world_ref)
+	var dims: Vector2i = _get_world_dims(world_ref)
+	var mw: int = dims.x
+	var mh: int = dims.y
 	var owners: PackedInt32Array = world_ref.owner_grid
-	if owners.size() < sz * sz:
+	if owners.size() < mw * mh:
 		return
 	var cur_year: int = int(sim.get("year"))
 	for i in range(ruins.size() - 1, -1, -1):
@@ -635,7 +669,7 @@ func tick_ruins(sim: RefCounted, dt: float) -> void:
 		if not world_ref.in_bounds(rt.x, rt.y):
 			ruins.remove_at(i)
 			continue
-		var owner_id: int = owners[rt.y * sz + rt.x]
+		var owner_id: int = owners[rt.y * mw + rt.x]
 		var claimed: int = int(ru.get("claimed_by", -1))
 		if claimed < 0 and owner_id >= 0:
 			var ok_check: Dictionary = sim.call("get_kingdom", owner_id) as Dictionary
@@ -651,7 +685,7 @@ func tick_ruins(sim: RefCounted, dt: float) -> void:
 			var prog: float = float(ru.get("rebuild_prog", 0.0)) + rate * dt
 			ru["rebuild_prog"] = prog
 			if prog >= 1.0:
-				var rpos: Vector2 = _sanitize_pos(ru.get("pos", world_ref.tile_to_world(rt.x, rt.y)) as Vector2)
+				var rpos: Vector2 = _sanitize_pos(ru.get("pos", world_ref.tile_to_world(rt.x, rt.y)) as Vector2, world_ref)
 				ck["stone"] = float(ck.get("stone", 0.0)) + 25.0
 				ck["gold"] = float(ck.get("gold", 0.0)) + 30.0
 				var is_spore: bool = int(ck.get("race", 0)) == RACE_BLIGHT
@@ -741,13 +775,28 @@ func _assign_relic_to_agent(sim: RefCounted, world_ref: RealmWorldGen, r: Dictio
 			evaluate_kingdom_creed(sim, k)
 
 
+func _remove_relic_bonuses_from_agent(a: Dictionary, r: Dictionary) -> void:
+	var b_str: int = int(r.get("bonus_str", 2))
+	var b_agi: int = int(r.get("bonus_agi", 1))
+	var b_mor: int = int(r.get("bonus_mor", 8))
+	if a.has("stats") and a["stats"] is Dictionary:
+		var sd: Dictionary = a["stats"] as Dictionary
+		sd["str"] = clampi(int(sd.get("str", 10)) - b_str, 3, 45)
+		sd["agi"] = clampi(int(sd.get("agi", 10)) - b_agi, 3, 45)
+		sd["mor"] = clampi(int(sd.get("mor", 70)) - b_mor, 10, 100)
+	a["dmg"] = maxf(2.0, float(a.get("dmg", 6.0)) - float(b_str) * 1.15)
+	a["morale"] = clampf(float(a.get("morale", 75.0)) - float(b_mor), 5.0, 100.0)
+
+
 func begin_divine_grasp(sim: RefCounted, world_pos: Vector2, radius_px: float = 24.0) -> Dictionary:
-	var clamped: Vector2 = _sanitize_pos(world_pos)
+	var world_ref: RealmWorldGen = sim.get("world") as RealmWorldGen if sim != null else null
+	var clamped: Vector2 = _sanitize_pos(world_pos, world_ref)
 	var rad: float = maxf(8.0, _sanitize_float(radius_px, 24.0))
 	var r2: float = rad * rad
 
 	var best_kind: String = ""
 	var best_id: int = -1
+	var best_origin: Vector2 = clamped
 	var best_d2: float = r2 + 0.01
 
 	# Check ground relics first
@@ -759,6 +808,7 @@ func begin_divine_grasp(sim: RefCounted, world_pos: Vector2, radius_px: float = 
 			best_d2 = d2
 			best_kind = "relic"
 			best_id = int(r["id"])
+			best_origin = r["pos"] as Vector2
 
 	# Then check agents & beasts
 	if sim != null:
@@ -774,12 +824,14 @@ func begin_divine_grasp(sim: RefCounted, world_pos: Vector2, radius_px: float = 
 					var role_a: String = str(a.get("role", "citizen"))
 					best_kind = "beast" if (role_a == "wildlife" or role_a == "farm") else "agent"
 					best_id = int(a["id"])
+					best_origin = a["pos"] as Vector2
 
 	if best_id < 0:
 		grasp_state["active"] = false
 		grasp_state["kind"] = ""
 		grasp_state["id"] = -1
 		grasp_state["hold_pos"] = clamped
+		grasp_state["origin_pos"] = clamped
 		grasp_state["charge_sec"] = 0.0
 		return {"ok": false, "active": false, "kind": "", "id": -1, "pos": clamped}
 
@@ -787,6 +839,7 @@ func begin_divine_grasp(sim: RefCounted, world_pos: Vector2, radius_px: float = 
 	grasp_state["kind"] = best_kind
 	grasp_state["id"] = best_id
 	grasp_state["hold_pos"] = clamped
+	grasp_state["origin_pos"] = best_origin
 	grasp_state["charge_sec"] = 0.0
 	if sim != null:
 		sim.emit_signal("grasp_changed", true, best_kind, best_id, clamped)
@@ -796,11 +849,11 @@ func begin_divine_grasp(sim: RefCounted, world_pos: Vector2, radius_px: float = 
 func move_divine_grasp(sim: RefCounted, world_pos: Vector2) -> void:
 	if not bool(grasp_state["active"]):
 		return
-	var clamped: Vector2 = _sanitize_pos(world_pos)
+	var world_ref: RealmWorldGen = sim.get("world") as RealmWorldGen if sim != null else null
+	var clamped: Vector2 = _sanitize_pos(world_pos, world_ref)
 	grasp_state["hold_pos"] = clamped
 	var kind: String = str(grasp_state["kind"])
 	var gid: int = int(grasp_state["id"])
-	var world_ref: RealmWorldGen = sim.get("world") as RealmWorldGen if sim != null else null
 	if kind == "relic":
 		for r: Dictionary in relics:
 			if int(r["id"]) == gid:
@@ -819,10 +872,10 @@ func move_divine_grasp(sim: RefCounted, world_pos: Vector2) -> void:
 
 
 func release_divine_grasp(sim: RefCounted, world_pos: Vector2) -> Dictionary:
-	if not bool(grasp_state["active"]):
-		return {"ok": false, "active": false, "kind": "", "id": -1, "pos": _sanitize_pos(world_pos), "reaction": "drop"}
-	var drop_pos: Vector2 = _sanitize_pos(world_pos)
 	var world_ref: RealmWorldGen = sim.get("world") as RealmWorldGen if sim != null else null
+	if not bool(grasp_state["active"]):
+		return {"ok": false, "active": false, "kind": "", "id": -1, "pos": _sanitize_pos(world_pos, world_ref), "reaction": "drop"}
+	var drop_pos: Vector2 = _sanitize_pos(world_pos, world_ref)
 	var dtile := Vector2i.ZERO
 	if sim != null and world_ref != null:
 		dtile = world_ref.world_to_tile(drop_pos)
@@ -830,7 +883,12 @@ func release_divine_grasp(sim: RefCounted, world_pos: Vector2) -> Dictionary:
 			var land_t: Vector2i = sim.call("_find_nearest_land_tile", dtile, 24) as Vector2i
 			if land_t.x >= 0:
 				dtile = land_t
-				drop_pos = _sanitize_pos(world_ref.tile_to_world(land_t.x, land_t.y))
+				drop_pos = _sanitize_pos(world_ref.tile_to_world(land_t.x, land_t.y), world_ref)
+			else:
+				var origin_v: Variant = grasp_state.get("origin_pos", drop_pos)
+				if origin_v is Vector2:
+					drop_pos = _sanitize_pos(origin_v as Vector2, world_ref)
+					dtile = world_ref.world_to_tile(drop_pos)
 
 	var prev_kind: String = str(grasp_state["kind"])
 	var prev_id: int = int(grasp_state["id"])
@@ -871,10 +929,12 @@ func release_divine_grasp(sim: RefCounted, world_pos: Vector2) -> Dictionary:
 			a["vel"] = Vector2.ZERO
 			a["flash"] = 0.45
 			if prev_kind == "agent" and world_ref != null:
-				var sz: int = _get_world_map_size(world_ref)
+				var dims: Vector2i = _get_world_dims(world_ref)
+				var mw: int = dims.x
+				var mh: int = dims.y
 				var owners: PackedInt32Array = world_ref.owner_grid
-				if owners.size() >= sz * sz and world_ref.in_bounds(dtile.x, dtile.y):
-					var tile_owner: int = owners[dtile.y * sz + dtile.x]
+				if owners.size() >= mw * mh and world_ref.in_bounds(dtile.x, dtile.y):
+					var tile_owner: int = owners[dtile.y * mw + dtile.x]
 					var my_kid: int = int(a.get("kingdom_id", -1))
 					if tile_owner >= 0 and tile_owner != my_kid:
 						var rival_k: Dictionary = sim.call("get_kingdom", tile_owner) as Dictionary
@@ -930,8 +990,8 @@ func update_power_charge(_power_id: String, charge_sec: float) -> float:
 func get_hover_cue(world_ref: RealmWorldGen, agents_arr: Array, cities_arr: Array, world_pos: Vector2) -> Dictionary:
 	if is_nan(world_pos.x) or is_nan(world_pos.y) or is_inf(world_pos.x) or is_inf(world_pos.y):
 		return _empty_hover
-	var max_w: float = _get_world_px(world_ref)
-	if world_pos.x < 0.0 or world_pos.y < 0.0 or world_pos.x > max_w or world_pos.y > max_w:
+	var wpx: Vector2 = _get_world_px_vec(world_ref)
+	if world_pos.x < 0.0 or world_pos.y < 0.0 or world_pos.x > wpx.x or world_pos.y > wpx.y:
 		return _empty_hover
 
 	for r: Dictionary in relics:
@@ -1058,6 +1118,7 @@ func apply_coliseum_result(sim: RefCounted, payload: Dictionary) -> Dictionary:
 		for r: Dictionary in relics:
 			if int(r["id"]) == relic_stake_id:
 				if not loser.is_empty() and int(loser.get("relic_id", -1)) == relic_stake_id:
+					_remove_relic_bonuses_from_agent(loser, r)
 					loser["relic_id"] = -1
 				if not winner.is_empty():
 					_assign_relic_to_agent(sim, world_ref, r, winner)
@@ -1068,7 +1129,7 @@ func apply_coliseum_result(sim: RefCounted, payload: Dictionary) -> Dictionary:
 				break
 
 	# Diplomacy outcome
-	var log_pos: Vector2 = winner.get("pos", WORLD_CENTER_POS) as Vector2 if not winner.is_empty() else WORLD_CENTER_POS
+	var log_pos: Vector2 = winner.get("pos", _get_world_px_vec(world_ref) * 0.5) as Vector2 if not winner.is_empty() else _get_world_px_vec(world_ref) * 0.5
 	if not diplomacy_outcome.is_empty() and not wk.is_empty() and not lk.is_empty() and winner_kid != loser_kid:
 		var tkey: String = "%d_%d" % [mini(winner_kid, loser_kid), maxi(winner_kid, loser_kid)]
 		var truce_map: Dictionary = sim.get("truce_years") as Dictionary
@@ -1173,25 +1234,27 @@ func _apply_coliseum_injury(loser: Dictionary, injury_var: Variant, lethal: bool
 func _transfer_one_border_tile(sim: RefCounted, world_ref: RealmWorldGen, from_kid: int, to_kid: int) -> Vector2i:
 	if world_ref == null:
 		return Vector2i(-1, -1)
-	var sz: int = _get_world_map_size(world_ref)
+	var dims: Vector2i = _get_world_dims(world_ref)
+	var mw: int = dims.x
+	var mh: int = dims.y
 	var owners: PackedInt32Array = world_ref.owner_grid
-	if owners.size() < sz * sz:
+	if owners.size() < mw * mh:
 		return Vector2i(-1, -1)
 	var fallback_tile := Vector2i(-1, -1)
 	var fallback_d2: float = INF
 	var cap_map: Dictionary = sim.get("capital_pos_map") as Dictionary
-	var win_cap: Vector2 = cap_map.get(to_kid, WORLD_CENTER_POS) as Vector2
+	var win_cap: Vector2 = cap_map.get(to_kid, _get_world_px_vec(world_ref) * 0.5) as Vector2
 	var win_t: Vector2i = world_ref.world_to_tile(win_cap)
 	var w_tx: float = float(win_t.x)
 	var w_ty: float = float(win_t.y)
 
-	for y in range(1, sz - 1):
-		var row: int = y * sz
-		for x in range(1, sz - 1):
+	for y in range(1, mh - 1):
+		var row: int = y * mw
+		for x in range(1, mw - 1):
 			var idx: int = row + x
 			if owners[idx] != from_kid:
 				continue
-			if owners[idx - 1] == to_kid or owners[idx + 1] == to_kid or owners[idx - sz] == to_kid or owners[idx + sz] == to_kid:
+			if owners[idx - 1] == to_kid or owners[idx + 1] == to_kid or owners[idx - mw] == to_kid or owners[idx + mw] == to_kid:
 				owners[idx] = to_kid
 				sim.set("border_dirty", true)
 				return Vector2i(x, y)
@@ -1204,7 +1267,7 @@ func _transfer_one_border_tile(sim: RefCounted, world_ref: RealmWorldGen, from_k
 					fallback_tile = Vector2i(x, y)
 
 	if fallback_tile.x >= 0:
-		owners[fallback_tile.y * sz + fallback_tile.x] = to_kid
+		owners[fallback_tile.y * mw + fallback_tile.x] = to_kid
 		sim.set("border_dirty", true)
 	return fallback_tile
 
@@ -1224,8 +1287,13 @@ func to_save_dict() -> Dictionary:
 	}
 
 
-func load_from_dict(d: Dictionary, legacy_weather: int, need_rescale: bool, tile_scale: float, world_scale: float, target_sz: int, max_w: float) -> void:
+func load_from_dict(d: Dictionary, legacy_weather: int, need_rescale: bool, tile_scale: float, world_scale: float, target_w: int, max_w: float, target_h: int = -1, max_h: float = -1.0) -> void:
 	reset()
+	var eff_tw: int = maxi(1, target_w)
+	var eff_th: int = maxi(1, target_h if target_h > 0 else eff_tw)
+	var eff_mw: float = maxf(8.0, max_w)
+	var eff_mh: float = maxf(8.0, max_h if max_h > 0.0 else eff_mw)
+	var mid_p := Vector2(eff_mw * 0.5, eff_mh * 0.5)
 	if d.has("weather_state"):
 		weather_state = clampi(int(d.get("weather_state", 0)), WeatherState.CLEAR, WeatherState.DROUGHT)
 	else:
@@ -1252,14 +1320,14 @@ func load_from_dict(d: Dictionary, legacy_weather: int, need_rescale: bool, tile
 			var rd: Dictionary = (rv as Dictionary).duplicate(true)
 			if rd.get("pos", null) is Vector2:
 				var rp: Vector2 = (rd["pos"] as Vector2) * (world_scale if need_rescale else 1.0)
-				rd["pos"] = Vector2(clampf(_sanitize_float(rp.x, 3072.0), 8.0, max_w), clampf(_sanitize_float(rp.y, 3072.0), 8.0, max_w))
+				rd["pos"] = Vector2(clampf(_sanitize_float(rp.x, mid_p.x), 8.0, eff_mw), clampf(_sanitize_float(rp.y, mid_p.y), 8.0, eff_mh))
 			else:
-				rd["pos"] = Vector2(3072.0, 3072.0)
+				rd["pos"] = mid_p
 			if rd.get("tile", null) is Vector2i:
 				var rt: Vector2i = rd["tile"] as Vector2i
 				rd["tile"] = Vector2i(
-					clampi(int(round(float(rt.x) * tile_scale)) if need_rescale else rt.x, 0, target_sz - 1),
-					clampi(int(round(float(rt.y) * tile_scale)) if need_rescale else rt.y, 0, target_sz - 1)
+					clampi(int(round(float(rt.x) * tile_scale)) if need_rescale else rt.x, 0, eff_tw - 1),
+					clampi(int(round(float(rt.y) * tile_scale)) if need_rescale else rt.y, 0, eff_th - 1)
 				)
 			else:
 				rd["tile"] = Vector2i(0, 0)
@@ -1276,14 +1344,14 @@ func load_from_dict(d: Dictionary, legacy_weather: int, need_rescale: bool, tile
 			if rud.get("tile", null) is Vector2i:
 				var rut: Vector2i = rud["tile"] as Vector2i
 				rud["tile"] = Vector2i(
-					clampi(int(round(float(rut.x) * tile_scale)) if need_rescale else rut.x, 0, target_sz - 1),
-					clampi(int(round(float(rut.y) * tile_scale)) if need_rescale else rut.y, 0, target_sz - 1)
+					clampi(int(round(float(rut.x) * tile_scale)) if need_rescale else rut.x, 0, eff_tw - 1),
+					clampi(int(round(float(rut.y) * tile_scale)) if need_rescale else rut.y, 0, eff_th - 1)
 				)
 			else:
 				continue
 			if rud.get("pos", null) is Vector2:
 				var rup: Vector2 = (rud["pos"] as Vector2) * (world_scale if need_rescale else 1.0)
-				rud["pos"] = Vector2(clampf(_sanitize_float(rup.x, 3072.0), 8.0, max_w), clampf(_sanitize_float(rup.y, 3072.0), 8.0, max_w))
+				rud["pos"] = Vector2(clampf(_sanitize_float(rup.x, mid_p.x), 8.0, eff_mw), clampf(_sanitize_float(rup.y, mid_p.y), 8.0, eff_mh))
 			else:
 				var t_fix: Vector2i = rud["tile"] as Vector2i
 				rud["pos"] = Vector2((float(t_fix.x) + 0.5) * float(RealmWorldGen.TILE_PX), (float(t_fix.y) + 0.5) * float(RealmWorldGen.TILE_PX))

@@ -104,6 +104,7 @@ var _btex_dims: Dictionary = {}                      # key -> Vector2i
 var _bake_ready: bool = false
 var _bake_tuft_cnt: int = 0
 var _bake_buf: PackedByteArray = PackedByteArray()
+var _single_tile_buf: PackedByteArray = PackedByteArray()
 var _slice_t0: int = 0
 var _last_rivers_spawned: int = 0
 
@@ -130,6 +131,7 @@ func release_memory() -> void:
 	dirty_chunks.clear()
 	water_mask_img = null
 	_bake_buf.clear()
+	_single_tile_buf.clear()
 	_btex_bytes.clear()
 	_btex_dims.clear()
 	_bake_ready = false
@@ -2156,6 +2158,14 @@ func set_tile_biome(x: int, y: int, biome_id: int) -> void:
 	if ci >= 0 and ci < chunk_images.size() and chunk_images[ci] != null:
 		_paint_single_tile_on_chunk(chunk_images[ci], x, y)
 		dirty_chunks[ci] = true
+	for dxy: Vector2i in [Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(0, 1)]:
+		var nx: int = x + dxy.x
+		var ny: int = y + dxy.y
+		if in_bounds(nx, ny):
+			var nci: int = get_chunk_idx(nx, ny)
+			if nci >= 0 and nci < chunk_images.size() and chunk_images[nci] != null:
+				_paint_single_tile_on_chunk(chunk_images[nci], nx, ny)
+				dirty_chunks[nci] = true
 
 
 func stamp_scorch(tx: int, ty: int) -> void:
@@ -2170,6 +2180,7 @@ func stamp_scorch(tx: int, ty: int) -> void:
 		if py < 0 or py >= max_px_y:
 			continue
 		var tile_y: int = py / TEX_SCALE
+		var row_t: int = tile_y * map_w
 		for dx in range(-3, 4):
 			var px: int = gcx + dx
 			if px < 0 or px >= max_px_x:
@@ -2177,6 +2188,8 @@ func stamp_scorch(tx: int, ty: int) -> void:
 			var d: float = sqrt(float(dx * dx + dy * dy))
 			if d <= 3.2:
 				var tile_x: int = px / TEX_SCALE
+				if not _is_idx_land(row_t + tile_x):
+					continue
 				var ci: int = get_chunk_idx(tile_x, tile_y)
 				if ci >= 0 and ci < chunk_images.size():
 					var cim: Image = chunk_images[ci]
@@ -2610,23 +2623,28 @@ func _prepare_chunk_bake() -> void:
 	_tile_g.resize(total)
 	_tile_b.resize(total)
 
-	# Tight RGB byte precomputation
+	# Tight RGB byte precomputation (matching async hillshade & river wet-bank recipe)
 	for y in range(map_h):
 		var row: int = y * map_w
 		var row_nw: int = maxi(y - 1, 0) * map_w
+		var row_se: int = mini(y + 1, map_h - 1) * map_w
 		for x in range(map_w):
 			var idx: int = row + x
 			var b: int = biomes[idx]
 			var e: float = elevation[idx]
 			var col: Color = _biome_color(b, e, x, y, coast_dist[idx])
-			if b != Biome.DEEP_OCEAN and b != Biome.SHALLOW_WATER and b != Biome.RIVER:
+			if b != Biome.DEEP_OCEAN and b != Biome.SHALLOW_WATER and b != Biome.RIVER and b != Biome.VOLCANO_LAVA:
 				var e_nw: float = elevation[row_nw + maxi(x - 1, 0)]
-				var shade: float = clampf((e - e_nw) * 3.4, -0.18, 0.20)
+				var e_se: float = elevation[row_se + mini(x + 1, map_w - 1)]
+				var shade: float = clampf((e - e_nw) * 4.2 - (e_se - e) * 1.4, -0.22, 0.24)
 				col.r = clampf(col.r + shade, 0.0, 1.0)
 				col.g = clampf(col.g + shade, 0.0, 1.0)
 				col.b = clampf(col.b + shade, 0.0, 1.0)
 				if b == Biome.SNOW_PEAK and e_nw > e + 0.004:
-					col = col.lerp(Color(0.561, 0.663, 0.784), 0.52)
+					col = col.lerp(Color(0.561, 0.663, 0.784), 0.50)
+				var near_riv: bool = (x > 0 and biomes[idx - 1] == Biome.RIVER) or (x < map_w - 1 and biomes[idx + 1] == Biome.RIVER) or (y > 0 and biomes[idx - map_w] == Biome.RIVER) or (y < map_h - 1 and biomes[idx + map_w] == Biome.RIVER)
+				if near_riv:
+					col = col.lerp(Color(0.18, 0.22, 0.14), 0.26)
 			_tile_r[idx] = clampi(int(col.r * 255.0), 0, 255)
 			_tile_g[idx] = clampi(int(col.g * 255.0), 0, 255)
 			_tile_b[idx] = clampi(int(col.b * 255.0), 0, 255)
@@ -2660,10 +2678,14 @@ func _bake_single_chunk(ci: int, buf: PackedByteArray, tuft_cnt: int) -> void:
 
 	for ly in range(CHUNK_TILES):
 		var ty: int = ty0 + ly
+		if ty >= map_h:
+			break
 		var row: int = ty * map_w
 		var oy: int = ly * TEX_SCALE
 		for lx in range(CHUNK_TILES):
 			var tx: int = tx0 + lx
+			if tx >= map_w:
+				break
 			var idx: int = row + tx
 			var ox: int = lx * TEX_SCALE
 			_write_tile_to_buf(buf, ox, oy, tx, ty, idx)
@@ -2671,9 +2693,14 @@ func _bake_single_chunk(ci: int, buf: PackedByteArray, tuft_cnt: int) -> void:
 	# Soft ambient forest-floor shadows under prop_grid trees (zero double-trees!)
 	for ly_s in range(CHUNK_TILES):
 		var ty_s: int = ty0 + ly_s
+		if ty_s >= map_h:
+			break
 		var row_s: int = ty_s * map_w
 		for lx_s in range(CHUNK_TILES):
-			var idx_s: int = row_s + tx0 + lx_s
+			var tx_s: int = tx0 + lx_s
+			if tx_s >= map_w:
+				break
+			var idx_s: int = row_s + tx_s
 			var pid_s: int = prop_grid[idx_s]
 			if pid_s == 0 or pid_s >= 100 or road_grid[idx_s] > 0:
 				continue
@@ -2698,15 +2725,26 @@ func _bake_single_chunk(ci: int, buf: PackedByteArray, tuft_cnt: int) -> void:
 	if tuft_cnt > 0 and _atlas != null:
 		for ly2 in range(CHUNK_TILES):
 			var ty2: int = ty0 + ly2
+			if ty2 >= map_h:
+				break
 			var row2: int = ty2 * map_w
 			for lx2 in range(CHUNK_TILES):
 				var tx2: int = tx0 + lx2
+				if tx2 >= map_w:
+					break
 				var idx2: int = row2 + tx2
 				if road_grid[idx2] > 0 or prop_grid[idx2] > 0:
 					continue
 				var b2: int = biomes[idx2]
 				if b2 != Biome.GRASSLAND and b2 != Biome.RAINFOREST and b2 != Biome.HIGHLAND and b2 != Biome.ASH_SWAMP and b2 != Biome.SAVANNA and b2 != Biome.BLOSSOM_GROVE:
 					continue
+				if ty2 < map_h - 1:
+					var idx_s2: int = (ty2 + 1) * map_w + tx2
+					if elevation[idx2] - elevation[idx_s2] > 0.045:
+						continue
+					var bs2: int = biomes[idx_s2]
+					if b2 == Biome.HIGHLAND and bs2 != Biome.HIGHLAND and bs2 != Biome.MOUNTAIN and bs2 != Biome.SNOW_PEAK and bs2 != Biome.VOLCANO_LAVA:
+						continue
 				var h2: int = absi(tx2 * 2654435761 ^ ty2 * 2246822519 ^ world_seed)
 				if h2 % 14 == 0:
 					var tf: Image = _atlas.get_tuft_image(h2 % tuft_cnt)
@@ -2806,7 +2844,7 @@ func _pick_farm_swatch_key(tx: int, ty: int) -> String:
 	return "v11_farm_soil"
 
 
-func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int, idx: int) -> void:
+func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int, idx: int, buf_stride_px: int = CHUNK_TEX_PX) -> void:
 	var b: int = biomes[idx]
 	var rk: int = road_grid[idx]
 	var cr: float = float(_tile_r[idx]) * 0.0039215686
@@ -2826,7 +2864,7 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 		for py in range(TEX_SCALE):
 			var wy_f_i: int = ty * TEX_SCALE + py
 			var f_row: int = (wy_f_i % fdim.y) * fdim.x
-			var row_off2: int = ((oy + py) * CHUNK_TEX_PX + ox) * 4
+			var row_off2: int = ((oy + py) * buf_stride_px + ox) * 4
 			for px in range(TEX_SCALE):
 				var wx_f_i: int = tx * TEX_SCALE + px
 				var blend_f: float = 0.88
@@ -2894,6 +2932,10 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 	var seam_s: bool = (not is_w) and b != Biome.VOLCANO_LAVA and b_s != b and b_s > Biome.RIVER and b_s != Biome.VOLCANO_LAVA
 	var seam_e: bool = (not is_w) and b != Biome.VOLCANO_LAVA and b_e != b and b_e > Biome.RIVER and b_e != Biome.VOLCANO_LAVA
 	var seam_w: bool = (not is_w) and b != Biome.VOLCANO_LAVA and b_w != b and b_w > Biome.RIVER and b_w != Biome.VOLCANO_LAVA
+	var w_blend_n: bool = is_w and (b_n == Biome.DEEP_OCEAN or b_n == Biome.SHALLOW_WATER or b_n == Biome.RIVER) and b_n != b
+	var w_blend_s: bool = is_w and (b_s == Biome.DEEP_OCEAN or b_s == Biome.SHALLOW_WATER or b_s == Biome.RIVER) and b_s != b
+	var w_blend_e: bool = is_w and (b_e == Biome.DEEP_OCEAN or b_e == Biome.SHALLOW_WATER or b_e == Biome.RIVER) and b_e != b
+	var w_blend_w: bool = is_w and (b_w == Biome.DEEP_OCEAN or b_w == Biome.SHALLOW_WATER or b_w == Biome.RIVER) and b_w != b
 
 	# 2.5D depth cues: 2-6px south-edge cliff skirts on sharp elevation drops (seamless across chunks)
 	var elev_drop_s: float = (elevation[idx] - elevation[idx_s]) if (ty < map_h - 1 and not is_w and b != Biome.VOLCANO_LAVA) else 0.0
@@ -2922,7 +2964,7 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 
 	for py in range(TEX_SCALE):
 		var wy_i: int = ty * TEX_SCALE + py
-		var row_off3: int = ((oy + py) * CHUNK_TEX_PX + ox) * 4
+		var row_off3: int = ((oy + py) * buf_stride_px + ox) * 4
 		var t_row: int = (wy_i % th) * tw
 		for px in range(TEX_SCALE):
 			var wx_i: int = tx * TEX_SCALE + px
@@ -2930,10 +2972,10 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 			var pg: float = cg
 			var pb: float = cb
 
-			# Smooth edge feather + v15.5.0 dithered biome-seam fringes (breaks straight borders!)
+			# Biome-compatible edge feather + v15.5.0 dithered biome-seam fringes (no land/water/lava bleed!)
 			var dith_bit: bool = (((wx_i ^ wy_i) + ((h >> ((px + py) & 7)) & 1)) & 1) == 0
-			if px == 0:
-				var mw: float = 0.44 if (seam_w and dith_bit) else (0.34 if seam_w else 0.28)
+			if px == 0 and (seam_w or w_blend_w):
+				var mw: float = (0.44 if dith_bit else 0.34) if seam_w else 0.22
 				pr = pr * (1.0 - mw) + wr * mw
 				pg = pg * (1.0 - mw) + wg * mw
 				pb = pb * (1.0 - mw) + wb * mw
@@ -2941,8 +2983,8 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 				pr = pr * 0.80 + wr * 0.20
 				pg = pg * 0.80 + wg * 0.20
 				pb = pb * 0.80 + wb * 0.20
-			elif px == TEX_SCALE - 1:
-				var me: float = 0.44 if (seam_e and dith_bit) else (0.34 if seam_e else 0.28)
+			elif px == TEX_SCALE - 1 and (seam_e or w_blend_e):
+				var me: float = (0.44 if dith_bit else 0.34) if seam_e else 0.22
 				pr = pr * (1.0 - me) + er * me
 				pg = pg * (1.0 - me) + eg * me
 				pb = pb * (1.0 - me) + eb_c * me
@@ -2950,8 +2992,8 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 				pr = pr * 0.80 + er * 0.20
 				pg = pg * 0.80 + eg * 0.20
 				pb = pb * 0.80 + eb_c * 0.20
-			if py == 0:
-				var mn: float = 0.44 if (seam_n and dith_bit) else (0.34 if seam_n else 0.28)
+			if py == 0 and (seam_n or w_blend_n):
+				var mn: float = (0.44 if dith_bit else 0.34) if seam_n else 0.22
 				pr = pr * (1.0 - mn) + nr * mn
 				pg = pg * (1.0 - mn) + ng * mn
 				pb = pb * (1.0 - mn) + nb * mn
@@ -2959,8 +3001,8 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 				pr = pr * 0.80 + nr * 0.20
 				pg = pg * 0.80 + ng * 0.20
 				pb = pb * 0.80 + nb * 0.20
-			elif py == TEX_SCALE - 1:
-				var ms: float = 0.44 if (seam_s and dith_bit) else (0.34 if seam_s else 0.28)
+			elif py == TEX_SCALE - 1 and (seam_s or w_blend_s):
+				var ms: float = (0.44 if dith_bit else 0.34) if seam_s else 0.22
 				pr = pr * (1.0 - ms) + sr_c * ms
 				pg = pg * (1.0 - ms) + sg_c * ms
 				pb = pb * (1.0 - ms) + sb_c * ms
@@ -3023,10 +3065,11 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 					pg *= 0.83
 					pb *= 0.87
 			elif n_skirt_overhang > 0 and py < n_skirt_overhang:
-				var ov_mul: float = 0.64 if py == 0 else 0.78
-				pr *= ov_mul
-				pg *= ov_mul
-				pb *= minf(1.0, ov_mul * 1.06)
+				var ov_mul: float = 0.56 if py == 0 else 0.68
+				var rib_ov: float = 0.86 if ((wx_i + py) & 3) == 0 else 1.0
+				pr = lerpf(pr * ov_mul, 0.22, 0.42) * rib_ov
+				pg = lerpf(pg * ov_mul, 0.24, 0.42) * rib_ov
+				pb = lerpf(pb * ov_mul, 0.30, 0.46) * rib_ov
 			elif (water_under_cliff or grass_under_cliff) and py == 0:
 				pr *= 0.76
 				pg *= 0.78
@@ -3042,86 +3085,29 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 func _paint_single_tile_on_chunk(cim: Image, tx: int, ty: int) -> void:
 	if cim == null or not in_bounds(tx, ty) or _tile_r.size() < map_w * map_h:
 		return
+	var need_sz: int = TEX_SCALE * TEX_SCALE * 4
+	if _single_tile_buf.size() != need_sz:
+		_single_tile_buf.resize(need_sz)
 	var lx: int = tx % CHUNK_TILES
 	var ly: int = ty % CHUNK_TILES
 	var ox: int = lx * TEX_SCALE
 	var oy: int = ly * TEX_SCALE
 	var idx: int = ty * map_w + tx
-	var rk: int = road_grid[idx]
-	var cr: float = float(_tile_r[idx]) * 0.0039215686
-	var cg: float = float(_tile_g[idx]) * 0.0039215686
-	var cb: float = float(_tile_b[idx]) * 0.0039215686
-
-	# Textured farm plot (rk == 6) using v11_farm_{soil,wheat,greens} w/ soft rounded corners!
-	if rk == 6:
-		var fk2: String = _pick_farm_swatch_key(tx, ty)
-		var has_ft2: bool = _btex_bytes.has(fk2)
-		var fbytes2: PackedByteArray = _btex_bytes[fk2] if has_ft2 else PackedByteArray()
-		var fdim2: Vector2i = _btex_dims[fk2] if has_ft2 else Vector2i(32, 32)
-		var f_n2: bool = _is_farm_tile(tx, ty - 1)
-		var f_s2: bool = _is_farm_tile(tx, ty + 1)
-		var f_w2: bool = _is_farm_tile(tx - 1, ty)
-		var f_e2: bool = _is_farm_tile(tx + 1, ty)
-		for py in range(TEX_SCALE):
-			var wy_f2: int = ty * TEX_SCALE + py
-			var f_row2: int = (wy_f2 % fdim2.y) * fdim2.x
-			for px in range(TEX_SCALE):
-				var wx_f2: int = tx * TEX_SCALE + px
-				var blend_f2: float = 0.88
-				var on_n2: bool = (not f_n2) and py == 0
-				var on_s2: bool = (not f_s2) and py == TEX_SCALE - 1
-				var on_w2: bool = (not f_w2) and px == 0
-				var on_e2: bool = (not f_e2) and px == TEX_SCALE - 1
-				if (on_n2 or on_s2) and (on_w2 or on_e2):
-					blend_f2 = 0.14
-				elif on_n2 or on_s2 or on_w2 or on_e2:
-					blend_f2 = 0.62
-				var tr2: float = 0.44 if ((py & 1) == 0) else 0.54
-				var tg2: float = 0.30 if ((py & 1) == 0) else 0.38
-				var tb2: float = 0.18 if ((py & 1) == 0) else 0.24
-				if has_ft2:
-					var foff2: int = (f_row2 + (wx_f2 % fdim2.x)) * 4
-					tr2 = float(fbytes2[foff2]) * 0.0039215686
-					tg2 = float(fbytes2[foff2 + 1]) * 0.0039215686
-					tb2 = float(fbytes2[foff2 + 2]) * 0.0039215686
-				cim.set_pixel(ox + px, oy + py, Color(lerpf(cr, tr2, blend_f2), lerpf(cg, tg2, blend_f2), lerpf(cb, tb2, blend_f2), 1.0))
-		return
-
-	var col := Color(cr, cg, cb, 1.0)
-	var base_n: float = _n_detail.get_noise_2d(float(tx), float(ty)) if _n_detail != null else 0.0
-	var b_cur: int = biomes[idx]
-	var h_cur: int = absi(tx * 374761393 + ty * 668265263 + world_seed)
-	var nbr_acc: Color = col * 4.0
-	var nbr_w: float = 4.0
-	for dxy: Vector2i in [Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(0, 1)]:
-		var nx: int = tx + dxy.x
-		var ny: int = ty + dxy.y
-		if in_bounds(nx, ny) and is_land(nx, ny):
-			var ni: int = ny * map_w + nx
-			nbr_acc += Color(float(_tile_r[ni]) * 0.0039215686, float(_tile_g[ni]) * 0.0039215686, float(_tile_b[ni]) * 0.0039215686, 1.0)
-			nbr_w += 1.0
-	var edge_blend: Color = nbr_acc / nbr_w
-
-	var binfo: Array = _pick_biome_tex_info(b_cur, coast_dist[idx], h_cur)
-	var tkey: String = str(binfo[0])
-	var tblend: float = float(binfo[1])
-	var has_btex: bool = (not tkey.is_empty()) and _btex_bytes.has(tkey)
-	var tbytes: PackedByteArray = _btex_bytes[tkey] if has_btex else PackedByteArray()
-	var tdim: Vector2i = _btex_dims[tkey] if has_btex else Vector2i(32, 32)
-
+	_write_tile_to_buf(_single_tile_buf, 0, 0, tx, ty, idx, TEX_SCALE)
 	for py in range(TEX_SCALE):
-		var wy_i: int = ty * TEX_SCALE + py
-		var t_row: int = (wy_i % tdim.y) * tdim.x
+		var row_off: int = py * TEX_SCALE * 4
 		for px in range(TEX_SCALE):
-			var wx_i: int = tx * TEX_SCALE + px
-			var is_rim: bool = (px == 0 or py == 0 or px == TEX_SCALE - 1 or py == TEX_SCALE - 1)
-			var tc: Color = col.lerp(edge_blend, 0.56 if is_rim else 0.18)
-			if has_btex:
-				var boff: int = (t_row + (wx_i % tdim.x)) * 4
-				var sw_c: Color = Color(float(tbytes[boff]) * 0.0039215686, float(tbytes[boff + 1]) * 0.0039215686, float(tbytes[boff + 2]) * 0.0039215686, 1.0)
-				tc = tc.lerp(sw_c, tblend)
-			var grain: float = sin(float(wx_i) * 1.7 + float(wy_i) * 2.3 + base_n * 6.0) * 0.022
-			cim.set_pixel(ox + px, oy + py, Color(clampf(tc.r + grain, 0.0, 1.0), clampf(tc.g + grain, 0.0, 1.0), clampf(tc.b + grain * 0.8, 0.0, 1.0), 1.0))
+			var off: int = row_off + px * 4
+			cim.set_pixel(
+				ox + px,
+				oy + py,
+				Color(
+					float(_single_tile_buf[off]) * 0.0039215686,
+					float(_single_tile_buf[off + 1]) * 0.0039215686,
+					float(_single_tile_buf[off + 2]) * 0.0039215686,
+					1.0
+				)
+			)
 
 
 func _biome_color(b: int, e: float, x: int, y: int, cd: int) -> Color:

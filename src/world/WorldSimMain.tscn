@@ -228,13 +228,13 @@ theme_override_constants/separation = 6
 [node name="Title" type="Label" parent="HUDLayer/Root/EraPopover/VBox/HeaderRow"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 13
+theme_override_font_sizes/font_size = 14
 text = "Age of Dawn"
 clip_text = true
 text_overrun_behavior = 3
 
 [node name="CloseBtn" type="Button" parent="HUDLayer/Root/EraPopover/VBox/HeaderRow"]
-custom_minimum_size = Vector2(36, 30)
+custom_minimum_size = Vector2(42, 40)
 layout_mode = 2
 text = "X"
 
@@ -274,25 +274,25 @@ grow_horizontal = 0
 
 [node name="ActionRow" type="HBoxContainer" parent="HUDLayer/Root/TopRightPill"]
 layout_mode = 2
-theme_override_constants/separation = 10
+theme_override_constants/separation = 6
 alignment = 1
 
 [node name="ColiseumBtn" type="Button" parent="HUDLayer/Root/TopRightPill/ActionRow"]
-custom_minimum_size = Vector2(82, 38)
+custom_minimum_size = Vector2(76, 40)
 layout_mode = 2
 theme_override_font_sizes/font_size = 14
 theme_override_constants/icon_max_width = 18
 text = "Arena"
 
 [node name="DiploBtn" type="Button" parent="HUDLayer/Root/TopRightPill/ActionRow"]
-custom_minimum_size = Vector2(82, 38)
+custom_minimum_size = Vector2(76, 40)
 layout_mode = 2
 theme_override_font_sizes/font_size = 14
 theme_override_constants/icon_max_width = 18
 text = "Realms"
 
 [node name="MenuBtn" type="Button" parent="HUDLayer/Root/TopRightPill/ActionRow"]
-custom_minimum_size = Vector2(82, 38)
+custom_minimum_size = Vector2(76, 40)
 layout_mode = 2
 theme_override_font_sizes/font_size = 14
 theme_override_constants/icon_max_width = 18
@@ -728,253 +728,6 @@ custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 text = "Close"
 
-[node name="ModalScrim" type="ColorRect" parent="HUDLayer/Root"]
-visible = false
-layout_mode = 1
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-grow_horizontal = 2
-grow_vertical = 2
-mouse_filter = 0
-color = Color(0.055, 0.065, 0.038, 0.70)
-
-[node name="MenuPanel" type="PanelContainer" parent="HUDLayer/Root"]
-visible = false
-layout_mode = 1
-anchors_preset = 8
-anchor_left = 0.5
-anchor_top = 0.5
-anchor_right = 0.5
-anchor_bottom = 0.5
-offset_left = -336.0
-offset_top = -220.0
-offset_right = 336.0
-offset_bottom = 220.0
-grow_horizontal = 2
-grow_vertical = 2
-
-[node name="Margin" type="MarginContainer" parent="HUDLayer/Root/MenuPanel"]
-layout_mode = 2
-theme_override_constants/margin_left = 18
-theme_override_constants/margin_top = 12
-theme_override_constants/margin_right = 18
-theme_override_constants/margin_bottom = 12
-
-[node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin"]
-layout_mode = 2
-theme_override_constants/separation = 8
-
-[node name="MenuTitle" type="Label" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 24
-text = "KINGDOM MENU"
-horizontal_alignment = 1
-
-[node name="DividerLine" type="ColorRect" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
-custom_minimum_size = Vector2(0, 1)
-layout_mode = 2
-color = Color(1, 1, 1, 0.09)
-
-[node name="ColsScroll" type="ScrollContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
-layout_mode = 2
-size_flags_vertical = 3
-horizontal_scroll_mode = 0
-vertical_scroll_mode = 1
-scroll_deadzone = 12
-
-[node name="Cols" type="HBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll"]
-layout_mode = 2
-size_flags_horizontal = 3
-size_flags_vertical = 3
-theme_override_constants/separation = 12
-
-[node name="WorldCol" type="PanelContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols"]
-layout_mode = 2
-size_flags_horizontal = 3
-
-[node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol"]
-layout_mode = 2
-theme_override_constants/separation = 5
-
-[node name="WorldHdr" type="Label" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 14
-text = "WORLD"
-horizontal_alignment = 0
-
-[node name="NewWorldBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
-custom_minimum_size = Vector2(0, 42)
-layout_mode = 2
-alignment = 0
-text = "New World"
-
-[node name="WorldSizeRow" type="HBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
-layout_mode = 2
-theme_override_constants/separation = 4
-
-[node name="CompactBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox/WorldSizeRow"]
-custom_minimum_size = Vector2(0, 40)
-layout_mode = 2
-size_flags_horizontal = 3
-mouse_filter = 1
-theme_override_font_sizes/font_size = 14
-text = "Compact"
-
-[node name="StandardBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox/WorldSizeRow"]
-custom_minimum_size = Vector2(0, 40)
-layout_mode = 2
-size_flags_horizontal = 3
-mouse_filter = 1
-theme_override_font_sizes/font_size = 14
-text = "Standard"
-
-[node name="GrandBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox/WorldSizeRow"]
-custom_minimum_size = Vector2(0, 40)
-layout_mode = 2
-size_flags_horizontal = 3
-mouse_filter = 1
-theme_override_font_sizes/font_size = 14
-text = "Grand"
-
-[node name="SavesBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
-custom_minimum_size = Vector2(0, 42)
-layout_mode = 2
-alignment = 0
-text = "Saves & Storage"
-
-[node name="LabelsBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
-custom_minimum_size = Vector2(0, 42)
-layout_mode = 2
-alignment = 0
-text = "City Names: ON"
-
-[node name="BordersBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
-custom_minimum_size = Vector2(0, 42)
-layout_mode = 2
-alignment = 0
-text = "Borders: ON"
-
-[node name="PerfCol" type="PanelContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols"]
-layout_mode = 2
-size_flags_horizontal = 3
-
-[node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol"]
-layout_mode = 2
-theme_override_constants/separation = 6
-
-[node name="PerfHdr" type="Label" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 14
-text = "DISPLAY & AUDIO"
-horizontal_alignment = 0
-
-[node name="Grid" type="GridContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox"]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_constants/h_separation = 6
-theme_override_constants/v_separation = 6
-columns = 2
-
-[node name="DayNightBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/Grid"]
-custom_minimum_size = Vector2(0, 44)
-layout_mode = 2
-size_flags_horizontal = 3
-alignment = 0
-theme_override_constants/icon_max_width = 20
-theme_override_font_sizes/font_size = 15
-text = "Day / Night: ON"
-
-[node name="QualityBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/Grid"]
-custom_minimum_size = Vector2(0, 44)
-layout_mode = 2
-size_flags_horizontal = 3
-alignment = 0
-theme_override_constants/icon_max_width = 20
-theme_override_font_sizes/font_size = 15
-text = "Quality: Bal"
-
-[node name="PerfModeBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/Grid"]
-custom_minimum_size = Vector2(0, 44)
-layout_mode = 2
-size_flags_horizontal = 3
-alignment = 0
-theme_override_constants/icon_max_width = 20
-theme_override_font_sizes/font_size = 15
-text = "Perf: 60 FPS"
-
-[node name="PerfBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/Grid"]
-custom_minimum_size = Vector2(0, 44)
-layout_mode = 2
-size_flags_horizontal = 3
-alignment = 0
-theme_override_constants/icon_max_width = 20
-theme_override_font_sizes/font_size = 15
-text = "FPS Overlay: OFF"
-
-[node name="HudEdgeBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/Grid"]
-custom_minimum_size = Vector2(0, 44)
-layout_mode = 2
-size_flags_horizontal = 3
-alignment = 0
-theme_override_constants/icon_max_width = 20
-theme_override_font_sizes/font_size = 15
-text = "HUD Edge: Smart"
-
-[node name="AudioRow" type="HBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox"]
-layout_mode = 2
-theme_override_constants/separation = 6
-
-[node name="MusicBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/AudioRow"]
-custom_minimum_size = Vector2(0, 44)
-layout_mode = 2
-size_flags_horizontal = 3
-mouse_filter = 1
-theme_override_constants/icon_max_width = 20
-theme_override_font_sizes/font_size = 15
-text = "Music: ON"
-
-[node name="SfxBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/AudioRow"]
-custom_minimum_size = Vector2(0, 44)
-layout_mode = 2
-size_flags_horizontal = 3
-mouse_filter = 1
-theme_override_constants/icon_max_width = 20
-theme_override_font_sizes/font_size = 15
-text = "SFX: ON"
-
-[node name="FooterRow" type="HBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
-layout_mode = 2
-theme_override_constants/separation = 10
-alignment = 2
-
-[node name="VersionLbl" type="Label" parent="HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow"]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 14
-text = "v15.8.0"
-
-[node name="ReturnTitleBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow"]
-visible = false
-custom_minimum_size = Vector2(142, 46)
-layout_mode = 2
-theme_override_constants/icon_max_width = 20
-theme_override_font_sizes/font_size = 15
-text = "Return to Title"
-
-[node name="UpdateBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow"]
-custom_minimum_size = Vector2(158, 46)
-layout_mode = 2
-theme_override_constants/icon_max_width = 20
-theme_override_font_sizes/font_size = 15
-text = "Check Updates"
-
-[node name="CloseMenuBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow"]
-custom_minimum_size = Vector2(118, 46)
-layout_mode = 2
-theme_override_font_sizes/font_size = 15
-text = "Resume"
-
 [node name="TitleOverlay" type="Control" parent="HUDLayer/Root"]
 layout_mode = 1
 anchors_preset = 15
@@ -982,6 +735,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
+clip_contents = true
 
 [node name="BgArt" type="TextureRect" parent="HUDLayer/Root/TitleOverlay"]
 layout_mode = 1
@@ -1165,7 +919,264 @@ grow_horizontal = 0
 grow_vertical = 0
 theme_override_font_sizes/font_size = 14
 theme_override_colors/font_color = Color(0.725, 0.675, 0.569, 0.66)
-text = "v15.8.0"
+text = "v15.8.1"
 horizontal_alignment = 2
+
+[node name="ModalScrim" type="ColorRect" parent="HUDLayer/Root"]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.055, 0.065, 0.038, 0.70)
+
+[node name="MenuPanel" type="PanelContainer" parent="HUDLayer/Root"]
+visible = false
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -380.0
+offset_top = -220.0
+offset_right = 380.0
+offset_bottom = 220.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Margin" type="MarginContainer" parent="HUDLayer/Root/MenuPanel"]
+layout_mode = 2
+theme_override_constants/margin_left = 18
+theme_override_constants/margin_top = 12
+theme_override_constants/margin_right = 18
+theme_override_constants/margin_bottom = 12
+
+[node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="MenuTitle" type="Label" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+text = "KINGDOM MENU"
+horizontal_alignment = 1
+
+[node name="DividerLine" type="ColorRect" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
+custom_minimum_size = Vector2(0, 1)
+layout_mode = 2
+color = Color(1, 1, 1, 0.09)
+
+[node name="ColsScroll" type="ScrollContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+vertical_scroll_mode = 1
+scroll_deadzone = 12
+
+[node name="Cols" type="HBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+theme_override_constants/separation = 12
+
+[node name="WorldCol" type="PanelContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol"]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="WorldHdr" type="Label" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "WORLD"
+horizontal_alignment = 0
+
+[node name="NewWorldBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
+custom_minimum_size = Vector2(0, 42)
+layout_mode = 2
+alignment = 0
+text = "New World"
+
+[node name="WorldSizeRow" type="HBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="CompactBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox/WorldSizeRow"]
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 1
+theme_override_font_sizes/font_size = 14
+text = "Compact"
+
+[node name="StandardBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox/WorldSizeRow"]
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 1
+theme_override_font_sizes/font_size = 14
+text = "Standard"
+
+[node name="GrandBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox/WorldSizeRow"]
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 1
+theme_override_font_sizes/font_size = 14
+text = "Grand"
+
+[node name="SavesBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
+custom_minimum_size = Vector2(0, 42)
+layout_mode = 2
+alignment = 0
+text = "Saves & Storage"
+
+[node name="LabelsBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
+custom_minimum_size = Vector2(0, 42)
+layout_mode = 2
+alignment = 0
+text = "City Names: ON"
+
+[node name="BordersBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox"]
+custom_minimum_size = Vector2(0, 42)
+layout_mode = 2
+alignment = 0
+text = "Borders: ON"
+
+[node name="PerfCol" type="PanelContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="PerfHdr" type="Label" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "DISPLAY & AUDIO"
+horizontal_alignment = 0
+
+[node name="Grid" type="GridContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/h_separation = 6
+theme_override_constants/v_separation = 6
+columns = 2
+
+[node name="DayNightBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/Grid"]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+alignment = 0
+clip_text = true
+text_overrun_behavior = 3
+theme_override_constants/icon_max_width = 20
+theme_override_font_sizes/font_size = 15
+text = "Day/Night: ON"
+
+[node name="QualityBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/Grid"]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+alignment = 0
+clip_text = true
+text_overrun_behavior = 3
+theme_override_constants/icon_max_width = 20
+theme_override_font_sizes/font_size = 15
+text = "Quality: Bal"
+
+[node name="PerfModeBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/Grid"]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+alignment = 0
+clip_text = true
+text_overrun_behavior = 3
+theme_override_constants/icon_max_width = 20
+theme_override_font_sizes/font_size = 15
+text = "FPS Cap: 60"
+
+[node name="PerfBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/Grid"]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+alignment = 0
+clip_text = true
+text_overrun_behavior = 3
+theme_override_constants/icon_max_width = 20
+theme_override_font_sizes/font_size = 15
+text = "FPS: OFF"
+
+[node name="HudEdgeBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/Grid"]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+alignment = 0
+clip_text = true
+text_overrun_behavior = 3
+theme_override_constants/icon_max_width = 20
+theme_override_font_sizes/font_size = 15
+text = "Edge: Smart"
+
+[node name="AudioRow" type="HBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="MusicBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/AudioRow"]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 1
+theme_override_constants/icon_max_width = 20
+theme_override_font_sizes/font_size = 15
+text = "Music: ON"
+
+[node name="SfxBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/AudioRow"]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 1
+theme_override_constants/icon_max_width = 20
+theme_override_font_sizes/font_size = 15
+text = "SFX: ON"
+
+[node name="FooterRow" type="HBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 10
+alignment = 2
+
+[node name="VersionLbl" type="Label" parent="HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 14
+text = "v15.8.1"
+
+[node name="ReturnTitleBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow"]
+visible = false
+custom_minimum_size = Vector2(142, 46)
+layout_mode = 2
+theme_override_constants/icon_max_width = 20
+theme_override_font_sizes/font_size = 15
+text = "Return to Title"
+
+[node name="UpdateBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow"]
+custom_minimum_size = Vector2(158, 46)
+layout_mode = 2
+theme_override_constants/icon_max_width = 20
+theme_override_font_sizes/font_size = 15
+text = "Check Updates"
+
+[node name="CloseMenuBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow"]
+custom_minimum_size = Vector2(118, 46)
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "Resume"
 
 [node name="UpdateModal" parent="HUDLayer" instance=ExtResource("3_upd")]

@@ -235,18 +235,26 @@ func _write_meta_atomic(slot_id: String, meta: Dictionary) -> bool:
 func migrate_legacy_auto_if_needed() -> String:
 	var auto_path: String = get_slot_path(LEGACY_AUTO_SLOT)
 	var auto_bak: String = auto_path + ".bak"
-	var src_path: String = ""
+	var candidates: Array[String] = []
 	if _get_file_size(auto_path) >= 16:
-		src_path = auto_path
-	elif _get_file_size(auto_bak) >= 16:
-		src_path = auto_bak
-	else:
+		candidates.append(auto_path)
+	if _get_file_size(auto_bak) >= 16:
+		candidates.append(auto_bak)
+	if candidates.is_empty():
 		return ""
 	var target_slot: String = get_first_empty_slot_id()
 	if target_slot.is_empty():
 		append_boot_trace("legacy_auto preserved (all 5 slots full)")
 		return ""
-	if _verify_compressed_slot(src_path) <= 0:
+	var src_path: String = ""
+	var migrated_from_bak: bool = false
+	for cand: String in candidates:
+		if _verify_compressed_slot(cand) > 0:
+			src_path = cand
+			migrated_from_bak = (cand == auto_bak)
+			break
+	if src_path.is_empty():
+		append_boot_trace("legacy_auto corrupt (primary and backup unreadable)")
 		return ""
 	var dst_path: String = get_slot_path(target_slot)
 	var tmp_path: String = dst_path + ".tmp"
@@ -265,7 +273,7 @@ func migrate_legacy_auto_if_needed() -> String:
 		if rerr != OK:
 			_remove_if_exists(tmp_path)
 			return ""
-	var meta: Dictionary = _read_and_validate_json(get_meta_path(LEGACY_AUTO_SLOT))
+	var meta: Dictionary = {} if migrated_from_bak else _read_and_validate_json(get_meta_path(LEGACY_AUTO_SLOT))
 	if meta.is_empty():
 		var env: Dictionary = _read_compressed_slot(dst_path)
 		var sd: Dictionary = env.get("data", {}) as Dictionary
@@ -294,19 +302,35 @@ func migrate_legacy_auto_if_needed() -> String:
 	meta["last_saved"] = int(meta.get("last_saved", meta.get("saved_at_unix", Time.get_unix_time_from_system())))
 	meta["saved_at_unix"] = int(meta["last_saved"])
 	meta["size_bytes"] = _get_file_size(dst_path)
-	meta["migrated_from"] = LEGACY_AUTO_SLOT
-	_write_meta_atomic(target_slot, meta)
+	meta["migrated_from"] = LEGACY_AUTO_SLOT + (".bak" if migrated_from_bak else "")
+	if not _write_meta_atomic(target_slot, meta):
+		append_boot_trace("legacy_auto meta write failed for %s (keeping legacy backup)" % target_slot)
+		return target_slot
 	# Archive legacy auto slot safely instead of deleting blindly.
-	var abs_auto: String = ProjectSettings.globalize_path(auto_path)
-	var abs_mig: String = ProjectSettings.globalize_path(auto_path + ".migrated")
+	var archive_ok: bool = true
 	if FileAccess.file_exists(auto_path):
+		var abs_auto: String = ProjectSettings.globalize_path(auto_path)
+		var abs_mig: String = ProjectSettings.globalize_path(auto_path + ".migrated")
 		if FileAccess.file_exists(auto_path + ".migrated"):
 			DirAccess.remove_absolute(abs_mig)
-		DirAccess.rename_absolute(abs_auto, abs_mig)
-	_remove_if_exists(auto_bak)
-	_remove_if_exists(get_meta_path(LEGACY_AUTO_SLOT))
-	append_boot_trace("migrated legacy auto -> %s" % target_slot)
+		var aerr: Error = DirAccess.rename_absolute(abs_auto, abs_mig)
+		archive_ok = (aerr == OK)
+		if not archive_ok:
+			append_boot_trace("legacy_auto archive rename failed (err %d); keeping backup" % aerr)
+	if archive_ok:
+		_remove_if_exists(auto_bak)
+		_remove_if_exists(get_meta_path(LEGACY_AUTO_SLOT))
+	append_boot_trace("migrated legacy auto%s -> %s" % [".bak" if migrated_from_bak else "", target_slot])
 	return target_slot
+
+
+func _get_effective_slot_bytes(slot_id: String) -> int:
+	var p: String = get_slot_path(slot_id)
+	var sz: int = _get_file_size(p)
+	if sz >= 16:
+		return sz
+	var bsz: int = _get_file_size(p + ".bak")
+	return bsz if bsz >= 16 else 0
 
 
 func get_slot_meta(slot_id: String) -> Dictionary:
@@ -315,7 +339,7 @@ func get_slot_meta(slot_id: String) -> Dictionary:
 	var meta: Dictionary = _read_and_validate_json(get_meta_path(slot_id))
 	meta["slot"] = slot_id
 	meta["exists"] = true
-	meta["size_bytes"] = _get_file_size(get_slot_path(slot_id))
+	meta["size_bytes"] = _get_effective_slot_bytes(slot_id)
 	return meta
 
 
@@ -447,8 +471,7 @@ func save_realm_slot(slot_id: String, sim_override: RefCounted = null) -> Dictio
 	return {"ok": true, "msg": "Saved %s (%s · %.0f KB)" % [str(meta["realm_name"]), slot_id.capitalize(), kb], "size_kb": kb, "meta": meta}
 
 
-func _quarantine_corrupt_slot(slot_id: String) -> void:
-	var path: String = get_slot_path(slot_id)
+func _quarantine_file(path: String, label: String) -> void:
 	if not FileAccess.file_exists(path):
 		return
 	var abs_src: String = ProjectSettings.globalize_path(path)
@@ -456,7 +479,15 @@ func _quarantine_corrupt_slot(slot_id: String) -> void:
 	if FileAccess.file_exists(path + ".corrupt"):
 		DirAccess.remove_absolute(abs_dst)
 	DirAccess.rename_absolute(abs_src, abs_dst)
-	append_boot_trace("quarantined corrupt slot: " + slot_id)
+	append_boot_trace("quarantined corrupt file: " + label)
+
+
+func _quarantine_corrupt_slot(slot_id: String) -> void:
+	_quarantine_file(get_slot_path(slot_id), slot_id)
+
+
+func _quarantine_corrupt_bak(slot_id: String) -> void:
+	_quarantine_file(get_slot_path(slot_id) + ".bak", slot_id + ".bak")
 
 
 func _read_all_compressed_sliced_async(rf: FileAccess, progress: Callable = Callable(), p_lo: float = 0.06, p_hi: float = 0.16) -> PackedByteArray:
@@ -564,17 +595,22 @@ func load_realm_slot_async(slot_id: String, sim_override: RefCounted = null, pro
 	var path: String = get_slot_path(slot_id)
 	var bak_path: String = path + ".bak"
 	var primary_existed: bool = FileAccess.file_exists(path)
+	var bak_existed: bool = FileAccess.file_exists(bak_path)
 	var env: Dictionary = await _read_compressed_slot_sliced_async(path, progress)
 	var used_bak: bool = false
 	if env.is_empty():
 		if primary_existed:
 			_quarantine_corrupt_slot(slot_id)
-		if FileAccess.file_exists(bak_path):
+		if bak_existed:
 			if progress.is_valid():
 				progress.call(0.10, "Recovering backup save...")
 			env = await _read_compressed_slot_sliced_async(bak_path, progress)
 			used_bak = not env.is_empty()
+			if not used_bak:
+				_quarantine_corrupt_bak(slot_id)
 	if env.is_empty():
+		if active_slot_id == slot_id and not has_realm_slot(slot_id):
+			active_slot_id = ""
 		_loading_in_progress = false
 		load_completed.emit(false, {})
 		return {"ok": false, "msg": "Save slot empty or unreadable.", "data": {}}
@@ -587,13 +623,19 @@ func load_realm_slot_async(slot_id: String, sim_override: RefCounted = null, pro
 
 	var data_var: Variant = env.get("data", {})
 	if not (data_var is Dictionary) or (data_var as Dictionary).is_empty():
-		_quarantine_corrupt_slot(slot_id)
+		if used_bak:
+			_quarantine_corrupt_bak(slot_id)
+		else:
+			_quarantine_corrupt_slot(slot_id)
 		_loading_in_progress = false
 		load_completed.emit(false, {})
 		return {"ok": false, "msg": "Corrupt save payload.", "data": {}}
 	var sim_data: Dictionary = data_var as Dictionary
 	if not _has_valid_world_grids(sim_data):
-		_quarantine_corrupt_slot(slot_id)
+		if used_bak:
+			_quarantine_corrupt_bak(slot_id)
+		else:
+			_quarantine_corrupt_slot(slot_id)
 		_loading_in_progress = false
 		load_completed.emit(false, {})
 		return {"ok": false, "msg": "Save missing required world grids.", "data": {}}
@@ -612,14 +654,24 @@ func load_realm_slot_async(slot_id: String, sim_override: RefCounted = null, pro
 			var ok_r: bool = await rsim.load_save_async(sim_data, progress)
 			if not ok_r:
 				rsim.is_generating = false
-				_quarantine_corrupt_slot(slot_id)
+				if used_bak:
+					_quarantine_corrupt_bak(slot_id)
+				else:
+					_quarantine_corrupt_slot(slot_id)
+				if active_slot_id == slot_id:
+					active_slot_id = ""
 				_loading_in_progress = false
 				load_completed.emit(false, {})
 				return {"ok": false, "msg": "World failed to restore.", "data": {}}
 		elif target_sim.has_method("load_save_data"):
 			var ok_v: Variant = target_sim.call("load_save_data", sim_data)
 			if ok_v is bool and not bool(ok_v):
-				_quarantine_corrupt_slot(slot_id)
+				if used_bak:
+					_quarantine_corrupt_bak(slot_id)
+				else:
+					_quarantine_corrupt_slot(slot_id)
+				if active_slot_id == slot_id:
+					active_slot_id = ""
 				_loading_in_progress = false
 				load_completed.emit(false, {})
 				return {"ok": false, "msg": "World failed to restore.", "data": {}}
@@ -642,14 +694,18 @@ func load_realm_slot(slot_id: String, sim_override: RefCounted = null) -> Dictio
 	var path: String = get_slot_path(slot_id)
 	var bak_path: String = path + ".bak"
 	var primary_existed: bool = FileAccess.file_exists(path)
+	var bak_existed: bool = FileAccess.file_exists(bak_path)
 	var env: Dictionary = _read_compressed_slot(path)
 	var used_bak: bool = false
-	if env.is_empty() and FileAccess.file_exists(bak_path):
-		env = _read_compressed_slot(bak_path)
-		used_bak = not env.is_empty()
 	if env.is_empty():
 		if primary_existed:
 			_quarantine_corrupt_slot(slot_id)
+		if bak_existed:
+			env = _read_compressed_slot(bak_path)
+			used_bak = not env.is_empty()
+			if not used_bak:
+				_quarantine_corrupt_bak(slot_id)
+	if env.is_empty():
 		load_completed.emit(false, {})
 		return {"ok": false, "msg": "Save slot empty or unreadable.", "data": {}}
 
@@ -660,12 +716,18 @@ func load_realm_slot(slot_id: String, sim_override: RefCounted = null) -> Dictio
 
 	var data_var: Variant = env.get("data", {})
 	if not (data_var is Dictionary):
-		_quarantine_corrupt_slot(slot_id)
+		if used_bak:
+			_quarantine_corrupt_bak(slot_id)
+		else:
+			_quarantine_corrupt_slot(slot_id)
 		load_completed.emit(false, {})
 		return {"ok": false, "msg": "Corrupt save payload.", "data": {}}
 	var sim_data: Dictionary = data_var as Dictionary
 	if not _has_valid_world_grids(sim_data):
-		_quarantine_corrupt_slot(slot_id)
+		if used_bak:
+			_quarantine_corrupt_bak(slot_id)
+		else:
+			_quarantine_corrupt_slot(slot_id)
 		load_completed.emit(false, {})
 		return {"ok": false, "msg": "Save missing required world grids.", "data": {}}
 	if schema_ver <= 3 and sim_data.has("cam_pos") and sim_data["cam_pos"] is Vector2:
@@ -675,10 +737,16 @@ func load_realm_slot(slot_id: String, sim_override: RefCounted = null) -> Dictio
 	if target_sim != null and target_sim.has_method("load_save_data"):
 		var ok_apply: Variant = target_sim.call("load_save_data", sim_data)
 		if ok_apply is bool and not ok_apply:
-			_quarantine_corrupt_slot(slot_id)
+			if used_bak:
+				_quarantine_corrupt_bak(slot_id)
+			else:
+				_quarantine_corrupt_slot(slot_id)
+			if active_slot_id == slot_id:
+				active_slot_id = ""
 			load_completed.emit(false, {})
 			return {"ok": false, "msg": "World failed to restore.", "data": {}}
 
+	active_slot_id = slot_id
 	load_completed.emit(true, sim_data)
 	var suffix: String = " (recovered backup)" if used_bak else ""
 	return {
@@ -698,7 +766,7 @@ func get_slot_info(slot_id: String) -> Dictionary:
 	meta["slot"] = slot_id
 	meta["exists"] = true
 	meta["total_bytes"] = total_b
-	meta["size_bytes"] = _get_file_size(path)
+	meta["size_bytes"] = _get_effective_slot_bytes(slot_id)
 	return meta
 
 
@@ -712,6 +780,8 @@ func delete_realm_slot(slot_id: String) -> void:
 	_remove_if_exists(p + ".tmp")
 	_remove_if_exists(p + ".bak")
 	_remove_if_exists(p + ".corrupt")
+	_remove_if_exists(p + ".bak.corrupt")
+	_remove_if_exists(p + ".migrated")
 	_remove_if_exists(get_meta_path(slot_id))
 	_remove_if_exists(get_meta_path(slot_id) + ".tmp")
 
@@ -720,9 +790,9 @@ func get_total_storage_bytes() -> int:
 	var total: int = 0
 	for s: String in REALM_SLOTS:
 		var p: String = get_slot_path(s)
-		total += _get_file_size(p) + _get_file_size(p + ".tmp") + _get_file_size(p + ".bak") + _get_file_size(get_meta_path(s))
+		total += _get_file_size(p) + _get_file_size(p + ".tmp") + _get_file_size(p + ".bak") + _get_file_size(p + ".corrupt") + _get_file_size(p + ".bak.corrupt") + _get_file_size(get_meta_path(s))
 	var ap: String = get_slot_path(LEGACY_AUTO_SLOT)
-	total += _get_file_size(ap) + _get_file_size(ap + ".bak") + _get_file_size(get_meta_path(LEGACY_AUTO_SLOT))
+	total += _get_file_size(ap) + _get_file_size(ap + ".bak") + _get_file_size(ap + ".corrupt") + _get_file_size(ap + ".bak.corrupt") + _get_file_size(ap + ".migrated") + _get_file_size(get_meta_path(LEGACY_AUTO_SLOT))
 	total += _get_file_size(SAVE_PATH) + _get_file_size(SAVE_BAK_PATH) + _get_file_size(SAVE_TMP_PATH)
 	return total
 

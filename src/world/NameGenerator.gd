@@ -99,9 +99,11 @@ static func make_squad_name(empire_name: String, tradition_id: String, seed_idx:
 	var emp_tok: String = empire_name.strip_edges().split(" ")[0]
 	if emp_tok.is_empty() or emp_tok == "Independent":
 		emp_tok = EMPIRE_SHORT_PREFIX[posmod(seed_idx, EMPIRE_SHORT_PREFIX.size())]
-	for attempt in range(adj_list.size() * noun_list.size()):
-		var ai: int = posmod(seed_idx + attempt, adj_list.size())
-		var ni: int = posmod(seed_idx * 5 + attempt, noun_list.size())
+	var total: int = adj_list.size() * noun_list.size()
+	for attempt in range(total):
+		var idx: int = posmod(seed_idx * 7 + attempt, total)
+		var ai: int = idx % adj_list.size()
+		var ni: int = posmod(idx / adj_list.size() + seed_idx, noun_list.size())
 		var cand: String = "%s %s %s" % [emp_tok, str(adj_list[ai]), str(noun_list[ni])]
 		if not used.has(cand):
 			used[cand] = true

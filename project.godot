@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="Living Realms"
-config/version="15.8.0"
+config/version="15.8.1"
 config/icon="res://icon.png"
 run/main_scene="res://src/world/WorldSimMain.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")
@@ -29,7 +29,6 @@ SaveManager="*res://src/autoload/SaveManager.gd"
 SimManager="*res://src/autoload/SimManager.gd"
 Updater="*res://src/autoload/Updater.gd"
 DebugHUD="*res://src/autoload/DebugHUD.gd"
-GodotAntigravityRuntime="*res://addons/godot_antigravity_mcp/runtime/runtime_bridge.gd"
 
 [display]
 
@@ -38,10 +37,6 @@ window/size/viewport_height=720
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/handheld/orientation=0
-
-[editor_plugins]
-
-enabled=PackedStringArray("res://addons/godot_antigravity_mcp/plugin.cfg")
 
 [input_devices]
 

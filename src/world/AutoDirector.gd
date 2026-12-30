@@ -29,9 +29,23 @@ var _cur_is_event: bool = false
 var _cur_event_priority: float = 0.0
 var _yield_timer: float = 0.0
 var _track_agent_id: int = -1
-var _track_caravan_idx: int = -1
+var _track_caravan_id: int = -1
 var _track_prev_pos: Vector2 = Vector2.ZERO
 var _track_vel: Vector2 = Vector2.ZERO
+var _world_w: float = float(RealmWorldGen.WORLD_PX)
+var _world_h: float = float(RealmWorldGen.WORLD_PX)
+
+
+func set_world_bounds(w_px: float, h_px: float) -> void:
+	if is_finite(w_px) and w_px >= 256.0:
+		_world_w = w_px
+	if is_finite(h_px) and h_px >= 256.0:
+		_world_h = h_px
+
+
+func _sync_world_bounds(sim: RealmWorldSim) -> void:
+	if sim != null and sim.world != null:
+		set_world_bounds(float(sim.world.world_w_px), float(sim.world.world_h_px))
 
 
 func set_mode(new_mode: int) -> void:
@@ -41,7 +55,7 @@ func set_mode(new_mode: int) -> void:
 		_cur_is_event = false
 		_cur_event_priority = 0.0
 		_track_agent_id = -1
-		_track_caravan_idx = -1
+		_track_caravan_id = -1
 		_track_vel = Vector2.ZERO
 		if mode == Mode.DRIFT:
 			_event_queue.clear()
@@ -78,7 +92,7 @@ func toggle() -> bool:
 	_cur_event_priority = 0.0
 	_yield_timer = 0.0
 	_track_agent_id = -1
-	_track_caravan_idx = -1
+	_track_caravan_id = -1
 	_track_vel = Vector2.ZERO
 	if not enabled:
 		current_label = ""
@@ -93,7 +107,7 @@ func disable() -> void:
 	_cur_event_priority = 0.0
 	_yield_timer = 0.0
 	_track_agent_id = -1
-	_track_caravan_idx = -1
+	_track_caravan_id = -1
 	_track_vel = Vector2.ZERO
 	_event_queue.clear()
 
@@ -106,7 +120,7 @@ func yield_to_user(resume_sec: float = 8.0) -> void:
 	_cur_is_event = false
 	_cur_event_priority = 0.0
 	_track_agent_id = -1
-	_track_caravan_idx = -1
+	_track_caravan_id = -1
 	_track_vel = Vector2.ZERO
 
 
@@ -120,12 +134,12 @@ func reset() -> void:
 	_cur_event_priority = 0.0
 	_yield_timer = 0.0
 	_track_agent_id = -1
-	_track_caravan_idx = -1
+	_track_caravan_id = -1
 	_track_vel = Vector2.ZERO
 	current_label = ""
 	_event_queue.clear()
 	_recent_pts.clear()
-	target_pos = Vector2(float(RealmWorldGen.WORLD_PX) * 0.5, float(RealmWorldGen.WORLD_PX) * 0.5)
+	target_pos = Vector2(_world_w * 0.5, _world_h * 0.5)
 	target_zoom = 1.25
 
 
@@ -162,9 +176,10 @@ func notify_event(pos: Vector2, label: String, zoom_val: float = 1.48, priority:
 	var safe_z: float = clampf(zoom_val if is_finite(zoom_val) else 1.48, 0.25, 2.2)
 	var raw_p: float = priority if is_finite(priority) else 120.0
 	var safe_p: float = maxf(raw_p, _kind_base_priority(kind)) if not kind.is_empty() else raw_p
-	var w_max: float = float(RealmWorldGen.WORLD_PX)
+	var w_max: float = maxf(_world_w, 256.0)
+	var h_max: float = maxf(_world_h, 256.0)
 	var entry: Dictionary = {
-		"pos": Vector2(clampf(pos.x, 120.0, w_max - 120.0), clampf(pos.y, 120.0, w_max - 120.0)),
+		"pos": Vector2(clampf(pos.x, 120.0, w_max - 120.0), clampf(pos.y, 120.0, h_max - 120.0)),
 		"label": label,
 		"zoom": safe_z,
 		"priority": safe_p,
@@ -191,6 +206,7 @@ func update(dt: float, sim: RealmWorldSim, camera: Camera2D, min_zoom: float = 0
 	if not is_finite(dt) or dt <= 0.0:
 		return
 	var safe_dt: float = clampf(dt, 0.0, 0.25)
+	_sync_world_bounds(sim)
 	if _yield_timer > 0.0:
 		_yield_timer = maxf(0.0, _yield_timer - safe_dt)
 		if _yield_timer > 0.0:
@@ -216,7 +232,8 @@ func update(dt: float, sim: RealmWorldSim, camera: Camera2D, min_zoom: float = 0
 		_pick_hotspot(sim, safe_min_z)
 		_pick_timer = _hold_dur
 
-	var w_max: float = float(RealmWorldGen.WORLD_PX)
+	var w_max: float = maxf(_world_w, 256.0)
+	var h_max: float = maxf(_world_h, 256.0)
 	# Velocity lead-the-action framing for moving combat clashes, heroes, and caravans
 	if mode == Mode.DIRECTOR:
 		if _track_agent_id >= 0:
@@ -232,21 +249,25 @@ func update(dt: float, sim: RealmWorldSim, camera: Camera2D, min_zoom: float = 0
 					_track_prev_pos = tp
 					_track_vel = _track_vel.lerp(tv.limit_length(160.0), clampf(safe_dt * 4.5, 0.0, 1.0))
 					var led: Vector2 = tp + _track_vel * VEL_LEAD_SEC
-					target_pos = Vector2(clampf(led.x, 120.0, w_max - 120.0), clampf(led.y, 120.0, w_max - 120.0))
+					target_pos = Vector2(clampf(led.x, 120.0, w_max - 120.0), clampf(led.y, 120.0, h_max - 120.0))
 			else:
 				_track_agent_id = -1
 				_track_vel = Vector2.ZERO
-		elif _track_caravan_idx >= 0 and _track_caravan_idx < sim.caravans.size():
-			var cv: Dictionary = sim.caravans[_track_caravan_idx]
-			var cp: Vector2 = cv.get("pos", target_pos) as Vector2
-			if is_finite(cp.x) and is_finite(cp.y):
-				var cv_v: Vector2 = (cp - _track_prev_pos) / maxf(safe_dt, 0.016)
-				_track_prev_pos = cp
-				_track_vel = _track_vel.lerp(cv_v.limit_length(140.0), clampf(safe_dt * 4.0, 0.0, 1.0))
-				var cled: Vector2 = cp + _track_vel * VEL_LEAD_SEC
-				target_pos = Vector2(clampf(cled.x, 120.0, w_max - 120.0), clampf(cled.y, 120.0, w_max - 120.0))
-			else:
-				_track_caravan_idx = -1
+		elif _track_caravan_id >= 0:
+			var found_cv: bool = false
+			for cv: Dictionary in sim.caravans:
+				if int(cv.get("id", -1)) == _track_caravan_id:
+					var cp: Vector2 = cv.get("pos", target_pos) as Vector2
+					if is_finite(cp.x) and is_finite(cp.y):
+						var cv_v: Vector2 = (cp - _track_prev_pos) / maxf(safe_dt, 0.016)
+						_track_prev_pos = cp
+						_track_vel = _track_vel.lerp(cv_v.limit_length(140.0), clampf(safe_dt * 4.0, 0.0, 1.0))
+						var cled: Vector2 = cp + _track_vel * VEL_LEAD_SEC
+						target_pos = Vector2(clampf(cled.x, 120.0, w_max - 120.0), clampf(cled.y, 120.0, h_max - 120.0))
+						found_cv = true
+					break
+			if not found_cv:
+				_track_caravan_id = -1
 				_track_vel = Vector2.ZERO
 
 	var eff_min: float = clampf(maxf(safe_min_z, 0.72), 0.25, 2.0)
@@ -254,7 +275,7 @@ func update(dt: float, sim: RealmWorldSim, camera: Camera2D, min_zoom: float = 0
 	var drift := Vector2(cos(_orbit_t) * drift_amp, sin(_orbit_t * 0.73) * (drift_amp * 0.72))
 	var goal_p := Vector2(
 		clampf(target_pos.x + drift.x, 80.0, w_max - 80.0),
-		clampf(target_pos.y + drift.y, 80.0, w_max - 80.0)
+		clampf(target_pos.y + drift.y, 80.0, h_max - 80.0)
 	)
 	var breathe_z: float = sin(_orbit_t * 0.65) * (0.055 if mode == Mode.DRIFT else 0.04)
 	var goal_z: float = clampf(target_zoom + breathe_z, eff_min, 2.15)
@@ -429,7 +450,7 @@ func _pick_hotspot(sim: RealmWorldSim, min_zoom: float = 0.25) -> void:
 				best_z = 1.42
 				best_lbl = "Trade Caravan" if str(cv.get("kind", "cart")) == "cart" else "Riverboat Trade"
 				best_hold = 4.6
-				next_track_cv = cvi
+				next_track_cv = int(cv.get("id", -1))
 
 	# 8. Grand capitals, cities & scenic wonders (used by DRIFT mode and DIRECTOR fallback)
 	if best_score < 42.0 and not sim.cities.is_empty():
@@ -457,15 +478,16 @@ func _pick_hotspot(sim: RealmWorldSim, min_zoom: float = 0.25) -> void:
 			best_pos = sim.world.tile_to_world(vt0.x, vt0.y)
 			best_lbl = "Volcano Caldera"
 		else:
-			best_pos = Vector2(float(RealmWorldGen.WORLD_PX) * 0.5, float(RealmWorldGen.WORLD_PX) * 0.5)
+			best_pos = Vector2(_world_w * 0.5, _world_h * 0.5)
 			best_lbl = "Realm Overview"
 		best_z = 0.92 if mode == Mode.DRIFT else 0.95
 		best_hold = 7.5 if mode == Mode.DRIFT else 5.0
 
-	var w_max: float = float(RealmWorldGen.WORLD_PX)
+	var w_max: float = maxf(_world_w, 256.0)
+	var h_max: float = maxf(_world_h, 256.0)
 	if not (is_finite(best_pos.x) and is_finite(best_pos.y)):
-		best_pos = Vector2(w_max * 0.5, w_max * 0.5)
-	target_pos = Vector2(clampf(best_pos.x, 120.0, w_max - 120.0), clampf(best_pos.y, 120.0, w_max - 120.0))
+		best_pos = Vector2(w_max * 0.5, h_max * 0.5)
+	target_pos = Vector2(clampf(best_pos.x, 120.0, w_max - 120.0), clampf(best_pos.y, 120.0, h_max - 120.0))
 	var eff_min_z: float = clampf(maxf(min_zoom if is_finite(min_zoom) else 0.25, 0.72), 0.25, 2.0)
 	target_zoom = clampf(best_z if is_finite(best_z) else 1.25, eff_min_z, 2.15)
 	current_label = best_lbl
@@ -473,7 +495,7 @@ func _pick_hotspot(sim: RealmWorldSim, min_zoom: float = 0.25) -> void:
 	_cur_is_event = is_ev
 	_cur_event_priority = ev_prio
 	_track_agent_id = next_track_agent
-	_track_caravan_idx = next_track_cv
+	_track_caravan_id = next_track_cv
 	_track_prev_pos = target_pos
 	_track_vel = Vector2.ZERO
 	_record_visit(target_pos)

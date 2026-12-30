@@ -159,6 +159,9 @@ var _atlas_overlay_pulse_t: float = 0.0
 var _atlas_overlay_last_z: float = -1.0
 var _atlas_overlay_last_w: float = -1.0
 var _atlas_lbl_pool: Array[Label] = []
+var _last_atlas_lbl_col: Array[Color] = []
+var _cached_campfire_tiles: Array[Vector2i] = []
+var _cached_lm_count: int = -1
 
 var _atlas: AssetAtlas = null
 var _chunk_root: Node2D = null
@@ -265,6 +268,7 @@ var _ship_last_had_ships: bool = false
 var _ship_render_alpha: float = 1.0
 var _ship_render_z: float = 1.0
 var _ship_render_vp: Rect2 = Rect2()
+var _ship_vis_cache: Array[int] = []
 var _last_shake_offset: Vector2 = Vector2.ZERO
 var _cat_pool: Array[Sprite2D] = []
 var _dog_pool: Array[Sprite2D] = []
@@ -586,6 +590,13 @@ func _build_layers() -> void:
 	add_child(decal_root)
 	_fill_pool(decal_root, _decal_pool, MAX_DECAL_FX)
 
+	_ship_layer = _ShipBatchLayer.new()
+	_ship_layer.name = "NavalShipsBatch"
+	_ship_layer.renderer = self
+	_ship_layer.z_index = 2
+	_ship_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	add_child(_ship_layer)
+
 	# Layer 3: Full-span bank-to-bank river bridges!
 	var bridge_root := Node2D.new()
 	bridge_root.name = "Bridges"
@@ -622,11 +633,6 @@ func _build_layers() -> void:
 	_fill_pool(objs, _farm_prop_pool, MAX_FARM_PROPS)
 	_fill_pool(objs, _bld_pool, MAX_BLD_SPRITES)
 	_fill_pool(objs, _caravan_pool, MAX_CARAVAN_SPRITES)
-	_ship_layer = _ShipBatchLayer.new()
-	_ship_layer.name = "NavalShipsBatch"
-	_ship_layer.renderer = self
-	_ship_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	objs.add_child(_ship_layer)
 	_fill_pool(objs, _cat_pool, MAX_CAT_SPRITES)
 	_fill_pool(objs, _dog_pool, MAX_DOG_SPRITES)
 	_fill_pool(objs, _agent_pool, MAX_AGENT_SPRITES)
@@ -672,7 +678,7 @@ func _build_layers() -> void:
 
 	var impact_root := Node2D.new()
 	impact_root.name = "PowerImpactFX"
-	impact_root.z_index = 7
+	impact_root.z_index = 8
 	impact_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	add_child(impact_root)
 	_fill_pool(impact_root, _impact_pool, MAX_IMPACT_FX)
@@ -1263,7 +1269,7 @@ func resume_from_coliseum() -> void:
 			_telegraph_overlay.queue_redraw()
 
 
-func attach_sim(world_sim: RealmWorldSim) -> void:
+func attach_sim(world_sim: RealmWorldSim, preserve_camera: bool = false) -> void:
 	if sim != null and sim != world_sim:
 		if sim.world_event_fx.is_connected(_on_event_fx):
 			sim.world_event_fx.disconnect(_on_event_fx)
@@ -1340,7 +1346,8 @@ func attach_sim(world_sim: RealmWorldSim) -> void:
 		follow_kingdom_id = -1
 		follow_agent_id = -1
 		sync_textures_full()
-		focus_center()
+		if not preserve_camera:
+			focus_center()
 
 
 func _safe_fallback_tex() -> Texture2D:
@@ -1449,6 +1456,15 @@ func release_world_textures() -> void:
 	_hide_from(_crown_pool, 0)
 	_hide_from(_siege_pool, 0)
 	_hide_from(_relic_pool, 0)
+	_hide_from(_decal_pool, 0)
+	_hide_from(_ring_pool, 0)
+	_hide_from(_impact_pool, 0)
+	_hide_from(_sky_fx_pool, 0)
+	_hide_from(_meteor_shadow_pool, 0)
+	if _ship_layer != null:
+		_ship_layer.visible = false
+	if _reticle_sprite != null:
+		_reticle_sprite.visible = false
 	if _weather_mm != null and _weather_mm.multimesh != null:
 		_weather_mm.multimesh.visible_instance_count = 0
 	if _ambient_mm != null and _ambient_mm.multimesh != null:
@@ -1544,6 +1560,21 @@ func sync_textures_full() -> void:
 			var cimg: Image = _atlas.get_biome_tex_image("water_caustic")
 			if cimg != null and not cimg.is_empty():
 				_water_mat.set_shader_parameter("caustic_tex", ImageTexture.create_from_image(cimg))
+	_rebuild_campfire_cache()
+
+
+func _rebuild_campfire_cache() -> void:
+	_cached_campfire_tiles.clear()
+	_cached_lm_count = -1
+	if sim == null or sim.world == null:
+		return
+	var lms: Array = sim.world.landmarks
+	_cached_lm_count = lms.size()
+	for lm_v in lms:
+		if lm_v is Dictionary:
+			var lm: Dictionary = lm_v as Dictionary
+			if str(lm.get("kind", "")) == "ow_campfire" and lm.has("tile"):
+				_cached_campfire_tiles.append(lm["tile"] as Vector2i)
 
 
 func preupload_center_chunks(max_uploads: int = 12) -> int:
@@ -2630,6 +2661,7 @@ func render_frame(delta: float, alpha: float) -> void:
 
 	if _atlas_was_full:
 		_atlas_was_full = false
+		if _ship_layer != null: _ship_layer.visible = true
 		if _shadow_mm != null: _shadow_mm.visible = true
 		if _dots_mm != null: _dots_mm.visible = true
 		if _fx_mm != null: _fx_mm.visible = true
@@ -2797,6 +2829,15 @@ func _hide_diorama_pools_for_atlas() -> void:
 	_hide_from(_crown_pool, 0)
 	_hide_from(_siege_pool, 0)
 	_hide_from(_relic_pool, 0)
+	_hide_from(_decal_pool, 0)
+	_hide_from(_ring_pool, 0)
+	_hide_from(_impact_pool, 0)
+	_hide_from(_sky_fx_pool, 0)
+	_hide_from(_meteor_shadow_pool, 0)
+	if _ship_layer != null:
+		_ship_layer.visible = false
+	if _reticle_sprite != null:
+		_reticle_sprite.visible = false
 	if _shadow_mm != null:
 		_shadow_mm.visible = false
 		if _shadow_mm.multimesh != null:
@@ -2830,12 +2871,10 @@ func _ensure_atlas_fresh(show_b_i: int) -> void:
 	if w == null or sim == null:
 		return
 	var sim_atlas_dirty: bool = bool(sim.get("atlas_dirty")) if ("atlas_dirty" in sim) else false
-	var sim_borders_dirty: bool = (bool(sim.get("borders_dirty")) if ("borders_dirty" in sim) else false) or sim.border_dirty
 	var need: bool = (
 		_atlas_base_tex == null
 		or _atlas_dirty_local
 		or sim_atlas_dirty
-		or sim_borders_dirty
 		or _atlas_border_ver != sim.border_version
 		or _atlas_seed != w.world_seed
 		or _atlas_map_w != _map_w
@@ -3148,7 +3187,13 @@ func _update_atlas_labels(z: float, wa: float) -> void:
 			l.text = e_name
 		var fg_c: Color = e_col.lightened(0.45)
 		fg_c.a = 0.94 * wa
-		l.add_theme_color_override("font_color", fg_c)
+		if _last_atlas_lbl_col.size() < _atlas_lbl_pool.size():
+			_last_atlas_lbl_col.resize(_atlas_lbl_pool.size())
+			for ci_a in range(_last_atlas_lbl_col.size()):
+				_last_atlas_lbl_col[ci_a] = Color(-1.0, -1.0, -1.0, -1.0)
+		if _last_atlas_lbl_col[lbl_idx] != fg_c:
+			l.add_theme_color_override("font_color", fg_c)
+			_last_atlas_lbl_col[lbl_idx] = fg_c
 		l.scale = Vector2(txt_sc, txt_sc)
 		l.position = chosen.position
 		lbl_idx += 1
@@ -4792,22 +4837,24 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int, gl_idx: int)
 			var stt: String = str(a.get("title", ""))
 			sel_lbl_txt = ("%s · %s" % [snm, stt]) if (not stt.is_empty() and role != "farm") else snm
 			sel_lbl_col = Color(1.0, 0.90, 0.48) if kid < 0 else col.lightened(0.42)
-			sel_lbl_pos = pos + Vector2(-38.0, -40.0 * sc_mult)
+			sel_lbl_pos = pos + Vector2(0.0, -40.0 * sc_mult)
 			sel_drawn = true
 		elif z >= 1.30 and (is_hero or kills_a >= 3) and _cand_txt.size() < MAX_AGENT_LABELS:
 			var nm: String = str(a.get("name", "?"))
 			var tt: String = str(a.get("title", ""))
 			_cand_txt.append(("%s · %s" % [nm, tt]) if not tt.is_empty() else nm)
 			_cand_col.append(col.lightened(0.36))
-			_cand_pos.append(pos + Vector2(-36.0, -38.0 * sc_mult))
+			_cand_pos.append(pos + Vector2(0.0, -38.0 * sc_mult))
 
 		if not vp.has_point(pos):
 			continue
 
-		if (use_sprites or is_hero or is_sel) and sp_idx < _agent_pool.size():
+		var is_priority_sp: bool = is_sel or is_hero or role == "soldier" or role == "captain"
+		var sp_budget: int = _agent_pool.size() if is_priority_sp else maxi(0, _agent_pool.size() - 36)
+		if (use_sprites or is_hero or is_sel) and sp_idx < sp_budget:
 			var facing: Vector2 = a["facing"] as Vector2
 			var state: String = str(a.get("anim_state", "walk"))
-			var tex: Texture2D = _resolve_agent_tex(sp_id, state, facing, aid)
+			var tex: Texture2D = _resolve_agent_tex(sp_id, state, facing, aid, a)
 			var sc_f: float = 0.66
 			var off: Vector2 = Vector2(0.0, -10.0)
 			var flp: bool = false
@@ -4945,8 +4992,10 @@ func _apply_agent_lbl(idx: int, txt: String, col: Color, pos: Vector2) -> void:
 	_last_agent_lbl_scale = ls
 	if l.scale.x != ls:
 		l.scale = Vector2(ls, ls)
-	if l.position != pos:
-		l.position = pos
+	var lw: float = l.get_minimum_size().x
+	var centered_pos := Vector2(pos.x - lw * 0.5 * ls, pos.y)
+	if l.position != centered_pos:
+		l.position = centered_pos
 
 
 func _is_blight_species(sp_id: String) -> bool:
@@ -4957,21 +5006,42 @@ func _is_4dir_sheet(sp_id: String) -> bool:
 	return sp_id.begins_with("cit_") or sp_id == "hakon" or sp_id == "hakon_ember" or sp_id.begins_with("a2_") or sp_id.begins_with("orc") or sp_id.begins_with("vamp") or sp_id.begins_with("slime") or sp_id.begins_with("leader_") or sp_id.begins_with("champ_") or sp_id.begins_with("sw") or sp_id.begins_with("cult") or sp_id.begins_with("farm_") or _is_wildlife_species(sp_id) or sp_id == "spore_boar" or sp_id == "stalker_jaguar" or sp_id == "acid_spitter" or sp_id == "armored_ape" or sp_id == "apex_alpha" or sp_id == "jaguar" or sp_id == "swarm"
 
 
-func _resolve_agent_tex(sp_id: String, state: String, facing: Vector2, aid: int) -> Texture2D:
+func _resolve_agent_tex(sp_id: String, state: String, facing: Vector2, aid: int, agent_dict: Dictionary = {}) -> Texture2D:
+	if not agent_dict.is_empty():
+		var c_sp: Variant = agent_dict.get("_tex_sp", "")
+		var c_st: Variant = agent_dict.get("_tex_st", "")
+		if str(c_sp) == sp_id and str(c_st) == state:
+			var c_mode: int = int(agent_dict.get("_tex_mode", 0))
+			var c_key: String = str(agent_dict.get("_tex_key", ""))
+			if c_mode == 1:
+				var fast_t: Texture2D = _atlas.get_anim_frame(c_key, facing, _anim_time, aid)
+				if fast_t != null:
+					return fast_t
+			elif c_mode == 2:
+				return ArtFactory.get_enemy_anim_texture(c_key, facing, _anim_time, aid)
+			elif c_mode == 3:
+				return ArtFactory.get_deer_anim_texture(facing, _anim_time, aid)
+			elif c_mode == 4:
+				return ArtFactory.get_enemy_texture(c_key)
+	var resolved_key: String = ""
+	var resolved_mode: int = 0
+	var out_tex: Texture2D = null
 	# v10.0.0 Animated race citizens (cit_hum/syl/irn_0..5, idle/walk)
 	if sp_id.begins_with("cit_"):
 		var csuf_c: String = "idle" if state == "idle" else "walk"
-		var ctex: Texture2D = _atlas.get_anim_frame("%s_%s" % [sp_id, csuf_c], facing, _anim_time, aid)
-		if ctex != null:
-			return ctex
+		resolved_key = "%s_%s" % [sp_id, csuf_c]
+		out_tex = _atlas.get_anim_frame(resolved_key, facing, _anim_time, aid)
+		if out_tex != null:
+			resolved_mode = 1
 	# v10.0.0 Animated mutants & bosses (idle/walk/atk)
-	if sp_id == "spore_boar" or sp_id == "stalker_jaguar" or sp_id == "acid_spitter" or sp_id == "armored_ape" or sp_id == "apex_alpha":
+	elif sp_id == "spore_boar" or sp_id == "stalker_jaguar" or sp_id == "acid_spitter" or sp_id == "armored_ape" or sp_id == "apex_alpha":
 		var msuf: String = "atk" if state == "attack" else ("idle" if state == "idle" else "walk")
-		var mtex: Texture2D = _atlas.get_anim_frame("%s_%s" % [sp_id, msuf], facing, _anim_time, aid)
-		if mtex != null:
-			return mtex
+		resolved_key = "%s_%s" % [sp_id, msuf]
+		out_tex = _atlas.get_anim_frame(resolved_key, facing, _anim_time, aid)
+		if out_tex != null:
+			resolved_mode = 1
 	# v10.0.0 Animated biome-matched wildlife (13 species; grouse uses flight!)
-	if _is_wildlife_species(sp_id):
+	elif _is_wildlife_species(sp_id):
 		var is_grouse: bool = sp_id.ends_with("grouse")
 		var wsuf: String = "idle"
 		if state == "death":
@@ -4984,58 +5054,85 @@ func _resolve_agent_tex(sp_id: String, state: String, facing: Vector2, aid: int)
 			wsuf = "flight" if is_grouse else "run"
 		elif state != "idle":
 			wsuf = "walk"
-		var wtex: Texture2D = _atlas.get_anim_frame("%s_%s" % [sp_id, wsuf], facing, _anim_time, aid)
-		if wtex == null and (wsuf == "attack" or wsuf == "hurt" or wsuf == "death"):
-			wtex = _atlas.get_anim_frame("%s_%s" % [sp_id, "flight" if is_grouse else "run"], facing, _anim_time, aid)
-		if wtex != null:
-			return wtex
+		resolved_key = "%s_%s" % [sp_id, wsuf]
+		out_tex = _atlas.get_anim_frame(resolved_key, facing, _anim_time, aid)
+		if out_tex == null and (wsuf == "attack" or wsuf == "hurt" or wsuf == "death"):
+			resolved_key = "%s_%s" % [sp_id, "flight" if is_grouse else "run"]
+			out_tex = _atlas.get_anim_frame(resolved_key, facing, _anim_time, aid)
+		if out_tex != null:
+			resolved_mode = 1
 	# v6.0.0 / v7.3.0 Hakon Frostwatch & Ember-Forged Ironkin heroes (56x56, dir_mode=2)
-	if sp_id == "hakon" or sp_id == "hakon_ember":
+	elif sp_id == "hakon" or sp_id == "hakon_ember":
 		var hsuf: String = "atk" if state == "attack" else ("idle" if state == "idle" else "walk")
-		var ht: Texture2D = _atlas.get_anim_frame("%s_%s" % [sp_id, hsuf], facing, _anim_time, aid)
-		if ht != null:
-			return ht
+		resolved_key = "%s_%s" % [sp_id, hsuf]
+		out_tex = _atlas.get_anim_frame(resolved_key, facing, _anim_time, aid)
+		if out_tex != null:
+			resolved_mode = 1
 	# v7.3.0 assets2 TopDownSoldiers chaotic-fantasy regiments (64x64, dir_mode=2)
-	if sp_id.begins_with("a2_"):
+	elif sp_id.begins_with("a2_"):
 		var a2suf: String = "atk" if state == "attack" else ("idle" if state == "idle" else "walk")
-		var a2t: Texture2D = _atlas.get_anim_frame("%s_%s" % [sp_id, a2suf], facing, _anim_time, aid)
-		if a2t != null:
-			return a2t
+		resolved_key = "%s_%s" % [sp_id, a2suf]
+		out_tex = _atlas.get_anim_frame(resolved_key, facing, _anim_time, aid)
+		if out_tex != null:
+			resolved_mode = 1
 	# v5.0.0 Orcs, Vampires & Slimes (64x64, dir_mode=2: D,U,L,R inside AssetAtlas!)
-	if sp_id.begins_with("orc") or sp_id.begins_with("vamp") or sp_id.begins_with("slime"):
+	elif sp_id.begins_with("orc") or sp_id.begins_with("vamp") or sp_id.begins_with("slime"):
 		var vsuf: String = "atk" if state == "attack" else ("idle" if state == "idle" else "walk")
-		var vt: Texture2D = _atlas.get_anim_frame("%s_%s" % [sp_id, vsuf], facing, _anim_time, aid)
-		if vt != null:
-			return vt
-	if sp_id.begins_with("leader_"):
-		var lt: Texture2D = _atlas.get_anim_frame(sp_id, facing, _anim_time, aid)
-		if lt != null:
-			return lt
-	if sp_id.begins_with("champ_"):
+		resolved_key = "%s_%s" % [sp_id, vsuf]
+		out_tex = _atlas.get_anim_frame(resolved_key, facing, _anim_time, aid)
+		if out_tex != null:
+			resolved_mode = 1
+	elif sp_id.begins_with("leader_"):
+		resolved_key = sp_id
+		out_tex = _atlas.get_anim_frame(resolved_key, facing, _anim_time, aid)
+		if out_tex != null:
+			resolved_mode = 1
+	elif sp_id.begins_with("champ_"):
 		var csuf: String = "atk" if state == "attack" else ("idle" if state == "idle" else "walk")
-		var cht: Texture2D = _atlas.get_anim_frame("%s_%s" % [sp_id, csuf], facing, _anim_time, aid)
-		if cht != null:
-			return cht
-	if sp_id == "sw1" or sp_id == "sw2" or sp_id == "sw3":
+		resolved_key = "%s_%s" % [sp_id, csuf]
+		out_tex = _atlas.get_anim_frame(resolved_key, facing, _anim_time, aid)
+		if out_tex != null:
+			resolved_mode = 1
+	elif sp_id == "sw1" or sp_id == "sw2" or sp_id == "sw3":
 		var suffix: String = "atk" if state == "attack" else ("idle" if state == "idle" else "walk")
-		var t: Texture2D = _atlas.get_anim_frame("%s_%s" % [sp_id, suffix], facing, _anim_time, aid)
-		if t != null:
-			return t
-	if sp_id.begins_with("cult"):
+		resolved_key = "%s_%s" % [sp_id, suffix]
+		out_tex = _atlas.get_anim_frame(resolved_key, facing, _anim_time, aid)
+		if out_tex != null:
+			resolved_mode = 1
+	elif sp_id.begins_with("cult"):
 		var cult_id: String = "cult2" if sp_id == "cult1" else sp_id
 		var ksuf: String = "pray" if state == "pray" else ("idle" if state == "idle" else "walk")
-		var ct: Texture2D = _atlas.get_anim_frame("%s_%s" % [cult_id, ksuf], facing, _anim_time, aid)
-		if ct != null:
-			return ct
-	if sp_id == "discoverer":
-		return _atlas.get_anim_frame("discoverer_walk", facing, _anim_time, aid)
-	if sp_id.begins_with("farm_"):
-		return _atlas.get_anim_frame(sp_id, facing, _anim_time, aid)
-	if sp_id == "boar" or sp_id == "jaguar" or sp_id == "swarm":
-		return ArtFactory.get_enemy_anim_texture(sp_id, facing, _anim_time, aid)
-	if sp_id == "deer":
-		return ArtFactory.get_deer_anim_texture(facing, _anim_time, aid)
-	return ArtFactory.get_enemy_texture(sp_id)
+		resolved_key = "%s_%s" % [cult_id, ksuf]
+		out_tex = _atlas.get_anim_frame(resolved_key, facing, _anim_time, aid)
+		if out_tex != null:
+			resolved_mode = 1
+	elif sp_id == "discoverer":
+		resolved_key = "discoverer_walk"
+		out_tex = _atlas.get_anim_frame(resolved_key, facing, _anim_time, aid)
+		resolved_mode = 1
+	elif sp_id.begins_with("farm_"):
+		resolved_key = sp_id
+		out_tex = _atlas.get_anim_frame(resolved_key, facing, _anim_time, aid)
+		resolved_mode = 1
+	if out_tex == null:
+		if sp_id == "boar" or sp_id == "jaguar" or sp_id == "swarm":
+			resolved_key = sp_id
+			resolved_mode = 2
+			out_tex = ArtFactory.get_enemy_anim_texture(sp_id, facing, _anim_time, aid)
+		elif sp_id == "deer":
+			resolved_key = sp_id
+			resolved_mode = 3
+			out_tex = ArtFactory.get_deer_anim_texture(facing, _anim_time, aid)
+		else:
+			resolved_key = sp_id
+			resolved_mode = 4
+			out_tex = ArtFactory.get_enemy_texture(sp_id)
+	if not agent_dict.is_empty() and resolved_mode > 0:
+		agent_dict["_tex_sp"] = sp_id
+		agent_dict["_tex_st"] = state
+		agent_dict["_tex_key"] = resolved_key
+		agent_dict["_tex_mode"] = resolved_mode
+	return out_tex
 
 
 func _update_badges_fires_and_glows(vp: Rect2, z: float, gl_idx: int) -> int:
@@ -5047,13 +5144,12 @@ func _update_badges_fires_and_glows(vp: Rect2, z: float, gl_idx: int) -> int:
 	var pulse: float = 1.0 + 0.16 * sin(_anim_time * 8.0)
 	var padded: Rect2 = vp
 
-	# Campfire flames on ow_campfire landmarks
-	for lm: Dictionary in sim.world.landmarks:
+	# Campfire flames on cached ow_campfire landmarks
+	if sim.world.landmarks.size() != _cached_lm_count:
+		_rebuild_campfire_cache()
+	for lt: Vector2i in _cached_campfire_tiles:
 		if fr_idx >= _fire_pool.size():
 			break
-		if str(lm.get("kind", "")) != "ow_campfire":
-			continue
-		var lt: Vector2i = lm["tile"]
 		var lwp: Vector2 = sim.world.tile_to_world(lt.x, lt.y)
 		if not padded.has_point(lwp):
 			continue
@@ -5312,7 +5408,7 @@ func _update_city_labels(vp: Rect2, z: float) -> void:
 				_last_lbl_col[idx] = col
 			if l.scale.x != ls:
 				l.scale = Vector2(ls, ls)
-			var x_off: float = (-46.0 if is_cap else -38.0) * ls
+			var x_off: float = -l.get_minimum_size().x * 0.5 * ls
 			var y_off: float = (-64.0 if is_cap else -46.0) * (0.65 + 0.35 * ls)
 			var target_p: Vector2 = wp + Vector2(x_off, y_off)
 			if l.position != target_p:
@@ -5337,7 +5433,6 @@ func _update_world_banners(delta: float) -> void:
 		if write_i < _banner_lbl_pool.size():
 			var bl: Label = _banner_lbl_pool[write_i]
 			var u: float = clampf(age / ttl, 0.0, 1.0)
-			var bp: Vector2 = (b["pos"] as Vector2) + Vector2(-54.0 * b_sc, -76.0 - u * 34.0)
 			var bc: Color = (b["color"] as Color).lightened(0.28)
 			if not bl.visible:
 				bl.visible = true
@@ -5345,6 +5440,7 @@ func _update_world_banners(delta: float) -> void:
 				bl.text = str(b["text"])
 			if bl.scale.x != b_sc:
 				bl.scale = Vector2(b_sc, b_sc)
+			var bp: Vector2 = (b["pos"] as Vector2) + Vector2(-bl.get_minimum_size().x * 0.5 * b_sc, -76.0 - u * 34.0)
 			bl.position = bp
 			bl.modulate = Color(bc.r, bc.g, bc.b, 1.0 - smoothstep(0.55, 1.0, u))
 		write_i += 1
@@ -5451,7 +5547,15 @@ func _unhandled_input(event: InputEvent) -> void:
 					_handle_tap_or_double(st.position)
 				elif (Time.get_ticks_usec() - _last_move_usec) > 120000:
 					_pan_vel = Vector2.ZERO
-			if _touches.size() < 2:
+			if _touches.size() == 2 and camera != null:
+				var ks_r: Array = _touches.keys()
+				var p0_r: Vector2 = _touches[ks_r[0]]["pos"] as Vector2
+				var p1_r: Vector2 = _touches[ks_r[1]]["pos"] as Vector2
+				var mid_r: Vector2 = (p0_r + p1_r) * 0.5
+				_pinch_dist = maxf(p0_r.distance_to(p1_r), 1.0)
+				_pinch_zoom = maxf(camera.zoom.x, 0.001)
+				_pinch_world_anchor = camera.position + (mid_r - get_viewport_rect().size * 0.5) / _pinch_zoom
+			elif _touches.size() < 2:
 				_pinch_dist = 0.0
 	elif event is InputEventScreenDrag:
 		var sd := event as InputEventScreenDrag
@@ -5908,40 +6012,70 @@ class _ShipBatchLayer extends Node2D:
 		var ship_alpha: float = clampf(1.0 - renderer._w_atlas * 0.85, 0.0, 1.0)
 		if ship_alpha <= 0.04:
 			return
+		var vis: Array[int] = renderer._ship_vis_cache
+		vis.clear()
 		for si in range(ships.size()):
-			var s: Dictionary = ships[si]
-			var prev_p: Vector2 = s.get("prev_pos", s.get("pos", Vector2.ZERO)) as Vector2
-			var cur_p: Vector2 = s.get("pos", Vector2.ZERO) as Vector2
-			var pos: Vector2 = prev_p.lerp(cur_p, alpha)
-			if vp.has_area() and not vp.has_point(pos):
+			var s_c: Dictionary = ships[si]
+			var prev_c: Vector2 = s_c.get("prev_pos", s_c.get("pos", Vector2.ZERO)) as Vector2
+			var cur_c: Vector2 = s_c.get("pos", Vector2.ZERO) as Vector2
+			var pos_c: Vector2 = prev_c.lerp(cur_c, alpha)
+			if vp.has_area() and not vp.has_point(pos_c):
 				continue
+			vis.append(si)
+		if vis.is_empty():
+			return
+		# Pass 1: All foam wakes batched together
+		var wake_col := Color(0.92, 0.98, 1.0, 0.42 * ship_alpha)
+		for si in vis:
+			var s_w: Dictionary = ships[si]
+			var prev_w: Vector2 = s_w.get("prev_pos", s_w.get("pos", Vector2.ZERO)) as Vector2
+			var cur_w: Vector2 = s_w.get("pos", Vector2.ZERO) as Vector2
+			var pos_w: Vector2 = prev_w.lerp(cur_w, alpha)
+			var facing_w: Vector2 = s_w.get("facing", Vector2.RIGHT) as Vector2
+			var back_d: Vector2 = -facing_w.normalized() if facing_w.length_squared() > 0.01 else Vector2.LEFT
+			draw_line(pos_w + back_d * (9.0 * sc) + Vector2(0.0, 2.0), pos_w + back_d * (16.0 * sc) + Vector2(0.0, 3.0), wake_col, 1.6 * sc)
+		# Pass 2: Hulls & sails (explicit transform flip — zero negative-width Rect2)
+		var hull_mod := Color(1.0, 1.0, 1.0, ship_alpha)
+		for si in vis:
+			var s: Dictionary = ships[si]
 			var role: String = str(s.get("role", "merchant"))
 			var hull: Texture2D = renderer._ship_hull_tex.get(role, null) as Texture2D
 			var sail: Texture2D = renderer._ship_sail_tex.get(role, null) as Texture2D
 			if hull == null or sail == null:
 				continue
+			var prev_p: Vector2 = s.get("prev_pos", s.get("pos", Vector2.ZERO)) as Vector2
+			var cur_p: Vector2 = s.get("pos", Vector2.ZERO) as Vector2
+			var pos: Vector2 = prev_p.lerp(cur_p, alpha)
 			var facing: Vector2 = s.get("facing", Vector2.RIGHT) as Vector2
 			var flp: bool = facing.x < -0.05
 			var bob: float = sin(t_anim * 2.8 + float(si) * 1.7) * 1.35
 			var draw_p: Vector2 = pos + Vector2(0.0, bob)
-			# Crisp foam wake dashes behind hull
-			var back_d: Vector2 = -facing.normalized() if facing.length_squared() > 0.01 else Vector2.LEFT
-			var wp0: Vector2 = pos + back_d * (9.0 * sc) + Vector2(0.0, 2.0)
-			var wp1: Vector2 = pos + back_d * (16.0 * sc) + Vector2(0.0, 3.0)
-			draw_line(wp0, wp1, Color(0.92, 0.98, 1.0, 0.42 * ship_alpha), 1.6 * sc)
 			var tw: float = float(hull.get_width()) * sc
 			var th: float = float(hull.get_height()) * sc
-			var rx: float = -tw if flp else tw
-			var dst := Rect2(draw_p.x - (tw * 0.5 if not flp else -tw * 0.5), draw_p.y - th * 0.72, rx, th)
-			# Subtle sail tint by empire banner color; pirate wears black/crimson
 			var col_raw: Color = s.get("color", Color.WHITE) as Color
 			var sail_col: Color = Color(0.20, 0.14, 0.14, ship_alpha) if role == "pirate" else Color(col_raw.r, col_raw.g, col_raw.b, ship_alpha).lightened(0.22)
-			draw_texture_rect(hull, dst, false, Color(1.0, 1.0, 1.0, ship_alpha))
-			draw_texture_rect(sail, dst, false, sail_col)
-			# Waving top pennant flag (crimson for pirate, empire color otherwise)
-			var fx_top: float = draw_p.x + (0.0 if not flp else 0.0)
-			var fy_top: float = draw_p.y - th * 0.66
+			var dst_local := Rect2(-tw * 0.5, -th * 0.72, tw, th)
+			draw_set_transform(draw_p, 0.0, Vector2(-1.0 if flp else 1.0, 1.0))
+			draw_texture_rect(hull, dst_local, false, hull_mod)
+			draw_texture_rect(sail, dst_local, false, sail_col)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		# Pass 3: Waving top pennant flags batched together
+		for si in vis:
+			var s_f: Dictionary = ships[si]
+			var role_f: String = str(s_f.get("role", "merchant"))
+			var hull_f: Texture2D = renderer._ship_hull_tex.get(role_f, null) as Texture2D
+			if hull_f == null:
+				continue
+			var prev_f: Vector2 = s_f.get("prev_pos", s_f.get("pos", Vector2.ZERO)) as Vector2
+			var cur_f: Vector2 = s_f.get("pos", Vector2.ZERO) as Vector2
+			var pos_f: Vector2 = prev_f.lerp(cur_f, alpha)
+			var facing_f: Vector2 = s_f.get("facing", Vector2.RIGHT) as Vector2
+			var flp_f: bool = facing_f.x < -0.05
+			var bob_f: float = sin(t_anim * 2.8 + float(si) * 1.7) * 1.35
+			var th_f: float = float(hull_f.get_height()) * sc
+			var fy_top: float = pos_f.y + bob_f - th_f * 0.66
 			var wave: float = sin(t_anim * 7.5 + float(si) * 2.1) * 1.4
-			var fdir: float = -5.5 * sc if not flp else 5.5 * sc
-			var flag_col: Color = Color(0.90, 0.18, 0.20, ship_alpha) if role == "pirate" else Color(col_raw.r, col_raw.g, col_raw.b, ship_alpha)
-			draw_line(Vector2(fx_top, fy_top), Vector2(fx_top + fdir, fy_top + wave), flag_col, 2.2 * sc)
+			var fdir: float = -5.5 * sc if not flp_f else 5.5 * sc
+			var col_f: Color = s_f.get("color", Color.WHITE) as Color
+			var flag_col: Color = Color(0.90, 0.18, 0.20, ship_alpha) if role_f == "pirate" else Color(col_f.r, col_f.g, col_f.b, ship_alpha)
+			draw_line(Vector2(pos_f.x, fy_top), Vector2(pos_f.x + fdir, fy_top + wave), flag_col, 2.2 * sc)

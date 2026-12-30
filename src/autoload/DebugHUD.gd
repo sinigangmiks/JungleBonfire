@@ -401,12 +401,12 @@ func _apply_layout() -> void:
 	var next_y: float = pad_t
 	if _err_banner != null:
 		_err_banner.position = Vector2(bx, next_y)
-		_err_banner.size = Vector2(banner_w, 28.0)
+		_err_banner.size = Vector2(banner_w, 42.0)
 		if _err_banner.visible:
-			next_y += 32.0
+			next_y += 46.0
 	if _unclean_banner != null:
 		_unclean_banner.position = Vector2(bx, next_y)
-		_unclean_banner.size = Vector2(minf(banner_w, 420.0), 24.0)
+		_unclean_banner.size = Vector2(minf(banner_w, 460.0), 42.0)
 		_unclean_banner.position.x = clampf((vp_size.x - _unclean_banner.size.x) * 0.5, pad_l, maxf(pad_l, vp_size.x - pad_r - _unclean_banner.size.x))
 
 	if _strip_panel != null:
@@ -463,7 +463,7 @@ func _build_ui() -> void:
 	_err_close_btn = Button.new()
 	_err_close_btn.text = "X"
 	_err_close_btn.flat = true
-	_err_close_btn.custom_minimum_size = Vector2(28.0, 26.0)
+	_err_close_btn.custom_minimum_size = Vector2(40.0, 40.0)
 	_err_close_btn.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
 	_err_close_btn.add_theme_color_override("font_color", Color(1.0, 0.84, 0.80))
 	_err_close_btn.pressed.connect(dismiss_error_banner)
@@ -482,7 +482,7 @@ func _build_ui() -> void:
 	_unclean_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_unclean_lbl.clip_text = true
 	_unclean_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_unclean_lbl.add_theme_font_size_override("font_size", 13)
+	_unclean_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
 	_unclean_lbl.add_theme_color_override("font_color", Color(0.98, 0.86, 0.56))
 	if body_font != null:
 		_unclean_lbl.add_theme_font_override("font", body_font)
@@ -490,8 +490,8 @@ func _build_ui() -> void:
 	_unclean_close_btn = Button.new()
 	_unclean_close_btn.text = "X"
 	_unclean_close_btn.flat = true
-	_unclean_close_btn.custom_minimum_size = Vector2(26.0, 24.0)
-	_unclean_close_btn.add_theme_font_size_override("font_size", 13)
+	_unclean_close_btn.custom_minimum_size = Vector2(40.0, 40.0)
+	_unclean_close_btn.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
 	_unclean_close_btn.add_theme_color_override("font_color", Color(0.98, 0.86, 0.56))
 	_unclean_close_btn.pressed.connect(dismiss_unclean_banner)
 	urow.add_child(_unclean_close_btn)

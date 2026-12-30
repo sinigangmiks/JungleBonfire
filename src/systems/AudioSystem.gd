@@ -282,6 +282,7 @@ var _music_target_b: float = 0.0
 var _music_crossfade_gen: int = 0
 var _music_duck_db: float = 0.0
 var _music_duck_remaining: float = 0.0
+var _music_duck_end_msec: int = 0
 var _music_context: String = ""
 var _last_overworld_idx: int = -1
 var _overworld_elapsed: float = 0.0
@@ -315,6 +316,8 @@ func attach(parent: Node) -> void:
 		return
 	if _attached and not _players.is_empty() and is_instance_valid(_players[0]) and _players[0].get_parent() == parent:
 		return
+	if _sfx_groups.is_empty() or _music_streams.is_empty():
+		_load_all_streams()
 	_ensure_audio_buses()
 	_apply_bus_states()
 	_attached = true
@@ -381,6 +384,10 @@ func shutdown() -> void:
 	_music_crossfade_gen += 1
 	_music_duck_db = 0.0
 	_music_duck_remaining = 0.0
+	_music_duck_end_msec = 0
+	_music_context = ""
+	_last_overworld_idx = -1
+	_overworld_elapsed = 0.0
 
 	for ap: AudioStreamPlayer in [_amb_wind, _amb_ocean, _amb_town]:
 		if ap != null and is_instance_valid(ap):
@@ -389,6 +396,16 @@ func shutdown() -> void:
 	_amb_wind = null
 	_amb_ocean = null
 	_amb_town = null
+	_amb_target_wind_db = SILENT_DB
+	_amb_target_ocean_db = SILENT_DB
+	_amb_target_town_db = SILENT_DB
+	_amb_last_update_ms = -1000
+	_amb_muted_override = false
+
+	_dip_active = false
+	_dip_db = 0.0
+	_dip_remaining = 0.0
+	_dip_end_msec = 0
 
 	_sfx_groups.clear()
 	_music_streams.clear()
@@ -596,6 +613,7 @@ func set_music_context(ctx: String) -> void:
 	_music_crossfade_gen += 1
 	_music_duck_db = 0.0
 	_music_duck_remaining = 0.0
+	_music_duck_end_msec = 0
 	var prev_deck: AudioStreamPlayer = _music_a if _music_active_is_a else _music_b
 	var other_deck: AudioStreamPlayer = _music_b if _music_active_is_a else _music_a
 	if other_deck != null and is_instance_valid(other_deck) and other_deck.playing:
@@ -624,11 +642,13 @@ func set_music_context(ctx: String) -> void:
 func set_music_duck(duck_db: float = -4.0, duration_sec: float = 0.45) -> void:
 	_music_duck_db = clampf(duck_db, -18.0, 0.0)
 	_music_duck_remaining = clampf(duration_sec, 0.05, 5.0)
+	_music_duck_end_msec = Time.get_ticks_msec() + int(round(_music_duck_remaining * 1000.0))
 
 
 func reset_music_duck() -> void:
 	_music_duck_db = 0.0
 	_music_duck_remaining = 0.0
+	_music_duck_end_msec = 0
 
 
 func get_active_music_count() -> int:
@@ -738,6 +758,13 @@ func tick_audio(dt: float) -> void:
 			_dip_db = 0.0
 			_dip_remaining = 0.0
 
+	if _music_duck_remaining > 0.0 or _music_duck_db < 0.0:
+		_music_duck_remaining = maxf(0.0, _music_duck_remaining - cdt)
+		if _music_duck_remaining <= 0.0 or Time.get_ticks_msec() >= _music_duck_end_msec:
+			_music_duck_db = 0.0
+			_music_duck_remaining = 0.0
+			_music_duck_end_msec = 0
+
 	if not muted and music_enabled:
 		if _music_context == "overworld":
 			_overworld_elapsed += cdt
@@ -747,10 +774,6 @@ func tick_audio(dt: float) -> void:
 		var fade_step: float = cdt * MUSIC_FADE_RATE
 		_music_gain_a = move_toward(_music_gain_a, _music_target_a, fade_step)
 		_music_gain_b = move_toward(_music_gain_b, _music_target_b, fade_step)
-		if _music_duck_remaining > 0.0:
-			_music_duck_remaining = maxf(0.0, _music_duck_remaining - cdt)
-			if _music_duck_remaining <= 0.0:
-				_music_duck_db = 0.0
 		var music_dip_db: float = ((_dip_db * 0.65) if _dip_active else 0.0) + _music_duck_db
 		_apply_music_deck(_music_a, _music_gain_a, music_dip_db)
 		_apply_music_deck(_music_b, _music_gain_b, music_dip_db)
@@ -808,6 +831,24 @@ func set_music_enabled(enabled: bool) -> void:
 				active.play()
 
 
+func _resume_active_ambience() -> void:
+	var targets: Array[float] = [_amb_target_wind_db, _amb_target_ocean_db, _amb_target_town_db]
+	var nodes: Array[AudioStreamPlayer] = [_amb_wind, _amb_ocean, _amb_town]
+	for i in range(3):
+		var ap: AudioStreamPlayer = nodes[i]
+		if ap == null or not is_instance_valid(ap) or ap.stream == null:
+			continue
+		if targets[i] > SILENT_DB + 1.0:
+			ap.stream_paused = false
+			if not ap.playing:
+				ap.play()
+		else:
+			ap.volume_db = SILENT_DB
+			ap.stream_paused = false
+			if ap.playing:
+				ap.stop()
+
+
 func set_sfx_enabled(enabled: bool) -> void:
 	sfx_enabled = enabled
 	_apply_bus_states()
@@ -819,11 +860,7 @@ func set_sfx_enabled(enabled: bool) -> void:
 			if ap != null and is_instance_valid(ap):
 				ap.stream_paused = true
 	elif not muted:
-		for ap: AudioStreamPlayer in [_amb_wind, _amb_ocean, _amb_town]:
-			if ap != null and is_instance_valid(ap) and ap.stream != null:
-				ap.stream_paused = false
-				if not ap.playing:
-					ap.play()
+		_resume_active_ambience()
 
 
 func set_music_volume(v: float) -> void:
@@ -857,11 +894,7 @@ func set_muted(m: bool) -> void:
 				if not active.playing:
 					active.play()
 		if sfx_enabled:
-			for ap: AudioStreamPlayer in [_amb_wind, _amb_ocean, _amb_town]:
-				if ap != null and is_instance_valid(ap) and ap.stream != null:
-					ap.stream_paused = false
-					if not ap.playing:
-						ap.play()
+			_resume_active_ambience()
 
 
 func set_sim_speed(spd: float) -> void:
@@ -912,16 +945,26 @@ func play_sfx(id: String, pan: float = 0.0, vol_db: float = 0.0, force: bool = f
 		cooldown_blocked_count += 1
 		return
 
-	# Cap concurrent world-tier SFX voices (max 2 playing simultaneously).
+	# Cap concurrent world-tier SFX voices (max 2 playing simultaneously); force evicts oldest.
 	if is_world_event:
 		var active_world_voices: int = 0
+		var oldest_world_idx: int = -1
+		var oldest_world_ms: int = 0
 		for i in range(mini(_players.size(), _player_is_world_event.size())):
 			var p: AudioStreamPlayer = _players[i]
 			if p != null and is_instance_valid(p) and p.playing and _player_is_world_event[i]:
 				active_world_voices += 1
+				if oldest_world_idx == -1 or _player_start_ms[i] < oldest_world_ms:
+					oldest_world_idx = i
+					oldest_world_ms = _player_start_ms[i]
 		if active_world_voices >= MAX_CONCURRENT_WORLD_VOICES:
-			cooldown_blocked_count += 1
-			return
+			if not force:
+				cooldown_blocked_count += 1
+				return
+			if oldest_world_idx >= 0:
+				var op: AudioStreamPlayer = _players[oldest_world_idx]
+				if op != null and is_instance_valid(op):
+					op.stop()
 
 	var priority: int = int(SFX_PRIORITY.get(canon, 1))
 	var slot_idx: int = -1

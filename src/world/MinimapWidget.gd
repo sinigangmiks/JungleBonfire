@@ -159,7 +159,7 @@ func refresh(delta: float) -> void:
 	var mh: int = int(dims["map_h"])
 	var dirty_draw: bool = false
 	_refresh_t -= maxf(delta, 0.0)
-	var cur_war_sig: int = sim.active_wars.size()
+	var cur_war_sig: int = sim.diplomacy_version
 	var need_rebake: bool = (
 		_last_seed != sim.world.world_seed
 		or _last_border_ver != sim.border_version
@@ -169,7 +169,7 @@ func refresh(delta: float) -> void:
 	)
 	if not need_rebake and _refresh_t <= 0.0 and not sim.world.dirty_chunks.is_empty():
 		need_rebake = true
-	if need_rebake or _refresh_t <= -1.5:
+	if need_rebake:
 		_refresh_t = 0.75
 		_last_seed = sim.world.world_seed
 		_last_border_ver = sim.border_version

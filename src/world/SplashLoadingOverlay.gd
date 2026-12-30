@@ -71,6 +71,9 @@ var _root: Control = null
 var _bg_rect: TextureRect = null
 var _embers: _EmberField = null
 var _crest: TextureRect = null
+var _stack: VBoxContainer = null
+var _bar_case: PanelContainer = null
+var _info_row: HBoxContainer = null
 var _fill_bar: ColorRect = null
 var _bar_inner: Control = null
 var _status_lbl: Label = null
@@ -83,6 +86,7 @@ var _shown_pct: float = 0.0
 var _elapsed: float = 0.0
 var _tip_idx: int = 0
 var _tip_t: float = 0.0
+var _has_shown_once: bool = false
 var _active: bool = false
 var _revealing: bool = false
 var _warmup_gen: int = 0
@@ -97,6 +101,9 @@ func _exit_tree() -> void:
 	_warmup_gen += 1
 	_revealing = false
 	_kill_fade_tween()
+	var vp: Viewport = get_viewport()
+	if vp != null and vp.size_changed.is_connected(_apply_responsive_layout):
+		vp.size_changed.disconnect(_apply_responsive_layout)
 
 
 func _ready() -> void:
@@ -170,6 +177,7 @@ func _ready() -> void:
 	stack.alignment = BoxContainer.ALIGNMENT_END
 	stack.add_theme_constant_override("separation", 10)
 	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stack = stack
 	_root.add_child(stack)
 
 	if ResourceLoader.exists(CREST_PATH):
@@ -205,6 +213,7 @@ func _ready() -> void:
 	bar_case.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	bar_case.add_theme_stylebox_override("panel", UITheme.make_bar_casing())
 	bar_case.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bar_case = bar_case
 	stack.add_child(bar_case)
 
 	_bar_inner = Control.new()
@@ -226,6 +235,7 @@ func _ready() -> void:
 	info_row.custom_minimum_size = Vector2(440, 24)
 	info_row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	info_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_info_row = info_row
 	stack.add_child(info_row)
 
 	_status_lbl = Label.new()
@@ -282,6 +292,29 @@ func _ready() -> void:
 	ver.add_theme_color_override("font_color", Color(0.84, 0.79, 0.69, 0.60))
 	ver.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(ver)
+	var vp: Viewport = get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_apply_responsive_layout):
+		vp.size_changed.connect(_apply_responsive_layout)
+	_apply_responsive_layout()
+
+
+func _apply_responsive_layout() -> void:
+	if _stack == null:
+		return
+	var vp_w: float = 960.0
+	var vp: Viewport = get_viewport()
+	if vp != null:
+		var vs: Vector2 = vp.get_visible_rect().size
+		if vs.x > 1.0:
+			vp_w = vs.x
+	var stack_w: float = clampf(minf(620.0, vp_w - 48.0), 220.0, 620.0)
+	_stack.offset_left = -stack_w * 0.5
+	_stack.offset_right = stack_w * 0.5
+	var bar_w: float = clampf(minf(440.0, stack_w - 16.0), 180.0, 440.0)
+	if _bar_case != null:
+		_bar_case.custom_minimum_size = Vector2(bar_w, 14.0)
+	if _info_row != null:
+		_info_row.custom_minimum_size = Vector2(bar_w, 24.0)
 
 
 func _kill_fade_tween() -> void:
@@ -291,11 +324,9 @@ func _kill_fade_tween() -> void:
 
 
 func set_progress(pct: float, status: String) -> void:
-	_target_pct = clampf(pct, 0.0, 1.0)
+	_target_pct = maxf(_target_pct, clampf(pct, 0.0, 1.0))
 	if _status_lbl != null:
 		_status_lbl.text = status
-	if pct >= _shown_pct:
-		_shown_pct = maxf(_shown_pct, _target_pct * 0.78)
 	_apply_bar()
 
 
@@ -308,8 +339,13 @@ func snap_visible(status: String = "Forging a New Realm...") -> void:
 	_shown_pct = 0.04
 	_elapsed = 0.0
 	_tip_t = 0.0
-	_tip_idx = posmod(_tip_idx + 1, GAMEPLAY_TIPS.size())
+	if _has_shown_once:
+		_tip_idx = posmod(_tip_idx + 1, GAMEPLAY_TIPS.size())
+	else:
+		_tip_idx = 0
+		_has_shown_once = true
 	visible = true
+	_apply_responsive_layout()
 	if _root != null:
 		_root.visible = true
 		_root.modulate.a = 1.0

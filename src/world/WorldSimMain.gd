@@ -1,6 +1,6 @@
 extends Node2D
 
-## Living Realms v15.2.0 — Royal Cartographer Studio HUD, Zero-GC Pools, Audio & Shader Warmup.
+## Living Realms v15.8.1 — Royal Cartographer Studio HUD, Zero-GC Pools, Audio & Shader Warmup.
 ## - Zero runtime queue-free or scene-instantiate calls across HUD pools
 ## - Safe-area aware layout (DisplayServer.get_display_safe_area(), clamped 0..64px)
 ## - Single-slot mutually-exclusive drawers with >=48dp touch targets
@@ -94,7 +94,7 @@ var _power_tab_btns: Dictionary = {}
 var _power_btn_pool: Array[Dictionary] = []
 var _charging_power_slot: int = -1
 var _power_hold_sec: float = 0.0
-var _skip_next_power_press: bool = false
+var _skip_power_press_slot: int = -1
 var _map_hold_active: bool = false
 var _map_hold_pointer_idx: int = -1
 var _map_hold_start_sp: Vector2 = Vector2.ZERO
@@ -167,8 +167,10 @@ var _insp_quick_btns: Array[Button] = []
 var _panel_rest_pos: Dictionary = {}
 var _panel_tweens: Dictionary = {}
 var _panel_rest_mouse_filter: Dictionary = {}
+var _closing_panels: Dictionary = {}
 var _bounce_tweens: Dictionary = {}
 var _title_fade_tw: Tween = null
+var _title_action_tw: Tween = null
 var _insp_bar: ProgressBar = null
 var _insp_bar_fill: StyleBoxFlat = null
 var _insp_mor_bar: ProgressBar = null
@@ -378,6 +380,8 @@ func _ready() -> void:
 	if SimManager != null:
 		SimManager.set_speed(0.0)
 		audio = SimManager.audio
+		if audio != null and audio.has_method("attach"):
+			audio.attach(SimManager)
 
 	_apply_v13_styling()
 	_configure_scroll_containers()
@@ -428,7 +432,7 @@ func _ready() -> void:
 	if sim.has_signal("relic_event") and not sim.relic_event.is_connected(_on_relic_event):
 		sim.relic_event.connect(_on_relic_event)
 	sim.auto_save_requested.connect(func() -> void:
-		if not _has_loaded_world or _boot_loading or (_loader != null and _loader.busy) or sim.is_generating or _coliseum_open:
+		if not _has_loaded_world or _boot_loading or (_loader != null and _loader.busy) or sim.is_generating or _coliseum_open or (_title_overlay != null and _title_overlay.visible):
 			return
 		if SaveManager != null:
 			var act_sid: String = str(SaveManager.get_active_slot()) if SaveManager.has_method("get_active_slot") else ""
@@ -605,11 +609,19 @@ func _ready() -> void:
 	)
 	_diplo_search.text_changed.connect(func(new_txt: String) -> void:
 		_diplo_query = new_txt.strip_edges()
+		if _emp_scroll != null:
+			_emp_scroll.scroll_vertical = 0
+		if _war_scroll != null:
+			_war_scroll.scroll_vertical = 0
+		if _won_scroll != null:
+			_won_scroll.scroll_vertical = 0
 		if _diplo_drawer.visible:
 			_refresh_diplo()
 	)
 	_chronicle_search.text_changed.connect(func(new_txt: String) -> void:
 		_chronicle_query = new_txt.strip_edges()
+		if _chronicle_scroll != null:
+			_chronicle_scroll.scroll_vertical = 0
 		if _chronicle_drawer.visible:
 			_refresh_chronicle_search()
 	)
@@ -705,7 +717,7 @@ func _ready() -> void:
 	_day_night_btn.pressed.connect(func() -> void:
 		_bounce_btn(_day_night_btn)
 		_renderer.show_day_night = not _renderer.show_day_night
-		_day_night_btn.text = "Day / Night: ON" if _renderer.show_day_night else "Day / Night: OFF"
+		_day_night_btn.text = "Day/Night: ON" if _renderer.show_day_night else "Day/Night: OFF"
 		_play_sfx("click", -12.0)
 	)
 	_perf_btn.pressed.connect(func() -> void:
@@ -717,7 +729,7 @@ func _ready() -> void:
 		if dh_p != null:
 			dh_p.call("set_overlay_enabled", show_now)
 			_layout_fps_chip()
-		_perf_btn.text = "FPS Overlay: ON" if _show_perf_overlay else "FPS Overlay: OFF"
+		_perf_btn.text = "FPS: ON" if _show_perf_overlay else "FPS: OFF"
 		_play_sfx("click", -12.0)
 	)
 	_music_btn.pressed.connect(func() -> void:
@@ -813,11 +825,20 @@ func _exit_tree() -> void:
 	if _title_fade_tw != null and is_instance_valid(_title_fade_tw):
 		_title_fade_tw.kill()
 		_title_fade_tw = null
+	if _title_action_tw != null and is_instance_valid(_title_action_tw):
+		_title_action_tw.kill()
+		_title_action_tw = null
 	for tw_v in _panel_tweens.values():
 		var tw: Tween = tw_v as Tween
 		if tw != null and is_instance_valid(tw):
 			tw.kill()
 	_panel_tweens.clear()
+	_closing_panels.clear()
+	for ctw_v in _chronicle_card_tweens.values():
+		var ctw: Tween = ctw_v as Tween
+		if ctw != null and is_instance_valid(ctw):
+			ctw.kill()
+	_chronicle_card_tweens.clear()
 	for btw_v in _bounce_tweens.values():
 		var btw: Tween = btw_v as Tween
 		if btw != null and is_instance_valid(btw):
@@ -843,10 +864,12 @@ func _input(event: InputEvent) -> void:
 		_hover_screen_pos = mm_h.position
 		_hover_dirty = true
 
-	# Divine Grasp drag-and-drop interception (handles mouse and single touch cleanly)
+	# Divine Grasp drag-and-drop interception (handles real mouse and single touch cleanly; ignore emulated mouse)
 	if _grasp_mode:
 		if event is InputEventMouseButton:
 			var mb_g := event as InputEventMouseButton
+			if mb_g.device == InputEvent.DEVICE_ID_EMULATION:
+				return
 			if mb_g.button_index == MOUSE_BUTTON_LEFT:
 				if mb_g.pressed:
 					if not _is_screen_pos_over_hud(mb_g.position):
@@ -866,7 +889,7 @@ func _input(event: InputEvent) -> void:
 							_play_sfx("grasp_pick", -8.0)
 							_haptic(16)
 							get_viewport().set_input_as_handled()
-				elif _grasp_dragging:
+				elif _grasp_dragging and _grasp_pointer_idx == -1:
 					var wp_r: Vector2 = _screen_to_world(mb_g.position)
 					_grasp_last_wp = wp_r
 					var rel: Dictionary = sim.release_divine_grasp(wp_r)
@@ -878,7 +901,7 @@ func _input(event: InputEvent) -> void:
 						_play_sfx("grasp_drop", -8.0)
 						_haptic(18)
 					get_viewport().set_input_as_handled()
-		elif event is InputEventMouseMotion and _grasp_dragging:
+		elif event is InputEventMouseMotion and _grasp_dragging and _grasp_pointer_idx == -1 and (event as InputEventMouseMotion).device != InputEvent.DEVICE_ID_EMULATION:
 			var sp_m: Vector2 = (event as InputEventMouseMotion).position
 			_grasp_last_screen_pos = sp_m
 			var wp_m: Vector2 = _screen_to_world(sp_m)
@@ -933,7 +956,7 @@ func _input(event: InputEvent) -> void:
 	if not _armed_power.is_empty():
 		if event is InputEventMouseButton:
 			var mb_p := event as InputEventMouseButton
-			if mb_p.button_index == MOUSE_BUTTON_LEFT:
+			if mb_p.device != InputEvent.DEVICE_ID_EMULATION and mb_p.button_index == MOUSE_BUTTON_LEFT:
 				if mb_p.pressed and not _is_screen_pos_over_hud(mb_p.position):
 					_map_hold_active = true
 					_map_hold_pointer_idx = -1
@@ -941,7 +964,7 @@ func _input(event: InputEvent) -> void:
 					_map_hold_sec = 0.0
 					if director.enabled:
 						director.yield_to_user(8.0)
-				elif not mb_p.pressed and _map_hold_active:
+				elif not mb_p.pressed and _map_hold_active and _map_hold_pointer_idx == -1:
 					var hold_t: float = _map_hold_sec
 					_map_hold_active = false
 					_map_hold_sec = 0.0
@@ -952,7 +975,7 @@ func _input(event: InputEvent) -> void:
 						_cast_armed_power_at(wp_c, mult)
 						_update_power_charge_visuals(_armed_power, 0.0, 1.0)
 						get_viewport().set_input_as_handled()
-		elif event is InputEventMouseMotion and _map_hold_active:
+		elif event is InputEventMouseMotion and _map_hold_active and _map_hold_pointer_idx == -1 and (event as InputEventMouseMotion).device != InputEvent.DEVICE_ID_EMULATION:
 			if (event as InputEventMouseMotion).position.distance_to(_map_hold_start_sp) > 18.0:
 				_map_hold_active = false
 				_map_hold_sec = 0.0
@@ -1004,6 +1027,11 @@ func _handle_back_action() -> bool:
 	if _update_modal != null and _update_modal.visible:
 		_update_modal.close_modal()
 		return true
+	if _confirm_modal != null and _confirm_modal.visible:
+		_confirm_cb = Callable()
+		_confirm_modal.visible = false
+		_sync_modal_scrim()
+		return true
 	if _saves_panel != null and _saves_panel.visible:
 		_hide_panel_animated(_saves_panel)
 		return true
@@ -1050,7 +1078,7 @@ func set_hud_edge_mode(mode: String) -> void:
 
 func _update_hud_edge_btn() -> void:
 	if _hud_edge_btn != null:
-		_hud_edge_btn.text = "HUD Edge: Safe" if _hud_edge_mode == "safe" else "HUD Edge: Smart"
+		_hud_edge_btn.text = "Edge: Safe" if _hud_edge_mode == "safe" else "Edge: Smart"
 
 
 func set_cutout_override_for_test(cutouts: Array[Rect2], win_sz: Vector2i) -> void:
@@ -1114,7 +1142,7 @@ func _compute_left_shift(base_r: Rect2, cutouts: Array[Rect2], vp_size: Vector2,
 	for c: Rect2 in cutouts:
 		if c.position.x < vp_size.x * 0.5 and base_r.intersects(c.grow(HUD_CUTOUT_PAD)):
 			x = maxf(x, c.end.x + HUD_CUTOUT_PAD)
-	return clampf(x, HUD_EDGE_PAD, minf(96.0, vp_size.x * 0.15))
+	return clampf(x, HUD_EDGE_PAD, minf(160.0, vp_size.x * 0.18))
 
 
 func _compute_right_edge(base_r: Rect2, cutouts: Array[Rect2], vp_size: Vector2, safe_right: float) -> float:
@@ -1124,7 +1152,7 @@ func _compute_right_edge(base_r: Rect2, cutouts: Array[Rect2], vp_size: Vector2,
 	for c: Rect2 in cutouts:
 		if c.end.x > vp_size.x * 0.5 and base_r.intersects(c.grow(HUD_CUTOUT_PAD)):
 			r_end = minf(r_end, c.position.x - HUD_CUTOUT_PAD)
-	return clampf(r_end, maxf(vp_size.x - 96.0, vp_size.x * 0.85), vp_size.x - HUD_EDGE_PAD)
+	return clampf(r_end, maxf(vp_size.x - 160.0, vp_size.x * 0.82), vp_size.x - HUD_EDGE_PAD)
 
 
 func _apply_safe_area() -> void:
@@ -1169,24 +1197,32 @@ func _apply_safe_area() -> void:
 
 	_panel_rest_pos.clear()
 
-	# Top bar: slim <= 44px height pills
+	# Top bar: 60px height pills with exact combined min width so zero clipping occurs on any viewport
 	var top_y: float = safe_top if _hud_edge_mode == "safe" else HUD_TOP_Y
-	var bot_pad: float = safe_bot if _hud_edge_mode == "safe" else HUD_EDGE_PAD
-	var tc_w: float = 264.0
-	var tc_x: float = roundf((vp_size.x - tc_w) * 0.5)
-	_set_ctrl_rect(_top_center_pill, tc_x, top_y, tc_w, HUD_TOP_H)
+	var bot_pad: float = safe_bot
+	var avail_left: float = safe_left if _hud_edge_mode == "safe" else HUD_EDGE_PAD
+	var avail_right: float = vp_size.x - (safe_right if _hud_edge_mode == "safe" else HUD_EDGE_PAD)
+	var avail_cx: float = (avail_left + avail_right) * 0.5
 
-	var rr_w: float = 368.0
-	var rr_base := Rect2(HUD_EDGE_PAD, top_y, rr_w, HUD_TOP_H)
-	var rr_x: float = _compute_left_shift(rr_base, cutouts, vp_size, safe_left)
-	rr_w = minf(rr_w, maxf(240.0, tc_x - rr_x - 10.0))
-	_set_ctrl_rect(_realm_ribbon, rr_x, top_y, rr_w, HUD_TOP_H)
-
-	var tr_w: float = 288.0
+	var tr_min: Vector2 = _top_right_pill.get_combined_minimum_size() if _top_right_pill != null else Vector2(268.0, HUD_TOP_H)
+	var tr_w: float = maxf(236.0, tr_min.x)
 	var tr_base := Rect2(vp_size.x - HUD_EDGE_PAD - tr_w, top_y, tr_w, HUD_TOP_H)
 	var tr_end: float = _compute_right_edge(tr_base, cutouts, vp_size, safe_right)
-	tr_w = minf(tr_w, maxf(236.0, tr_end - (tc_x + tc_w) - 10.0))
-	_set_ctrl_rect(_top_right_pill, tr_end - tr_w, top_y, tr_w, HUD_TOP_H)
+	var tr_x: float = tr_end - tr_w
+
+	var tc_min: Vector2 = _top_center_pill.get_combined_minimum_size() if _top_center_pill != null else Vector2(264.0, HUD_TOP_H)
+	var tc_w: float = maxf(248.0, tc_min.x)
+	var rr_w_target: float = 368.0
+	var rr_base := Rect2(HUD_EDGE_PAD, top_y, rr_w_target, HUD_TOP_H)
+	var rr_x: float = _compute_left_shift(rr_base, cutouts, vp_size, safe_left)
+	var tc_min_x: float = rr_x + 220.0 + 10.0
+	var tc_max_x: float = maxf(tc_min_x, tr_x - tc_w - 10.0)
+	var tc_x: float = roundf(clampf(avail_cx - tc_w * 0.5, tc_min_x, tc_max_x))
+	var rr_w: float = minf(rr_w_target, maxf(220.0, tc_x - rr_x - 10.0))
+
+	_set_ctrl_rect(_realm_ribbon, rr_x, top_y, rr_w, HUD_TOP_H)
+	_set_ctrl_rect(_top_center_pill, tc_x, top_y, tc_w, HUD_TOP_H)
+	_set_ctrl_rect(_top_right_pill, tr_x, top_y, tr_w, HUD_TOP_H)
 
 	_top_bar_bottom = top_y + HUD_TOP_H
 
@@ -1198,10 +1234,10 @@ func _apply_safe_area() -> void:
 	_set_ctrl_rect(_era_popover, ep_x, _top_bar_bottom + 6.0, minf(ep_w, vp_size.x * 0.42), ep_h)
 	_layout_fps_chip()
 
-	# Armed pill directly beneath TopCenterPill
-	var ap_w: float = 368.0
-	var ap_x: float = roundf((vp_size.x - ap_w) * 0.5)
-	_set_ctrl_rect(_armed_pill, ap_x, _top_bar_bottom + 6.0, ap_w, 46.0)
+	# Armed pill directly beneath TopCenterPill (clamped inside safe area)
+	var ap_w: float = minf(368.0, maxf(240.0, avail_right - avail_left))
+	var ap_x: float = roundf(clampf(avail_cx - ap_w * 0.5, avail_left, maxf(avail_left, avail_right - ap_w)))
+	_set_ctrl_rect(_armed_pill, ap_x, _top_bar_bottom + 6.0, ap_w, 48.0)
 	_layout_toast_pill()
 
 	# Bottom-left cluster (Minimap + LensPill), adapting dynamically to minimap aspect ratio (e.g. 2:1)
@@ -1217,49 +1253,53 @@ func _apply_safe_area() -> void:
 	var bl_x: float = _compute_left_shift(bl_base, cutouts, vp_size, safe_left)
 	_set_ctrl_rect(_bottom_left_cluster, bl_x, bl_y, bl_w, bl_h)
 
-	# Bottom-center thumb action pill (>= 48px button height), measured from combined min size
+	# Bottom-center thumb action pill (>= 48px button height), measured from combined min size & safe-clamped
 	var ba_min: Vector2 = _bottom_action_pill.get_combined_minimum_size() if _bottom_action_pill != null else Vector2(340.0, 56.0)
 	var ba_w: float = maxf(340.0, ba_min.x)
 	var ba_h: float = maxf(56.0, ba_min.y)
-	var ba_x: float = roundf((vp_size.x - ba_w) * 0.5)
 	var ba_y: float = vp_size.y - bot_pad - ba_h
+	var cb_base_end: float = _compute_right_edge(Rect2(vp_size.x - HUD_EDGE_PAD - 320.0, vp_size.y - bot_pad - 202.0, 320.0, 202.0), cutouts, vp_size, safe_right)
+	var ba_min_x: float = bl_x + bl_w + 10.0
+	var ba_max_x: float = maxf(ba_min_x, cb_base_end - 190.0 - ba_w)
+	var ba_x: float = roundf(clampf(avail_cx - ba_w * 0.5, ba_min_x, ba_max_x))
 	_set_ctrl_rect(_bottom_action_pill, ba_x, ba_y, ba_w, ba_h)
 
-	# Bottom-right ChronicleBox
-	var cb_w: float = 320.0
+	# Bottom-right ChronicleBox adapts cleanly to remaining horizontal span so ZERO overlap with BottomActionPill or PowersDock
+	var pd_min: Vector2 = _powers_dock.get_combined_minimum_size() if _powers_dock != null else Vector2(360.0, 152.0)
+	var min_pd_x: float = bl_x + bl_w + 10.0
+	var cb_min_allowed: float = 180.0
+	var cb_max_for_ba: float = maxf(cb_min_allowed, cb_base_end - (ba_x + ba_w + 10.0))
+	var cb_max_for_pd: float = maxf(cb_min_allowed, cb_base_end - (min_pd_x + pd_min.x + 10.0))
+	var cb_w: float = minf(320.0, minf(cb_max_for_ba, cb_max_for_pd))
 	var cb_h: float = 202.0
 	var cb_y: float = vp_size.y - bot_pad - cb_h
-	var cb_base := Rect2(vp_size.x - HUD_EDGE_PAD - cb_w, cb_y, cb_w, cb_h)
-	var cb_end: float = _compute_right_edge(cb_base, cutouts, vp_size, safe_right)
-	_set_ctrl_rect(_chronicle_box, cb_end - cb_w, cb_y, cb_w, cb_h)
+	var cb_x: float = cb_base_end - cb_w
+	_set_ctrl_rect(_chronicle_box, cb_x, cb_y, cb_w, cb_h)
 
-	# PowersDock expands cleanly above BottomActionPill with clearance from Minimap & ChronicleBox
-	var pd_min: Vector2 = _powers_dock.get_combined_minimum_size() if _powers_dock != null else Vector2(480.0, 152.0)
-	var min_pd_x: float = bl_x + bl_w + 10.0
-	var max_pd_end: float = (cb_end - cb_w) - 10.0
-	var pd_avail: float = maxf(320.0, max_pd_end - min_pd_x)
+	# PowersDock expands cleanly above BottomActionPill with strict clearance from Minimap & ChronicleBox
+	var max_pd_end: float = cb_x - 10.0
+	var pd_avail: float = maxf(pd_min.x, max_pd_end - min_pd_x)
 	var pd_w: float = minf(maxf(492.0, pd_min.x), pd_avail)
 	var pd_h: float = maxf(152.0, pd_min.y)
-	var pd_x: float = clampf(roundf((vp_size.x - pd_w) * 0.5), min_pd_x, maxf(min_pd_x, max_pd_end - pd_w))
+	var pd_x: float = clampf(roundf(avail_cx - pd_w * 0.5), min_pd_x, maxf(min_pd_x, max_pd_end - pd_w))
 	var pd_y: float = ba_y - 8.0 - pd_h
 	_set_ctrl_rect(_powers_dock, pd_x, pd_y, pd_w, pd_h)
 
-	# Right-hand drawers strictly below top bar to bottom margin
+	# Right-hand drawers strictly below top bar; on narrow viewports (e.g. 960x540), stop cleanly above BottomActionPill
 	var dr_top: float = _top_bar_bottom + 8.0
-	var dr_h: float = maxf(240.0, vp_size.y - bot_pad - dr_top)
-	var dr_w: float = 372.0
-	var dr_base := Rect2(vp_size.x - HUD_EDGE_PAD - dr_w, dr_top, dr_w, dr_h)
+	var dr_w: float = minf(372.0, maxf(260.0, avail_right - avail_left))
+	var dr_base := Rect2(vp_size.x - HUD_EDGE_PAD - dr_w, dr_top, dr_w, 260.0)
 	var dr_end: float = _compute_right_edge(dr_base, cutouts, vp_size, safe_right)
-	_set_ctrl_rect(_diplo_drawer, dr_end - dr_w, dr_top, dr_w, dr_h)
-	_set_ctrl_rect(_chronicle_drawer, dr_end - dr_w, dr_top, dr_w, dr_h)
-	_set_ctrl_rect(_inspector_panel, dr_end - dr_w, dr_top, dr_w, dr_h)
+	var dr_x: float = dr_end - dr_w
+	var dr_bot: float = (ba_y - 8.0) if (dr_x < ba_x + ba_w + 10.0) else (vp_size.y - bot_pad)
+	var dr_h: float = maxf(220.0, dr_bot - dr_top)
+	_set_ctrl_rect(_diplo_drawer, dr_x, dr_top, dr_w, dr_h)
+	_set_ctrl_rect(_chronicle_drawer, dr_x, dr_top, dr_w, dr_h)
+	_set_ctrl_rect(_inspector_panel, dr_x, dr_top, dr_w, dr_h)
 
 	# Centered MenuPanel & SavesPanel inside safe area below top bar
-	var avail_left: float = safe_left if _hud_edge_mode == "safe" else HUD_EDGE_PAD
-	var avail_right: float = vp_size.x - (safe_right if _hud_edge_mode == "safe" else HUD_EDGE_PAD)
-	var avail_cx: float = (avail_left + avail_right) * 0.5
 	var avail_h: float = vp_size.y - bot_pad - dr_top
-	var mp_w: float = minf(672.0, avail_right - avail_left)
+	var mp_w: float = minf(760.0, avail_right - avail_left)
 	var mp_max_h: float = maxf(280.0, ba_y - dr_top - 14.0) if not _title_overlay.visible else avail_h
 	var mp_h: float = minf(476.0, minf(avail_h, mp_max_h))
 	var mp_y: float = maxf(dr_top, roundf(dr_top + (mp_max_h - mp_h) * 0.5))
@@ -1269,6 +1309,10 @@ func _apply_safe_area() -> void:
 		var sp_h: float = minf(446.0, avail_h)
 		var sp_y: float = maxf(dr_top, roundf(dr_top + (avail_h - sp_h) * 0.5))
 		_set_ctrl_rect(_saves_panel, roundf(avail_cx - sp_w * 0.5), sp_y, sp_w, sp_h)
+	if _confirm_modal != null:
+		var cm_w: float = minf(440.0, maxf(280.0, avail_right - avail_left - 24.0))
+		var cm_h: float = minf(196.0, maxf(160.0, avail_h - 16.0))
+		_set_ctrl_rect(_confirm_modal, roundf(avail_cx - cm_w * 0.5), roundf((vp_size.y - cm_h) * 0.5), cm_w, cm_h)
 
 	# Title VersionMark clear of bottom-right cutout
 	if _version_mark != null:
@@ -1277,6 +1321,7 @@ func _apply_safe_area() -> void:
 		var vm_base := Rect2(vp_size.x - 14.0 - vm_w, vp_size.y - 8.0 - vm_h, vm_w, vm_h)
 		var vm_end: float = _compute_right_edge(vm_base, cutouts, vp_size, safe_right)
 		_set_ctrl_rect(_version_mark, vm_end - vm_w, vp_size.y - 8.0 - vm_h, vm_w, vm_h)
+	_sync_chronicle_box_visibility()
 
 
 func _layout_fps_chip() -> void:
@@ -1297,9 +1342,9 @@ func _layout_toast_pill() -> void:
 	if _toast_pill == null:
 		return
 	var vp_size: Vector2 = get_viewport().get_visible_rect().size
-	var tw: float = 336.0
-	var ty: float = _top_bar_bottom + (58.0 if (_armed_pill != null and _armed_pill.visible) else 8.0)
-	_set_ctrl_rect(_toast_pill, roundf((vp_size.x - tw) * 0.5), ty, tw, 32.0)
+	var tw: float = minf(360.0, maxf(220.0, vp_size.x - 48.0))
+	var ty: float = _top_bar_bottom + (60.0 if (_armed_pill != null and _armed_pill.visible) else 8.0)
+	_set_ctrl_rect(_toast_pill, roundf((vp_size.x - tw) * 0.5), ty, tw, 36.0)
 
 
 func _start_boot_load() -> void:
@@ -1421,6 +1466,28 @@ func _on_loader_finished(ok: bool, msg: String, was_load: bool) -> void:
 	_boot_loading = false
 	if ok:
 		_has_loaded_world = true
+	else:
+		_has_loaded_world = false
+		if SaveManager != null and SaveManager.has_method("set_active_slot"):
+			SaveManager.set_active_slot("")
+		_set_hud_chrome_visible(false)
+		if _fps_chip != null:
+			_fps_chip.visible = false
+		var dh_fail: Node = _dbg_hud()
+		if dh_fail != null:
+			dh_fail.call("set_overlay_enabled", false)
+		if _title_overlay != null:
+			_title_overlay.visible = true
+			_title_overlay.modulate.a = 1.0
+			_title_revealed = true
+			if _tap_prompt_lbl != null:
+				_tap_prompt_lbl.visible = false
+			if _title_action_box != null:
+				_title_action_box.visible = true
+		_refresh_continue_btn()
+		_refresh_menu_context()
+		if was_load:
+			_open_saves_modal(false)
 	if _is_initial_boot:
 		_boot_loaded_save = ok and was_load
 	_is_initial_boot = false
@@ -1562,10 +1629,13 @@ func _reveal_title_actions() -> void:
 	if _tap_prompt_lbl != null:
 		_tap_prompt_lbl.visible = false
 	if _title_action_box != null:
+		if _title_action_tw != null and is_instance_valid(_title_action_tw):
+			_title_action_tw.kill()
 		_title_action_box.visible = true
 		_title_action_box.modulate.a = 0.0
-		var tw := create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-		tw.tween_property(_title_action_box, "modulate:a", 1.0, 0.22)
+		_title_action_tw = create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+		_title_action_tw.tween_property(_title_action_box, "modulate:a", 1.0, 0.22)
+		_title_action_tw.tween_callback(func() -> void: _title_action_tw = null)
 
 
 func _refresh_menu_context() -> void:
@@ -1583,6 +1653,15 @@ func _refresh_menu_context() -> void:
 
 
 func _return_to_title() -> void:
+	_disarm_power()
+	_cancel_divine_grasp()
+	_clear_hover_cue()
+	_toast_t = 0.0
+	if _toast_pill != null:
+		_toast_pill.visible = false
+	if _confirm_modal != null:
+		_confirm_cb = Callable()
+		_confirm_modal.visible = false
 	_close_all_drawers()
 	if _has_loaded_world and SaveManager != null:
 		var act_sid: String = str(SaveManager.get_active_slot()) if SaveManager.has_method("get_active_slot") else ""
@@ -1606,6 +1685,7 @@ func _return_to_title() -> void:
 		_title_action_box.visible = true
 	_refresh_continue_btn()
 	_refresh_menu_context()
+	_sync_modal_scrim()
 	if _title_fade_tw != null and is_instance_valid(_title_fade_tw):
 		_title_fade_tw.kill()
 	_title_fade_tw = create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
@@ -1621,15 +1701,37 @@ func _open_saves_modal(overwrite_mode: bool) -> void:
 	_show_panel_animated(_saves_panel, Vector2(0.0, 14.0))
 
 
+func _is_modal_active(p: Control) -> bool:
+	return p != null and p.visible and not _closing_panels.has(p.get_instance_id())
+
+
+func _raise_modal_layers() -> void:
+	if _modal_scrim != null and _modal_scrim.visible:
+		_modal_scrim.move_to_front()
+	if _menu_panel != null and _menu_panel.visible:
+		_menu_panel.move_to_front()
+	if _saves_panel != null and _saves_panel.visible:
+		_saves_panel.move_to_front()
+	if _confirm_modal != null and _confirm_modal.visible:
+		_confirm_modal.move_to_front()
+	if _toast_pill != null and _toast_pill.visible:
+		_toast_pill.move_to_front()
+	if _hover_chip != null and _hover_chip.visible:
+		_hover_chip.move_to_front()
+
+
 func _sync_modal_scrim() -> void:
 	if _modal_scrim == null:
 		return
 	var show_scrim: bool = (
-		(_menu_panel != null and _menu_panel.visible)
-		or (_saves_panel != null and _saves_panel.visible)
+		_is_modal_active(_menu_panel)
+		or _is_modal_active(_saves_panel)
 		or (_confirm_modal != null and _confirm_modal.visible)
 	)
 	_modal_scrim.visible = show_scrim
+	_modal_scrim.mouse_filter = Control.MOUSE_FILTER_STOP if show_scrim else Control.MOUSE_FILTER_IGNORE
+	if show_scrim:
+		_raise_modal_layers()
 
 
 func _show_confirm_dialog(msg: String, ok_label: String, on_ok: Callable) -> void:
@@ -1687,8 +1789,8 @@ func _show_confirm_dialog(msg: String, ok_label: String, on_ok: Callable) -> voi
 	_confirm_ok_btn.text = ok_label
 	_confirm_cb = on_ok
 	_confirm_modal.visible = true
-	_confirm_modal.move_to_front()
 	_sync_modal_scrim()
+	_raise_modal_layers()
 
 
 func _apply_v13_styling() -> void:
@@ -1818,10 +1920,7 @@ func _apply_v13_styling() -> void:
 	_sfx_btn.icon = PixelTheme.get_hud_icon("audio_on")
 	_update_btn.icon = PixelTheme.get_hud_icon("update")
 
-	_close_menu_btn.add_theme_stylebox_override("normal", _solid_gold_btn_sb)
-	_close_menu_btn.add_theme_stylebox_override("hover", _solid_gold_btn_sb)
-	_close_menu_btn.add_theme_color_override("font_color", PixelTheme.COL_TEXT_DARK)
-	_close_menu_btn.add_theme_color_override("font_hover_color", PixelTheme.COL_TEXT_DARK)
+	UITheme.style_button(_close_menu_btn, "primary", UITheme.FONT_BUTTON, 46.0)
 
 	_powers_close_btn.icon = PixelTheme.get_hud_icon("close")
 	_powers_close_btn.text = ""
@@ -1836,7 +1935,15 @@ func _apply_v13_styling() -> void:
 	_title_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
 	_title_lbl.add_theme_color_override("font_shadow_color", Color(0.02, 0.02, 0.03, 0.88))
 	_title_lbl.add_theme_constant_override("shadow_offset_y", 3)
-	_title_divider.color = UITheme.COL_WARM_BRASS
+	if _title_divider != null and _title_divider.get_parent() != null:
+		var div_parent: Node = _title_divider.get_parent()
+		var div_idx: int = _title_divider.get_index()
+		var brass_div: TextureRect = UITheme.make_divider(220.0)
+		brass_div.name = "BrassDivider"
+		brass_div.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		_title_divider.visible = false
+		div_parent.add_child(brass_div)
+		div_parent.move_child(brass_div, div_idx + 1)
 	_sub_lbl.add_theme_font_override("font", UITheme.get_ui_font_bold())
 	_tap_prompt_lbl.add_theme_font_override("font", UITheme.get_ui_font_bold())
 	_title_continue_sub_lbl.add_theme_font_override("font", UITheme.get_ui_font())
@@ -1903,7 +2010,11 @@ func _sync_chronicle_box_visibility() -> void:
 	if _chronicle_box == null:
 		return
 	var hud_allowed: bool = (not _boot_loading) and (not _coliseum_open) and (not _title_overlay.visible) and (_loader == null or not _loader.busy)
-	_chronicle_box.visible = hud_allowed and (not _is_any_right_drawer_open())
+	var pd_blocks_cb: bool = false
+	if _powers_dock != null and _powers_dock.visible:
+		var pd_end: float = _powers_dock.position.x + maxf(_powers_dock.size.x, _powers_dock.get_combined_minimum_size().x)
+		pd_blocks_cb = pd_end > (_chronicle_box.position.x - 4.0)
+	_chronicle_box.visible = hud_allowed and (not _is_any_right_drawer_open()) and (not pd_blocks_cb)
 
 
 func _toggle_era_popover() -> void:
@@ -1919,6 +2030,9 @@ func _toggle_era_popover() -> void:
 
 
 func _close_all_drawers(except_panel: Control = null) -> void:
+	if _confirm_modal != null and _confirm_modal.visible and except_panel != _confirm_modal:
+		_confirm_cb = Callable()
+		_confirm_modal.visible = false
 	var all_drawers: Array[Control] = [_diplo_drawer, _menu_panel, _saves_panel, _inspector_panel, _powers_dock, _chronicle_drawer, _era_popover]
 	for p: Control in all_drawers:
 		if p != null and p != except_panel and p.visible:
@@ -1927,6 +2041,7 @@ func _close_all_drawers(except_panel: Control = null) -> void:
 			_hide_panel_animated(p)
 	_sync_chronicle_box_visibility()
 	_layout_fps_chip()
+	_sync_modal_scrim()
 
 
 func _toggle_chronicle_drawer() -> void:
@@ -1976,6 +2091,7 @@ func _show_panel_animated(panel: Control, slide_offset: Vector2) -> void:
 		if old_tw != null and is_instance_valid(old_tw):
 			old_tw.kill()
 		_panel_tweens.erase(pid_k)
+	_closing_panels.erase(pid_k)
 	var rest_pos: Vector2 = _panel_rest_pos[pid_k] as Vector2
 	if not _panel_rest_mouse_filter.has(pid_k):
 		_panel_rest_mouse_filter[pid_k] = panel.mouse_filter
@@ -1985,6 +2101,7 @@ func _show_panel_animated(panel: Control, slide_offset: Vector2) -> void:
 		panel.modulate.a = 1.0
 		_sync_drawer_button_states()
 		_sync_chronicle_box_visibility()
+		_sync_modal_scrim()
 		return
 	panel.visible = true
 	panel.modulate.a = 0.0
@@ -2013,25 +2130,31 @@ func _hide_panel_animated(panel: Control) -> void:
 		_panel_rest_mouse_filter[pid_k] = panel.mouse_filter
 	var orig_mf: Control.MouseFilter = int(_panel_rest_mouse_filter[pid_k]) as Control.MouseFilter
 	if not panel.visible:
+		_closing_panels.erase(pid_k)
 		panel.position = rest_pos
 		panel.modulate.a = 1.0
 		panel.mouse_filter = orig_mf
+		_sync_modal_scrim()
 		return
+	_closing_panels[pid_k] = true
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_play_sfx("drawer_close", -11.0)
 	if not is_inside_tree():
+		_closing_panels.erase(pid_k)
 		panel.visible = false
 		panel.position = rest_pos
 		panel.modulate.a = 1.0
 		panel.mouse_filter = orig_mf
 		_sync_drawer_button_states()
 		_sync_chronicle_box_visibility()
+		_sync_modal_scrim()
 		if panel == _era_popover:
 			_layout_fps_chip()
 		return
 	var tw := create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
 	tw.tween_property(panel, "modulate:a", 0.0, 0.16)
 	tw.finished.connect(func() -> void:
+		_closing_panels.erase(pid_k)
 		if is_instance_valid(panel):
 			panel.visible = false
 			panel.position = rest_pos
@@ -2040,6 +2163,7 @@ func _hide_panel_animated(panel: Control) -> void:
 		_panel_tweens.erase(pid_k)
 		_sync_drawer_button_states()
 		_sync_chronicle_box_visibility()
+		_sync_modal_scrim()
 		if panel == _era_popover:
 			_layout_fps_chip()
 	)
@@ -2202,7 +2326,7 @@ func _build_studio_overlays() -> void:
 		_insp_stats_toggle_btn = Button.new()
 		_insp_stats_toggle_btn.visible = false
 		_insp_stats_toggle_btn.text = "Stats ▾"
-		_insp_stats_toggle_btn.custom_minimum_size = Vector2(88, 34)
+		_insp_stats_toggle_btn.custom_minimum_size = Vector2(88, 40)
 		_insp_stats_toggle_btn.add_theme_font_size_override("font_size", 14)
 		_insp_stats_toggle_btn.pressed.connect(func() -> void:
 			_insp_stats_expanded = not _insp_stats_expanded
@@ -2279,27 +2403,29 @@ func _build_studio_overlays() -> void:
 			body_parent.add_child(body_wrap)
 			body_parent.move_child(body_wrap, b_idx)
 
-	# 2. Non-blocking sleek Toast notification pill
+	# 2. Non-blocking sleek Toast notification pill (unified v15.8 obsidian/brass atlas)
 	_toast_pill = PanelContainer.new()
 	_toast_pill.visible = false
 	_toast_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_toast_pill.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(16, PixelTheme.COL_BG_DARK, PixelTheme.COL_HAIRLINE_GOLD, 10, 16.0, 6.0))
+	_toast_pill.add_theme_stylebox_override("panel", UITheme.make_compact_panel(14.0, 6.0))
 	_toast_pill.anchor_left = 0.5
 	_toast_pill.anchor_right = 0.5
 	_toast_pill.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_toast_pill.offset_left = -168.0
-	_toast_pill.offset_right = 168.0
+	_toast_pill.offset_left = -180.0
+	_toast_pill.offset_right = 180.0
 	_toast_pill.offset_top = 116.0
-	_toast_pill.offset_bottom = 148.0
+	_toast_pill.offset_bottom = 152.0
 	_toast_lbl = Label.new()
 	_toast_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_toast_lbl.add_theme_font_override("font", PixelTheme.get_body_font_semi())
+	_toast_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_toast_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_toast_lbl.add_theme_font_override("font", UITheme.get_ui_font_bold())
 	_toast_lbl.add_theme_font_size_override("font_size", 14)
-	_toast_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT)
+	_toast_lbl.add_theme_color_override("font_color", UITheme.COL_GOLD_TEXT)
 	_toast_pill.add_child(_toast_lbl)
 	_hud_root.add_child(_toast_pill)
 
-	# 3. Aetherial Glass 4-Slot Saves & Storage Manager Modal
+	# 3. Unified 5-Slot Saves & Storage Manager Modal
 	_saves_panel = PanelContainer.new()
 	_saves_panel.name = "SavesPanel"
 	_saves_panel.visible = false
@@ -2359,7 +2485,8 @@ func _build_studio_overlays() -> void:
 
 	var clean_btn := Button.new()
 	clean_btn.text = "Clean Temp"
-	clean_btn.custom_minimum_size = Vector2(104, 48)
+	clean_btn.custom_minimum_size = Vector2(116, 48)
+	UITheme.style_button(clean_btn, "secondary", 15, 48.0)
 	clean_btn.pressed.connect(func() -> void:
 		if SaveManager != null:
 			SaveManager.cleanup_temp_files()
@@ -2370,7 +2497,8 @@ func _build_studio_overlays() -> void:
 
 	var sclose := Button.new()
 	sclose.text = "Close"
-	sclose.custom_minimum_size = Vector2(88, 48)
+	sclose.custom_minimum_size = Vector2(96, 48)
+	UITheme.style_button(sclose, "primary", 15, 48.0)
 	sclose.pressed.connect(func() -> void: _hide_panel_animated(_saves_panel))
 	foot.add_child(sclose)
 	sv.add_child(foot)
@@ -2408,6 +2536,7 @@ func _show_toast(msg: String, duration: float = 2.6) -> void:
 		return
 	_toast_lbl.text = msg
 	_toast_pill.visible = true
+	_toast_pill.move_to_front()
 	var tid: int = _toast_pill.get_instance_id()
 	if _panel_tweens.has(tid):
 		var old_t: Tween = _panel_tweens[tid] as Tween
@@ -2490,9 +2619,9 @@ func _get_shake_mult() -> float:
 
 func _get_shake_label(lvl: int) -> String:
 	match clampi(lvl, 0, 2):
-		0: return "Shake: Off (0.0)"
-		2: return "Shake: Normal (1.0)"
-		_: return "Shake: Low (0.4)"
+		0: return "Shake: Off"
+		2: return "Shake: High"
+		_: return "Shake: Low"
 
 
 func _setup_shake_setting_btn() -> void:
@@ -2509,6 +2638,8 @@ func _setup_shake_setting_btn() -> void:
 	_shake_btn.text = _get_shake_label(_shake_level)
 	_shake_btn.icon = PixelTheme.get_hud_icon("shake")
 	_shake_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_shake_btn.clip_text = true
+	_shake_btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_shake_btn.add_theme_constant_override("icon_max_width", UITheme.ICON_INLINE)
 	_shake_btn.add_theme_font_size_override("font_size", 15)
 	_shake_btn.pressed.connect(func() -> void:
@@ -2599,11 +2730,11 @@ func _update_audio_btns() -> void:
 func _get_perf_mode_label(mode: int) -> String:
 	match mode:
 		1:
-			return "Perf: 30 Cool"
+			return "FPS Cap: 30"
 		2:
-			return "Perf: Max"
+			return "FPS Cap: Max"
 		_:
-			return "Perf: 60 FPS"
+			return "FPS Cap: 60"
 
 
 func _load_prefs() -> void:
@@ -2992,7 +3123,7 @@ func _is_screen_pos_over_hud(sp: Vector2) -> bool:
 		_realm_ribbon, _era_popover, _top_center_pill, _top_right_pill,
 		_bottom_action_pill, _lens_pill, _minimap,
 		_chronicle_search_btn, _armed_pill, _powers_dock, _diplo_drawer,
-		_chronicle_drawer, _inspector_panel, _menu_panel, _saves_panel,
+		_chronicle_drawer, _inspector_panel, _menu_panel, _saves_panel, _confirm_modal,
 	]
 	for ctrl: Control in checks:
 		if ctrl != null and ctrl.is_visible_in_tree() and ctrl.get_global_rect().has_point(sp):
@@ -3251,9 +3382,13 @@ func _style_toggle_btn(btn: Button, active: bool) -> void:
 		return
 	var use_gold: bool = (btn == _action_btn and active)
 	btn.add_theme_stylebox_override("normal", (_solid_gold_btn_sb if use_gold else _gold_btn_sb) if active else _normal_btn_sb)
-	btn.add_theme_stylebox_override("hover", (_solid_gold_btn_sb if use_gold else _gold_btn_sb) if active else PixelTheme.make_9p("btn_brass_hover_9p.png", 10.0, 10.0, 6.0))
+	btn.add_theme_stylebox_override("hover", (_solid_gold_btn_sb if use_gold else _gold_btn_sb) if active else UITheme.make_secondary_hover(10.0, 6.0))
+	btn.add_theme_stylebox_override("pressed", UITheme.make_primary_pressed(10.0, 6.0) if use_gold else (_gold_btn_sb if active else UITheme.make_secondary_pressed(10.0, 6.0)))
+	btn.add_theme_stylebox_override("disabled", UITheme.make_disabled_btn(10.0, 6.0))
 	var fg: Color = PixelTheme.COL_TEXT_DARK if use_gold else (PixelTheme.COL_GOLD_TEXT if active else PixelTheme.COL_TEXT)
 	btn.add_theme_color_override("font_color", fg)
+	btn.add_theme_color_override("font_hover_color", fg)
+	btn.add_theme_color_override("font_pressed_color", fg)
 	btn.add_theme_color_override("icon_normal_color", Color.WHITE)
 
 
@@ -3266,7 +3401,7 @@ func _build_speed_buttons() -> void:
 		if i == 0:
 			btn.icon = PixelTheme.get_hud_icon("pause")
 			btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		btn.custom_minimum_size = Vector2(44, 38)
+		btn.custom_minimum_size = Vector2(44, 40)
 		btn.add_theme_constant_override("icon_max_width", 16)
 		btn.add_theme_font_override("font", PixelTheme.get_body_font_semi())
 		btn.add_theme_font_size_override("font_size", 14)
@@ -3290,7 +3425,7 @@ func _build_lens_buttons() -> void:
 		btn.text = str(d[0])
 		btn.icon = PixelTheme.get_hud_icon(str(d[1]))
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.custom_minimum_size = Vector2(52, 38)
+		btn.custom_minimum_size = Vector2(52, 40)
 		btn.add_theme_constant_override("icon_max_width", 15)
 		btn.add_theme_font_override("font", PixelTheme.get_body_font_semi())
 		btn.add_theme_font_size_override("font_size", 14)
@@ -3317,9 +3452,14 @@ func _highlight_lens_btn(active_lens: int) -> void:
 		if b != null:
 			var is_act: bool = (i == active_lens)
 			var seg_sb: StyleBox = PixelTheme.make_segment_btn_box(is_act, i, total)
+			var seg_pressed: StyleBox = UITheme.make_primary_pressed(6.0, 3.0) if is_act else UITheme.make_secondary_pressed(6.0, 3.0)
 			b.add_theme_stylebox_override("normal", seg_sb)
 			b.add_theme_stylebox_override("hover", seg_sb)
-			b.add_theme_color_override("font_color", PixelTheme.COL_TEXT_DARK if is_act else PixelTheme.COL_MUTED)
+			b.add_theme_stylebox_override("pressed", seg_pressed)
+			b.add_theme_stylebox_override("disabled", UITheme.make_disabled_btn(6.0, 3.0))
+			var lfg: Color = PixelTheme.COL_TEXT_DARK if is_act else PixelTheme.COL_MUTED
+			b.add_theme_color_override("font_color", lfg)
+			b.add_theme_color_override("font_pressed_color", lfg)
 			b.add_theme_color_override("icon_normal_color", Color.WHITE)
 
 
@@ -3377,7 +3517,7 @@ func _disarm_power() -> void:
 	_armed_power_charge_mult = 1.0
 	_charging_power_slot = -1
 	_power_hold_sec = 0.0
-	_skip_next_power_press = false
+	_skip_power_press_slot = -1
 	_map_hold_active = false
 	_map_hold_pointer_idx = -1
 	_map_hold_sec = 0.0
@@ -3464,7 +3604,7 @@ func _build_powers_dock() -> void:
 	for i in range(5):
 		var btn := Button.new()
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.custom_minimum_size = Vector2(82, 74)
+		btn.custom_minimum_size = Vector2(64, 74)
 		btn.add_theme_constant_override("icon_max_width", 26)
 		btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
 		btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -3487,6 +3627,14 @@ func _build_powers_dock() -> void:
 			if director.enabled:
 				director.yield_to_user(8.0)
 		)
+		btn.mouse_exited.connect(func() -> void:
+			if _charging_power_slot == slot_idx:
+				var pid_x: String = str(_power_btn_pool[slot_idx]["power_id"])
+				_charging_power_slot = -1
+				_power_hold_sec = 0.0
+				_skip_power_press_slot = -1
+				_update_power_charge_visuals(pid_x, 0.0, 1.0)
+		)
 		btn.button_up.connect(func() -> void:
 			if _charging_power_slot == slot_idx:
 				var pid_u: String = str(_power_btn_pool[slot_idx]["power_id"])
@@ -3496,14 +3644,15 @@ func _build_powers_dock() -> void:
 				var mult_u: float = sim.update_power_charge(pid_u, hold_s) if not pid_u.is_empty() else 1.0
 				_armed_power_charge_mult = mult_u
 				if hold_s >= 0.25 and not pid_u.is_empty():
-					_skip_next_power_press = true
+					_skip_power_press_slot = slot_idx
 					_arm_or_toggle_power(pid_u, mult_u)
 				_update_power_charge_visuals(pid_u, 0.0, 1.0)
 		)
 		btn.pressed.connect(func() -> void:
-			if _skip_next_power_press:
-				_skip_next_power_press = false
+			if _skip_power_press_slot == slot_idx:
+				_skip_power_press_slot = -1
 				return
+			_skip_power_press_slot = -1
 			if slot_idx >= _power_btn_pool.size():
 				return
 			var pid_p: String = str(_power_btn_pool[slot_idx]["power_id"])
@@ -3989,7 +4138,8 @@ func _build_chronicle_pool() -> void:
 		var card := PanelContainer.new()
 		card.visible = false
 		card.custom_minimum_size = Vector2(0, 42)
-		var sb: StyleBoxFlat = PixelTheme.make_event_card_box(PixelTheme.COL_GOLD) as StyleBoxFlat
+		var sb: StyleBoxFlat = PixelTheme.make_event_card_box(UITheme.COL_LANTERN_GOLD) as StyleBoxFlat
+		sb.bg_color = UITheme.COL_CARD_BG
 		card.add_theme_stylebox_override("panel", sb)
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
@@ -4005,7 +4155,7 @@ func _build_chronicle_pool() -> void:
 		btn.flat = true
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn.custom_minimum_size = Vector2(0, 28)
+		btn.custom_minimum_size = Vector2(0, 40)
 		btn.clip_text = true
 		btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		btn.add_theme_font_size_override("font_size", 14)
@@ -4048,7 +4198,8 @@ func _ensure_chronicle_search_slot(idx: int) -> Dictionary:
 		card.visible = false
 		card.mouse_filter = Control.MOUSE_FILTER_PASS
 		card.custom_minimum_size = Vector2(0, 44)
-		var sb: StyleBoxFlat = PixelTheme.make_event_card_box(PixelTheme.COL_GOLD) as StyleBoxFlat
+		var sb: StyleBoxFlat = PixelTheme.make_event_card_box(UITheme.COL_LANTERN_GOLD) as StyleBoxFlat
+		sb.bg_color = UITheme.COL_CARD_BG
 		card.add_theme_stylebox_override("panel", sb)
 		var row := HBoxContainer.new()
 		row.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -4064,7 +4215,7 @@ func _ensure_chronicle_search_slot(idx: int) -> Dictionary:
 		btn.flat = true
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn.custom_minimum_size = Vector2(0, 34)
+		btn.custom_minimum_size = Vector2(0, 40)
 		btn.clip_text = true
 		btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		btn.add_theme_font_size_override("font_size", 14)
@@ -4132,6 +4283,13 @@ func _refresh_chronicle_search() -> void:
 			if oi >= 0 and oi < entries.size():
 				ordered.append(entries[oi])
 	var shown_count: int = mini(ordered.size(), CHRONICLE_SEARCH_POOL_MAX)
+	if _chronicle_title != null:
+		if ordered.size() > CHRONICLE_SEARCH_POOL_MAX:
+			_chronicle_title.text = "CHRONICLE ARCHIVE (%d of %d)" % [shown_count, ordered.size()]
+		elif ordered.size() > 0:
+			_chronicle_title.text = "CHRONICLE ARCHIVE (%d)" % ordered.size()
+		else:
+			_chronicle_title.text = "CHRONICLE ARCHIVE"
 	if _chronicle_empty_lbl != null:
 		_chronicle_empty_lbl.visible = (shown_count == 0)
 	for i in range(shown_count):
@@ -4592,7 +4750,7 @@ func _ensure_war_slot(idx: int) -> Dictionary:
 		var wb := Button.new()
 		wb.visible = false
 		wb.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		wb.custom_minimum_size = Vector2(0, 48)
+		wb.custom_minimum_size = Vector2(0, 58)
 		wb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		wb.add_theme_constant_override("icon_max_width", UITheme.ICON_INLINE)
 		wb.clip_text = true
@@ -4740,9 +4898,10 @@ func _refresh_diplo() -> void:
 
 	# Tab 3: World Wonders (pooled + FuzzySearch)
 	var won_list: Array[Dictionary] = []
-	for lm: Dictionary in sim.world.landmarks:
-		if bool(lm.get("is_wonder", false)):
-			won_list.append(lm)
+	if sim.world != null:
+		for lm: Dictionary in sim.world.landmarks:
+			if bool(lm.get("is_wonder", false)):
+				won_list.append(lm)
 	var won_rows: Array[Dictionary] = []
 	if q.is_empty():
 		won_rows = won_list
@@ -4799,5 +4958,5 @@ class _ChargeRingOverlay extends Control:
 		var f: Font = PixelTheme.get_body_font_semi()
 		if f != null:
 			var label_s: String = "%.1fx" % mult
-			var ts: Vector2 = f.get_string_size(label_s, HORIZONTAL_ALIGNMENT_CENTER, -1, 10)
-			draw_string(f, Vector2(c.x - ts.x * 0.5, 13.0), label_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, col_hi)
+			var ts: Vector2 = f.get_string_size(label_s, HORIZONTAL_ALIGNMENT_CENTER, -1, 14)
+			draw_string(f, Vector2(c.x - ts.x * 0.5, 16.0), label_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col_hi)

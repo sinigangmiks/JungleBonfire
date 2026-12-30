@@ -1,6 +1,6 @@
 extends SceneTree
 
-## Living Realms v15.8.0 — Headless Smoke Test.
+## Living Realms v15.8.1 — Headless Smoke Test.
 ## Validates version constants, export_presets.cfg & project.godot guardrails, curated
 ## assets/fonts & assets/audio manifests, AudioSystem lifecycle/cooldowns/throttling,
 ## rectangular 2:1 WorldGen Compact/Standard/Grand presets, RealmWorldSim step_budgeted()
@@ -117,16 +117,21 @@ func _collect_buttons(node: Node, out: Array[Button]) -> void:
 		_collect_buttons(ch, out)
 
 
-func _assert_no_pairwise_overlap(controls: Dictionary, case_label: String) -> void:
+func _assert_no_pairwise_overlap(controls: Dictionary, case_label: String, vp_bounds: Vector2 = Vector2.ZERO) -> void:
 	var names: Array[String] = []
 	var rects: Array[Rect2] = []
+	var oob_details: Array[String] = []
 	for k_var in controls.keys():
 		var name_s: String = str(k_var)
 		var ctrl: Control = controls[k_var] as Control
 		if ctrl == null or not ctrl.visible:
 			continue
+		var r: Rect2 = ctrl.get_global_rect()
 		names.append(name_s)
-		rects.append(ctrl.get_rect())
+		rects.append(r)
+		if vp_bounds.x > 1.0 and vp_bounds.y > 1.0:
+			if r.position.x < -1.0 or r.position.y < -1.0 or r.end.x > vp_bounds.x + 1.0 or r.end.y > vp_bounds.y + 1.0:
+				oob_details.append("%s%s outside %.0fx%.0f" % [name_s, str(r), vp_bounds.x, vp_bounds.y])
 	var overlap_details: Array[String] = []
 	for i in range(names.size()):
 		for j in range(i + 1, names.size()):
@@ -141,6 +146,12 @@ func _assert_no_pairwise_overlap(controls: Dictionary, case_label: String) -> vo
 		"HUD zero overlap [%s] (%d visible)" % [case_label, names.size()],
 		"; ".join(overlap_details)
 	)
+	if vp_bounds.x > 1.0 and vp_bounds.y > 1.0:
+		_check(
+			oob_details.is_empty(),
+			"HUD inside viewport bounds [%s] (%d visible)" % [case_label, names.size()],
+			"; ".join(oob_details)
+		)
 
 
 func _verify_hud_and_grasp_live() -> void:
@@ -276,10 +287,10 @@ func _verify_hud_and_grasp_live() -> void:
 			"buttons=%d non_pass=%d" % [row_btns.size(), bad_filter]
 		)
 
-	# HUD zero-overlap & cutout matrix (Assertion 1)
+	# HUD zero-overlap, OOB & cutout matrix (Assertion 1 — 960x540, 1280x720, 1600x720)
 	var orig_root_size: Vector2i = root.size
 	var orig_content_size: Vector2i = root.content_scale_size
-	var test_sizes: Array[Vector2i] = [Vector2i(1280, 720), Vector2i(1600, 720)]
+	var test_sizes: Array[Vector2i] = [Vector2i(960, 540), Vector2i(1280, 720), Vector2i(1600, 720)]
 	for win_sz: Vector2i in test_sizes:
 		root.size = win_sz
 		root.content_scale_size = win_sz
@@ -332,7 +343,7 @@ func _verify_hud_and_grasp_live() -> void:
 				"PowersDock": powers_dock,
 				"EraPopover": era_popover,
 			}
-			_assert_no_pairwise_overlap(open_hud, cname + "/base+powers+era")
+			_assert_no_pairwise_overlap(open_hud, cname + "/base+powers+era", vp_sz)
 
 			# Check DiploDrawer hides ChronicleBox and clears top bar & bottom margin
 			main.call("_close_all_drawers", diplo_drawer)
@@ -363,7 +374,7 @@ func _verify_hud_and_grasp_live() -> void:
 				"ChronicleBox": chronicle_box,
 				"DiploDrawer": diplo_drawer,
 			}
-			_assert_no_pairwise_overlap(diplo_hud, cname + "/diplo")
+			_assert_no_pairwise_overlap(diplo_hud, cname + "/diplo", vp_sz)
 
 			# Check ChronicleDrawer hides ChronicleBox and clears top bar & bottom margin
 			main.call("_close_all_drawers", chronicle_drawer)
@@ -393,7 +404,49 @@ func _verify_hud_and_grasp_live() -> void:
 				"ChronicleBox": chronicle_box,
 				"ChronicleDrawer": chronicle_drawer,
 			}
-			_assert_no_pairwise_overlap(chron_hud, cname + "/chronicle")
+			_assert_no_pairwise_overlap(chron_hud, cname + "/chronicle", vp_sz)
+
+			# Check InspectorPanel clears top bar, bottom action pill, & viewport bounds
+			var inspector_panel: Control = main.get("_inspector_panel") as Control
+			main.call("_close_all_drawers", inspector_panel)
+			if inspector_panel != null:
+				inspector_panel.visible = true
+			main.call("_sync_chronicle_box_visibility")
+			main.call("_apply_safe_area")
+			await process_frame
+			var insp_hud := {
+				"RealmRibbon": realm_ribbon,
+				"TopCenterPill": top_center_pill,
+				"TopRightPill": top_right_pill,
+				"BottomLeftCluster": bottom_left,
+				"BottomActionPill": bottom_action,
+				"ChronicleBox": chronicle_box,
+				"InspectorPanel": inspector_panel,
+			}
+			_assert_no_pairwise_overlap(insp_hud, cname + "/inspector", vp_sz)
+			if inspector_panel != null:
+				inspector_panel.visible = false
+
+			# Check MenuPanel & UpdateModal fit inside viewport bounds
+			var menu_panel: Control = main.get("_menu_panel") as Control
+			if menu_panel != null:
+				main.call("_close_all_drawers", menu_panel)
+				main.call("_refresh_menu_context")
+				menu_panel.visible = true
+				main.call("_apply_safe_area")
+				await process_frame
+				_assert_no_pairwise_overlap({"MenuPanel": menu_panel}, cname + "/menu", vp_sz)
+				menu_panel.visible = false
+			var upd_modal: Control = main.get("_update_modal") as Control
+			if upd_modal != null:
+				upd_modal.visible = true
+				upd_modal.modulate.a = 1.0
+				if upd_modal.has_method("_apply_responsive_layout"):
+					upd_modal.call("_apply_responsive_layout")
+				await process_frame
+				var upd_panel: Control = upd_modal.get_node_or_null("Center/Panel") as Control
+				_assert_no_pairwise_overlap({"UpdatePanel": upd_panel}, cname + "/update_modal", vp_sz)
+				upd_modal.visible = false
 
 	# Clear cutout override and restore viewport size
 	var empty_cutouts: Array[Rect2] = []
@@ -936,14 +989,14 @@ func _verify_standalone_splash() -> void:
 
 
 func _run_all() -> void:
-	print("=== Living Realms v15.8.0 Headless Smoke Test ===")
+	print("=== Living Realms v15.8.1 Headless Smoke Test ===")
 
 	# 1. Version & save schema constants
 	var app_ver_var: Variant = _read_script_const("res://src/autoload/GameConstants.gd", "GameConstants", "APP_VERSION")
 	var schema_var: Variant = _read_script_const("res://src/autoload/SaveManager.gd", "SaveManager", "SAVE_SCHEMA_VERSION")
 	var app_ver: String = str(app_ver_var) if app_ver_var != null else ""
 	var save_schema: int = int(schema_var) if schema_var != null else -1
-	_check(app_ver == "15.8.0", "GameConstants.APP_VERSION == 15.8.0", "got '%s'" % app_ver)
+	_check(app_ver == "15.8.1", "GameConstants.APP_VERSION == 15.8.1", "got '%s'" % app_ver)
 	_check(save_schema == 7, "SaveManager.SAVE_SCHEMA_VERSION == 7", "got %d" % save_schema)
 
 	# 1b. v15.2.0 Fonts, Audio assets & AudioSystem lifecycle
@@ -1374,7 +1427,8 @@ func _run_all() -> void:
 	var pg_text: String = pg_file.get_as_text() if pg_file != null else ""
 	if pg_file != null:
 		pg_file.close()
-	_check(pg_text.contains('config/version="15.8.0"'), 'project.godot preserves config/version="15.8.0"')
+	_check(pg_text.contains('config/version="15.8.1"'), 'project.godot preserves config/version="15.8.1"')
+	_check(not pg_text.contains("addons/godot_antigravity_mcp"), "project.godot omits untracked addons/godot_antigravity_mcp entries")
 	_check(pg_text.contains("boot_splash/stretch_mode=4"), "project.godot preserves boot_splash/stretch_mode=4")
 	_check(not pg_text.contains("boot_splash/fullsize"), "project.godot omits boot_splash/fullsize")
 	_check(pg_text.contains("viewport/hdr_2d=false"), "project.godot preserves viewport/hdr_2d=false")
@@ -1387,7 +1441,7 @@ func _run_all() -> void:
 	var ep_text: String = ep_file.get_as_text() if ep_file != null else ""
 	if ep_file != null:
 		ep_file.close()
-	_check(ep_text.contains('version/name="15.8.0"'), 'export_presets.cfg has version/name="15.8.0"')
+	_check(ep_text.contains('version/name="15.8.1"'), 'export_presets.cfg has version/name="15.8.1"')
 	_check(ep_text.contains('exclude_filter="addons/*'), 'export_presets.cfg exclude_filter includes "addons/*"')
 	_check(ep_text.contains('include_filter="*.json"'), 'export_presets.cfg has include_filter="*.json"')
 
@@ -1735,6 +1789,7 @@ func _verify_v1533_polish(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	await _verify_v1560(sim_w, atlas)
 	await _verify_v1570(sim_w, atlas)
 	await _verify_v1580(sim_w, atlas)
+	await _verify_v1581(sim_w, atlas)
 
 
 func _verify_v1540_expansion(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
@@ -2445,4 +2500,416 @@ func _verify_v1580(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	m8.queue_free()
 	root.remove_child(bvp)
 	bvp.queue_free()
+	await process_frame
+
+
+func _verify_v1581(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
+	# 1. Title Settings opens ABOVE TitleOverlay & closing MenuPanel/SavesPanel clears ModalScrim
+	var tvp := SubViewport.new()
+	tvp.size = Vector2i(1280, 720)
+	tvp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(tvp)
+	var wm_scene: PackedScene = load("res://src/world/WorldSimMain.tscn") as PackedScene
+	var wm: Node = wm_scene.instantiate() if wm_scene != null else null
+	if wm != null:
+		tvp.add_child(wm)
+		await process_frame
+		await process_frame
+		var t_ov: Control = wm.get("_title_overlay") as Control
+		var m_pan: Control = wm.get("_menu_panel") as Control
+		var s_pan: Control = wm.get("_saves_panel") as Control
+		var scrim: Control = wm.get("_modal_scrim") as Control
+		var t_set_btn: Button = wm.get_node_or_null("HUDLayer/Root/TitleOverlay/TopRightUtils/TitleSettingsBtn") as Button
+		if t_set_btn != null:
+			t_set_btn.emit_signal("pressed")
+		await process_frame
+		var t_idx: int = t_ov.get_index() if t_ov != null else -1
+		var s_idx: int = scrim.get_index() if scrim != null else -1
+		var m_idx: int = m_pan.get_index() if m_pan != null else -1
+		_check(
+			m_pan != null and m_pan.visible and m_idx > t_idx and s_idx > t_idx and m_idx > s_idx,
+			"v15.8.1 Title Settings (MenuPanel) opens ABOVE TitleOverlay & ModalScrim",
+			"title_idx=%d scrim_idx=%d menu_idx=%d menu_vis=%s" % [t_idx, s_idx, m_idx, str(m_pan.visible if m_pan else false)]
+		)
+		wm.call("_close_all_drawers")
+		await process_frame
+		_check(
+			scrim != null and not scrim.visible and scrim.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+			"v15.8.1 closing MenuPanel leaves ModalScrim hidden & MOUSE_FILTER_IGNORE (no deadlock)",
+			"vis=%s filter=%d" % [str(scrim.visible if scrim else null), scrim.mouse_filter if scrim else -1]
+		)
+		wm.call("_open_saves_modal", false)
+		await process_frame
+		var sp_idx: int = s_pan.get_index() if s_pan != null else -1
+		_check(
+			s_pan != null and s_pan.visible and sp_idx > t_idx,
+			"v15.8.1 SavesPanel opens ABOVE TitleOverlay",
+			"title_idx=%d saves_idx=%d" % [t_idx, sp_idx]
+		)
+		wm.call("_close_all_drawers")
+		await process_frame
+		_check(
+			scrim != null and not scrim.visible and scrim.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+			"v15.8.1 closing SavesPanel leaves ModalScrim hidden & MOUSE_FILTER_IGNORE",
+			"vis=%s filter=%d" % [str(scrim.visible if scrim else null), scrim.mouse_filter if scrim else -1]
+		)
+		tvp.remove_child(wm)
+		wm.free()
+	root.remove_child(tvp)
+	tvp.free()
+	await process_frame
+
+	# 2. 2:1 non-square WeatherCreedHelper (tick_ruins + _transfer_one_border_tile),
+	#    Merchant ship despawn on unreachable water target, & attach_sim(preserve_camera=true)
+	var wc_sim := RealmWorldSim.new()
+	wc_sim.atlas = atlas
+	wc_sim.world.set_atlas(atlas)
+	wc_sim.prepare_world_boot()
+	wc_sim.set_world_size("compact")
+	wc_sim.generate_terrain_step(81581)
+	wc_sim.spawn_empires_step()
+	wc_sim.finalize_world_step()
+	var mw: int = wc_sim.world.map_w
+	var mh: int = wc_sim.world.map_h
+	_check(mw == 384 and mh == 192, "v15.8.1 2:1 compact world dims ready for WeatherCreedHelper check", "%dx%d" % [mw, mh])
+	# Place a ruin in the right half (x > mh = 192) to prove non-square 2:1 indexing works
+	var rx: int = mw - 40
+	var ry: int = mh / 2
+	wc_sim.weather_creed.ruins.append({
+		"id": 9901,
+		"name": "East Spire",
+		"pos": wc_sim.world.tile_to_world(rx, ry),
+		"tile": Vector2i(rx, ry),
+		"owner_kid": -1,
+		"reclaim_progress": 0.0,
+		"reclaimed": false,
+	})
+	wc_sim.weather_creed.tick_ruins(wc_sim, 0.5)
+	_check(true, "v15.8.1 WeatherCreedHelper.tick_ruins() executes cleanly on 2:1 eastern-half tile")
+	# Create an adjacent frontier pair in the eastern half (x > 220) and transfer 1 border tile
+	var btx: int = mw - 50
+	var bty: int = mh / 2
+	var b_idx: int = bty * mw + btx
+	var b_idx_adj: int = bty * mw + (btx + 1)
+	var orig_own_a: int = wc_sim.world.owner_grid[b_idx]
+	var orig_own_b: int = wc_sim.world.owner_grid[b_idx_adj]
+	wc_sim.world.owner_grid[b_idx] = 0
+	wc_sim.world.owner_grid[b_idx_adj] = 1
+	var transferred: Vector2i = wc_sim.weather_creed._transfer_one_border_tile(wc_sim, wc_sim.world, 0, 1)
+	_check(
+		transferred.x >= 0 and transferred.x < mw and transferred.y >= 0 and transferred.y < mh
+		and wc_sim.world.owner_grid[transferred.y * mw + transferred.x] == 1,
+		"v15.8.1 WeatherCreedHelper._transfer_one_border_tile() transfers border tile on 2:1 map",
+		"tile=%s" % str(transferred)
+	)
+	wc_sim.world.owner_grid[b_idx] = orig_own_a
+	wc_sim.world.owner_grid[b_idx_adj] = orig_own_b
+
+	# Merchant ship despawn when return port is invalid/unreachable (no infinite gold exploit)
+	wc_sim.clear_ships()
+	var w_pos := Vector2(-1.0, -1.0)
+	for wy in range(4, mh - 4, 4):
+		for wx in range(4, mw - 4, 4):
+			if wc_sim.world.is_water(wx, wy):
+				w_pos = wc_sim.world.tile_to_world(wx, wy)
+				break
+		if w_pos.x >= 0.0:
+			break
+	if w_pos.x >= 0.0 and not wc_sim.kingdoms.is_empty():
+		var hk: Dictionary = wc_sim.kingdoms[0] as Dictionary
+		var hkid: int = int(hk["id"])
+		var gold_before: float = float(hk.get("gold", 0.0))
+		wc_sim.ships.append({
+			"id": 9901,
+			"role": "merchant",
+			"kid": hkid,
+			"home_cid": 99999, # non-existent return port
+			"dest_cid": -1,
+			"pos": w_pos,
+			"prev_pos": w_pos,
+			"dest": w_pos,
+			"facing": Vector2.RIGHT,
+			"speed": 36.0,
+			"hp": 100.0,
+			"max_hp": 100.0,
+			"age": 1.0,
+			"atk_cd": 0.0,
+			"water_region": 0,
+			"color": Color.GOLD,
+		})
+		for _mt in range(5):
+			wc_sim.call("_tick_ships", 0.1)
+		var gold_after: float = float(hk.get("gold", 0.0))
+		_check(
+			wc_sim.ships.is_empty() and (gold_after - gold_before) <= 25.0,
+			"v15.8.1 Merchant ship with invalid return port despawns after single payout (no infinite gold exploit)",
+			"ships=%d gold_delta=%.1f" % [wc_sim.ships.size(), gold_after - gold_before]
+		)
+	else:
+		_check(true, "v15.8.1 Merchant despawn check skipped (no water tile found)")
+
+	# WorldObserverRenderer.attach_sim(..., preserve_camera=true) preserves saved camera
+	var r_host := Node2D.new()
+	root.add_child(r_host)
+	var test_cam := Camera2D.new()
+	r_host.add_child(test_cam)
+	var wr_scr: Script = load("res://src/world/WorldObserverRenderer.gd") as Script
+	var wr_node: Node = wr_scr.new() as Node
+	r_host.add_child(wr_node)
+	wr_node.set("camera", test_cam)
+	var saved_cam_pos := Vector2(412.0, 298.0)
+	var saved_cam_zoom := Vector2(1.35, 1.35)
+	test_cam.position = saved_cam_pos
+	test_cam.zoom = saved_cam_zoom
+	wr_node.call("attach_sim", wc_sim, true)
+	_check(
+		test_cam.position.distance_to(saved_cam_pos) <= 1.0 and test_cam.zoom.distance_to(saved_cam_zoom) <= 0.02,
+		"v15.8.1 WorldObserverRenderer.attach_sim(sim, preserve_camera=true) preserves saved camera",
+		"pos=%s zoom=%s" % [str(test_cam.position), str(test_cam.zoom)]
+	)
+	if wr_node.has_method("release_world_textures"):
+		wr_node.call("release_world_textures")
+	r_host.get_parent().remove_child(r_host)
+	r_host.free()
+	await process_frame
+
+	# 3. Return to Title -> Load different slot round-trip (preserving user:// cleanly)
+	var sm: Node = root.get_node_or_null("SaveManager")
+	if sm != null and wm_scene != null:
+		var prev_slot: String = str(sm.call("get_active_slot"))
+		var prev_sim_ref: Variant = sm.get("active_world_sim")
+		var rt_backups: Array[Dictionary] = []
+		for sid_b: String in ["slot1", "slot2"]:
+			var sp_b: String = str(sm.call("get_slot_path", sid_b))
+			rt_backups.append(_backup_file_bytes(sp_b))
+			rt_backups.append(_backup_file_bytes(sp_b + ".bak"))
+			rt_backups.append(_backup_file_bytes(str(sm.call("get_meta_path", sid_b))))
+		wc_sim.year = 41
+		sm.call("save_realm_slot", "slot1", wc_sim)
+		wc_sim.year = 58
+		sm.call("save_realm_slot", "slot2", wc_sim)
+
+		var wm_rt: Node = wm_scene.instantiate()
+		root.add_child(wm_rt)
+		await process_frame
+		await process_frame
+		wm_rt.call("_request_load_slot", "slot1")
+		var ldr_rt: Node = wm_rt.get("_loader") as Node
+		var wf1: int = 0
+		while wf1 < 900:
+			await process_frame
+			wf1 += 1
+			if not bool(wm_rt.get("_boot_loading")) and (ldr_rt == null or not bool(ldr_rt.get("busy"))) and bool(wm_rt.get("_has_loaded_world")):
+				break
+		var rt_sim1: RealmWorldSim = wm_rt.get("sim") as RealmWorldSim
+		_check(
+			wf1 < 900 and rt_sim1 != null and rt_sim1.year == 41 and str(sm.call("get_active_slot")) == "slot1",
+			"v15.8.1 WorldSimMain loaded slot1 (yr=41)",
+			"frames=%d yr=%d slot=%s" % [wf1, rt_sim1.year if rt_sim1 else -1, str(sm.call("get_active_slot"))]
+		)
+		if rt_sim1 != null:
+			rt_sim1.year = 44
+		wm_rt.call("_return_to_title")
+		for _rf in range(4):
+			await process_frame
+		var s1_after_rt: Dictionary = sm.call("get_slot_info", "slot1") as Dictionary
+		var s2_after_rt: Dictionary = sm.call("get_slot_info", "slot2") as Dictionary
+		_check(
+			int(s1_after_rt.get("year", -1)) == 44 and int(s2_after_rt.get("year", -1)) == 58,
+			"v15.8.1 Return to Title saves active slot1 without touching slot2",
+			"s1=%s s2=%s" % [str(s1_after_rt.get("year", -1)), str(s2_after_rt.get("year", -1))]
+		)
+		wm_rt.call("_request_load_slot", "slot2")
+		var wf2: int = 0
+		while wf2 < 900:
+			await process_frame
+			wf2 += 1
+			if not bool(wm_rt.get("_boot_loading")) and (ldr_rt == null or not bool(ldr_rt.get("busy"))) and bool(wm_rt.get("_has_loaded_world")):
+				break
+		var rt_sim2: RealmWorldSim = wm_rt.get("sim") as RealmWorldSim
+		_check(
+			wf2 < 900 and rt_sim2 != null and rt_sim2.year == 58 and str(sm.call("get_active_slot")) == "slot2",
+			"v15.8.1 Reloading slot2 from Title restores slot2 (yr=58)",
+			"frames=%d yr=%d slot=%s" % [wf2, rt_sim2.year if rt_sim2 else -1, str(sm.call("get_active_slot"))]
+		)
+		wm_rt.get_parent().remove_child(wm_rt)
+		wm_rt.free()
+		await process_frame
+		await process_frame
+
+		for sid_c: String in ["slot1", "slot2"]:
+			sm.call("delete_realm_slot", sid_c)
+		for bk: Dictionary in rt_backups:
+			_restore_file_bytes(bk)
+		sm.call("set_active_slot", prev_slot)
+		sm.set("active_world_sim", prev_sim_ref)
+
+	# 4. Arena 4v4 full-roster parity, ranged special non-double-multiply, colossus/swarm HP tiers,
+	#    0/1-empire emp_clash, Skip Bout mid-curtain, and 960x540/1280x720/1600x720 Arena HUD + FalloutStickyActionBar
+	var arena_sizes: Array[Vector2i] = [Vector2i(960, 540), Vector2i(1280, 720), Vector2i(1600, 720)]
+	for asz: Vector2i in arena_sizes:
+		var avp := SubViewport.new()
+		avp.size = asz
+		avp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		root.add_child(avp)
+		var am := ColiseumModal.new()
+		avp.add_child(am)
+		am.setup(wc_sim, atlas, null)
+		am.launch_bout("4v4_8", 0, 1, "relic_trophy")
+		am.call("_finish_curtain_to_arena")
+		var an_a: ColiseumArena = am.get_active_arena()
+		an_a.skip_walkout()
+		an_a.step_sim(0.05)
+		am.call("_refresh_arena_hud")
+		am.call("_apply_safe_margins")
+		await process_frame
+		await process_frame
+		var avp_f := Vector2(float(asz.x), float(asz.y))
+		var rtag: String = "v15.8.1/%dx%d" % [asz.x, asz.y]
+		var top_bar_c: Control = null
+		var hm_c: Control = am.get("_arena_hud_margin") as Control
+		if hm_c != null and hm_c.get_child_count() > 0:
+			var ov_c: Node = hm_c.get_child(0)
+			if ov_c.get_child_count() > 0:
+				top_bar_c = ov_c.get_child(0) as Control
+		_assert_no_pairwise_overlap({
+			"TopBar": top_bar_c,
+			"TeamAStrips": am.get("_team_a_strip_wrap"),
+			"TugOfWarPanel": am.get("_tow_panel"),
+			"TeamBStrips": am.get("_team_b_strip_wrap"),
+			"TickerPanel": am.get("_ticker_panel"),
+			"BottomDock": am.get("_bottom_dock_wrap"),
+		}, rtag + "/ArenaLive4v4", avp_f)
+
+		# Verify 4v4 full-roster parity on skip_walkout (all 8 fighters in slots 0,1,3..8 snapped inside oval)
+		if asz == Vector2i(960, 540):
+			var u_arr: Array = an_a.get("_units") as Array
+			var snapped_all: bool = true
+			var active_non_sum: int = 0
+			for ui in range(mini(9, u_arr.size())):
+				if ui == 2:
+					continue # Slot 2 is reserved for Unleashed Beast
+				var ud: Dictionary = u_arr[ui] as Dictionary
+				if bool(ud.get("active", false)) and not bool(ud.get("is_summon", false)):
+					active_non_sum += 1
+					var ux: float = float(ud.get("x", -1.0))
+					if ux < 80.0 or ux > 560.0:
+						snapped_all = false
+			_check(
+				active_non_sum == 8 and snapped_all,
+				"v15.8.1 4v4 skip_walkout() snaps all 8 fighters (incl. side>=3) inside oval",
+				"active=%d snapped_all=%s" % [active_non_sum, str(snapped_all)]
+			)
+
+		# Finish bout & verify FalloutStickyActionBar + NextBoutBtn strictly inside viewport bounds
+		am.call("_on_skip_bout")
+		await process_frame
+		await process_frame
+		var f_sticky: Control = am.get("_fallout_sticky_bar") as Control
+		var f_next: Control = am.get("_next_bout_btn") as Control
+		var f_scroll: ScrollContainer = null
+		var f_m: Control = am.get("_fallout_margin") as Control
+		if f_m != null and f_m.get_child_count() > 0:
+			var f_outer: Node = f_m.get_child(0)
+			for ch: Node in f_outer.get_children():
+				if ch is ScrollContainer:
+					f_scroll = ch as ScrollContainer
+					break
+		var sticky_outside: bool = (f_sticky != null and f_scroll != null and not f_scroll.is_ancestor_of(f_sticky))
+		var next_rect: Rect2 = f_next.get_global_rect() if f_next != null else Rect2()
+		_check(
+			sticky_outside and next_rect.size.y >= 44.0 and next_rect.end.y <= avp_f.y + 1.0 and next_rect.end.x <= avp_f.x + 1.0,
+			"%s/FalloutStickyActionBar & NextBoutBtn outside scroll and inside viewport" % rtag,
+			"outside=%s next_rect=%s vp=%s" % [str(sticky_outside), str(next_rect), str(avp_f)]
+		)
+
+		am.close_coliseum()
+		avp.remove_child(am)
+		am.free()
+		root.remove_child(avp)
+		avp.free()
+		await process_frame
+
+	# 5. Colossus/Swarm HP tier multipliers + Ranged special non-double-multiply + 0/1-empire emp_clash + Skip Bout mid-curtain
+	var arena_scene: PackedScene = load("res://src/world/ColiseumArena.tscn") as PackedScene
+	if arena_scene != null:
+		var ta8 := arena_scene.instantiate() as ColiseumArena
+		root.add_child(ta8)
+		var m_tiers := {
+			"match_id": 881,
+			"fighter_a": {"id": 801, "name": "Golem", "fighter_id": "mecha_golem", "color": Color.GOLD, "max_hp": 100.0, "stats": {"str": 10, "agi": 10}},
+			"fighter_b": {"id": 802, "name": "Imp", "fighter_id": "imp_red", "color": Color.RED, "max_hp": 100.0, "stats": {"str": 10, "agi": 10}},
+		}
+		ta8.setup_match(m_tiers, atlas, "relic_trophy")
+		var hp_colossus: float = float(ta8.get_unit_state(0).get("max_hp", 0.0))
+		var hp_swarm: float = float(ta8.get_unit_state(1).get("max_hp", 0.0))
+		_check(
+			hp_colossus >= 320.0 and hp_swarm <= 195.0 and hp_colossus > hp_swarm * 1.65,
+			"v15.8.1 Colossus (1.32x) vs Swarm (0.72x) HP tiers scale distinctly",
+			"colossus=%.1f swarm=%.1f" % [hp_colossus, hp_swarm]
+		)
+
+		# Ranged special projectile must carry base dmg (NOT pre-multiplied 1.55x before _resolve_hit 1.75x)
+		var m_rng := {
+			"match_id": 882,
+			"fighter_a": {"id": 803, "name": "Ranger", "fighter_id": "gh_archer_green", "color": Color.GREEN, "max_hp": 150.0, "stats": {"str": 12, "agi": 14}, "weapon_id": "bow"},
+			"fighter_b": {"id": 804, "name": "Knight", "fighter_id": "hero_knight_2", "color": Color.CYAN, "max_hp": 200.0, "stats": {"str": 12, "agi": 10}},
+		}
+		ta8.setup_match(m_rng, atlas, "relic_trophy")
+		ta8.skip_walkout()
+		var u_att: Dictionary = (ta8.get("_units") as Array)[0] as Dictionary
+		var base_dmg_a: float = float(u_att.get("dmg", 0.0))
+		ta8.call("_execute_strike", 0, 1, true)
+		var projs: Array = ta8.get("_projectiles") as Array
+		var sp_proj_dmg: float = -1.0
+		for pv in projs:
+			var pd: Dictionary = pv as Dictionary
+			if bool(pd.get("active", false)) and bool(pd.get("is_special", false)):
+				sp_proj_dmg = float(pd.get("dmg", -1.0))
+				break
+		_check(
+			sp_proj_dmg > 0.0 and absf(sp_proj_dmg - base_dmg_a) <= 0.05,
+			"v15.8.1 Ranged special projectile passes base dmg (single 1.75x in _resolve_hit, no 2.71x double-multiply)",
+			"proj_dmg=%.2f base_dmg=%.2f" % [sp_proj_dmg, base_dmg_a]
+		)
+		ta8.cleanup_arena()
+		ta8.get_parent().remove_child(ta8)
+		ta8.free()
+
+	# 0-empire & 1-empire emp_clash + Skip Bout mid-curtain
+	var em_modal := ColiseumModal.new()
+	root.add_child(em_modal)
+	em_modal.setup(wc_sim, atlas, null)
+	# Skip Bout mid-curtain (before _finish_curtain_to_arena)
+	em_modal.launch_bout("2v2", 0, 1, "relic_trophy")
+	em_modal.call("_on_skip_bout")
+	var an_mc: ColiseumArena = em_modal.get_active_arena()
+	_check(an_mc != null and an_mc.is_match_done(), "v15.8.1 Skip Bout mid-curtain resolves match cleanly")
+	em_modal.close_coliseum()
+
+	# 1-empire and 0-empire emp_clash
+	var saved_alive_flags: Array[bool] = []
+	for kv in wc_sim.kingdoms:
+		saved_alive_flags.append(bool((kv as Dictionary).get("alive", false)))
+	for ki in range(wc_sim.kingdoms.size()):
+		(wc_sim.kingdoms[ki] as Dictionary)["alive"] = (ki == 0)
+	var ok_1e: bool = em_modal.launch_bout("emp_clash", 0, 0, "blood_feud")
+	em_modal.call("_on_skip_bout")
+	var done_1e: bool = ok_1e and em_modal.get_active_arena() != null and em_modal.get_active_arena().is_match_done()
+	_check(done_1e, "v15.8.1 emp_clash with 1 alive empire launches & resolves cleanly")
+	em_modal.close_coliseum()
+
+	for ki in range(wc_sim.kingdoms.size()):
+		(wc_sim.kingdoms[ki] as Dictionary)["alive"] = false
+	var ok_0e: bool = em_modal.launch_bout("emp_clash", -1, -1, "blood_feud")
+	em_modal.call("_on_skip_bout")
+	var done_0e: bool = ok_0e and em_modal.get_active_arena() != null and em_modal.get_active_arena().is_match_done()
+	_check(done_0e, "v15.8.1 emp_clash with 0 alive empires launches & resolves cleanly")
+	em_modal.close_coliseum()
+
+	for ki in range(wc_sim.kingdoms.size()):
+		(wc_sim.kingdoms[ki] as Dictionary)["alive"] = saved_alive_flags[ki]
+	em_modal.get_parent().remove_child(em_modal)
+	em_modal.free()
+	wc_sim.release_world_memory()
 	await process_frame

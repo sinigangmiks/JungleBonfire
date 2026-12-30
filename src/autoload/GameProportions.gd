@@ -16,9 +16,9 @@ const ARENA_VP_H: int = 360
 # Walkable sand pit geometry (strictly BELOW the low front stone retaining wall!)
 const ARENA_WALL_BASE_Y: float = 186.0
 const ARENA_OVAL_CX: float = 320.0
-const ARENA_OVAL_CY: float = 262.0
-const ARENA_OVAL_RX: float = 258.0
-const ARENA_OVAL_RY: float = 72.0
+const ARENA_OVAL_CY: float = 266.0
+const ARENA_OVAL_RX: float = 248.0
+const ARENA_OVAL_RY: float = 54.0
 
 # ------------------------------------------------------------------------------
 # Single Arena Z-Layer Contract (enforce z_as_relative = false on layer roots!)

@@ -840,16 +840,30 @@ static func _build_weighted_squad(sim: RealmWorldSim, kid: int, team_sz: int, ba
 	var k_race: int = posmod(int(k_dict.get("race", side * 2)), 6)
 	var crest_idx: int = posmod(abs(kid + side * 3), 6)
 	var seed_v: int = maxi(1, abs(kid * 97 + base_off * 31 + side * 53 + 17))
+	var used_agent_ids: Dictionary = {}
 	for si in range(team_sz):
 		seed_v = int((seed_v * 1103515245 + 12345) & 0x7FFFFFFF)
 		var roll01: float = float(seed_v % 1000) / 1000.0
 		var base_e: Dictionary = roster[posmod(base_off + si, roster.size())].duplicate(true) if not roster.is_empty() else _make_synthetic_champion(kid, k_name, k_race, k_col, si + side * 4)
-		# Keep authentic hero names; flavor squad fillers & synthetic fighters via NameGenerator
-		if si > 0 or bool(base_e.get("is_synthetic", false)):
+		var orig_id: int = int(base_e.get("id", -1))
+		var is_dup_agent: bool = (orig_id >= 0 and used_agent_ids.has(orig_id))
+		if orig_id >= 0:
+			used_agent_ids[orig_id] = true
+		var is_synth_or_dup: bool = bool(base_e.get("is_synthetic", false)) or is_dup_agent
+		if is_dup_agent:
+			# Prevent cloning the same living agent ID across multiple squad slots (kills/wins/relics must not collide)
+			base_e["id"] = -1
+			base_e["relic_id"] = -1
+			base_e["arena_wins"] = 0
+			base_e["arena_losses"] = 0
+			base_e["is_synthetic"] = true
+			base_e["title"] = "Warband Fighter"
+		# Preserve real living heroes' authentic fighter_id & name; flavor synthetic/duplicate fillers via tradition pool
+		if is_synth_or_dup:
 			var w_fid: String = pick_weighted_fighter_for_tradition(str(trad["id"]), roll01, si + base_off + side * 5)
 			base_e["fighter_id"] = w_fid
 			var arch_id: String = str(pick_archetype(base_e)["id"])
-			if bool(base_e.get("is_synthetic", false)) or str(base_e.get("name", "")).contains("Champion") or used_names.has(str(base_e.get("name", ""))):
+			if bool(base_e.get("is_synthetic", false)) or is_dup_agent or str(base_e.get("name", "")).contains("Champion") or used_names.has(str(base_e.get("name", ""))):
 				base_e["name"] = NameGenerator.make_gladiator_name(str(trad["id"]), arch_id, abs(kid * 7 + si * 13 + base_off + side * 19), used_names)
 		else:
 			used_names[str(base_e.get("name", ""))] = true
@@ -953,7 +967,7 @@ static func build_bracket(
 	}
 
 
-static func advance_bracket(bracket: Dictionary, winner_side: int) -> Dictionary:
+static func advance_bracket(bracket: Dictionary, winner_side: int, winner_mvp: Dictionary = {}, loser_mvp: Dictionary = {}, is_lethal_bout: bool = false) -> Dictionary:
 	if bracket.is_empty() or bool(bracket.get("completed", false)):
 		return bracket
 	var matches: Array = bracket.get("matches", []) as Array
@@ -965,6 +979,29 @@ static func advance_bracket(bracket: Dictionary, winner_side: int) -> Dictionary
 	var side: int = 0 if winner_side == 0 else 1
 	var cur_match: Dictionary = matches[cur_idx] as Dictionary
 	cur_match["winner_side"] = side
+	if not winner_mvp.is_empty():
+		var win_key: String = "fighter_a" if side == 0 else "fighter_b"
+		var w_team_key: String = "team_a" if side == 0 else "team_b"
+		cur_match[win_key] = winner_mvp.duplicate(true)
+		var wt_var: Variant = cur_match.get(w_team_key, null)
+		if wt_var is Array:
+			var wt: Array = (wt_var as Array).duplicate(true)
+			var mvp_id: int = int(winner_mvp.get("id", -1))
+			var mvp_name: String = str(winner_mvp.get("name", ""))
+			var found_idx: int = -1
+			for wi in range(wt.size()):
+				var wd: Dictionary = wt[wi] as Dictionary
+				if (mvp_id >= 0 and int(wd.get("id", -1)) == mvp_id) or (mvp_id < 0 and str(wd.get("name", "")) == mvp_name):
+					found_idx = wi
+					break
+			# Promote surviving MVP to slot 0 so dead captains never lead the next tournament round
+			if found_idx > 0:
+				var mvp_entry: Dictionary = wt[found_idx] as Dictionary
+				wt.remove_at(found_idx)
+				wt.push_front(mvp_entry)
+				cur_match[w_team_key] = wt
+	if is_lethal_bout and not loser_mvp.is_empty():
+		cur_match["loser_mvp"] = loser_mvp.duplicate(true)
 	matches[cur_idx] = cur_match
 
 	var cur_round: int = int(bracket.get("current_round", 0))
@@ -1046,13 +1083,22 @@ static func build_result_payload(
 	match_data: Dictionary,
 	stake_id: String,
 	winner_side: int,
-	sim: RealmWorldSim
+	sim: RealmWorldSim,
+	summary: Dictionary = {}
 ) -> Dictionary:
 	var stake: Dictionary = get_stake_def(stake_id)
 	var fa: Dictionary = match_data.get("fighter_a", {}) as Dictionary
 	var fb: Dictionary = match_data.get("fighter_b", {}) as Dictionary
 	var winner: Dictionary = fa if winner_side == 0 else fb
 	var loser: Dictionary = fb if winner_side == 0 else fa
+	# Use actual match MVP on winner/loser sides when available (so team cups credit & kill the real combatants!)
+	if not summary.is_empty():
+		var sw_var: Variant = summary.get("winner", null)
+		if sw_var is Dictionary and not (sw_var as Dictionary).is_empty():
+			winner = sw_var as Dictionary
+		var sl_var: Variant = summary.get("loser", null)
+		if sl_var is Dictionary and not (sl_var as Dictionary).is_empty():
+			loser = sl_var as Dictionary
 
 	var winner_id: int = int(winner.get("id", -1))
 	var loser_id: int = int(loser.get("id", -1))
@@ -1072,6 +1118,7 @@ static func build_result_payload(
 					relic_stake_id = int(r.get("id", -1))
 					break
 
+	var is_team_bout: bool = int(match_data.get("team_size", 1)) > 1
 	return {
 		"winner_id": winner_id,
 		"loser_id": loser_id,
@@ -1082,6 +1129,9 @@ static func build_result_payload(
 		"morale_swing": float(stake.get("morale_swing", 12.0)),
 		"relic_stake_id": relic_stake_id,
 		"mode": str(match_data.get("mode", stake["id"])),
+		"team_size": int(match_data.get("team_size", 1)),
+		"winner_team_name": str(match_data.get("team_name_a" if winner_side == 0 else "team_name_b", "")) if is_team_bout else "",
+		"loser_team_name": str(match_data.get("team_name_b" if winner_side == 0 else "team_name_a", "")) if is_team_bout else "",
 		"devotion_delta": float(stake.get("devotion_delta", 0.0)),
 		"dread_delta": float(stake.get("dread_delta", 0.0)),
 		"injury": float(stake.get("injury", 0.0)),

@@ -1,10 +1,11 @@
 class_name UpdateModal
 extends Control
 
-## Living Realms v13.0.0 — Aetherial Glass Update Modal.
+## Living Realms v15.8.1 — Unified Medieval 9-Slice Update Modal.
 
 signal closed
 
+@onready var _dimmer: ColorRect = $Dimmer
 @onready var _panel: PanelContainer = $Center/Panel
 @onready var _title_label: Label = $Center/Panel/Margin/VBox/HeaderRow/TitleLabel
 @onready var _status_badge: Label = $Center/Panel/Margin/VBox/HeaderRow/StatusBadge
@@ -24,11 +25,16 @@ signal closed
 
 var _pending_apk_url: String = ""
 var _is_checking: bool = false
+var _modal_open: bool = false
 var _fade_tw: Tween = null
 
 
 func _ready() -> void:
 	_apply_styles()
+	_apply_responsive_layout()
+	var vp: Viewport = get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_apply_responsive_layout):
+		vp.size_changed.connect(_apply_responsive_layout)
 	_current_version_label.text = "v%s" % GameConstants.APP_VERSION
 
 	_retry_button.pressed.connect(_on_retry_pressed)
@@ -46,11 +52,29 @@ func _ready() -> void:
 			Updater.check_failed.connect(_on_check_failed)
 
 
+func _apply_responsive_layout() -> void:
+	var vp: Viewport = get_viewport()
+	if vp == null or _panel == null:
+		return
+	var vp_sz: Vector2 = vp.get_visible_rect().size
+	if vp_sz.x <= 1.0 or vp_sz.y <= 1.0:
+		return
+	var w: float = clampf(vp_sz.x - 32.0, 320.0, 620.0)
+	var h: float = clampf(vp_sz.y - 32.0, 300.0, 440.0)
+	_panel.custom_minimum_size = Vector2(w, h)
+
+
 func open_modal(trigger_check: bool = false) -> void:
 	if _fade_tw != null and is_instance_valid(_fade_tw):
 		_fade_tw.kill()
 		_fade_tw = null
+	_modal_open = true
+	_apply_responsive_layout()
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	if _dimmer != null:
+		_dimmer.mouse_filter = Control.MOUSE_FILTER_STOP
+	if _panel != null:
+		_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	visible = true
 	modulate.a = 0.0
 	_fade_tw = create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
@@ -64,7 +88,12 @@ func close_modal() -> void:
 	if _fade_tw != null and is_instance_valid(_fade_tw):
 		_fade_tw.kill()
 		_fade_tw = null
+	_modal_open = false
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if _dimmer != null:
+		_dimmer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if _panel != null:
+		_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if not is_inside_tree():
 		visible = false
 		modulate.a = 1.0
@@ -83,7 +112,8 @@ func close_modal() -> void:
 func _on_check_started() -> void:
 	_is_checking = true
 	_pending_apk_url = ""
-	visible = true
+	if _modal_open:
+		visible = true
 	_title_label.text = "Checking for Updates..."
 	_status_badge.text = "CHECKING"
 	_status_badge.modulate = PixelTheme.COL_AMBER
@@ -106,7 +136,8 @@ func _on_update_available(info: Dictionary) -> void:
 	var apk_name: String = str(info.get("apk_name", "update.apk"))
 	_pending_apk_url = str(info.get("apk_url", ""))
 
-	visible = true
+	if _modal_open:
+		visible = true
 	_title_label.text = "Update Available"
 	_status_badge.text = "NEW BUILD"
 	_status_badge.modulate = PixelTheme.COL_EMERALD
@@ -126,7 +157,8 @@ func _on_update_available(info: Dictionary) -> void:
 func _on_up_to_date(current_version: String) -> void:
 	_is_checking = false
 	_pending_apk_url = ""
-	visible = true
+	if _modal_open:
+		visible = true
 	_title_label.text = "Up to Date"
 	_status_badge.text = "CURRENT"
 	_status_badge.modulate = PixelTheme.COL_EMERALD
@@ -145,7 +177,8 @@ func _on_up_to_date(current_version: String) -> void:
 func _on_check_failed(error_message: String) -> void:
 	_is_checking = false
 	_pending_apk_url = ""
-	visible = true
+	if _modal_open:
+		visible = true
 	_title_label.text = "Update Check Failed"
 	_status_badge.text = "ERROR"
 	_status_badge.modulate = PixelTheme.COL_CRIMSON
@@ -214,7 +247,5 @@ func _apply_styles() -> void:
 	_status_label.add_theme_color_override("font_color", UITheme.COL_TEXT_MUTED)
 
 	UITheme.style_button(_update_now_button, "primary", UITheme.FONT_BUTTON, UITheme.BTN_CTA_H)
-	_update_now_button.add_theme_font_override("font", PixelTheme.get_body_font_semi())
 	for btn: Button in [_retry_button, _later_button]:
 		UITheme.style_button(btn, "secondary", UITheme.FONT_BUTTON, UITheme.BTN_MIN_H)
-		btn.add_theme_font_override("font", PixelTheme.get_body_font_semi())

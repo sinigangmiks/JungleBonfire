@@ -1142,8 +1142,9 @@ func get_banner_tex(kid: int, col: Color) -> ImageTexture:
 		var cached: Dictionary = _banner_cache[kid]
 		if (cached["col"] as Color).is_equal_approx(col):
 			return cached["tex"] as ImageTexture
-	if _banner_cache.size() >= 64:
-		_banner_cache.clear()
+	if _banner_cache.size() >= 128:
+		var oldest_k: Variant = _banner_cache.keys()[0]
+		_banner_cache.erase(oldest_k)
 	var im := Image.create(10, 16, false, Image.FORMAT_RGBA8)
 	im.fill(Color(0, 0, 0, 0))
 	for y in range(2, 15):
@@ -1380,7 +1381,7 @@ func _load_v153_atlases() -> void:
 			_anims[wkey] = {
 				"rows": rows_arr,
 				"fps": 6.0 if wkey.ends_with("_idle") else 9.0,
-				"size": Vector2(cw, ch),
+				"size": int(cw),
 				"row_count": w_rows,
 				"dir_mode": 2,
 			}
@@ -1479,14 +1480,15 @@ func _load_v154_atlases() -> void:
 		_v157_vfx_tex = _load_tex("arena_kitbash/v157_vfx_atlas.png")
 		_v157_vfx_meta = _read_json_dict("res://assets/arena_kitbash/v157_vfx_atlas.json")
 		_v157_vfx_clips_cache.clear()
-		var vclips: Dictionary = _v157_vfx_meta.get("clips", {}) as Dictionary
-		for vk in vclips.keys():
-			var cd: Dictionary = vclips[vk] as Dictionary
-			var vat := AtlasTexture.new()
-			vat.atlas = _v157_vfx_tex
-			vat.region = Rect2(float(cd["x"]), float(cd["y"]), float(cd["w"]), float(cd["h"]))
-			vat.filter_clip = true
-			_v157_vfx_clips_cache[str(vk)] = vat
+		if _v157_vfx_tex != null:
+			var vclips: Dictionary = _v157_vfx_meta.get("clips", {}) as Dictionary
+			for vk in vclips.keys():
+				var cd: Dictionary = vclips[vk] as Dictionary
+				var vat := AtlasTexture.new()
+				vat.atlas = _v157_vfx_tex
+				vat.region = Rect2(float(cd["x"]), float(cd["y"]), float(cd["w"]), float(cd["h"]))
+				vat.filter_clip = true
+				_v157_vfx_clips_cache[str(vk)] = vat
 
 
 func get_v154_fighter_page_tex(page_idx: int) -> Texture2D:

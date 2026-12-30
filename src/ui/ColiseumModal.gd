@@ -78,6 +78,7 @@ var _bottom_dock_wrap: HBoxContainer = null
 var _fallout_view: Control = null
 var _fallout_margin: MarginContainer = null
 var _fallout_panel: PanelContainer = null
+var _fallout_sticky_bar: PanelContainer = null
 
 # Lobby widgets
 var _mode_btns: Dictionary = {}
@@ -118,7 +119,16 @@ var _hud_b_hp_lbl: Label = null
 var _hud_b_fury: ProgressBar = null
 var _graphics_quality: int = 1
 var _round_lbl: Label = null
+var _round_lbl_sd_state: int = -1
 var _base_round_text: String = "1v1 DUEL"
+var _hp_fill_hi: StyleBoxFlat = null
+var _hp_fill_mid: StyleBoxFlat = null
+var _hp_fill_lo: StyleBoxFlat = null
+var _hud_a_hp_tier: int = -1
+var _hud_b_hp_tier: int = -1
+var _ladder_box_active: StyleBoxFlat = null
+var _ladder_box_idle: StyleBoxFlat = null
+var _ladder_box_tbd: StyleBoxFlat = null
 var _team_a_strip_wrap: VBoxContainer = null
 var _team_b_strip_wrap: VBoxContainer = null
 var _team_a_strips: Array[Dictionary] = []
@@ -386,7 +396,7 @@ func launch_bout(mode: String, kid_a: int, kid_b: int, stake_id: String, hero_of
 		var parts: PackedStringArray = norm_mode.split("_")
 		var t_sz: int = int(parts[0].left(1))
 		var c_slots: int = int(parts[1])
-		_bracket = ColiseumSystem.build_team_bracket(_sim, t_sz, c_slots, seeds, _selected_stake, hero_off_a + hero_off_b)
+		_bracket = ColiseumSystem.build_team_bracket(_sim, t_sz, c_slots, seeds, _selected_stake, hero_off_a)
 	elif norm_mode in ["2v2", "3v3", "4v4", "emp_clash"]:
 		var tm: Dictionary = ColiseumSystem.build_team_match(_sim, norm_mode, kid_a, kid_b, _selected_stake, hero_off_a, hero_off_b)
 		_bracket = {
@@ -478,6 +488,9 @@ func _start_current_bracket_match() -> bool:
 
 	_arena_node.set_graphics_quality(_graphics_quality)
 	_arena_node.set_shake_mult(_shake_mult)
+	var vp_cur: Viewport = get_viewport()
+	var vp_sz_cur: Vector2 = size if (size.x > 1.0 and size.y > 1.0) else (vp_cur.get_visible_rect().size if vp_cur != null else Vector2(1280.0, 720.0))
+	_arena_node.set_viewport_aspect(vp_sz_cur.x / maxf(1.0, vp_sz_cur.y))
 	var cur_r_gf: int = int(_bracket.get("current_round", 0)) + 1
 	var tot_r_gf: int = maxi(1, int(_bracket.get("rounds", 1)))
 	var is_gf: bool = (tot_r_gf > 1 and cur_r_gf == tot_r_gf)
@@ -571,6 +584,12 @@ func _ensure_built() -> void:
 		return
 	_built = true
 	theme = PixelTheme.build_atlas_theme()
+	_hp_fill_hi = PixelTheme.make_bar_fill(PixelTheme.COL_EMERALD)
+	_hp_fill_mid = PixelTheme.make_bar_fill(PixelTheme.COL_AMBER)
+	_hp_fill_lo = PixelTheme.make_bar_fill(PixelTheme.COL_CRIMSON)
+	_ladder_box_active = PixelTheme.make_glass_panel(4, Color(0.14, 0.095, 0.05, 0.94), PixelTheme.COL_BORDER_GOLD, 0, 6.0, 2.0)
+	_ladder_box_idle = PixelTheme.make_glass_panel(4, Color(0.07, 0.05, 0.036, 0.90), PixelTheme.COL_BORDER_SUBTLE, 0, 6.0, 2.0)
+	_ladder_box_tbd = PixelTheme.make_glass_panel(4, Color(0.06, 0.045, 0.032, 0.72), PixelTheme.COL_BORDER_SUBTLE, 0, 6.0, 2.0)
 
 	# Detached ArenaSubViewport (live direct child of ColiseumModal, NOT inside SubViewportContainer)
 	_sub_vp = SubViewport.new()
@@ -677,6 +696,8 @@ func _apply_safe_margins() -> void:
 	if _fallout_panel != null:
 		_fallout_panel.custom_minimum_size = Vector2(minf(usable_w, MAX_FALLOUT_W), 0.0)
 	var arena_usable_w: float = maxf(480.0, vp_sz.x - float(a_l + a_r))
+	if _arena_node != null and is_instance_valid(_arena_node):
+		_arena_node.set_viewport_aspect(vp_sz.x / maxf(1.0, vp_sz.y))
 	if _bottom_dock_wrap != null:
 		_bottom_dock_wrap.custom_minimum_size = Vector2(minf(arena_usable_w, MAX_DOCK_W), 48.0)
 	if _walkout_bar != null:
@@ -1616,17 +1637,7 @@ func _populate_ladder_widget(pool: Dictionary, bracket: Dictionary) -> void:
 				else:
 					la.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT if is_act else PixelTheme.COL_TEXT)
 					lb.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT if is_act else PixelTheme.COL_TEXT)
-				box.add_theme_stylebox_override(
-					"panel",
-					PixelTheme.make_glass_panel(
-						4,
-						Color(0.14, 0.095, 0.05, 0.94) if is_act else Color(0.07, 0.05, 0.036, 0.90),
-						PixelTheme.COL_BORDER_GOLD if is_act else PixelTheme.COL_BORDER_SUBTLE,
-						0,
-						6.0,
-						2.0
-					)
-				)
+				box.add_theme_stylebox_override("panel", _ladder_box_active if is_act else _ladder_box_idle)
 			else:
 				if tot_rounds >= 3 and ci == 1:
 					la.text = "Winner Q%d" % (si * 2 + 1)
@@ -1639,7 +1650,7 @@ func _populate_ladder_widget(pool: Dictionary, bracket: Dictionary) -> void:
 					lb.text = "Winner R%d-%d" % [ci, si * 2 + 2]
 				la.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 				lb.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
-				box.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(4, Color(0.06, 0.045, 0.032, 0.72), PixelTheme.COL_BORDER_SUBTLE, 0, 6.0, 2.0))
+				box.add_theme_stylebox_override("panel", _ladder_box_tbd)
 
 
 # ------------------------------------------------------------------------------
@@ -1657,13 +1668,20 @@ func _build_fallout_view() -> void:
 	_fallout_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_fallout_view.add_child(_fallout_margin)
 
+	var fallout_outer_vb := VBoxContainer.new()
+	fallout_outer_vb.name = "FalloutOuterVBox"
+	fallout_outer_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fallout_outer_vb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	fallout_outer_vb.add_theme_constant_override("separation", 8)
+	_fallout_margin.add_child(fallout_outer_vb)
+
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	scroll.scroll_deadzone = 12
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_fallout_margin.add_child(scroll)
+	fallout_outer_vb.add_child(scroll)
 
 	var center := CenterContainer.new()
 	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1770,24 +1788,32 @@ func _build_fallout_view() -> void:
 	_fallout_countdown_lbl.add_theme_color_override("font_color", PixelTheme.COL_AMBER)
 	fv.add_child(_fallout_countdown_lbl)
 
+	# Sticky footer strictly OUTSIDE ScrollContainer so primary CTAs stay reachable on 960x540!
+	_fallout_sticky_bar = PanelContainer.new()
+	_fallout_sticky_bar.name = "FalloutStickyActionBar"
+	_fallout_sticky_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_fallout_sticky_bar.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(10, Color(0.06, 0.04, 0.026, 0.94), PixelTheme.COL_BORDER_GLASS, 4, 12.0, 8.0))
+	fallout_outer_vb.add_child(_fallout_sticky_bar)
+
 	var btn_row := HBoxContainer.new()
 	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	btn_row.add_theme_constant_override("separation", 8)
-	fv.add_child(btn_row)
+	_fallout_sticky_bar.add_child(btn_row)
 
-	_next_bout_btn = _make_btn("Next Bout Now", 158.0, 50.0, true, 14)
+	_next_bout_btn = _make_btn("Next Bout Now", 158.0, 48.0, true, 14)
+	_next_bout_btn.name = "NextBoutBtn"
 	_next_bout_btn.pressed.connect(_on_next_bout_pressed)
 	btn_row.add_child(_next_bout_btn)
 
-	_pause_stats_btn = _make_btn("Pause / Fight Stats", 164.0, 50.0, false, 13)
+	_pause_stats_btn = _make_btn("Pause / Fight Stats", 164.0, 48.0, false, 13)
 	_pause_stats_btn.pressed.connect(_on_pause_stats_pressed)
 	btn_row.add_child(_pause_stats_btn)
 
-	var lobby_btn: Button = _make_btn("New Match", 118.0, 50.0, false, 13)
+	var lobby_btn: Button = _make_btn("New Match", 118.0, 48.0, false, 13)
 	lobby_btn.pressed.connect(open_lobby)
 	btn_row.add_child(lobby_btn)
 
-	var ret_btn: Button = _make_btn("Return to Realm", 150.0, 50.0, false, 13)
+	var ret_btn: Button = _make_btn("Return to Realm", 150.0, 48.0, false, 13)
 	ret_btn.pressed.connect(close_coliseum)
 	btn_row.add_child(ret_btn)
 	_fallout_view.visible = false
@@ -1802,6 +1828,7 @@ func _build_curtain_view() -> void:
 	_curtain_view.gui_input.connect(func(ev: InputEvent) -> void:
 		if _curtain_active and ((ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed) or (ev is InputEventScreenTouch and (ev as InputEventScreenTouch).pressed)):
 			_finish_curtain_to_arena()
+			_curtain_view.accept_event()
 	)
 	add_child(_curtain_view)
 
@@ -1892,6 +1919,7 @@ func _build_curtain_view() -> void:
 				if _arena_node != null and is_instance_valid(_arena_node):
 					_arena_node.skip_walkout()
 				_walkout_bar.visible = false
+				_walkout_bar.accept_event()
 		)
 		_arena_view.add_child(_walkout_bar)
 
@@ -2111,6 +2139,9 @@ func _prepare_arena_hud() -> void:
 		_base_round_text = "ROUND %d/%d" % [cur_r, tot_r]
 	_round_lbl.text = _base_round_text
 	_round_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
+	_round_lbl_sd_state = 0
+	_hud_a_hp_tier = -1
+	_hud_b_hp_tier = -1
 	_speed_btn.text = "%.0fx" % _speed_mult
 	_target_btn.text = "Target: A" if _target_side == 0 else "Target: B"
 	_refresh_hazard_highlights()
@@ -2149,8 +2180,14 @@ func _refresh_arena_hud() -> void:
 	_hud_b_hp.max_value = float(b_max_i)
 	_hud_b_hp.value = float(b_hp_i)
 	_hud_b_hp_lbl.text = "%d / %d" % [b_hp_i, b_max_i]
-	_hud_a_hp.add_theme_stylebox_override("fill", PixelTheme.make_bar_fill(_hp_color(float(a_hp_i) / float(a_max_i))))
-	_hud_b_hp.add_theme_stylebox_override("fill", PixelTheme.make_bar_fill(_hp_color(float(b_hp_i) / float(b_max_i))))
+	var tier_a: int = _hp_tier(float(a_hp_i) / float(a_max_i))
+	if tier_a != _hud_a_hp_tier:
+		_hud_a_hp_tier = tier_a
+		_hud_a_hp.add_theme_stylebox_override("fill", _hp_fill_for_tier(tier_a))
+	var tier_b: int = _hp_tier(float(b_hp_i) / float(b_max_i))
+	if tier_b != _hud_b_hp_tier:
+		_hud_b_hp_tier = tier_b
+		_hud_b_hp.add_theme_stylebox_override("fill", _hp_fill_for_tier(tier_b))
 	if _hud_a_fury != null:
 		_hud_a_fury.value = float(st.get("a_fury", 0.0))
 	if _hud_b_fury != null:
@@ -2191,12 +2228,15 @@ func _refresh_arena_hud() -> void:
 	var secs: int = maxi(0, int(floor(float(st.get("timer", 0.0)))))
 	_timer_lbl.text = "%02d:%02d" % [secs / 60, secs % 60]
 	if _round_lbl != null:
-		if bool(st.get("sudden_death", false)):
-			_round_lbl.text = "SUDDEN DEATH"
-			_round_lbl.add_theme_color_override("font_color", Color(1.0, 0.34, 0.28))
-		else:
-			_round_lbl.text = _base_round_text
-			_round_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
+		var sd_state: int = 1 if bool(st.get("sudden_death", false)) else 0
+		if sd_state != _round_lbl_sd_state:
+			_round_lbl_sd_state = sd_state
+			if sd_state == 1:
+				_round_lbl.text = "SUDDEN DEATH"
+				_round_lbl.add_theme_color_override("font_color", Color(1.0, 0.34, 0.28))
+			else:
+				_round_lbl.text = _base_round_text
+				_round_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
 
 
 func _build_team_strips(parent: HBoxContainer, is_left: bool, out_arr: Array[Dictionary]) -> VBoxContainer:
@@ -2231,14 +2271,14 @@ func _build_team_strips(parent: HBoxContainer, is_left: bool, out_arr: Array[Dic
 		bar.show_percentage = false
 		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		bar.add_theme_stylebox_override("background", PixelTheme.make_bar_bg())
-		bar.add_theme_stylebox_override("fill", PixelTheme.make_bar_fill(PixelTheme.COL_EMERALD))
+		bar.add_theme_stylebox_override("fill", _hp_fill_hi)
 		if is_left:
 			row.add_child(nm)
 			row.add_child(bar)
 		else:
 			row.add_child(bar)
 			row.add_child(nm)
-		out_arr.append({"box": box, "name": nm, "bar": bar})
+		out_arr.append({"box": box, "name": nm, "bar": bar, "hp_tier": 2})
 	return vb
 
 
@@ -2268,7 +2308,26 @@ func _update_team_strips(list: Array, wrap: VBoxContainer, pool: Array[Dictionar
 		var hp: float = maxf(0.0, float(td.get("hp", 0.0)))
 		bar.max_value = mx
 		bar.value = hp
-		bar.add_theme_stylebox_override("fill", PixelTheme.make_bar_fill(_hp_color(hp / mx)))
+		var s_tier: int = _hp_tier(hp / mx)
+		if s_tier != int(slot.get("hp_tier", -1)):
+			slot["hp_tier"] = s_tier
+			bar.add_theme_stylebox_override("fill", _hp_fill_for_tier(s_tier))
+
+
+func _hp_tier(ratio: float) -> int:
+	if ratio > 0.55:
+		return 2
+	if ratio > 0.25:
+		return 1
+	return 0
+
+
+func _hp_fill_for_tier(tier: int) -> StyleBoxFlat:
+	if tier == 2:
+		return _hp_fill_hi
+	if tier == 1:
+		return _hp_fill_mid
+	return _hp_fill_lo
 
 
 func _hp_color(ratio: float) -> Color:
@@ -2315,6 +2374,11 @@ func _on_cycle_hero(side: int, delta: int) -> void:
 		_hero_offset_a = posmod(_hero_offset_a + delta, roster.size())
 	else:
 		_hero_offset_b = posmod(_hero_offset_b + delta, roster.size())
+	# Explicitly preserve manual hero pick when user cycles heroes!
+	if _draft_mode != "manual":
+		_draft_mode = "manual"
+		_update_draft_btn_label()
+		draft_mode_changed.emit(_draft_mode)
 	_play_sfx("tap")
 	_refresh_lobby()
 
@@ -2442,10 +2506,7 @@ func _on_skip_bout() -> void:
 	if _arena_node == null or not is_instance_valid(_arena_node):
 		return
 	_play_sfx("tap")
-	var guard: int = 0
-	while not _arena_node.is_match_done() and guard < 2400:
-		_arena_node.step_sim(0.05)
-		guard += 1
+	_arena_node.fast_forward_to_finish(2400)
 
 
 func _on_arena_intervention(_kind: String, _info: Dictionary) -> void:
@@ -2479,9 +2540,11 @@ func _on_arena_sfx_event(sfx_key: String, world_x: float, vol_db: float) -> void
 func _on_arena_match_finished(summary: Dictionary) -> void:
 	var w_side: int = int(summary.get("winner_side", 0))
 	var stake_id: String = str(_active_match.get("stake_id", _selected_stake))
-	var payload: Dictionary = ColiseumSystem.build_result_payload(_active_match, stake_id, w_side, _sim)
+	var payload: Dictionary = ColiseumSystem.build_result_payload(_active_match, stake_id, w_side, _sim, summary)
 	var result: Dictionary = ColiseumSystem.apply_match_fallout(_sim, payload)
-	_bracket = ColiseumSystem.advance_bracket(_bracket, w_side)
+	var win_mvp: Dictionary = summary.get("winner", {}) as Dictionary
+	var lose_mvp: Dictionary = summary.get("loser", {}) as Dictionary
+	_bracket = ColiseumSystem.advance_bracket(_bracket, w_side, win_mvp, lose_mvp, bool(payload.get("lethal", false)))
 	_last_results.append(result)
 	_last_fallout_summary = summary.duplicate(true)
 	_last_fallout_result = result.duplicate(true)
@@ -2510,7 +2573,12 @@ func _populate_fallout_view(summary: Dictionary, payload: Dictionary, result: Di
 	var loser: Dictionary = summary.get("loser", {}) as Dictionary
 	if _atlas != null:
 		_fallout_port.texture = _atlas.get_arena_portrait_tex(str(winner.get("fighter_id", "hero_knight_1")))
-	_fallout_winner_lbl.text = "VICTOR: %s (%s)" % [str(winner.get("name", "Champion")), str(winner.get("kingdom_name", "Empire"))]
+	var w_team_nm: String = str(payload.get("winner_team_name", ""))
+	var l_team_nm: String = str(payload.get("loser_team_name", ""))
+	if not w_team_nm.is_empty():
+		_fallout_winner_lbl.text = "VICTOR: %s (MVP: %s)" % [w_team_nm, str(winner.get("name", "Champion"))]
+	else:
+		_fallout_winner_lbl.text = "VICTOR: %s (%s)" % [str(winner.get("name", "Champion")), str(winner.get("kingdom_name", "Empire"))]
 
 	var ko_tag: String = "LETHAL K.O." if bool(payload.get("lethal", false)) else "PIT VICTORY"
 	var dur: float = float(summary.get("duration_sec", 0.0))
@@ -2528,9 +2596,9 @@ func _populate_fallout_view(summary: Dictionary, payload: Dictionary, result: Di
 		"war":
 			diplo_txt = "War Declared"
 	var relic_txt: String = "Relic Claimed!" if int(payload.get("relic_stake_id", -1)) >= 0 else "None"
-	_fallout_details_lbl.text = "Defeated: %s (%s)\nGold Wager: %dg  ·  Morale Swing: %.0f  ·  Devotion: %+.0f  ·  Dread: %+.0f\nRelic Trophy: %s  ·  Diplomacy: %s" % [
-		str(loser.get("name", "Rival")),
-		str(loser.get("kingdom_name", "Empire")),
+	var defeated_str: String = ("%s (%s)" % [l_team_nm, str(loser.get("name", "Rival"))]) if not l_team_nm.is_empty() else ("%s (%s)" % [str(loser.get("name", "Rival")), str(loser.get("kingdom_name", "Empire"))])
+	_fallout_details_lbl.text = "Defeated: %s\nGold Wager: %dg  ·  Morale Swing: %.0f  ·  Devotion: %+.0f  ·  Dread: %+.0f\nRelic Trophy: %s  ·  Diplomacy: %s" % [
+		defeated_str,
 		int(payload.get("wager_gold", 0)),
 		float(payload.get("morale_swing", 0.0)),
 		float(payload.get("devotion_delta", 0.0)),
@@ -2627,7 +2695,10 @@ func _refresh_countdown_label() -> void:
 	if _fallout_countdown_lbl == null:
 		return
 	if _auto_next_paused:
-		_fallout_countdown_lbl.text = "Countdown paused — inspect stats or tap Next Bout Now"
+		if _next_bout_btn != null and not _next_bout_btn.visible:
+			_fallout_countdown_lbl.text = "Tournament complete — inspect stats or start a New Match"
+		else:
+			_fallout_countdown_lbl.text = "Countdown paused — inspect stats or tap Next Bout Now"
 	elif _auto_next_active:
 		var lbl: String = "next duel" if bool(_bracket.get("completed", true)) else "next bout"
 		_fallout_countdown_lbl.text = "Auto-starting %s in %.1fs..." % [lbl, _auto_next_remaining]

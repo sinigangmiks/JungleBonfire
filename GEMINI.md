@@ -40,3 +40,10 @@ Never touch any other directory under `MyApps`.
   4. `python tools/audit_project.py` (must exit `0`)
 - Commit locally once all checks pass; tag/push only when explicitly releasing.
 - After pushing any release tag, always wait for the GitHub Actions APK workflow to finish and report the final status, APK size, and download URL before ending the turn.
+
+## Audit-Derived Stability & Performance Invariants (v15.8.1)
+- **Production `project.godot` Hygiene:** Never commit local MCP autoloads or `[editor_plugins]` entries referencing `addons/godot_antigravity_mcp` when `addons/*` is excluded in `export_presets.cfg`. Keep local editor bridges untracked.
+- **Modal Scrim & Title Z-Order:** Always place `TitleOverlay` before `ModalScrim`/modals in scene order (and call `move_to_front()` when opening), and run `_sync_modal_scrim()` both immediately when a modal begins closing (excluding `_closing_panels`) and inside `tw.finished` so full-rect scrims can never deadlock input.
+- **Zero-Alloc `_process`/`_draw` & Sim Hot Loops:** Never allocate `StyleBoxFlat.new()` or `PackedVector2Array` per frame in `_process`/`_draw`; cache tier StyleBoxes and unit point buffers. Avoid `"%d_%d"` string keys inside simulation hot loops (use packed integer keys internally while keeping string serialization for `v7` save compatibility).
+- **Non-Square Map Math:** Never assume square maps (`maxi(map_w, map_h)^2`) in grid bounds checks, resamplers, or Y clamps. Always read and validate `map_w` and `map_h` (`world_w_px` / `world_h_px`) separately.
+- **Multi-Resolution OOB Layout Testing:** In `tools/smoke_test.gd`, always pair overlap checks with strict viewport bounds checks (`pos >= -1`, `end <= vp + 1`) across `960x540`, `1280x720`, and `1600x720` (with cutout insets) covering World HUD, drawers, Title modals, `UpdateModal`, Arena Live 4v4 HUD, and Fallout sticky CTAs.

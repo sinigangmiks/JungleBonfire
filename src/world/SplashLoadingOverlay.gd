@@ -1,21 +1,28 @@
 class_name SplashLoadingOverlay
 extends CanvasLayer
 
-## Living Realms v15.8.0 — Cinematic Animated Loading Overlay.
-## Slow drifting painted splash art, subtle rising golden embers (single Control._draw() batch),
-## gently breathing brass crest, beveled 9-slice progress bar, clean sans-serif chronicler lines,
-## and silky 0.22s cubic ease-out fade into the active world or Title screen.
+## Living Realms v16.0.0 — Contextual Cinematic Loading Overlay & Scene Curtains.
+## Supports 4 painted splash contexts ("title", "new_world", "load_world", "coliseum") with
+## contextual chronicler tip pools, rising golden embers (single Control._draw() batch),
+## rotating brass crest, beveled 9-slice progress bar, and crisp 0.22s fade transitions.
 
 signal dismissed()
 
 const SPLASH_PATH: String = "res://assets/branding/splash_bg.png"
+const CONTEXT_SPLASH_PATHS: Dictionary = {
+	"title": "res://assets/branding/splash_bg.png",
+	"new_world": "res://assets/branding/splash_war_realm.png",
+	"load_world": "res://assets/branding/splash_voyage.png",
+	"coliseum": "res://assets/branding/splash_coliseum.png",
+}
 const CREST_PATH: String = "res://assets/ui_frames/emblem_crest.png"
 const SLOW_HINT_DELAY: float = 6.0
 const WARMUP_HIDDEN_FRAMES: int = 3
 const WARMUP_SMOOTH_FRAMES: int = 2
 const WARMUP_SMOOTH_MAX_DT: float = 0.035
 const WARMUP_MAX_WAIT_SEC: float = 0.55
-const REVEAL_DURATION_SEC: float = 0.24
+const REVEAL_DURATION_SEC: float = 0.22
+const CURTAIN_IN_DURATION_SEC: float = 0.22
 const REVEAL_END_SCALE: float = 1.032
 const EMBER_COUNT: int = 24
 
@@ -27,6 +34,31 @@ const GAMEPLAY_TIPS: Array[String] = [
 	"Before the first kings quarreled, the ash-stone roads were already warm.",
 	"Every grain of Coliseum sand remembers an empire's pride falling.",
 	"Tap any hero or villager to inspect traits, ambitions & relics.",
+]
+
+const NEW_WORLD_TIPS: Array[String] = [
+	"Every empire awakens with a Cultural Doctrine shaping its politics & warcraft.",
+	"Sovereigns guide stability and loyalty — watch council moods as realms expand.",
+	"Tap any empire or hero to inspect doctrines, ranks, traits & relics.",
+	"Ascend promising captains into champions to tip the balance of a continent.",
+	"Volcanic ash enriches nearby farmland for two golden years after an eruption.",
+	"Curved roads accelerate caravans, messengers & marching armies across realms.",
+]
+
+const LOAD_WORLD_TIPS: Array[String] = [
+	"Open the Chronicle Archive to search wars, wonders & fallen dynasties.",
+	"Trade fleets and coastal ships link distant ports across sunlit seas.",
+	"Tap any active War in the Realms drawer to leap straight to the war front.",
+	"Each passing Era shifts growth, warfare, diplomacy & hero ascension rates.",
+	"Realms auto-save cleanly to your active slot so every chronicle endures.",
+]
+
+const COLISEUM_TIPS: Array[String] = [
+	"Timed parries shatter incoming strikes and expose foes to devastating counters.",
+	"Breaking an opponent's poise opens a golden window for heavy finishers.",
+	"Empire Cultural Doctrines grant distinct fighting styles inside the Grand Arena.",
+	"In squad clashes, surviving captains rally behind their banner when allies fall.",
+	"Victory decrees echo back into the living continent as prestige, peace or war.",
 ]
 
 class _EmberField extends Control:
@@ -90,6 +122,8 @@ var _has_shown_once: bool = false
 var _active: bool = false
 var _revealing: bool = false
 var _warmup_gen: int = 0
+var _context: String = "title"
+var _tex_cache: Dictionary = {}
 
 
 func _init() -> void:
@@ -136,8 +170,7 @@ func _ready() -> void:
 	_bg_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	_bg_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	_bg_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	if ResourceLoader.exists(SPLASH_PATH):
-		_bg_rect.texture = load(SPLASH_PATH) as Texture2D
+	_apply_context_art()
 	_root.add_child(_bg_rect)
 
 	_embers = _EmberField.new()
@@ -257,7 +290,8 @@ func _ready() -> void:
 	info_row.add_child(_pct_lbl)
 
 	_tip_lbl = Label.new()
-	_tip_lbl.text = GAMEPLAY_TIPS[0]
+	var init_tips: Array[String] = _get_active_tips()
+	_tip_lbl.text = init_tips[0] if not init_tips.is_empty() else GAMEPLAY_TIPS[0]
 	_tip_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_tip_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_tip_lbl.add_theme_font_override("font", UITheme.get_ui_font())
@@ -323,6 +357,65 @@ func _kill_fade_tween() -> void:
 	_fade_tw = null
 
 
+func _normalize_context(ctx: String) -> String:
+	var norm: String = ctx.strip_edges().to_lower()
+	if CONTEXT_SPLASH_PATHS.has(norm):
+		return norm
+	return "title"
+
+
+func _get_active_tips() -> Array[String]:
+	match _context:
+		"new_world":
+			return NEW_WORLD_TIPS
+		"load_world":
+			return LOAD_WORLD_TIPS
+		"coliseum":
+			return COLISEUM_TIPS
+		_:
+			return GAMEPLAY_TIPS
+
+
+func _load_context_tex(ctx: String) -> Texture2D:
+	if _tex_cache.has(ctx):
+		return _tex_cache[ctx] as Texture2D
+	var path: String = str(CONTEXT_SPLASH_PATHS.get(ctx, SPLASH_PATH))
+	var tex: Texture2D = null
+	if ResourceLoader.exists(path):
+		tex = load(path) as Texture2D
+	if tex == null and path != SPLASH_PATH and ResourceLoader.exists(SPLASH_PATH):
+		tex = load(SPLASH_PATH) as Texture2D
+	_tex_cache[ctx] = tex
+	return tex
+
+
+func _apply_context_art() -> void:
+	if _bg_rect == null:
+		return
+	var tex: Texture2D = _load_context_tex(_context)
+	if tex != null:
+		_bg_rect.texture = tex
+
+
+func set_context(ctx: String) -> void:
+	var norm: String = _normalize_context(ctx)
+	var changed: bool = (norm != _context)
+	_context = norm
+	_apply_context_art()
+	var tips: Array[String] = _get_active_tips()
+	if changed:
+		_tip_idx = 0
+		_tip_t = 0.0
+	elif not tips.is_empty():
+		_tip_idx = posmod(_tip_idx, tips.size())
+	if _tip_lbl != null and not tips.is_empty():
+		_tip_lbl.text = tips[_tip_idx]
+
+
+func get_context() -> String:
+	return _context
+
+
 func set_progress(pct: float, status: String) -> void:
 	_target_pct = maxf(_target_pct, clampf(pct, 0.0, 1.0))
 	if _status_lbl != null:
@@ -330,17 +423,22 @@ func set_progress(pct: float, status: String) -> void:
 	_apply_bar()
 
 
-func snap_visible(status: String = "Forging a New Realm...") -> void:
+func snap_visible(status: String = "Forging a New Realm...", ctx: String = "") -> void:
 	_warmup_gen += 1
 	_revealing = false
 	_kill_fade_tween()
+	if not ctx.is_empty():
+		set_context(ctx)
+	else:
+		_apply_context_art()
 	_active = true
 	_target_pct = 0.04
 	_shown_pct = 0.04
 	_elapsed = 0.0
 	_tip_t = 0.0
-	if _has_shown_once:
-		_tip_idx = posmod(_tip_idx + 1, GAMEPLAY_TIPS.size())
+	var tips: Array[String] = _get_active_tips()
+	if _has_shown_once and not tips.is_empty():
+		_tip_idx = posmod(_tip_idx + 1, tips.size())
 	else:
 		_tip_idx = 0
 		_has_shown_once = true
@@ -352,8 +450,8 @@ func snap_visible(status: String = "Forging a New Realm...") -> void:
 		_root.mouse_filter = Control.MOUSE_FILTER_STOP
 	if _status_lbl != null:
 		_status_lbl.text = status
-	if _tip_lbl != null:
-		_tip_lbl.text = GAMEPLAY_TIPS[_tip_idx]
+	if _tip_lbl != null and not tips.is_empty():
+		_tip_lbl.text = tips[_tip_idx]
 	if _slow_hint_lbl != null:
 		_slow_hint_lbl.modulate.a = 0.0
 	if _bg_rect != null:
@@ -362,6 +460,90 @@ func snap_visible(status: String = "Forging a New Realm...") -> void:
 	if _crest != null:
 		_crest.rotation = 0.0
 	_apply_bar()
+
+
+func play_curtain(ctx: String, status: String, on_midpoint: Callable = Callable(), hold_sec: float = 0.06) -> void:
+	_warmup_gen += 1
+	var my_gen: int = _warmup_gen
+	_revealing = false
+	_kill_fade_tween()
+	set_context(ctx)
+	_active = true
+	_target_pct = 0.55
+	_shown_pct = 0.55
+	_elapsed = 0.0
+	_tip_t = 0.0
+	var tips: Array[String] = _get_active_tips()
+	if not tips.is_empty():
+		_tip_idx = posmod(_tip_idx + 1, tips.size())
+		if _tip_lbl != null:
+			_tip_lbl.text = tips[_tip_idx]
+	visible = true
+	_apply_responsive_layout()
+	if _status_lbl != null:
+		_status_lbl.text = status
+	if _slow_hint_lbl != null:
+		_slow_hint_lbl.modulate.a = 0.0
+	if _bg_rect != null:
+		_bg_rect.scale = Vector2.ONE
+		_bg_rect.position = Vector2.ZERO
+	if _crest != null:
+		_crest.rotation = 0.0
+	_apply_bar()
+	if _root == null or not is_inside_tree():
+		if on_midpoint.is_valid():
+			on_midpoint.call()
+		_active = false
+		visible = false
+		dismissed.emit()
+		return
+	_root.visible = true
+	_root.modulate.a = 0.0
+	_root.mouse_filter = Control.MOUSE_FILTER_STOP
+	_fade_tw = create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	_fade_tw.tween_property(_root, "modulate:a", 1.0, CURTAIN_IN_DURATION_SEC)
+	_fade_tw.tween_callback(func() -> void:
+		if not is_inside_tree() or my_gen != _warmup_gen:
+			return
+		_fade_tw = null
+		_target_pct = 1.0
+		_shown_pct = 1.0
+		_apply_bar()
+		if on_midpoint.is_valid():
+			on_midpoint.call()
+		if not is_inside_tree() or my_gen != _warmup_gen:
+			return
+		_revealing = true
+		if hold_sec > 0.005:
+			_fade_tw = create_tween()
+			_fade_tw.tween_interval(hold_sec)
+			_fade_tw.tween_callback(func() -> void:
+				if not is_inside_tree() or my_gen != _warmup_gen:
+					return
+				_fade_tw = null
+				_start_reveal_tween()
+			)
+		else:
+			_start_reveal_tween()
+	)
+
+
+func snap_curtain_reveal(ctx: String, status: String, hold_frames: int = 2) -> void:
+	snap_visible(status, ctx)
+	_target_pct = 1.0
+	_shown_pct = 1.0
+	_apply_bar()
+	var my_gen: int = _warmup_gen
+	_revealing = true
+	var st: SceneTree = get_tree()
+	if st != null and is_inside_tree():
+		for _i in range(maxi(1, hold_frames)):
+			await st.process_frame
+			if not is_inside_tree() or my_gen != _warmup_gen or not _active:
+				return
+	if not is_inside_tree() or my_gen != _warmup_gen or not _active:
+		return
+	_start_reveal_tween()
 
 
 func begin_reveal_after_warmup() -> void:
@@ -471,9 +653,11 @@ func _process(delta: float) -> void:
 		_tip_t += dt
 		if _tip_t >= 3.2:
 			_tip_t = 0.0
-			_tip_idx = posmod(_tip_idx + 1, GAMEPLAY_TIPS.size())
-			if _tip_lbl != null:
-				_tip_lbl.text = GAMEPLAY_TIPS[_tip_idx]
+			var tips: Array[String] = _get_active_tips()
+			if not tips.is_empty():
+				_tip_idx = posmod(_tip_idx + 1, tips.size())
+				if _tip_lbl != null:
+					_tip_lbl.text = tips[_tip_idx]
 	if _shown_pct < _target_pct:
 		_shown_pct = minf(_target_pct, _shown_pct + maxf(dt * 1.8, (_target_pct - _shown_pct) * dt * 8.0))
 		_apply_bar()

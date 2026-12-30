@@ -1,6 +1,6 @@
 extends SceneTree
 
-## Living Realms v15.9.0 — Headless Smoke Test.
+## Living Realms v16.0.0 — Headless Smoke Test.
 ## Validates version constants, export_presets.cfg & project.godot guardrails, curated
 ## assets/fonts & assets/audio manifests, AudioSystem lifecycle/cooldowns/throttling,
 ## rectangular 2:1 WorldGen Compact/Standard/Grand presets, RealmWorldSim step_budgeted()
@@ -1021,14 +1021,17 @@ func _verify_standalone_splash() -> void:
 
 
 func _run_all() -> void:
-	print("=== Living Realms v15.9.0 Headless Smoke Test ===")
+	print("=== Living Realms v16.0.0 Headless Smoke Test ===")
 
 	# 1. Version & save schema constants
 	var app_ver_var: Variant = _read_script_const("res://src/autoload/GameConstants.gd", "GameConstants", "APP_VERSION")
+	var app_code_var: Variant = _read_script_const("res://src/autoload/GameConstants.gd", "GameConstants", "APP_VERSION_CODE")
 	var schema_var: Variant = _read_script_const("res://src/autoload/SaveManager.gd", "SaveManager", "SAVE_SCHEMA_VERSION")
 	var app_ver: String = str(app_ver_var) if app_ver_var != null else ""
+	var app_code: int = int(app_code_var) if app_code_var != null else -1
 	var save_schema: int = int(schema_var) if schema_var != null else -1
-	_check(app_ver == "15.9.0", "GameConstants.APP_VERSION == 15.9.0", "got '%s'" % app_ver)
+	_check(app_ver == "16.0.0", "GameConstants.APP_VERSION == 16.0.0", "got '%s'" % app_ver)
+	_check(app_code == 160000, "GameConstants.APP_VERSION_CODE == 160000", "got %d" % app_code)
 	_check(save_schema == 7, "SaveManager.SAVE_SCHEMA_VERSION == 7", "got %d" % save_schema)
 
 	# 1b. v15.2.0 Fonts, Audio assets & AudioSystem lifecycle
@@ -1459,7 +1462,7 @@ func _run_all() -> void:
 	var pg_text: String = pg_file.get_as_text() if pg_file != null else ""
 	if pg_file != null:
 		pg_file.close()
-	_check(pg_text.contains('config/version="15.9.0"'), 'project.godot preserves config/version="15.9.0"')
+	_check(pg_text.contains('config/version="16.0.0"'), 'project.godot preserves config/version="16.0.0"')
 	_check(not pg_text.contains("addons/godot_antigravity_mcp"), "project.godot omits untracked addons/godot_antigravity_mcp entries")
 	_check(pg_text.contains("boot_splash/stretch_mode=4"), "project.godot preserves boot_splash/stretch_mode=4")
 	_check(not pg_text.contains("boot_splash/fullsize"), "project.godot omits boot_splash/fullsize")
@@ -1473,8 +1476,8 @@ func _run_all() -> void:
 	var ep_text: String = ep_file.get_as_text() if ep_file != null else ""
 	if ep_file != null:
 		ep_file.close()
-	_check(ep_text.contains('version/name="15.9.0"'), 'export_presets.cfg has version/name="15.9.0"')
-	_check(ep_text.contains("version/code=150900"), "export_presets.cfg has version/code=150900")
+	_check(ep_text.contains('version/name="16.0.0"'), 'export_presets.cfg has version/name="16.0.0"')
+	_check(ep_text.contains("version/code=160000"), "export_presets.cfg has version/code=160000")
 	_check(ep_text.contains('exclude_filter="addons/*'), 'export_presets.cfg exclude_filter includes "addons/*"')
 	_check(ep_text.contains('include_filter="*.json"'), 'export_presets.cfg has include_filter="*.json"')
 
@@ -1693,12 +1696,19 @@ func _verify_v1532_live_arena(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	var dbg_post: Dictionary = an2.get_debug_info()
 	_check(int(dbg_post.get("vfx", 1)) == 0, "v15.3.2 victory clears lightning/lava/projectile/popup VFX", "vfx=%d" % int(dbg_post.get("vfx", -1)))
 	var auto_on: bool = bool(m2.get("_auto_next_active"))
+	_check(not auto_on, "v16.0.0 solo 1v1 victory does NOT start auto-next countdown", "active=%s" % str(auto_on))
+	# Verify tournament cup victory DOES start and decrement auto-next countdown
+	m2.launch_bout("4emp", 0, 1, "relic_trophy")
+	m2.call("_finish_curtain_to_arena")
+	var an2_cup: ColiseumArena = m2.get("_arena_node") as ColiseumArena
+	an2_cup.fast_forward_to_finish()
+	var cup_auto_on: bool = bool(m2.get("_auto_next_active"))
 	var rem0: float = float(m2.get("_auto_next_remaining"))
-	_check(auto_on and rem0 > 0.5, "v15.3.2 1v1 victory starts auto-next countdown", "active=%s rem=%.2f" % [str(auto_on), rem0])
+	_check(cup_auto_on and rem0 > 0.5, "v16.0.0 tournament cup victory starts auto-next countdown", "active=%s rem=%.2f" % [str(cup_auto_on), rem0])
 	for _fa in range(10):
 		await process_frame
 	var rem1: float = float(m2.get("_auto_next_remaining"))
-	_check(rem1 < rem0, "v15.3.2 ColiseumModal _process() decrements auto-next countdown", "rem0=%.3f rem1=%.3f" % [rem0, rem1])
+	_check(rem1 < rem0, "v15.3.2/v16.0.0 ColiseumModal _process() decrements cup auto-next countdown", "rem0=%.3f rem1=%.3f" % [rem0, rem1])
 
 	# Verify DebugHUD autoload logger, breadcrumbs cap, overlay toggle, and WorldSim swim telemetry
 	var dbg_hud: Node = root.get_node_or_null("DebugHUD")
@@ -1824,6 +1834,7 @@ func _verify_v1533_polish(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	await _verify_v1580(sim_w, atlas)
 	await _verify_v1581(sim_w, atlas)
 	await _verify_v1590(sim_w, atlas)
+	await _verify_v1600(sim_w, atlas)
 
 
 func _verify_v1540_expansion(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
@@ -2878,8 +2889,8 @@ func _verify_v1581(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 		var hp_colossus: float = float(ta8.get_unit_state(0).get("max_hp", 0.0))
 		var hp_swarm: float = float(ta8.get_unit_state(1).get("max_hp", 0.0))
 		_check(
-			hp_colossus >= 320.0 and hp_swarm <= 195.0 and hp_colossus > hp_swarm * 1.65,
-			"v15.8.1 Colossus (1.32x) vs Swarm (0.72x) HP tiers scale distinctly",
+			hp_colossus >= 600.0 and hp_swarm >= 320.0 and hp_swarm <= 390.0 and hp_colossus > hp_swarm * 1.65,
+			"v15.8.1/v16.0.0 Colossus vs Swarm HP tiers scale distinctly (with v16 tactical HP pool)",
 			"colossus=%.1f swarm=%.1f" % [hp_colossus, hp_swarm]
 		)
 
@@ -3338,4 +3349,665 @@ func _verify_v1590(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	root.remove_child(bridge_vp)
 	bridge_vp.free()
 	ship_sim.release_world_memory()
+	await process_frame
+
+
+func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
+	# 1. EmpireDoctrine coverage: all 6 doctrines, summaries, citizen traits, all 32 fighters reachable,
+	#    every kingdom receives a doctrine & physical Sovereign (role == "king").
+	var doc_ids: Array[String] = EmpireDoctrine.get_all_doctrine_ids()
+	_check(doc_ids.size() == 6, "v16.0.0 EmpireDoctrine exposes all 6 doctrines", "got %d" % doc_ids.size())
+	var bad_docs: Array[String] = []
+	for did: String in doc_ids:
+		var d: Dictionary = EmpireDoctrine.get_doctrine(did)
+		var summ: String = EmpireDoctrine.get_doctrine_summary(did)
+		var ct: Dictionary = EmpireDoctrine.get_citizen_cultural_trait(did)
+		if str(d.get("name", "")).is_empty() or summ.is_empty() or str(ct.get("id", "")).is_empty() or (ct.get("vocation_bias", []) as Array).is_empty():
+			bad_docs.append(did)
+	_check(bad_docs.is_empty(), "v16.0.0 all 6 EmpireDoctrines return valid summaries & citizen traits", str(bad_docs))
+
+	var reachable: Dictionary = {}
+	for did: String in doc_ids:
+		for role_s: String in ["hero", "captain", "king", "boss"]:
+			for seed_i in range(80):
+				var fid_p: String = EmpireDoctrine.pick_doctrine_fighter(did, role_s, "", seed_i * 7 + 3, seed_i % 6)
+				if not fid_p.is_empty():
+					reachable[fid_p] = true
+	var unreachable: Array[String] = []
+	for fid32: String in EmpireDoctrine.ALL_32_FIGHTERS:
+		if not reachable.has(fid32):
+			unreachable.append(fid32)
+	_check(
+		EmpireDoctrine.ALL_32_FIGHTERS.size() == 32 and unreachable.is_empty(),
+		"v16.0.0 EmpireDoctrine reaches all 32 fighters",
+		"total=%d missing=%s" % [EmpireDoctrine.ALL_32_FIGHTERS.size(), str(unreachable)]
+	)
+
+	var v16_sim := RealmWorldSim.new()
+	v16_sim.atlas = atlas
+	v16_sim.world.set_atlas(atlas)
+	v16_sim.prepare_world_boot()
+	v16_sim.set_world_size("standard")
+	v16_sim.generate_terrain_step(16001)
+	v16_sim.spawn_empires_step()
+	v16_sim.finalize_world_step()
+
+	var missing_doc_kids: Array[int] = []
+	var missing_king_kids: Array[int] = []
+	var alive_k_count: int = 0
+	for kv in v16_sim.kingdoms:
+		var kd: Dictionary = kv as Dictionary
+		if not bool(kd.get("alive", false)):
+			continue
+		alive_k_count += 1
+		var kid: int = int(kd.get("id", -1))
+		var kdoc: String = str(kd.get("doctrine_id", ""))
+		if kdoc.is_empty() or not doc_ids.has(kdoc):
+			missing_doc_kids.append(kid)
+		var has_king: bool = false
+		for av in v16_sim.agents:
+			var ad: Dictionary = av as Dictionary
+			if int(ad.get("kingdom_id", -1)) == kid and float(ad.get("hp", 0.0)) > 0.0 and str(ad.get("role", "")) == "king":
+				has_king = true
+				break
+		if not has_king:
+			missing_king_kids.append(kid)
+	_check(
+		alive_k_count > 0 and missing_doc_kids.is_empty(),
+		"v16.0.0 every alive kingdom (%d) receives a valid EmpireDoctrine" % alive_k_count,
+		"missing=%s" % str(missing_doc_kids)
+	)
+	_check(
+		alive_k_count > 0 and missing_king_kids.is_empty(),
+		"v16.0.0 every alive kingdom (%d) spawns a physical Sovereign (role=='king')" % alive_k_count,
+		"missing=%s" % str(missing_king_kids)
+	)
+
+	# 2. Natural Clustering test: multi-tile forest groves & strict zero prop overlaps
+	var w16: RealmWorldGen = v16_sim.world
+	var mw16: int = w16.map_w
+	var mh16: int = w16.map_h
+	var prop_total: int = 0
+	var clustered_props: int = 0
+	var overlap_water_lava: int = 0
+	var overlap_road_bridge: int = 0
+	for py in range(mh16):
+		var row_i: int = py * mw16
+		for px in range(mw16):
+			var idx: int = row_i + px
+			if w16.prop_grid[idx] == 0:
+				continue
+			prop_total += 1
+			var b: int = w16.biomes[idx]
+			if b <= RealmWorldGen.Biome.RIVER or b == RealmWorldGen.Biome.VOLCANO_LAVA:
+				overlap_water_lava += 1
+			if w16.road_grid[idx] > 0 or w16.bridge_walk[idx] > 0:
+				overlap_road_bridge += 1
+			var has_nb: bool = false
+			for dy in range(-1, 2):
+				var ny: int = py + dy
+				if ny < 0 or ny >= mh16:
+					continue
+				for dx in range(-1, 2):
+					if dx == 0 and dy == 0:
+						continue
+					var nx: int = px + dx
+					if nx >= 0 and nx < mw16 and w16.prop_grid[ny * mw16 + nx] > 0:
+						has_nb = true
+						break
+				if has_nb:
+					break
+			if has_nb:
+				clustered_props += 1
+	var overlap_landmark: int = 0
+	for lm_v in w16.landmarks:
+		var lt: Vector2i = (lm_v as Dictionary)["tile"] as Vector2i
+		for dy in range(-2, 3):
+			for dx in range(-2, 3):
+				var lx: int = lt.x + dx
+				var ly: int = lt.y + dy
+				if w16.in_bounds(lx, ly) and w16.prop_grid[ly * mw16 + lx] > 0:
+					overlap_landmark += 1
+	var overlap_volcano: int = 0
+	for vc: Vector2i in w16.volcanoes:
+		for dy in range(-2, 3):
+			for dx in range(-2, 3):
+				var vx: int = vc.x + dx
+				var vy: int = vc.y + dy
+				if w16.in_bounds(vx, vy) and w16.prop_grid[vy * mw16 + vx] > 0:
+					overlap_volcano += 1
+	var overlap_city: int = 0
+	for cv in v16_sim.cities:
+		var ct_tile: Vector2i = (cv as Dictionary)["tile"] as Vector2i
+		if w16.in_bounds(ct_tile.x, ct_tile.y) and w16.prop_grid[ct_tile.y * mw16 + ct_tile.x] > 0:
+			overlap_city += 1
+	var cluster_ratio: float = float(clustered_props) / float(maxi(1, prop_total))
+	_check(
+		clustered_props >= 80 and cluster_ratio >= 0.35,
+		"v16.0.0 WorldGen forms multi-tile natural forest groves/clusters",
+		"total=%d clustered=%d ratio=%.2f" % [prop_total, clustered_props, cluster_ratio]
+	)
+	_check(
+		overlap_water_lava == 0 and overlap_road_bridge == 0 and overlap_landmark == 0 and overlap_volcano == 0 and overlap_city == 0,
+		"v16.0.0 WorldGen prop_grid has 0 overlaps with water/river/lava/roads/2-tile landmarks/volcanoes/city centers",
+		"water_lava=%d road_br=%d lm=%d volc=%d city=%d" % [overlap_water_lava, overlap_road_bridge, overlap_landmark, overlap_volcano, overlap_city]
+	)
+
+	# 3. Smooth NPC Movement test: step_budgeted() + get_sim_alpha() across 48 frames (incl. forced slicing)
+	var saved_ms16: float = v16_sim.max_sim_ms_per_frame
+	var bad_alpha: int = 0
+	var bad_nan_inf: int = 0
+	var teleport_jumps: int = 0
+	var max_norm_step: float = 0.0
+	var last_gen_by_id: Dictionary = {}
+	var last_pos_by_id: Dictionary = {}
+	var last_time_by_id: Dictionary = {}
+	var gen_regressions: int = 0
+	var gen_advances: int = 0
+	for a0_v in v16_sim.agents:
+		var a0: Dictionary = a0_v as Dictionary
+		var aid0: int = int(a0.get("id", -1))
+		last_gen_by_id[aid0] = int(a0.get("tick_gen", 0))
+		last_pos_by_id[aid0] = a0.get("pos", Vector2.ZERO) as Vector2
+		last_time_by_id[aid0] = float(a0.get("last_tick_t", v16_sim.total_sim_time))
+	for fi in range(48):
+		if fi == 24:
+			v16_sim.max_sim_ms_per_frame = 0.01 # Force multi-frame agent slicing
+		v16_sim.step_budgeted(0.033, 2.0, 0.1)
+		var alpha_v: float = v16_sim.get_sim_alpha(0.1)
+		if is_nan(alpha_v) or is_inf(alpha_v) or alpha_v < -0.001 or alpha_v > 1.001:
+			bad_alpha += 1
+		for av in v16_sim.agents:
+			var ad: Dictionary = av as Dictionary
+			if float(ad.get("hp", 0.0)) <= 0.0:
+				continue
+			var aid: int = int(ad.get("id", -1))
+			var pos_v: Vector2 = ad.get("pos", Vector2.ZERO) as Vector2
+			var prev_v: Vector2 = ad.get("prev_pos", pos_v) as Vector2
+			if not is_finite(pos_v.x) or not is_finite(pos_v.y) or not is_finite(prev_v.x) or not is_finite(prev_v.y):
+				bad_nan_inf += 1
+				continue
+			var tg: int = int(ad.get("tick_gen", 0))
+			var cur_lt: float = float(ad.get("last_tick_t", v16_sim.total_sim_time))
+			if last_gen_by_id.has(aid):
+				var old_tg: int = int(last_gen_by_id[aid])
+				if tg < old_tg:
+					gen_regressions += 1
+				elif tg > old_tg:
+					gen_advances += 1
+					var old_p: Vector2 = last_pos_by_id[aid] as Vector2
+					var t_old: Vector2i = w16.world_to_tile(old_p)
+					var t_new: Vector2i = w16.world_to_tile(pos_v)
+					var in_water_rescue: bool = (
+						str(ad.get("anim_state", "")) == "swim"
+						or (w16.in_bounds(t_old.x, t_old.y) and w16.is_water(t_old.x, t_old.y))
+						or (w16.in_bounds(t_new.x, t_new.y) and w16.is_water(t_new.x, t_new.y))
+					)
+					var step_d: float = pos_v.distance_to(prev_v)
+					var eff_dt_est: float = clampf(cur_lt - float(last_time_by_id.get(aid, cur_lt - 0.1)), 0.1, 0.50)
+					var norm_step: float = step_d if fi < 24 else (step_d * (0.1 / eff_dt_est))
+					if not in_water_rescue:
+						max_norm_step = maxf(max_norm_step, norm_step)
+						if norm_step > 12.0:
+							teleport_jumps += 1
+			last_gen_by_id[aid] = tg
+			last_pos_by_id[aid] = pos_v
+			last_time_by_id[aid] = cur_lt
+	v16_sim.max_sim_ms_per_frame = saved_ms16
+	_check(
+		bad_alpha == 0 and bad_nan_inf == 0 and gen_regressions == 0 and gen_advances > 0,
+		"v16.0.0 Smooth NPC step_budgeted() + get_sim_alpha() has 0 NaN/Inf and clean tick_gen updates (incl. forced slicing)",
+		"bad_alpha=%d nan_inf=%d reg=%d adv=%d" % [bad_alpha, bad_nan_inf, gen_regressions, gen_advances]
+	)
+	_check(
+		teleport_jumps == 0,
+		"v16.0.0 Smooth NPC movement has 0 >12px single-tick land obstacle-slide jumps",
+		"jumps=%d max_norm_step=%.2fpx" % [teleport_jumps, max_norm_step]
+	)
+
+	# 4. 32-Fighter World Roster & Cache Retention
+	var bad_anim_32: Array[String] = []
+	for i32 in range(EmpireDoctrine.ALL_32_FIGHTERS.size()):
+		var f32: String = EmpireDoctrine.ALL_32_FIGHTERS[i32]
+		var t_idle: Texture2D = atlas.get_arena_anim_frame(f32, "idle", 0.25, i32)
+		var t_walk: Texture2D = atlas.get_arena_anim_frame(f32, "walk", 0.50, i32)
+		if t_idle == null or t_walk == null:
+			bad_anim_32.append(f32)
+	_check(bad_anim_32.is_empty(), "v16.0.0 AssetAtlas.get_arena_anim_frame() returns non-null idle/walk textures for all 32 fighters", str(bad_anim_32))
+	atlas.release_arena_cache()
+	var retained_ok: bool = atlas._arena_clip_cache.is_empty() and atlas._arena_portrait_cache.is_empty() and atlas._arena_frame_cache.size() >= 32
+	var bad_post_rel: Array[String] = []
+	for i32 in range(EmpireDoctrine.ALL_32_FIGHTERS.size()):
+		var f32: String = EmpireDoctrine.ALL_32_FIGHTERS[i32]
+		if atlas.get_arena_anim_frame(f32, "idle", 0.25, i32) == null:
+			bad_post_rel.append(f32)
+	_check(
+		retained_ok and bad_post_rel.is_empty(),
+		"v16.0.0 32-fighter _arena_frame_cache survives release_arena_cache()",
+		"frame_cache=%d missing=%s" % [atlas._arena_frame_cache.size(), str(bad_post_rel)]
+	)
+
+	# 5. Unified Coliseum Stage, Camera Limits, Intense Combat & Movie Cinema
+	var v160_bg_tex: Texture2D = atlas.get_v160_arena_backdrop_tex()
+	_check(v160_bg_tex != null and v160_bg_tex.get_width() > 0, "v16.0.0 v160_arena_backdrop.png loads via AssetAtlas")
+	_check(ColiseumArena.SUDDEN_DEATH_TIME >= 45.0, "v16.0.0 ColiseumArena.SUDDEN_DEATH_TIME >= 45.0", "got %.1f" % ColiseumArena.SUDDEN_DEATH_TIME)
+	_check(int(AudioSystem.SFX_COOLDOWN_MS.get("crowd_cheer", 0)) >= 9000, "v16.0.0 routine crowd_cheer cooldown >= 9000ms")
+
+	var arena_scene16: PackedScene = load("res://src/world/ColiseumArena.tscn") as PackedScene
+	var a16: ColiseumArena = arena_scene16.instantiate() as ColiseumArena
+	root.add_child(a16)
+	var m_cin := {
+		"match_id": 1601,
+		"fighter_a": {"id": 1601, "name": "Aurelius", "fighter_id": "fire_knight", "color": Color.GOLD, "max_hp": 120.0, "stats": {"str": 12, "agi": 11}, "doctrine_id": "pyre_covenant"},
+		"fighter_b": {"id": 1602, "name": "Vex", "fighter_id": "wind_hashashin", "color": Color.CYAN, "max_hp": 120.0, "stats": {"str": 12, "agi": 14}, "doctrine_id": "shadow_guild"},
+	}
+	a16.setup_match(m_cin, atlas, "relic_trophy")
+
+	# Camera limits, zero legacy stage nodes, portal hidden at start, crowd behind parapet
+	var cam16: Camera2D = a16.get_node_or_null("ArenaCamera") as Camera2D
+	_check(
+		cam16 != null and cam16.limit_left == -120 and cam16.limit_top == -80 and cam16.limit_right == 760 and cam16.limit_bottom == 440,
+		"v16.0.0 ArenaCamera limits expanded to (-120,-80,760,440)",
+		"got (%d,%d,%d,%d)" % [cam16.limit_left, cam16.limit_top, cam16.limit_right, cam16.limit_bottom] if cam16 else "null"
+	)
+	var st_spr: Dictionary = a16.get("_stage_sprites") as Dictionary
+	var legacy_found: Array[String] = []
+	for lk: String in ["church_arch_bg", "pc_prop", "macro_wall"]:
+		if st_spr.has(lk) or a16.find_child(lk, true, false) != null:
+			legacy_found.append(lk)
+	_check(
+		legacy_found.is_empty() and st_spr.has("v160_backdrop") and (st_spr["v160_backdrop"] as Sprite2D).texture != null,
+		"v16.0.0 Unified Coliseum backdrop active with zero legacy church_arch_bg/pc_prop/macro_wall nodes",
+		"legacy=%s" % str(legacy_found)
+	)
+	var pspr: Sprite2D = a16.get("_portal_sprite") as Sprite2D
+	_check(pspr != null and not pspr.visible, "v16.0.0 _portal_sprite.visible == false at bout start")
+
+	var cc16: Node = a16.get("_crowd_canvas") as Node
+	var cspecs16: Array = cc16.get("specs") as Array if cc16 != null else []
+	var bad_parapet: int = 0
+	for sd_v in cspecs16:
+		var sd: Dictionary = sd_v as Dictionary
+		if float(sd["y"]) > ColiseumArena.OVAL_CY - 12.0:
+			bad_parapet += 1
+	_check(not cspecs16.is_empty() and bad_parapet == 0, "v16.0.0 Coliseum crowd stays aligned behind retaining parapet", "count=%d bad=%d" % [cspecs16.size(), bad_parapet])
+
+	# Multi-frame 4-beat Movie Intro via get_cinematic_state()
+	var seen_beats: Dictionary = {}
+	var intro_lb_max: float = 0.0
+	for _ib in range(70):
+		var cstate: Dictionary = a16.get_cinematic_state()
+		if str(cstate.get("phase", "")) == "intro":
+			seen_beats[int(cstate.get("beat", -1))] = str(cstate.get("speaker_name", ""))
+			intro_lb_max = maxf(intro_lb_max, float(a16.get("_letterbox_px")))
+		else:
+			break
+		a16.step_sim(0.05)
+	_check(
+		seen_beats.has(0) and seen_beats.has(1) and seen_beats.has(2) and seen_beats.has(3) and intro_lb_max >= 20.0,
+		"v16.0.0 4-beat Movie Intro cycles beats 0..3 via get_cinematic_state() with letterbox bars",
+		"beats=%s max_lb=%.1f" % [str(seen_beats.keys()), intro_lb_max]
+	)
+
+	# skip_walkout() snaps cleanly into combat with 0px letterbox
+	a16.setup_match(m_cin, atlas, "relic_trophy")
+	a16.step_sim(0.5)
+	a16.skip_walkout()
+	_check(
+		str(a16.get_cinematic_state().get("phase", "")) == "combat" and float(a16.get("_letterbox_px")) == 0.0,
+		"v16.0.0 skip_walkout() enters combat cleanly with 0px letterbox"
+	)
+
+	# Higher HP (>= 300) + poise/guard/stamina fields
+	var u_a16: Dictionary = (a16.get("_units") as Array)[0] as Dictionary
+	var u_b16: Dictionary = (a16.get("_units") as Array)[1] as Dictionary
+	_check(
+		float(u_a16.get("max_hp", 0.0)) >= 300.0 and float(u_b16.get("max_hp", 0.0)) >= 300.0
+		and float(u_a16.get("max_poise", 0.0)) > 0.0 and float(u_a16.get("poise_hp", 0.0)) > 0.0
+		and float(u_a16.get("max_stamina", 0.0)) >= 100.0 and u_a16.has("guard_t") and u_a16.has("riposte_t"),
+		"v16.0.0 units have tactical HP (>=300) & poise/guard/stamina/riposte fields",
+		"hpA=%.0f hpB=%.0f poise=%.0f stam=%.0f" % [float(u_a16.get("max_hp", 0.0)), float(u_b16.get("max_hp", 0.0)), float(u_a16.get("max_poise", 0.0)), float(u_a16.get("stamina", 0.0))]
+	)
+
+	# No ranged fury double-dip on projectile launch
+	var m_rf := {
+		"match_id": 1602,
+		"fighter_a": {"id": 1611, "name": "Sylva", "fighter_id": "gh_archer_green", "color": Color.GREEN, "max_hp": 120.0, "stats": {"str": 12, "agi": 14}, "weapon_id": "bow"},
+		"fighter_b": {"id": 1612, "name": "Kael", "fighter_id": "hero_knight_1", "color": Color.BLUE, "max_hp": 140.0, "stats": {"str": 12, "agi": 10}},
+	}
+	a16.setup_match(m_rf, atlas, "relic_trophy")
+	a16.skip_walkout()
+	var ua_rf: Dictionary = (a16.get("_units") as Array)[0] as Dictionary
+	var fury_before_launch: float = float(ua_rf.get("fury", 0.0))
+	a16.call("_execute_strike", 0, 1, false)
+	var fury_after_launch: float = float(ua_rf.get("fury", 0.0))
+	_check(
+		absf(fury_after_launch - fury_before_launch) <= 0.01,
+		"v16.0.0 ranged projectile launch has NO fury double-dip",
+		"before=%.1f after=%.1f" % [fury_before_launch, fury_after_launch]
+	)
+
+	# Fixed utility specials: cleric_knight heal/shield, support_mage heal/wave, melee_mage AoE, tank_mage mecha_golem beam
+	var util_ok: bool = true
+	var util_detail: String = ""
+	for upair in [
+		["medieval_king_1", "cleric_knight", ["BLESSED"]],
+		["water_priestess", "support_mage", []],
+		["fire_knight", "melee_mage", []],
+		["mecha_golem", "tank_mage", []],
+	]:
+		var m_ut := {
+			"match_id": 1603,
+			"fighter_a": {"id": 1621, "name": "UtilA", "fighter_id": upair[0], "race": 0, "traits": upair[2], "color": Color.GOLD, "max_hp": 120.0, "stats": {"str": 12, "agi": 11}},
+			"fighter_b": {"id": 1622, "name": "DummyB", "fighter_id": "hero_knight_1", "color": Color.RED, "max_hp": 140.0, "stats": {"str": 10, "agi": 8}},
+		}
+		a16.setup_match(m_ut, atlas, "relic_trophy")
+		a16.skip_walkout()
+		var uu_a: Dictionary = (a16.get("_units") as Array)[0] as Dictionary
+		var uu_b: Dictionary = (a16.get("_units") as Array)[1] as Dictionary
+		uu_a["x"] = 290.0
+		uu_a["y"] = 260.0
+		uu_a["facing"] = 1.0
+		uu_b["x"] = 335.0
+		uu_b["y"] = 260.0
+		uu_b["facing"] = -1.0
+		var hp_b0: float = float(uu_b["hp"])
+		uu_a["pending_special"] = true
+		uu_a["telegraph_t"] = 0.01
+		a16.step_sim(0.05)
+		var dealt_or_shielded: bool = (str(uu_a.get("arch_id", "")) == str(upair[1])) and ((float(uu_b["hp"]) < hp_b0) or (float(uu_a.get("ward_t", 0.0)) > 0.0))
+		if not dealt_or_shielded:
+			util_ok = false
+			util_detail += "%s(arch=%s,hpB=%.0f->%.0f,ward=%.1f) " % [upair[1], str(uu_a.get("arch_id", "")), hp_b0, float(uu_b["hp"]), float(uu_a.get("ward_t", 0.0))]
+	_check(util_ok, "v16.0.0 fixed utility specials (cleric_knight/support_mage/melee_mage/tank_mage) deal real damage or shield", util_detail)
+
+	# Outro letterbox retracts to 0px BEFORE match_finished emits + skip_outro() + fast_forward_to_finish()
+	var lb_at_finish := {"val": -1.0, "fired": false}
+	var mf_cb := func(_s: Dictionary) -> void:
+		lb_at_finish["val"] = float(a16.get("_letterbox_px"))
+		lb_at_finish["fired"] = true
+	a16.match_finished.connect(mf_cb)
+	a16.setup_match(m_cin, atlas, "relic_trophy")
+	a16.skip_walkout()
+	a16.call("_end_bout", 0)
+	var outro_lb_mid: float = 0.0
+	for _ob in range(80):
+		if a16.is_match_done():
+			break
+		a16.step_sim(0.05)
+		if int(a16.get("_phase")) == 3:
+			outro_lb_mid = maxf(outro_lb_mid, float(a16.get("_letterbox_px")))
+	_check(
+		bool(lb_at_finish["fired"]) and outro_lb_mid >= 15.0 and absf(float(lb_at_finish["val"])) <= 0.01,
+		"v16.0.0 Movie Outro letterbox rises then retracts to 0px BEFORE match_finished emits",
+		"fired=%s mid_lb=%.1f at_signal=%.2f" % [str(lb_at_finish["fired"]), outro_lb_mid, float(lb_at_finish["val"])]
+	)
+	a16.match_finished.disconnect(mf_cb)
+
+	# skip_outro()
+	a16.setup_match(m_cin, atlas, "relic_trophy")
+	a16.skip_walkout()
+	a16.call("_end_bout", 1)
+	a16.step_sim(0.30)
+	a16.skip_outro()
+	_check(a16.is_match_done() and float(a16.get("_letterbox_px")) == 0.0, "v16.0.0 skip_outro() finishes match cleanly with 0px letterbox")
+
+	# fast_forward_to_finish()
+	a16.setup_match(m_cin, atlas, "relic_trophy")
+	a16.fast_forward_to_finish()
+	_check(a16.is_match_done() and float(a16.get("_letterbox_px")) == 0.0, "v16.0.0 fast_forward_to_finish() completes cleanly with 0px letterbox")
+
+	a16.cleanup_arena()
+	a16.get_parent().remove_child(a16)
+	a16.free()
+
+	# 6. ColiseumModal UX: Bless targets side 0 (never enemy!), 2-row Lobby selector, Quick Start,
+	#    solo 1v1 no auto-next vs cup auto-next, preselect_empire
+	var m16_vp := SubViewport.new()
+	m16_vp.size = Vector2i(1280, 720)
+	m16_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(m16_vp)
+	var m16 := ColiseumModal.new()
+	m16_vp.add_child(m16)
+	m16.setup(v16_sim, atlas, null)
+	await process_frame
+
+	var sq_btns: Dictionary = m16.get("_squad_btns") as Dictionary
+	var fm_btns: Dictionary = m16.get("_format_btns") as Dictionary
+	_check(
+		sq_btns.size() == 5 and fm_btns.size() == 3,
+		"v16.0.0 ColiseumModal 2-row Lobby selector has 5 squad + 3 format buttons",
+		"sq=%d fm=%d" % [sq_btns.size(), fm_btns.size()]
+	)
+	var composed_modes: Dictionary = {}
+	for sq_k: String in ["1v1", "2v2", "3v3", "4v4", "emp_clash"]:
+		m16.call("_on_select_squad", sq_k)
+		for fm_k: String in ["skirmish", "cup4", "cup8"]:
+			m16.call("_on_select_format", fm_k)
+			composed_modes[str(m16.get("_selected_mode"))] = true
+	var req_modes: Array[String] = ["1v1", "4emp", "8emp", "2v2", "2v2_4", "2v2_8", "3v3", "3v3_4", "3v3_8", "4v4", "4v4_4", "4v4_8", "emp_clash"]
+	var missing_modes: Array[String] = []
+	for rm: String in req_modes:
+		if not composed_modes.has(rm):
+			missing_modes.append(rm)
+	_check(missing_modes.is_empty(), "v16.0.0 2-row Lobby selector covers all 13 Coliseum modes", "missing=%s" % str(missing_modes))
+
+	# Quick Start preserves user selections
+	m16.call("_on_select_squad", "3v3")
+	m16.call("_on_select_format", "cup4")
+	m16.call("_on_select_stake", "blood_feud")
+	var qs16_ok: bool = m16.quick_start()
+	var br16: Dictionary = m16.get("_bracket") as Dictionary
+	_check(
+		qs16_ok and str(br16.get("mode", "")) == "3v3_4" and str(br16.get("stake_id", "")) == "blood_feud",
+		"v16.0.0 Quick Start preserves 2-row squad/format/stake selections",
+		"ok=%s mode=%s stake=%s" % [str(qs16_ok), str(br16.get("mode", "")), str(br16.get("stake_id", ""))]
+	)
+	m16.call("_finish_curtain_to_arena")
+
+	# Bless MUST target Side 0 (friendly), NEVER Side 1 (enemy) even when _target_side == 1
+	var an16: ColiseumArena = m16.get_active_arena()
+	an16.skip_walkout()
+	var u16_arr: Array = an16.get("_units") as Array
+	(u16_arr[0] as Dictionary)["hp"] = float((u16_arr[0] as Dictionary)["max_hp"]) * 0.50
+	(u16_arr[1] as Dictionary)["hp"] = float((u16_arr[1] as Dictionary)["max_hp"]) * 0.50
+	var hp0_pre: float = float((u16_arr[0] as Dictionary)["hp"])
+	var hp1_pre: float = float((u16_arr[1] as Dictionary)["hp"])
+	m16.set("_target_side", 1)
+	m16.call("_on_intervention_pressed", "bless")
+	var hp0_post: float = float((u16_arr[0] as Dictionary)["hp"])
+	var hp1_post: float = float((u16_arr[1] as Dictionary)["hp"])
+	_check(
+		hp0_post > hp0_pre and absf(hp1_post - hp1_pre) <= 0.01,
+		"v16.0.0 Bless ALWAYS buffs Side 0 ally and NEVER heals Side 1 enemy",
+		"side0=%.1f->%.1f side1=%.1f->%.1f" % [hp0_pre, hp0_post, hp1_pre, hp1_post]
+	)
+
+	# Cup victory starts auto-next countdown; solo 1v1 does NOT; Victory freezes SubViewport UPDATE_ONCE
+	an16.fast_forward_to_finish()
+	var svp16: SubViewport = m16.get_node_or_null("ArenaSubViewport") as SubViewport
+	_check(
+		bool(m16.get("_auto_next_active")) and svp16 != null and svp16.render_target_update_mode == SubViewport.UPDATE_ONCE,
+		"v16.0.0 Cup bout victory enables auto-next & freezes ArenaSubViewport to UPDATE_ONCE",
+		"auto=%s upd=%d" % [str(m16.get("_auto_next_active")), svp16.render_target_update_mode if svp16 else -1]
+	)
+	m16.launch_bout("1v1", 0, 1, "relic_trophy")
+	m16.call("_finish_curtain_to_arena")
+	m16.get_active_arena().fast_forward_to_finish()
+	_check(not bool(m16.get("_auto_next_active")), "v16.0.0 Solo 1v1 victory does NOT start auto-next countdown")
+
+	# preselect_empire exists & selects empire cleanly
+	_check(m16.has_method("preselect_empire"), "v16.0.0 ColiseumModal.preselect_empire() exists")
+	var kids16: Array[int] = []
+	for kv in v16_sim.kingdoms:
+		if bool((kv as Dictionary).get("alive", false)):
+			kids16.append(int((kv as Dictionary)["id"]))
+	if kids16.size() >= 2:
+		m16.preselect_empire(kids16[1], -1)
+		var kc16: Array = m16.get("_kingdom_choices") as Array
+		var pa16: int = int(m16.get("_pick_idx_a"))
+		var picked_k: int = int(kc16[posmod(pa16, kc16.size())]) if not kc16.is_empty() else -999
+		_check(picked_k == kids16[1], "v16.0.0 preselect_empire(kid) selects target empire in Slot A", "got %d exp %d" % [picked_k, kids16[1]])
+
+	m16.close_coliseum()
+	m16_vp.remove_child(m16)
+	m16.free()
+	root.remove_child(m16_vp)
+	m16_vp.free()
+	await process_frame
+
+	# 7. 4 Contextual Splashes
+	var sp16 := SplashLoadingOverlay.new()
+	root.add_child(sp16)
+	var bad_ctx: Array[String] = []
+	for ctx_s: String in ["title", "new_world", "load_world", "coliseum"]:
+		var p_ctx: String = str(SplashLoadingOverlay.CONTEXT_SPLASH_PATHS.get(ctx_s, ""))
+		if p_ctx.is_empty() or not ResourceLoader.exists(p_ctx) or not (load(p_ctx) is Texture2D):
+			bad_ctx.append(ctx_s + ":art_missing")
+			continue
+		sp16.set_context(ctx_s)
+		var bg_r: TextureRect = sp16.get("_bg_rect") as TextureRect
+		if sp16.get_context() != ctx_s or bg_r == null or bg_r.texture == null:
+			bad_ctx.append(ctx_s + ":apply_failed")
+	_check(bad_ctx.is_empty(), "v16.0.0 all 4 contextual splashes (title/new_world/load_world/coliseum) load & apply cleanly", str(bad_ctx))
+	sp16.get_parent().remove_child(sp16)
+	sp16.free()
+	await process_frame
+
+	# 8. v7 save compat with v16 Doctrine + tick_gen backfill
+	var sd16: Dictionary = v16_sim.get_save_data()
+	_check(int(sd16.get("save_schema", -1)) == 7, "v16.0.0 save remains schema v7")
+	var stripped_sd: Dictionary = sd16.duplicate(true)
+	for kv in (stripped_sd.get("kingdoms", []) as Array):
+		(kv as Dictionary).erase("doctrine_id")
+		(kv as Dictionary).erase("doctrine_name")
+	for av in (stripped_sd.get("agents", []) as Array):
+		(av as Dictionary).erase("doctrine_id")
+		(av as Dictionary).erase("tick_gen")
+	var backfill_sim := RealmWorldSim.new()
+	backfill_sim.atlas = atlas
+	backfill_sim.world.set_atlas(atlas)
+	var bf_ok: bool = backfill_sim.load_save_data(stripped_sd)
+	var bf_all_agents_ok: bool = true
+	for av in backfill_sim.agents:
+		var ad: Dictionary = av as Dictionary
+		var r_bf: String = str(ad.get("role", ""))
+		var needs_doc: bool = (r_bf != "wildlife" and r_bf != "farm")
+		if (needs_doc and str(ad.get("doctrine_id", "")).is_empty()) or not ad.has("tick_gen"):
+			bf_all_agents_ok = false
+			break
+	_check(
+		bf_ok and bf_all_agents_ok,
+		"v16.0.0 v7 pre-v16 save cleanly backfills doctrine_id & tick_gen on load",
+		"ok=%s agents_ok=%s" % [str(bf_ok), str(bf_all_agents_ok)]
+	)
+	backfill_sim.release_world_memory()
+
+	# 9. Upgraded Kingdom Inspector + Diplomacy Drawer check in WorldSimMain
+	var insp_vp := SubViewport.new()
+	insp_vp.size = Vector2i(1280, 720)
+	insp_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(insp_vp)
+	var wm16_scn: PackedScene = load("res://src/world/WorldSimMain.tscn") as PackedScene
+	var wm16: Node = wm16_scn.instantiate() if wm16_scn != null else null
+	if wm16 != null:
+		insp_vp.add_child(wm16)
+		await process_frame
+		await process_frame
+		var orig_s16: Variant = wm16.get("sim")
+		wm16.set("sim", v16_sim)
+		if not kids16.is_empty():
+			wm16.call("_render_kingdom_city_inspector", kids16[0], {})
+			var d_pill: Control = wm16.get("_insp_doctrine_pill") as Control
+			var d_title: Label = wm16.get("_insp_doctrine_title") as Label
+			var k_pills: Control = wm16.get("_insp_kingdom_pills_row") as Control
+			await process_frame
+			await process_frame
+			_check(
+				d_pill != null and d_pill.visible and d_title != null and not d_title.text.is_empty()
+				and k_pills != null and k_pills.visible and d_title.size.y > 0.0,
+				"v16.0.0 Upgraded Kingdom Inspector renders Doctrine badge & stat pills",
+				"pill=%s title='%s' h=%.1f" % [str(d_pill.visible if d_pill else false), d_title.text if d_title else "", d_title.size.y if d_title else 0.0]
+			)
+		wm16.set("sim", orig_s16)
+		insp_vp.remove_child(wm16)
+		wm16.free()
+	root.remove_child(insp_vp)
+	insp_vp.free()
+
+	# 10. Regression assertions: PixelTheme.apply_responsive_label, ColiseumModal HUD/Fallout labels & unique squad names
+	var rl_holder := Control.new()
+	rl_holder.size = Vector2(400, 300)
+	root.add_child(rl_holder)
+	var rl_lbl := Label.new()
+	rl_lbl.text = "Doctrine line wraps cleanly without zero-height collapse"
+	PixelTheme.apply_responsive_label(rl_lbl, 220.0, true)
+	rl_holder.add_child(rl_lbl)
+	await process_frame
+	_check(
+		rl_lbl.custom_maximum_size.y < 0.0 and rl_lbl.size.y > 8.0,
+		"v16.0.0 regression: apply_responsive_label does not clamp Y to 0px",
+		"max=%s size=%s" % [str(rl_lbl.custom_maximum_size), str(rl_lbl.size)]
+	)
+	rl_holder.queue_free()
+	await process_frame
+
+	var cm_reg_vp := SubViewport.new()
+	cm_reg_vp.size = Vector2i(1280, 720)
+	cm_reg_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(cm_reg_vp)
+	var cm_reg := ColiseumModal.new()
+	cm_reg_vp.add_child(cm_reg)
+	cm_reg.setup(v16_sim, atlas, null)
+	cm_reg.open_lobby()
+	await process_frame
+	await process_frame
+	var hn_a: Label = cm_reg.get("_hud_a_name") as Label
+	var hn_b: Label = cm_reg.get("_hud_b_name") as Label
+	var fo_t: Label = cm_reg.get("_fallout_title") as Label
+	var fo_w: Label = cm_reg.get("_fallout_winner_lbl") as Label
+	if cm_reg.has_method("_show_view"):
+		cm_reg.call("_show_view", "arena")
+	await process_frame
+	await process_frame
+	var hn_ok: bool = (hn_a != null and hn_b != null and hn_a.size.x > 10.0 and hn_b.size.x > 10.0)
+	_check(
+		hn_ok,
+		"v16.0.0 regression: Coliseum HUD captain names have non-zero width",
+		"a=%s b=%s" % [str(hn_a.size if hn_a else Vector2.ZERO), str(hn_b.size if hn_b else Vector2.ZERO)]
+	)
+	if cm_reg.has_method("_show_view"):
+		cm_reg.call("_show_view", "fallout")
+	await process_frame
+	await process_frame
+	var fo_ok: bool = (fo_t != null and fo_w != null and fo_t.size.y > 10.0 and fo_w.size.y > 10.0 and fo_t.size.x > 40.0)
+	_check(
+		fo_ok,
+		"v16.0.0 regression: Coliseum Fallout title & winner labels have non-zero height",
+		"title=%s winner=%s" % [str(fo_t.size if fo_t else Vector2.ZERO), str(fo_w.size if fo_w else Vector2.ZERO)]
+	)
+	cm_reg.close_coliseum()
+	cm_reg_vp.remove_child(cm_reg)
+	cm_reg.free()
+	root.remove_child(cm_reg_vp)
+	cm_reg_vp.free()
+
+	var sq_dup_ok: bool = true
+	var sq_dup_msg: String = ""
+	if kids16.size() >= 2:
+		var tm16: Dictionary = ColiseumSystem.build_team_match(v16_sim, "4v4", int(kids16[0]), int(kids16[1]), "relic_trophy", 0, 0)
+		var seen_sq: Dictionary = {}
+		for tv in ["team_a", "team_b"]:
+			for fv in (tm16.get(tv, []) as Array):
+				var fnm: String = str((fv as Dictionary).get("name", ""))
+				if seen_sq.has(fnm):
+					sq_dup_ok = false
+					sq_dup_msg = "dup=" + fnm
+					break
+				seen_sq[fnm] = true
+			if not sq_dup_ok:
+				break
+	_check(sq_dup_ok, "v16.0.0 regression: 4v4 squad fighter names are unique across both teams", sq_dup_msg)
+
+	v16_sim.release_world_memory()
 	await process_frame

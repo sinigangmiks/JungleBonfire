@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dpy67svlr7038"
-path="res://.godot/imported/wall_sheet.png-c28b2f02f26e1396f06dbb6c71f2d983.ctex"
+uid="uid://dec1n321h7mvm"
+path="res://.godot/imported/v160_arena_backdrop.png-cc71cfd69bdde4d61523f0a3cc602e18.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/v15_macro/wall_sheet.png"
-dest_files=["res://.godot/imported/wall_sheet.png-c28b2f02f26e1396f06dbb6c71f2d983.ctex"]
+source_file="res://assets/arena_kitbash/v160_arena_backdrop.png"
+dest_files=["res://.godot/imported/v160_arena_backdrop.png-cc71cfd69bdde4d61523f0a3cc602e18.ctex"]
 
 [params]
 

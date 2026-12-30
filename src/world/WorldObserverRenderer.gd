@@ -24,7 +24,7 @@ const VOLCANO_LAVA_SCALE_2: Vector2 = Vector2(1.04, 0.40)
 const MAX_BLD_SPRITES: int = 260
 const MAX_BRIDGE_SPRITES: int = 48
 const MAX_LANDMARK_SPRITES: int = 180
-const MAX_PROP_SPRITES: int = 360
+const MAX_PROP_SPRITES: int = 440
 const MAX_AGENT_SPRITES: int = 300
 const MAX_CARAVAN_SPRITES: int = 24
 const MAX_FIRE_SPRITES: int = 44
@@ -206,6 +206,14 @@ var _last_bridge_cnt: int = -1
 var _last_prop_vp: Rect2 = Rect2()
 var _last_prop_z: float = -1.0
 var _last_prop_dirty: int = -1
+var _prop_chunk_cache: Array[PackedInt32Array] = []
+var _prop_chunk_built: PackedByteArray = PackedByteArray()
+var _prop_cache_seed: int = -1
+var _prop_cache_mw: int = -1
+var _prop_cache_mh: int = -1
+var _landmark_spec_cache: Array[Dictionary] = []
+var _landmark_cache_seed: int = -1
+var _landmark_cache_count: int = -1
 var _label_tick_t: float = 0.0
 var _banner_tick_t: float = 0.0
 
@@ -266,6 +274,7 @@ var _caravan_pool: Array[Sprite2D] = []
 var _ship_layer: _ShipBatchLayer = null
 var _ship_hull_tex: Dictionary = {}
 var _ship_sail_tex: Dictionary = {}
+var _ship_tex_dims: Dictionary = {}
 var _ship_last_had_ships: bool = false
 var _ship_render_alpha: float = 1.0
 var _ship_render_z: float = 1.0
@@ -336,6 +345,8 @@ var _banner_lbl_pool: Array[Label] = []
 var _agent_lbl_pool: Array[Label] = []
 var _last_agent_lbl_txt: Array[String] = []
 var _last_agent_lbl_col: Array[Color] = []
+var _last_agent_lbl_w: PackedFloat32Array = PackedFloat32Array()
+var _visible_king_crown_pos: Array[Vector2] = []
 var _cand_pos: Array[Vector2] = []
 var _cand_txt: Array[String] = []
 var _cand_col: Array[Color] = []
@@ -343,6 +354,7 @@ var _glow_mat: CanvasItemMaterial = null
 var _dusk_glow_mult: float = 0.55
 
 var _anim_time: float = 0.0
+var _last_dt: float = 0.016667
 var _shake_mag: float = 0.0
 var shake_mult: float = 0.4
 var _zoom_punch: float = 0.0
@@ -804,6 +816,8 @@ func _build_layers() -> void:
 		lbl_root.add_child(bl)
 		_banner_lbl_pool.append(bl)
 
+	_last_agent_lbl_w.resize(MAX_AGENT_LABELS)
+	_last_agent_lbl_w.fill(0.0)
 	for _ai in range(MAX_AGENT_LABELS):
 		var al := Label.new()
 		al.visible = false
@@ -879,6 +893,11 @@ func _exit_tree() -> void:
 	_weather_tex_ripple = null
 	_ship_hull_tex.clear()
 	_ship_sail_tex.clear()
+	_ship_tex_dims.clear()
+	_prop_chunk_cache.clear()
+	_prop_chunk_built.clear()
+	_landmark_spec_cache.clear()
+	_visible_king_crown_pos.clear()
 	if _weather_mm != null:
 		_weather_mm.texture = null
 	if _ambient_mm != null:
@@ -964,6 +983,29 @@ func _make_shadow_xf(pos: Vector2, rx: float, ry: float) -> Transform2D:
 func _parallax_off(wp: Vector2, height: float) -> Vector2:
 	var d: Vector2 = (wp - _cam_center_cache) * (height * 0.00055)
 	return Vector2(clampf(d.x, -18.0, 18.0), clampf(d.y, -14.0, 14.0))
+
+
+func _parallax_25d(wp: Vector2, height: float) -> Vector2:
+	var p: Vector2 = _parallax_off(wp, height)
+	return Vector2(clampf(p.x, -5.0, 5.0), clampf(p.y, -5.0, 5.0))
+
+
+func _tile_elev_lift(pos: Vector2) -> float:
+	if sim == null or _map_w <= 0 or _map_h <= 0:
+		return 0.0
+	var w: RealmWorldGen = _world_obj()
+	if w == null:
+		return 0.0
+	var elev: PackedFloat32Array = w.elevation
+	if elev.size() < _map_w * _map_h:
+		return 0.0
+	var tx: int = clampi(int(pos.x * 0.125), 0, _map_w - 1)
+	var ty: int = clampi(int(pos.y * 0.125), 0, _map_h - 1)
+	var e: float = elev[ty * _map_w + tx]
+	if e <= 0.42:
+		return 0.0
+	var t: float = clampf((e - 0.42) / 0.53, 0.0, 1.0)
+	return -7.0 * t
 
 
 func _sanitize_vec2(v: Vector2, fallback: Vector2 = Vector2.ZERO) -> Vector2:
@@ -1432,6 +1474,15 @@ func release_world_textures() -> void:
 	_last_scan_z = -1.0
 	_last_prop_z = -1.0
 	_last_prop_dirty = -1
+	_prop_chunk_cache.clear()
+	_prop_chunk_built.clear()
+	_prop_cache_seed = -1
+	_prop_cache_mw = -1
+	_prop_cache_mh = -1
+	_landmark_spec_cache.clear()
+	_landmark_cache_seed = -1
+	_landmark_cache_count = -1
+	_visible_king_crown_pos.clear()
 	_last_bridge_cnt = -1
 	_last_war_lens = -1
 	_last_diplo_ver = -1
@@ -1449,6 +1500,7 @@ func release_world_textures() -> void:
 	_hide_from(_ring_pool, 0)
 	_hide_from(_decal_pool, 0)
 	_hide_from(_meteor_shadow_pool, 0)
+	_hide_from(_volcano_cone_pool, 0)
 	_hide_from(_volcano_lava_pool, 0)
 	_hide_from(_volcano_smoke_pool, 0)
 	_hide_from(_smoke_pool, 0)
@@ -1519,6 +1571,15 @@ func sync_textures_full() -> void:
 	_last_scan_z = -1.0
 	_last_prop_z = -1.0
 	_last_prop_dirty = -1
+	_prop_chunk_cache.clear()
+	_prop_chunk_built.clear()
+	_prop_cache_seed = -1
+	_prop_cache_mw = -1
+	_prop_cache_mh = -1
+	_landmark_spec_cache.clear()
+	_landmark_cache_seed = -1
+	_landmark_cache_count = -1
+	_visible_king_crown_pos.clear()
 	_last_bridge_cnt = -1
 	_last_war_lens = -1
 	_last_diplo_ver = -1
@@ -1733,6 +1794,11 @@ func _is_wildlife_species(sp_id: String) -> bool:
 func get_agent_portrait_tex(a: Dictionary) -> Texture2D:
 	if _atlas == null or a.is_empty():
 		return null
+	var afid: String = str(a.get("arena_fighter_id", ""))
+	if not afid.is_empty():
+		var aptex: Texture2D = _atlas.get_arena_portrait_tex(afid)
+		if aptex != null:
+			return aptex
 	var sp_id: String = str(a.get("species", "cit_hum_0"))
 	return _resolve_agent_tex(sp_id, "idle", Vector2.DOWN, int(a.get("id", 0)))
 
@@ -1848,10 +1914,14 @@ func _make_ship_image_pair(role: String) -> Dictionary:
 func _bake_ship_textures() -> void:
 	_ship_hull_tex.clear()
 	_ship_sail_tex.clear()
+	_ship_tex_dims.clear()
 	for r_id: String in ["merchant", "warship", "pirate"]:
 		var pair: Dictionary = _make_ship_image_pair(r_id)
-		_ship_hull_tex[r_id] = pair["hull"]
+		var htex: Texture2D = pair["hull"] as Texture2D
+		_ship_hull_tex[r_id] = htex
 		_ship_sail_tex[r_id] = pair["sail"]
+		if htex != null:
+			_ship_tex_dims[r_id] = Vector2(float(htex.get_width()), float(htex.get_height()))
 
 
 func get_last_shake_offset() -> Vector2:
@@ -1966,29 +2036,38 @@ func _on_visual_fx_cue(kind: String, pos: Vector2, col: Color) -> void:
 	if not vp.has_point(pos):
 		return
 	_cue_budget -= 1
+	var epos: Vector2 = pos + Vector2(0.0, _tile_elev_lift(pos))
 	match kind:
 		"hit":
-			_burst_particles_3d(pos, 3, 62.0, col, 2.5, 0.26, 48.0, 210.0, false)
-			_burst_particles(pos, 1, 18.0, Color(1.0, 0.98, 0.90, 0.92), 4.2, 0.12, 0.0)
+			_burst_particles_3d(epos, 3, 62.0, col, 2.5, 0.26, 48.0, 210.0, false)
+			_burst_particles(epos, 1, 18.0, Color(1.0, 0.98, 0.90, 0.92), 4.2, 0.12, 0.0)
 		"slash":
-			_burst_particles_3d(pos, 4, 88.0, col.lightened(0.18), 2.4, 0.20, 42.0, 180.0, false)
-			_spawn_ring(pos, 26.0, Color(col.r, col.g, col.b, 0.72), 0.16)
+			_burst_particles_3d(epos, 4, 88.0, col.lightened(0.18), 2.4, 0.20, 42.0, 180.0, false)
+			_spawn_ring(epos, 26.0, Color(col.r, col.g, col.b, 0.72), 0.16)
+			if _atlas != null and _atlas.has_effekseer_vfx("fire_burst"):
+				_spawn_impact(epos, 0.56, 0.22, "fire_burst")
 		"parry":
-			_spawn_ring(pos, 32.0, Color(0.92, 0.96, 1.0, 0.95), 0.20)
-			_burst_particles_3d(pos, 6, 98.0, Color(0.94, 0.98, 1.0, 0.98), 2.2, 0.24, 64.0, 220.0, true)
+			_spawn_ring(epos, 32.0, Color(0.92, 0.96, 1.0, 0.95), 0.20)
+			_burst_particles_3d(epos, 6, 98.0, Color(0.94, 0.98, 1.0, 0.98), 2.2, 0.24, 64.0, 220.0, true)
+			if _atlas != null and _atlas.has_effekseer_vfx("holy_shield"):
+				_spawn_impact(epos, 0.72, 0.28, "holy_shield")
 		"crit":
-			_spawn_ring(pos, 48.0, Color(1.0, 0.88, 0.34, 0.96), 0.26)
-			_spawn_fx_glow("amber", pos, 62.0, 0.72, 0.22)
-			_burst_particles_3d(pos, 8, 112.0, Color(1.0, 0.92, 0.42, 0.98), 2.8, 0.32, 78.0, 210.0, true)
+			_spawn_ring(epos, 48.0, Color(1.0, 0.88, 0.34, 0.96), 0.26)
+			_spawn_fx_glow("amber", epos, 62.0, 0.72, 0.22)
+			_burst_particles_3d(epos, 8, 112.0, Color(1.0, 0.92, 0.42, 0.98), 2.8, 0.32, 78.0, 210.0, true)
+			if _atlas != null and _atlas.has_effekseer_vfx("ko_nova"):
+				_spawn_impact(epos, 0.86, 0.34, "ko_nova")
 			_shake_mag = maxf(_shake_mag, 1.6)
 		"burn":
-			_burst_particles(pos, 2, 18.0, Color(1.0, 0.46, 0.14, 0.90), 2.4, 0.38, -32.0)
+			_burst_particles(epos, 2, 18.0, Color(1.0, 0.46, 0.14, 0.90), 2.4, 0.38, -32.0)
 		"poison":
-			_burst_particles(pos, 2, 16.0, Color(0.56, 0.96, 0.28, 0.88), 2.4, 0.42, -26.0)
+			_burst_particles(epos, 2, 16.0, Color(0.56, 0.96, 0.28, 0.88), 2.4, 0.42, -26.0)
 		"rally":
-			_spawn_ring(pos, 96.0, Color(col.r, col.g, col.b, 0.88), 0.44)
-			_spawn_fx_glow("amber", pos, 84.0, 0.56, 0.40)
-			_burst_particles(pos, 6, 48.0, Color(1.0, 0.90, 0.48, 0.92), 2.5, 0.50, -34.0)
+			_spawn_ring(epos, 96.0, Color(col.r, col.g, col.b, 0.88), 0.44)
+			_spawn_fx_glow("amber", epos, 84.0, 0.56, 0.40)
+			_burst_particles(epos, 6, 48.0, Color(1.0, 0.90, 0.48, 0.92), 2.5, 0.50, -34.0)
+			if _atlas != null and _atlas.has_effekseer_vfx("divine_bless"):
+				_spawn_impact(epos, 0.96, 0.44, "divine_bless")
 		"kill":
 			_spawn_ring(pos, 38.0, Color(col.r, col.g, col.b, 0.85), 0.34)
 			_burst_particles_3d(pos, 7, 74.0, col.lightened(0.25), 2.8, 0.52, 72.0, 220.0, true)
@@ -2445,7 +2524,8 @@ func _update_farm_props(vp: Rect2, z: float) -> void:
 				if ftex == null:
 					continue
 				var fsc: float = float(it["sc"])
-				_apply_sp(_farm_prop_pool[p_idx], ftex, it["pos"] as Vector2, Vector2(fsc, fsc), Vector2(0.0, -float(ftex.get_height()) * 0.35), prop_mod)
+				var fpos: Vector2 = it["pos"] as Vector2
+				_apply_sp(_farm_prop_pool[p_idx], ftex, fpos + Vector2(0.0, _tile_elev_lift(fpos)), Vector2(fsc, fsc), Vector2(0.0, -float(ftex.get_height()) * 0.35), prop_mod)
 				p_idx += 1
 	_hide_from(_farm_prop_pool, p_idx)
 	_hide_from(_farm_tint_pool, t_idx)
@@ -2459,6 +2539,7 @@ func render_frame(delta: float, alpha: float) -> void:
 		return
 	var _t_draw_start: int = Time.get_ticks_usec()
 	_sync_world_dims(false)
+	_last_dt = clampf(delta, 0.001, 0.1)
 	_anim_time += delta
 	_interact_grace_t = maxf(0.0, _interact_grace_t - delta)
 	_atlas_rebuild_cd = maxf(0.0, _atlas_rebuild_cd - delta)
@@ -4017,6 +4098,8 @@ func _update_terrain_chunks(vp: Rect2, delta: float) -> void:
 					lazy_uploaded += 1
 					if w.dirty_chunks.has(i):
 						w.dirty_chunks.erase(i)
+						if i < _prop_chunk_built.size():
+							_prop_chunk_built[i] = 0
 			if _chunk_textures[i] != null:
 				if _chunk_vis[i] == 0:
 					sp.visible = true
@@ -4045,6 +4128,8 @@ func _update_terrain_chunks(vp: Rect2, delta: float) -> void:
 					_chunk_textures[cidx] = rtex
 					_chunk_sprites[cidx].texture = rtex
 				w.dirty_chunks.erase(cidx)
+				if cidx < _prop_chunk_built.size():
+					_prop_chunk_built[cidx] = 0
 				uploaded += 1
 
 
@@ -4379,23 +4464,25 @@ func _update_bridges(vp: Rect2) -> void:
 	_hide_from(_bridge_pool, idx)
 
 
-func _update_landmarks(vp: Rect2, _z: float, sh_idx: int, gl_idx: int) -> Vector2i:
-	var idx: int = 0
-	var padded: Rect2 = vp
-	var sh_mm: MultiMesh = _shadow_mm.multimesh if _shadow_mm != null else null
-	for lm: Dictionary in sim.world.landmarks:
-		if idx >= _landmark_pool.size():
-			break
+func _rebuild_landmark_spec_cache() -> void:
+	_landmark_spec_cache.clear()
+	if sim == null or _atlas == null:
+		return
+	var w_ref: RealmWorldGen = _world_obj()
+	if w_ref == null:
+		return
+	_landmark_cache_seed = w_ref.world_seed
+	_landmark_cache_count = w_ref.landmarks.size()
+	for i in range(w_ref.landmarks.size()):
+		var lm: Dictionary = w_ref.landmarks[i]
 		var lt: Vector2i = lm["tile"]
-		var wp: Vector2 = sim.world.tile_to_world(lt.x, lt.y)
-		if not padded.has_point(wp):
-			continue
+		var wp: Vector2 = w_ref.tile_to_world(lt.x, lt.y)
 		var kind: String = str(lm.get("kind", ""))
 		var anim_key: String = str(lm.get("anim_key", ""))
 		var prop_id: int = int(lm.get("prop_id", -1))
 		var tex: Texture2D = null
 		if not anim_key.is_empty():
-			tex = _atlas.get_fx_frame(anim_key, _anim_time, 6.0, idx)
+			tex = _atlas.get_fx_frame(anim_key, 0.0, 6.0, i)
 		elif prop_id > 0:
 			tex = _atlas.get_prop_tex(prop_id)
 		else:
@@ -4404,55 +4491,77 @@ func _update_landmarks(vp: Rect2, _z: float, sh_idx: int, gl_idx: int) -> Vector
 				tex = _atlas.get_ruin_tex(kind)
 			if tex == null:
 				tex = _atlas.get_extra_prop_tex(kind)
-		if tex == null:
+		if tex == null and anim_key.is_empty():
 			continue
 
 		var is_wonder: bool = bool(lm.get("is_wonder", false))
-		var th: float = maxf(float(tex.get_height()), 1.0)
+		var th: float = maxf(float(tex.get_height()), 1.0) if tex != null else 32.0
 		var target_px: float = 28.0
 		var is_flat: bool = false
 		var has_shadow: bool = is_wonder or not anim_key.is_empty()
+		var glow_kind: String = ""
+		var glow_off_y: float = 0.0
+		var glow_diam: float = 0.0
+		var glow_base: float = 0.0
+		var glow_amp: float = 0.0
+		var glow_freq: float = 0.0
+		var glow_min_dusk: float = 0.0
+		var parallax_h: float = 0.0
+		var sway_mode: int = 0
+		var sway_phase: float = float(i) * 1.3
+
 		if anim_key == "cursed_tree1":
 			target_px = 78.0
-			gl_idx = _emit_glow(gl_idx, "emerald", wp + Vector2(0.0, -14.0), 112.0, (0.36 + 0.10 * sin(_anim_time * 2.2 + float(idx))) * _dusk_glow_mult)
+			glow_kind = "emerald"; glow_off_y = -14.0; glow_diam = 112.0; glow_base = 0.36; glow_amp = 0.10; glow_freq = 2.2
+			parallax_h = 10.0; sway_mode = 1
 		elif anim_key == "cursed_tree2":
 			target_px = 66.0
-			gl_idx = _emit_glow(gl_idx, "emerald", wp + Vector2(0.0, -12.0), 92.0, (0.32 + 0.08 * sin(_anim_time * 2.4 + float(idx))) * _dusk_glow_mult)
+			glow_kind = "emerald"; glow_off_y = -12.0; glow_diam = 92.0; glow_base = 0.32; glow_amp = 0.08; glow_freq = 2.4
+			parallax_h = 9.0; sway_mode = 1
 		elif anim_key == "cursed_tree3":
 			target_px = 54.0
-			gl_idx = _emit_glow(gl_idx, "emerald", wp + Vector2(0.0, -10.0), 76.0, 0.28 * _dusk_glow_mult)
+			glow_kind = "emerald"; glow_off_y = -10.0; glow_diam = 76.0; glow_base = 0.28; glow_amp = 0.0; glow_freq = 0.0
+			parallax_h = 8.0; sway_mode = 1
 		elif anim_key == "throne_lord1" or anim_key == "throne_lord2":
 			target_px = 74.0
-			gl_idx = _emit_glow(gl_idx, "violet", wp + Vector2(0.0, -16.0), 118.0, (0.40 + 0.12 * sin(_anim_time * 2.6 + float(idx))) * _dusk_glow_mult)
+			glow_kind = "violet"; glow_off_y = -16.0; glow_diam = 118.0; glow_base = 0.40; glow_amp = 0.12; glow_freq = 2.6
+			parallax_h = 10.0
 		elif anim_key == "throne_lord3":
 			target_px = 58.0
-			gl_idx = _emit_glow(gl_idx, "violet", wp + Vector2(0.0, -12.0), 86.0, 0.34 * _dusk_glow_mult)
+			glow_kind = "violet"; glow_off_y = -12.0; glow_diam = 86.0; glow_base = 0.34; glow_amp = 0.0; glow_freq = 0.0
+			parallax_h = 9.0
 		elif is_wonder:
 			target_px = 62.0
-			# Subtle focal contrast/rim glow accent around Wonders so they read instantly at every band
-			var w_pulse: float = 0.34 + 0.10 * sin(_anim_time * 2.2 + float(idx))
-			gl_idx = _emit_glow(gl_idx, "amber", wp + Vector2(0.0, -16.0), 108.0, w_pulse * maxf(_dusk_glow_mult, 0.62))
+			glow_kind = "amber"; glow_off_y = -16.0; glow_diam = 108.0; glow_base = 0.34; glow_amp = 0.10; glow_freq = 2.2; glow_min_dusk = 0.62
+			parallax_h = 12.0
 		elif kind == "shipwreck" or kind == "mermaid_house" or kind == "dragon_bones" or kind == "mega_tree":
 			target_px = 48.0
 			has_shadow = (kind == "mega_tree" or kind == "mermaid_house")
 			if kind == "mega_tree":
-				gl_idx = _emit_glow(gl_idx, "emerald", wp + Vector2(0.0, -14.0), 92.0, (0.28 + 0.08 * sin(_anim_time * 2.0 + float(idx))) * maxf(_dusk_glow_mult, 0.55))
+				glow_kind = "emerald"; glow_off_y = -14.0; glow_diam = 92.0; glow_base = 0.28; glow_amp = 0.08; glow_freq = 2.0; glow_min_dusk = 0.55
+				parallax_h = 10.0
+			elif kind == "mermaid_house":
+				parallax_h = 7.0
 		elif kind == "statue1" or kind == "statue2" or kind == "statue_marble" or kind == "arch1" or kind == "arch2":
 			target_px = 40.0
 			has_shadow = (kind == "statue1" or kind == "statue2" or kind == "statue_marble")
+			parallax_h = 7.0
 		elif _is_biome_ruin(kind):
 			target_px = 56.0 if kind.ends_with("_1") else (44.0 if kind.ends_with("_2") else 34.0)
 			has_shadow = true
+			parallax_h = 8.0 if kind.ends_with("_1") else 5.5
 		elif kind == "ow_tent":
 			target_px = 40.0
 			has_shadow = true
+			parallax_h = 4.5
 		elif kind == "ow_campfire":
 			target_px = 26.0
-			gl_idx = _emit_glow(gl_idx, "amber", wp + Vector2(0.0, -4.0), 68.0, (0.42 + 0.10 * sin(_anim_time * 7.0 + float(idx))) * _dusk_glow_mult)
+			glow_kind = "amber"; glow_off_y = -4.0; glow_diam = 68.0; glow_base = 0.42; glow_amp = 0.10; glow_freq = 7.0
 		elif kind == "a2_lantern":
 			target_px = 34.0
 			has_shadow = true
-			gl_idx = _emit_glow(gl_idx, "amber", wp + Vector2(0.0, -24.0), 82.0, (0.46 + 0.08 * sin(_anim_time * 5.2 + float(idx))) * maxf(_dusk_glow_mult, 0.55))
+			glow_kind = "amber"; glow_off_y = -24.0; glow_diam = 82.0; glow_base = 0.46; glow_amp = 0.08; glow_freq = 5.2; glow_min_dusk = 0.55
+			parallax_h = 4.5
 		elif kind == "a2_sign1" or kind == "a2_sign2":
 			target_px = 24.0
 			has_shadow = true
@@ -4482,13 +4591,18 @@ func _update_landmarks(vp: Rect2, _z: float, sh_idx: int, gl_idx: int) -> Vector
 		elif kind.begins_with("statue_knight"):
 			target_px = 28.0
 			has_shadow = true
+			parallax_h = 5.0
 		elif kind.begins_with("banner_"):
 			target_px = 26.0 if (kind.ends_with("_tall") or kind.ends_with("_round")) else 18.0
+			sway_mode = 2
+			sway_phase = float(lt.x)
 		elif kind.begins_with("barrel_"):
 			target_px = 20.0
 		elif kind == "pillar1" or kind.begins_with("reef") or kind.begins_with("coral") or kind == "fish_bones":
 			target_px = 26.0
 			is_flat = (kind != "pillar1")
+			if kind == "pillar1":
+				parallax_h = 5.5
 		elif kind == "boat":
 			target_px = 30.0
 			is_flat = true
@@ -4496,23 +4610,97 @@ func _update_landmarks(vp: Rect2, _z: float, sh_idx: int, gl_idx: int) -> Vector
 			target_px = 18.0
 			is_flat = true
 
+		var elev_y: float = _tile_elev_lift(wp)
 		var sc_f: float = clampf(target_px / th, 0.35, 1.5)
 		var off_y: float = -th * (0.36 if not anim_key.is_empty() else 0.32)
 		var off: Vector2 = Vector2.ZERO if is_flat else Vector2(0.0, off_y)
-		var lm_pos: Vector2 = wp
+		_landmark_spec_cache.append({
+			"wp": wp,
+			"epos": wp + Vector2(0.0, elev_y),
+			"anim_key": anim_key,
+			"tex": tex if anim_key.is_empty() else null,
+			"target_px": target_px,
+			"is_flat": is_flat,
+			"is_wonder": is_wonder,
+			"has_shadow": has_shadow,
+			"sc_f": sc_f,
+			"off": off,
+			"sw": target_px * 0.56,
+			"glow_kind": glow_kind,
+			"glow_off_y": glow_off_y,
+			"glow_diam": glow_diam,
+			"glow_base": glow_base,
+			"glow_amp": glow_amp,
+			"glow_freq": glow_freq,
+			"glow_min_dusk": glow_min_dusk,
+			"parallax_h": parallax_h,
+			"sway_mode": sway_mode,
+			"sway_phase": sway_phase,
+			"use_diorama_fade": is_wonder or not anim_key.is_empty(),
+			"seed": i,
+		})
+
+
+func _update_landmarks(vp: Rect2, _z: float, sh_idx: int, gl_idx: int) -> Vector2i:
+	var idx: int = 0
+	var padded: Rect2 = vp
+	var sh_mm: MultiMesh = _shadow_mm.multimesh if _shadow_mm != null else null
+	var w_ref: RealmWorldGen = _world_obj()
+	if w_ref != null and (_landmark_cache_seed != w_ref.world_seed or _landmark_cache_count != w_ref.landmarks.size()):
+		_rebuild_landmark_spec_cache()
+
+	for spec: Dictionary in _landmark_spec_cache:
+		if idx >= _landmark_pool.size():
+			break
+		var wp: Vector2 = spec["wp"] as Vector2
+		if not padded.has_point(wp):
+			continue
+		var anim_key: String = str(spec["anim_key"])
+		var tex: Texture2D = null
+		var sc_f: float = float(spec["sc_f"])
+		var off: Vector2 = spec["off"] as Vector2
+		if not anim_key.is_empty():
+			tex = _atlas.get_fx_frame(anim_key, _anim_time, 6.0, idx)
+			if tex == null:
+				continue
+			var th_a: float = maxf(float(tex.get_height()), 1.0)
+			sc_f = clampf(float(spec["target_px"]) / th_a, 0.35, 1.5)
+			if not bool(spec["is_flat"]):
+				off = Vector2(0.0, -th_a * 0.36)
+		else:
+			tex = spec["tex"] as Texture2D
+			if tex == null:
+				continue
+
+		var epos: Vector2 = spec["epos"] as Vector2
+		var gkind: String = str(spec["glow_kind"])
+		if not gkind.is_empty():
+			var g_val: float = float(spec["glow_base"])
+			var g_amp: float = float(spec["glow_amp"])
+			if g_amp > 0.0:
+				g_val += g_amp * sin(_anim_time * float(spec["glow_freq"]) + float(idx))
+			var min_d: float = float(spec["glow_min_dusk"])
+			var d_mult: float = maxf(_dusk_glow_mult, min_d) if min_d > 0.0 else _dusk_glow_mult
+			gl_idx = _emit_glow(gl_idx, gkind, epos + Vector2(0.0, float(spec["glow_off_y"])), float(spec["glow_diam"]), g_val * d_mult)
+
+		var lm_pos: Vector2 = epos
+		var par_h: float = float(spec["parallax_h"])
+		if par_h > 0.0:
+			lm_pos = epos + _parallax_25d(wp, par_h)
 		var lm_rot: float = 0.0
-		if is_wonder or not anim_key.is_empty() or kind == "mega_tree":
-			lm_pos = wp + _parallax_off(wp, 14.0 if is_wonder else 10.0)
-		if anim_key.begins_with("cursed_tree"):
-			lm_rot = sin(_anim_time * 1.6 + float(idx) * 1.3) * 0.032
-		elif kind.begins_with("banner_"):
-			lm_rot = sin(_anim_time * 3.8 + float(lt.x)) * 0.055
-		_apply_sp(_landmark_pool[idx], tex, lm_pos, Vector2(sc_f, sc_f), off, Color(1.0, 1.0, 1.0, _w_diorama if is_wonder or not anim_key.is_empty() else _w_trees), false, lm_rot)
+		var sway_m: int = int(spec["sway_mode"])
+		if sway_m == 1:
+			lm_rot = sin(_anim_time * 1.6 + float(spec["sway_phase"])) * 0.032
+		elif sway_m == 2:
+			lm_rot = sin(_anim_time * 3.8 + float(spec["sway_phase"])) * 0.055
+		var lm_alpha: float = _w_diorama if bool(spec["use_diorama_fade"]) else _w_trees
+		_apply_sp(_landmark_pool[idx], tex, lm_pos, Vector2(sc_f, sc_f), off, Color(1.0, 1.0, 1.0, lm_alpha), false, lm_rot)
 		idx += 1
-		if sh_mm != null and sh_idx < _shadow_cap and has_shadow:
-			var sw: float = target_px * 0.56
-			sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(wp, sw, sw * 0.36))
-			sh_mm.set_instance_color(sh_idx, Color(_shadow_col.r, _shadow_col.g, _shadow_col.b, _shadow_col.a * (_w_diorama if is_wonder else _w_trees)))
+		if sh_mm != null and sh_idx < _shadow_cap and bool(spec["has_shadow"]):
+			var sw: float = float(spec["sw"])
+			sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(epos, sw, sw * 0.36))
+			var sh_a_m: float = _w_diorama if bool(spec["is_wonder"]) else _w_trees
+			sh_mm.set_instance_color(sh_idx, Color(_shadow_col.r, _shadow_col.g, _shadow_col.b, _shadow_col.a * sh_a_m))
 			sh_idx += 1
 	# Render visible razed city ruins from sim.weather_creed.ruins using existing _landmark_pool!
 	if sim.weather_creed != null and not sim.weather_creed.ruins.is_empty():
@@ -4532,11 +4720,12 @@ func _update_landmarks(vp: Rect2, _z: float, sh_idx: int, gl_idx: int) -> Vector
 			var rprog: float = clampf(float(ru.get("rebuild_prog", 0.0)), 0.0, 1.0)
 			var rth: float = maxf(float(rtex.get_height()), 1.0)
 			var rsc: float = clampf(48.0 / rth, 0.45, 1.35)
+			var repos: Vector2 = rwp + Vector2(0.0, _tile_elev_lift(rwp))
 			var rmod := Color(lerpf(0.76, 0.96, rprog), lerpf(0.72, 0.94, rprog), lerpf(0.70, 0.92, rprog), _w_diorama)
-			_apply_sp(_landmark_pool[idx], rtex, rwp, Vector2(rsc, rsc), Vector2(0.0, -rth * 0.32), rmod)
+			_apply_sp(_landmark_pool[idx], rtex, repos + _parallax_25d(rwp, 6.0), Vector2(rsc, rsc), Vector2(0.0, -rth * 0.32), rmod)
 			idx += 1
 			if sh_mm != null and sh_idx < _shadow_cap:
-				sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(rwp, 28.0, 11.0))
+				sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(repos, 28.0, 11.0))
 				sh_mm.set_instance_color(sh_idx, Color(_shadow_col.r, _shadow_col.g, _shadow_col.b, _shadow_col.a * _w_diorama))
 				sh_idx += 1
 	_hide_from(_landmark_pool, idx)
@@ -4585,12 +4774,14 @@ func _update_buildings_and_smoke(vp: Rect2, z: float, sh_idx: int) -> int:
 			var tw: float = maxf(float(tex.get_width()), 1.0)
 			var th: float = maxf(float(tex.get_height()), 1.0)
 			var sc_f: float = target_px / tw
-			_apply_sp(_bld_pool[b_idx], tex, pos, Vector2(sc_f, sc_f), Vector2(0.0, -th * 0.34), Color(1.0, 1.0, 1.0, b_alpha))
+			var epos: Vector2 = pos + Vector2(0.0, _tile_elev_lift(pos))
+			var b_draw_pos: Vector2 = epos + (_parallax_25d(pos, 10.0) if is_c else Vector2.ZERO)
+			_apply_sp(_bld_pool[b_idx], tex, b_draw_pos, Vector2(sc_f, sc_f), Vector2(0.0, -th * 0.34), Color(1.0, 1.0, 1.0, b_alpha))
 			b_idx += 1
 
 			if sh_mm != null and sh_idx < _shadow_cap:
 				var sw: float = 38.0 if is_c else 26.0
-				sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(pos, sw, sw * 0.38))
+				sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(epos, sw, sw * 0.38))
 				sh_mm.set_instance_color(sh_idx, Color(_shadow_col.r, _shadow_col.g, _shadow_col.b, _shadow_col.a * b_alpha))
 				sh_idx += 1
 
@@ -4601,14 +4792,14 @@ func _update_buildings_and_smoke(vp: Rect2, z: float, sh_idx: int) -> int:
 					var wind_dir: float = clampf(_wind_vec_cur.x * 16.0, -24.0, 24.0)
 					var p1: float = fposmod(_anim_time * 0.42 + float(bid) * 0.37, 1.0)
 					var sway1: float = sin(_anim_time * 1.4 + float(bid) * 0.9) * 2.5
-					var s_pos1: Vector2 = pos + Vector2(9.0 + wind_dir * p1 + sway1, -30.0 - p1 * 18.0)
+					var s_pos1: Vector2 = b_draw_pos + Vector2(9.0 + wind_dir * p1 + sway1, -30.0 - p1 * 18.0)
 					var sc1: float = lerpf(0.48, 0.80, p1) * sm_trim
 					_apply_sp(_smoke_pool[sm_idx], stex, s_pos1, Vector2(sc1, sc1), Vector2(0.0, -14.0), Color(1.0, 1.0, 1.0, (1.0 - p1) * 0.62 * _w_trees))
 					sm_idx += 1
 					if graphics_quality >= 1 and sm_idx < _smoke_pool.size():
 						var p2: float = fposmod(p1 + 0.5, 1.0)
 						var sway2: float = sin(_anim_time * 1.2 + float(bid) * 1.7 + 1.4) * 3.5
-						var s_pos2: Vector2 = pos + Vector2(9.0 + wind_dir * p2 + sway2, -30.0 - p2 * 22.0)
+						var s_pos2: Vector2 = b_draw_pos + Vector2(9.0 + wind_dir * p2 + sway2, -30.0 - p2 * 22.0)
 						var sc2: float = lerpf(0.55, 0.92, p2) * sm_trim
 						_apply_sp(_smoke_pool[sm_idx], stex, s_pos2, Vector2(sc2, sc2), Vector2(0.0, -14.0), Color(1.0, 1.0, 1.0, (1.0 - p2) * 0.48 * _w_trees))
 						sm_idx += 1
@@ -4633,7 +4824,7 @@ func _update_buildings_and_smoke(vp: Rect2, z: float, sh_idx: int) -> int:
 				continue
 			var rp_ph: float = fposmod(_anim_time * 0.34 + float(rid_s) * 0.43, 1.0)
 			var r_sway: float = sin(_anim_time * 1.1 + float(rid_s)) * 3.0
-			var rs_pos: Vector2 = rpos_s + Vector2(wind_r * rp_ph + r_sway, -16.0 - rp_ph * 26.0)
+			var rs_pos: Vector2 = rpos_s + Vector2(wind_r * rp_ph + r_sway, -16.0 - rp_ph * 26.0 + _tile_elev_lift(rpos_s))
 			var rs_sc: float = lerpf(0.58, 1.05, rp_ph) * sm_trim
 			var rs_a: float = (1.0 - rp_ph) * (1.0 - rprog_s) * 0.56 * _w_diorama
 			_apply_sp(_smoke_pool[sm_idx], rstex, rs_pos, Vector2(rs_sc, rs_sc), Vector2(0.0, -12.0), Color(0.32, 0.28, 0.26, rs_a))
@@ -4644,33 +4835,100 @@ func _update_buildings_and_smoke(vp: Rect2, z: float, sh_idx: int) -> int:
 	return sh_idx
 
 
+func _ensure_prop_chunk_cache(w_ref: RealmWorldGen) -> void:
+	if _prop_cache_seed == w_ref.world_seed and _prop_cache_mw == _map_w and _prop_cache_mh == _map_h and _prop_chunk_cache.size() == _total_chunks and _prop_chunk_built.size() == _total_chunks:
+		return
+	_prop_cache_seed = w_ref.world_seed
+	_prop_cache_mw = _map_w
+	_prop_cache_mh = _map_h
+	_prop_chunk_cache.clear()
+	_prop_chunk_cache.resize(_total_chunks)
+	for i in range(_total_chunks):
+		_prop_chunk_cache[i] = PackedInt32Array()
+	_prop_chunk_built.resize(_total_chunks)
+	_prop_chunk_built.fill(0)
+
+
+func _rebuild_prop_chunk(w_ref: RealmWorldGen, cidx: int) -> void:
+	if cidx < 0 or cidx >= _prop_chunk_cache.size() or _chunks_x <= 0:
+		return
+	var pgrid: PackedByteArray = w_ref.prop_grid
+	if pgrid.size() < _map_w * _map_h:
+		_prop_chunk_cache[cidx] = PackedInt32Array()
+		_prop_chunk_built[cidx] = 1
+		return
+	var cx: int = cidx % _chunks_x
+	var cy: int = cidx / _chunks_x
+	var tx0: int = cx * RealmWorldGen.CHUNK_TILES
+	var ty0: int = cy * RealmWorldGen.CHUNK_TILES
+	var tx1: int = mini(_map_w, tx0 + RealmWorldGen.CHUNK_TILES)
+	var ty1: int = mini(_map_h, ty0 + RealmWorldGen.CHUNK_TILES)
+	var trees := PackedInt32Array()
+	var rocks := PackedInt32Array()
+	var mw: int = _map_w
+	for ty in range(ty0, ty1):
+		var row: int = ty * mw
+		for tx in range(tx0, tx1):
+			var tidx: int = row + tx
+			var pid: int = int(pgrid[tidx])
+			if pid == 0:
+				continue
+			if pid >= 100:
+				rocks.append(tidx)
+			else:
+				trees.append(tidx)
+	if not rocks.is_empty():
+		trees.append_array(rocks)
+	_prop_chunk_cache[cidx] = trees
+	_prop_chunk_built[cidx] = 1
+
+
 func _update_props(vp: Rect2, z: float) -> void:
-	if cool_mode and _last_prop_z == z and _last_prop_dirty == sim.world.dirty_chunks.size() and _last_prop_vp.position.distance_squared_to(vp.position) < 0.25 and _last_prop_vp.size.distance_squared_to(vp.size) < 0.25:
+	var w_ref: RealmWorldGen = _world_obj()
+	if w_ref == null:
+		_hide_from(_prop_pool, 0)
+		return
+	_ensure_prop_chunk_cache(w_ref)
+	if cool_mode and _last_prop_z == z and _last_prop_dirty == w_ref.dirty_chunks.size() and _last_prop_vp.position.distance_squared_to(vp.position) < 0.25 and _last_prop_vp.size.distance_squared_to(vp.size) < 0.25:
 		return
 	_last_prop_vp = vp
 	_last_prop_z = z
-	_last_prop_dirty = sim.world.dirty_chunks.size()
+	_last_prop_dirty = w_ref.dirty_chunks.size()
 	var idx: int = 0
-	if z >= PROP_ZOOM_THRESHOLD and _w_trees > 0.02:
+	if z >= PROP_ZOOM_THRESHOLD and _w_trees > 0.02 and w_ref.prop_grid.size() >= _map_w * _map_h:
 		var max_tx: int = _map_w - 1
 		var max_ty: int = _map_h - 1
-		var w_ref: RealmWorldGen = _world_obj()
+		var mw: int = _map_w
 		var t_min_raw: Vector2i = w_ref.world_to_tile(vp.position)
 		var t_max_raw: Vector2i = w_ref.world_to_tile(vp.position + vp.size)
-		var step: int = (2 if graphics_quality == 0 else 1) if z >= 1.55 else (3 if graphics_quality == 0 else 2)
-		var x0: int = maxi(0, (maxi(t_min_raw.x, 0) / step) * step)
-		var y0: int = maxi(0, (maxi(t_min_raw.y, 0) / step) * step)
-		var x1: int = clampi(t_max_raw.x, 0, max_tx)
-		var y1: int = clampi(t_max_raw.y, 0, max_ty)
+		var x0: int = clampi(t_min_raw.x - 1, 0, max_tx)
+		var y0: int = clampi(t_min_raw.y - 1, 0, max_ty)
+		var x1: int = clampi(t_max_raw.x + 1, 0, max_tx)
+		var y1: int = clampi(t_max_raw.y + 1, 0, max_ty)
 		var tree_mod := Color(1.0, 1.0, 1.0, _w_trees)
 		var clutter_mod := Color(1.0, 1.0, 1.0, _w_critters)
-		for ty in range(y0, y1 + 1, step):
-			var row: int = ty * _map_w
-			for tx in range(x0, x1 + 1, step):
+		var pgrid: PackedByteArray = w_ref.prop_grid
+		var w_spd: float = 2.6 if _weather_state_cur == 2 else (2.1 if _weather_state_cur == 1 else (1.6 if _weather_state_cur == 4 else (0.85 if _weather_state_cur == 5 else 1.25)))
+		var w_amp: float = 0.072 if _weather_state_cur == 2 else (0.056 if _weather_state_cur == 1 else (0.036 if _weather_state_cur == 4 else (0.014 if _weather_state_cur == 5 else 0.026)))
+		var do_wind: bool = not cool_mode
+
+		for cidx: int in _visible_chunks:
+			if idx >= _prop_pool.size():
+				break
+			if cidx < 0 or cidx >= _prop_chunk_cache.size():
+				continue
+			if w_ref.dirty_chunks.has(cidx) or _prop_chunk_built[cidx] == 0:
+				_rebuild_prop_chunk(w_ref, cidx)
+			var chunk_props: PackedInt32Array = _prop_chunk_cache[cidx]
+			for tidx: int in chunk_props:
 				if idx >= _prop_pool.size():
 					break
-				var pid: int = w_ref.prop_grid[row + tx]
+				var pid: int = int(pgrid[tidx])
 				if pid == 0:
+					continue
+				var ty: int = tidx / mw
+				var tx: int = tidx - ty * mw
+				if tx < x0 or tx > x1 or ty < y0 or ty > y1:
 					continue
 				# Small ground clutter/rocks fade smoothly in Mid band (0.95..1.35) and skip on Low quality
 				if pid >= 100 and (_w_critters <= 0.02 or (graphics_quality == 0 and ((tx + ty) & 1) == 1)):
@@ -4680,21 +4938,25 @@ func _update_props(vp: Rect2, z: float) -> void:
 					continue
 				var th: float = maxf(float(tex.get_height()), 1.0)
 				var h_var: float = 0.88 + float((tx * 31 + ty * 17) & 7) * 0.04
+				var is_great_tree: bool = (pid >= 55 and pid <= 57) or (pid == 72 or pid == 73)
 				var base_h: float = 22.0 if pid >= 100 else (60.0 if (pid >= 55 and pid <= 57) else (52.0 if (pid == 72 or pid == 73) else (28.0 if pid == 74 else 48.0)))
 				var sc_f: float = clampf((base_h * h_var) / th, 0.24, 1.35)
 				var p_wp: Vector2 = w_ref.tile_to_world(tx, ty)
+				var draw_p: Vector2 = p_wp + Vector2(0.0, _tile_elev_lift(p_wp))
+				if is_great_tree:
+					draw_p += _parallax_25d(p_wp, 8.0)
+				elif pid < 100 and pid != 74:
+					draw_p += _parallax_25d(p_wp, 4.0)
 				var wind_rot: float = 0.0
 				var sc_x_p: float = sc_f
-				if (not cool_mode) and pid < 100 and (pid < 72 or pid > 74):
-					var w_spd: float = 2.6 if _weather_state_cur == 2 else (2.1 if _weather_state_cur == 1 else (1.6 if _weather_state_cur == 4 else (0.85 if _weather_state_cur == 5 else 1.25)))
-					var w_amp: float = 0.072 if _weather_state_cur == 2 else (0.056 if _weather_state_cur == 1 else (0.036 if _weather_state_cur == 4 else (0.014 if _weather_state_cur == 5 else 0.026)))
+				if do_wind and pid < 100 and (pid < 72 or pid > 74):
 					var wave: float = sin(_anim_time * w_spd + float(tx) * 0.42 + float(ty) * 0.29)
 					wind_rot = wave * w_amp
 					sc_x_p = sc_f * (1.0 + wave * (w_amp * 0.45))
 				_apply_sp(
 					_prop_pool[idx],
 					tex,
-					p_wp,
+					draw_p,
 					Vector2(sc_x_p, sc_f),
 					Vector2(0.0, -th * 0.36),
 					clutter_mod if pid >= 100 else tree_mod,
@@ -4702,27 +4964,39 @@ func _update_props(vp: Rect2, z: float) -> void:
 					wind_rot
 				)
 				idx += 1
-			if idx >= _prop_pool.size():
-				break
 	_hide_from(_prop_pool, idx)
 
 
 func _update_caravans(vp: Rect2, alpha: float, z: float, sh_idx: int) -> int:
 	var idx: int = 0
 	var sh_mm: MultiMesh = _shadow_mm.multimesh if _shadow_mm != null else null
+	var follow_t: float = clampf(1.0 - exp(-_last_dt * 20.0), 0.12, 1.0)
 	for cv: Dictionary in sim.caravans:
 		if idx >= _caravan_pool.size():
 			break
-		var pos: Vector2 = (cv["prev_pos"] as Vector2).lerp(cv["pos"] as Vector2, alpha)
+		var cur_p: Vector2 = cv["pos"] as Vector2
+		var target_pos: Vector2 = cur_p
+		if (not cv.has("tick_gen")) or int(cv.get("tick_gen", -1)) == sim._sim_tick_counter:
+			target_pos = (cv["prev_pos"] as Vector2).lerp(cur_p, alpha)
+		var pos: Vector2 = target_pos
+		if cv.has("_vis_pos"):
+			var prev_v: Vector2 = cv["_vis_pos"] as Vector2
+			var d2_v: float = prev_v.distance_squared_to(target_pos)
+			if d2_v > 4096.0 or d2_v < 0.04:
+				pos = target_pos
+			else:
+				pos = prev_v.lerp(target_pos, follow_t)
+		cv["_vis_pos"] = pos
 		if not vp.has_point(pos):
 			continue
 		var is_boat: bool = str(cv["kind"]) == "boat"
 		var tex: Texture2D = _atlas.get_ocean_tex("boat") if is_boat else _atlas.caravan_tex
 		if tex == null:
 			continue
+		var epos: Vector2 = pos if is_boat else (pos + Vector2(0.0, _tile_elev_lift(pos)))
 		var sc_f: float = (0.52 if is_boat else 1.0) * clampf(1.05 / maxf(z, 0.65), 0.78, 1.28)
 		var bob_c: float = sin(_anim_time * (2.6 if is_boat else 5.2) + float(idx) * 1.4) * (1.6 if is_boat else 0.65)
-		var draw_pos: Vector2 = pos + Vector2(0.0, bob_c)
+		var draw_pos: Vector2 = epos + Vector2(0.0, bob_c)
 		var facing_cv: Vector2 = cv["facing"] as Vector2
 		var flp: bool = facing_cv.x < -0.1
 		var rot_cv: float = sin(_anim_time * 2.1 + float(idx) * 1.9) * (0.072 if is_boat else 0.022)
@@ -4730,10 +5004,10 @@ func _update_caravans(vp: Rect2, alpha: float, z: float, sh_idx: int) -> int:
 		_apply_sp(_caravan_pool[idx], tex, draw_pos, Vector2(sc_f, sc_f), Vector2.ZERO, Color(1.0, 1.0, 1.0, cv_alpha), flp, rot_cv)
 		if (not cool_mode) and is_boat and _w_diorama > 0.25 and fposmod(_anim_time + float(idx) * 0.31, 0.26) < 0.030 and _active_fx_particles.size() < MAX_FX_PARTICLES:
 			var back_dir: Vector2 = -facing_cv.normalized() if facing_cv.length_squared() > 0.01 else Vector2.LEFT
-			_burst_particles(pos + back_dir * 8.0, 2, 14.0, Color(0.90, 0.97, 1.0, 0.58), 2.8, 0.75, 0.0)
+			_burst_particles(epos + back_dir * 8.0, 2, 14.0, Color(0.90, 0.97, 1.0, 0.58), 2.8, 0.75, 0.0)
 		idx += 1
 		if sh_mm != null and sh_idx < _shadow_cap:
-			sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(pos, 14.0, 5.2))
+			sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(epos, 14.0, 5.2))
 			sh_mm.set_instance_color(sh_idx, Color(_shadow_col.r, _shadow_col.g, _shadow_col.b, _shadow_col.a * cv_alpha))
 			sh_idx += 1
 	_hide_from(_caravan_pool, idx)
@@ -4769,11 +5043,23 @@ func _update_dogs(vp: Rect2, _z: float, sh_idx: int) -> int:
 		var walk_fps: float = 4.0 if cool_mode else 7.0
 		var idle_fps: float = 1.2 if cool_mode else 2.2
 		var d_mod := Color(1.0, 1.0, 1.0, _w_dogs)
+		var follow_t: float = clampf(1.0 - exp(-_last_dt * 20.0), 0.12, 1.0)
 		for dg: Dictionary in sim.dogs:
 			if idx >= _dog_pool.size():
 				break
-			var p: Vector2 = dg.get("pos", Vector2.ZERO) as Vector2
-			if not is_finite(p.x) or not is_finite(p.y) or not vp.has_point(p):
+			var target_p: Vector2 = dg.get("pos", Vector2.ZERO) as Vector2
+			if not is_finite(target_p.x) or not is_finite(target_p.y):
+				continue
+			var p: Vector2 = target_p
+			if dg.has("_vis_pos"):
+				var prev_v: Vector2 = dg["_vis_pos"] as Vector2
+				var d2_v: float = prev_v.distance_squared_to(target_p)
+				if d2_v > 4096.0 or d2_v < 0.04:
+					p = target_p
+				else:
+					p = prev_v.lerp(target_p, follow_t)
+			dg["_vis_pos"] = p
+			if not vp.has_point(p):
 				continue
 			var breed: String = str(dg.get("breed", "dog_golden"))
 			var frames: Array[AtlasTexture] = _get_dog_frames(breed)
@@ -4791,10 +5077,11 @@ func _update_dogs(vp: Rect2, _z: float, sh_idx: int) -> int:
 			var tex: Texture2D = frames[f_idx]
 			if tex == null:
 				continue
-			_apply_sp(_dog_pool[idx], tex, p, Vector2(0.76, 0.76), Vector2(0.0, -10.0), d_mod, flp, 0.0)
+			var epos: Vector2 = p + Vector2(0.0, _tile_elev_lift(p))
+			_apply_sp(_dog_pool[idx], tex, epos, Vector2(0.76, 0.76), Vector2(0.0, -10.0), d_mod, flp, 0.0)
 			idx += 1
 			if sh_mm != null and sh_idx < _shadow_cap:
-				sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(p, 6.0, 2.4))
+				sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(epos, 6.0, 2.4))
 				sh_mm.set_instance_color(sh_idx, Color(_shadow_col.r, _shadow_col.g, _shadow_col.b, _shadow_col.a * _w_dogs))
 				sh_idx += 1
 	_hide_from(_dog_pool, idx)
@@ -4882,7 +5169,8 @@ func _update_tree_accents(vp: Rect2, z: float, delta: float) -> void:
 			continue
 		if not cool_mode:
 			rot_v = sin(_anim_time * 1.35 + float(i) * 0.77) * (0.022 if _weather_state_cur == 1 else 0.012)
-		_apply_sp(_tree_accent_pool[idx], tex, p, Vector2(sc_f, sc_f), Vector2(0.0, off_y), tr_mod, false, rot_v)
+		var tree_pos: Vector2 = p + Vector2(0.0, _tile_elev_lift(p)) + _parallax_25d(p, 7.0)
+		_apply_sp(_tree_accent_pool[idx], tex, tree_pos, Vector2(sc_f, sc_f), Vector2(0.0, off_y), tr_mod, false, rot_v)
 		idx += 1
 	_hide_from(_tree_accent_pool, idx)
 
@@ -4900,7 +5188,7 @@ func _update_cats(vp: Rect2, _z: float) -> void:
 			var tex: Texture2D = _atlas.get_fx_frame("cat", _anim_time, 5.0, int(ct["id"]))
 			if tex == null:
 				continue
-			_apply_sp(_cat_pool[idx], tex, p, Vector2(0.42, 0.42), Vector2(0.0, -6.0), c_mod)
+			_apply_sp(_cat_pool[idx], tex, p + Vector2(0.0, _tile_elev_lift(p)), Vector2(0.42, 0.42), Vector2(0.0, -6.0), c_mod)
 			idx += 1
 	_hide_from(_cat_pool, idx)
 
@@ -4918,20 +5206,42 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int, gl_idx: int)
 	var sel_lbl_pos: Vector2 = Vector2.ZERO
 	var sel_lbl_txt: String = ""
 	var sel_lbl_col: Color = Color.WHITE
+	var tick_counter: int = sim._sim_tick_counter
+	var follow_t: float = clampf(1.0 - exp(-_last_dt * 20.0), 0.12, 1.0)
 	_cand_pos.clear()
 	_cand_txt.clear()
 	_cand_col.clear()
+	_visible_king_crown_pos.clear()
 
 	for a: Dictionary in sim.agents:
 		var aid: int = int(a["id"])
-		var pos: Vector2 = (a["prev_pos"] as Vector2).lerp(a["pos"] as Vector2, alpha)
+		var cur_pos: Vector2 = a["pos"] as Vector2
+		var target_pos: Vector2 = cur_pos
+		if int(a.get("tick_gen", -1)) == tick_counter:
+			target_pos = (a["prev_pos"] as Vector2).lerp(cur_pos, alpha)
 		var is_sel: bool = (aid == sel_id)
-		if not is_sel and not vp.has_point(pos):
+		if not is_sel and not vp.has_point(target_pos) and not (a.has("_vis_pos") and vp.has_point(a["_vis_pos"] as Vector2)):
 			continue
+		var vis_pos: Vector2 = target_pos
+		if a.has("_vis_pos"):
+			var prev_vis: Vector2 = a["_vis_pos"] as Vector2
+			var d2_vis: float = prev_vis.distance_squared_to(target_pos)
+			if d2_vis > 4096.0 or d2_vis < 0.04:
+				vis_pos = target_pos
+			else:
+				vis_pos = prev_vis.lerp(target_pos, follow_t)
+		a["_vis_pos"] = vis_pos
+		if not is_sel and not vp.has_point(vis_pos):
+			continue
+
+		var epos: Vector2 = vis_pos + Vector2(0.0, _tile_elev_lift(vis_pos))
 		var kid: int = int(a["kingdom_id"])
 		var role: String = str(a["role"])
 		var sp_id: String = str(a["species"])
+		var afid: String = str(a.get("arena_fighter_id", ""))
 		var is_hero: bool = bool(a["is_hero"])
+		var is_king: bool = (role == "king") or bool(a.get("is_king", false))
+		var is_boss: bool = bool(a.get("is_boss", false)) or (role == "boss") or (sp_id == "apex_alpha")
 		var kills_a: int = int(a.get("kills", 0))
 		var sc_mult: float = clampf(float(a.get("scale_mult", 1.0)), 0.80, 1.38)
 		var aura_kind: String = str(a.get("aura", ""))
@@ -4940,117 +5250,161 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int, gl_idx: int)
 		if hit_flash:
 			col = Color.WHITE
 
-		# Subtle aura glow for selected unit, Heroes, Legends, and standout traits
+		# Subtle aura glow for selected unit, Bosses, Kings, Heroes, Legends, and standout traits
 		if is_sel and gl_idx < MAX_GLOW_SPRITES:
 			var sel_pulse: float = 0.44 + 0.14 * sin(_anim_time * 5.2)
-			gl_idx = _emit_glow(gl_idx, "amber", pos + Vector2(0.0, -7.0), 46.0, sel_pulse)
+			gl_idx = _emit_glow(gl_idx, "amber", epos + Vector2(0.0, -7.0), 46.0, sel_pulse)
+		elif is_boss and gl_idx < MAX_GLOW_SPRITES:
+			var boss_gk: String = aura_kind if not aura_kind.is_empty() else "crimson"
+			var boss_pulse: float = 0.40 + 0.14 * sin(_anim_time * 4.6 + float(aid))
+			gl_idx = _emit_glow(gl_idx, boss_gk, epos + Vector2(0.0, -10.0), 50.0, boss_pulse)
+		elif is_king and gl_idx < aura_cap:
+			var king_pulse: float = 0.36 + 0.10 * sin(_anim_time * 4.0 + float(aid))
+			gl_idx = _emit_glow(gl_idx, "amber", epos + Vector2(0.0, -8.0), 42.0, king_pulse)
 		elif gl_idx < aura_cap and (is_hero or ((not cool_mode) and (kills_a >= 3 or (not aura_kind.is_empty() and z >= 0.78)))):
 			var gk: String = aura_kind if not aura_kind.is_empty() else "amber"
 			var ga: float = (0.30 if is_hero else 0.20) + 0.06 * sin(_anim_time * 4.2 + float(aid))
 			var gsz: float = 36.0 if is_hero else 26.0
-			gl_idx = _emit_glow(gl_idx, gk, pos + Vector2(0.0, -6.0), gsz, ga)
+			gl_idx = _emit_glow(gl_idx, gk, epos + Vector2(0.0, -6.0), gsz, ga)
 
-		# Collect compact nameplate candidates (selected always shown; heroes/legends when zoomed in)
+		var wspec: Dictionary = {}
+		var lbl_h: float = 38.0 * sc_mult
+		if not afid.is_empty():
+			wspec = GameProportions.get_world_arena_spec(afid, is_king, is_boss)
+			lbl_h = float(wspec["target_h"]) * sc_mult + 12.0
+
+		# Collect compact nameplate candidates (selected always shown; kings/bosses/heroes/legends when zoomed in)
 		if is_sel:
 			var snm: String = str(a.get("name", "?"))
 			var stt: String = str(a.get("title", ""))
 			sel_lbl_txt = ("%s · %s" % [snm, stt]) if (not stt.is_empty() and role != "farm") else snm
 			sel_lbl_col = Color(1.0, 0.90, 0.48) if kid < 0 else col.lightened(0.42)
-			sel_lbl_pos = pos + Vector2(0.0, -40.0 * sc_mult)
+			sel_lbl_pos = epos + Vector2(0.0, -(lbl_h + 2.0))
 			sel_drawn = true
-		elif z >= 1.30 and (is_hero or kills_a >= 3) and _cand_txt.size() < MAX_AGENT_LABELS:
+		elif z >= 1.30 and (is_hero or is_king or is_boss or kills_a >= 3) and _cand_txt.size() < MAX_AGENT_LABELS:
 			var nm: String = str(a.get("name", "?"))
 			var tt: String = str(a.get("title", ""))
 			_cand_txt.append(("%s · %s" % [nm, tt]) if not tt.is_empty() else nm)
-			_cand_col.append(col.lightened(0.36))
-			_cand_pos.append(pos + Vector2(0.0, -38.0 * sc_mult))
+			_cand_col.append(Color(1.0, 0.42, 0.36) if is_boss else (Color(1.0, 0.92, 0.52) if is_king else col.lightened(0.36)))
+			_cand_pos.append(epos + Vector2(0.0, -lbl_h))
 
-		if not vp.has_point(pos):
+		if not vp.has_point(vis_pos):
 			continue
 
-		var is_priority_sp: bool = is_sel or is_hero or role == "soldier" or role == "captain"
+		var has_arena: bool = not afid.is_empty()
+		var is_priority_sp: bool = is_sel or is_hero or is_king or is_boss or has_arena or role == "soldier" or role == "captain"
 		var sp_budget: int = _agent_pool.size() if is_priority_sp else maxi(0, _agent_pool.size() - 36)
-		if (use_sprites or is_hero or is_sel) and sp_idx < sp_budget:
+		if (use_sprites or is_hero or is_sel or is_king or is_boss or has_arena) and sp_idx < sp_budget:
 			var facing: Vector2 = a["facing"] as Vector2
 			var state: String = str(a.get("anim_state", "walk"))
-			var tex: Texture2D = _resolve_agent_tex(sp_id, state, facing, aid, a)
+			var tex: Texture2D = null
 			var sc_f: float = 0.66
 			var off: Vector2 = Vector2(0.0, -10.0)
 			var flp: bool = false
-			var draw_pos: Vector2 = pos
-			if tex != null:
-				var th: float = maxf(float(tex.get_height()), 1.0)
-				var target_h: float = 28.0 if is_hero else 24.0
-				var off_y: float = -th * 0.36
-				if sp_id.begins_with("cit_"):
-					target_h = 56.0
-					off_y = -th * 0.20
-				elif sp_id == "hakon" or sp_id == "hakon_ember":
-					target_h = 58.0
-					off_y = -th * 0.38
-				elif sp_id.begins_with("a2_"):
-					target_h = 58.0 if is_hero else 50.0
-					off_y = -th * 0.22
-				elif sp_id.begins_with("champ_") or sp_id.begins_with("sw"):
-					target_h = 62.0 if is_hero else 54.0
-					off_y = -th * 0.20
-				elif sp_id.begins_with("orc"):
-					target_h = 60.0 if (sp_id == "orc3" or is_hero) else (54.0 if sp_id == "orc2" else 52.0)
-					off_y = -th * 0.16
-				elif sp_id.begins_with("vamp"):
-					target_h = 62.0 if (sp_id == "vamp3" or is_hero) else 54.0
-					off_y = -th * 0.19
-				elif sp_id.begins_with("slime"):
-					target_h = 56.0 if sp_id == "slime3" else (50.0 if sp_id == "slime2" else 46.0)
-					off_y = -th * 0.125
-				elif sp_id.begins_with("leader_"):
-					target_h = 29.0
-					off_y = -th * 0.44
-				elif sp_id.begins_with("cult"):
-					target_h = 26.0
-					off_y = -th * 0.34
-				elif sp_id == "apex_alpha":
-					target_h = 68.0
-					off_y = -th * 0.19
-				elif sp_id == "armored_ape":
-					target_h = 62.0
-					off_y = -th * 0.16
-				elif sp_id == "acid_spitter":
-					target_h = 54.0
-					off_y = -th * 0.14
-				elif sp_id == "spore_boar" or sp_id == "stalker_jaguar":
-					target_h = 30.0
-					off_y = -th * 0.34
-				elif _is_wildlife_species(sp_id):
-					target_h = 28.0 if (sp_id == "deer" or sp_id == "white_elk" or sp_id == "golden_deer") else (22.0 if (sp_id == "hare" or sp_id == "snow_hare" or sp_id.ends_with("grouse")) else 26.0)
-					off_y = -th * 0.34
-				elif role == "farm":
-					target_h = 18.0
-				target_h *= sc_mult
-				if z < AGENT_SPRITE_ZOOM and (is_hero or is_sel):
-					target_h *= 1.35
-				sc_f = clampf(target_h / th, 0.25, 1.72)
-				off = Vector2(0.0, off_y)
-				flp = (not _is_4dir_sheet(sp_id)) and facing.x < -0.1
-				if state == "attack" and is_hero:
-					draw_pos = pos + facing.normalized() * 3.0
+			var draw_pos: Vector2 = epos
+			var use_arena_shadow: bool = false
+			var arena_sh_rx: float = 10.0
+			var arena_sh_ry: float = 4.2
+
+			if has_arena:
+				var clip_name: String = "idle"
+				if state == "attack":
+					clip_name = "attack2" if (((aid + int(floor(_anim_time * 1.5))) & 1) == 1) else "attack1"
+				elif state == "walk" or state == "run":
+					clip_name = "run"
+				tex = _atlas.get_arena_anim_frame(afid, clip_name, _anim_time, aid)
+				if tex != null:
+					var clip_foot_off: float = GameProportions.get_clip_foot_offset(afid, clip_name)
+					sc_f = float(wspec["scale"]) * sc_mult
+					if z < AGENT_SPRITE_ZOOM and (is_hero or is_sel or is_king or is_boss):
+						sc_f *= 1.35
+					off = Vector2(0.0, float(wspec["foot_offset_y"]) - clip_foot_off)
+					flp = facing.x < -0.1
+					use_arena_shadow = true
+					arena_sh_rx = float(wspec["shadow_rx"]) * sc_mult
+					arena_sh_ry = float(wspec["shadow_ry"]) * sc_mult
+					if is_king:
+						_visible_king_crown_pos.append(epos + Vector2(0.0, -(float(wspec["target_h"]) * sc_mult + 6.0)))
+					if state == "attack":
+						draw_pos = epos + facing.normalized() * 3.0
+
+			if tex == null:
+				tex = _resolve_agent_tex(sp_id, state, facing, aid, a)
+				if tex != null:
+					var th: float = maxf(float(tex.get_height()), 1.0)
+					var target_h: float = 28.0 if is_hero else 24.0
+					var off_y: float = -th * 0.36
+					if sp_id.begins_with("cit_"):
+						target_h = 56.0
+						off_y = -th * 0.20
+					elif sp_id == "hakon" or sp_id == "hakon_ember":
+						target_h = 58.0
+						off_y = -th * 0.38
+					elif sp_id.begins_with("a2_"):
+						target_h = 58.0 if is_hero else 50.0
+						off_y = -th * 0.22
+					elif sp_id.begins_with("champ_") or sp_id.begins_with("sw"):
+						target_h = 62.0 if is_hero else 54.0
+						off_y = -th * 0.20
+					elif sp_id.begins_with("orc"):
+						target_h = 60.0 if (sp_id == "orc3" or is_hero) else (54.0 if sp_id == "orc2" else 52.0)
+						off_y = -th * 0.16
+					elif sp_id.begins_with("vamp"):
+						target_h = 62.0 if (sp_id == "vamp3" or is_hero) else 54.0
+						off_y = -th * 0.19
+					elif sp_id.begins_with("slime"):
+						target_h = 56.0 if sp_id == "slime3" else (50.0 if sp_id == "slime2" else 46.0)
+						off_y = -th * 0.125
+					elif sp_id.begins_with("leader_"):
+						target_h = 29.0
+						off_y = -th * 0.44
+					elif sp_id.begins_with("cult"):
+						target_h = 26.0
+						off_y = -th * 0.34
+					elif sp_id == "apex_alpha":
+						target_h = 68.0
+						off_y = -th * 0.19
+					elif sp_id == "armored_ape":
+						target_h = 62.0
+						off_y = -th * 0.16
+					elif sp_id == "acid_spitter":
+						target_h = 54.0
+						off_y = -th * 0.14
+					elif sp_id == "spore_boar" or sp_id == "stalker_jaguar":
+						target_h = 30.0
+						off_y = -th * 0.34
+					elif _is_wildlife_species(sp_id):
+						target_h = 28.0 if (sp_id == "deer" or sp_id == "white_elk" or sp_id == "golden_deer") else (22.0 if (sp_id == "hare" or sp_id == "snow_hare" or sp_id.ends_with("grouse")) else 26.0)
+						off_y = -th * 0.34
+					elif role == "farm":
+						target_h = 18.0
+					target_h *= sc_mult
+					if z < AGENT_SPRITE_ZOOM and (is_hero or is_sel or is_king or is_boss):
+						target_h *= 1.35
+					sc_f = clampf(target_h / th, 0.25, 1.72)
+					off = Vector2(0.0, off_y)
+					flp = (not _is_4dir_sheet(sp_id)) and facing.x < -0.1
+					if is_king:
+						_visible_king_crown_pos.append(epos + Vector2(0.0, -(target_h * 0.62 + 8.0)))
+					if state == "attack" and is_hero:
+						draw_pos = epos + facing.normalized() * 3.0
 
 			if tex != null:
 				var sq_x: float = 1.0
 				var sq_y: float = 1.0
 				# v10.0.0 100% animated actors: zero static hops, zero drunken rotation wobble!
-				if sp_id.begins_with("slime"):
+				if (not use_arena_shadow) and sp_id.begins_with("slime"):
 					var jell: float = sin(_anim_time * 5.2 + float(aid) * 1.3)
 					sq_x = 1.0 + jell * 0.065
 					sq_y = 1.0 - jell * 0.065
 				elif state == "walk":
-					if (not cool_mode) and (is_hero or kills_a >= 3) and z >= 0.72 and fposmod(_anim_time + float(aid) * 0.37, 0.38) < 0.020 and _active_fx_particles.size() < MAX_FX_PARTICLES:
-						_burst_particles(pos, 1, 14.0, Color(0.92, 0.86, 0.70, 0.42), 2.3, 0.36, -6.0)
+					if (not cool_mode) and (is_hero or is_king or is_boss or kills_a >= 3) and z >= 0.72 and fposmod(_anim_time + float(aid) * 0.37, 0.38) < 0.020 and _active_fx_particles.size() < MAX_FX_PARTICLES:
+						_burst_particles(epos, 1, 14.0, Color(0.92, 0.86, 0.70, 0.42), 2.3, 0.36, -6.0)
 				elif state == "attack":
 					var atk_t: float = clampf(float(a.get("atk_timer", 0.0)) / maxf(RealmWorldSim.ATTACK_LUNGE_TIME, 0.01), 0.0, 1.0)
 					var lunge: float = sin(atk_t * PI)
 					var fnorm: Vector2 = facing.normalized() if facing.length_squared() > 0.01 else Vector2.RIGHT
-					draw_pos = pos + fnorm * (lunge * 4.5)
+					draw_pos = epos + fnorm * (lunge * 4.5)
 					sq_x = 1.0 + lunge * 0.09
 					sq_y = 1.0 - lunge * 0.05
 				else:
@@ -5065,16 +5419,19 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int, gl_idx: int)
 				_apply_sp(_agent_pool[sp_idx], tex, draw_pos, Vector2(sc_f * sq_x, sc_f * sq_y), off, mod_c, flp, 0.0)
 				sp_idx += 1
 				if sh_mm != null and sh_idx < _shadow_cap:
-					var ss: float = (9.5 if is_hero else (13.5 if sp_id == "apex_alpha" else 6.2)) * sc_mult
-					sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(pos, ss, ss * 0.40))
+					if use_arena_shadow:
+						sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(epos, arena_sh_rx, arena_sh_ry))
+					else:
+						var ss: float = (9.5 if is_hero else (13.5 if sp_id == "apex_alpha" else 6.2)) * sc_mult
+						sh_mm.set_instance_transform_2d(sh_idx, _make_shadow_xf(epos, ss, ss * 0.40))
 					sh_mm.set_instance_color(sh_idx, Color(_shadow_col.r, _shadow_col.g, _shadow_col.b, _shadow_col.a * _w_diorama))
 					sh_idx += 1
 				continue
 
 		if dot_idx < MAX_DOT_INSTANCES and _w_diorama > 0.03:
-			var dsz: float = (6.5 if is_hero else (4.4 if role == "soldier" else (3.4 if role == "farm" else 2.8))) * sc_mult
+			var dsz: float = (6.5 if (is_hero or is_king or is_boss) else (4.4 if role == "soldier" else (3.4 if role == "farm" else 2.8))) * sc_mult
 			var dc: Color = Color(0.96, 0.90, 0.72) if role == "farm" else col
-			mm.set_instance_transform_2d(dot_idx, Transform2D(0.0, Vector2(dsz, dsz), 0.0, pos))
+			mm.set_instance_transform_2d(dot_idx, Transform2D(0.0, Vector2(dsz, dsz), 0.0, epos))
 			mm.set_instance_color(dot_idx, Color(dc.r, dc.g, dc.b, dc.a * _w_diorama))
 			dot_idx += 1
 
@@ -5103,6 +5460,7 @@ func _apply_agent_lbl(idx: int, txt: String, col: Color, pos: Vector2) -> void:
 	if _last_agent_lbl_txt[idx] != txt:
 		l.text = txt
 		_last_agent_lbl_txt[idx] = txt
+		_last_agent_lbl_w[idx] = l.get_minimum_size().x
 	if _last_agent_lbl_col[idx] != col:
 		l.add_theme_color_override("font_color", col)
 		_last_agent_lbl_col[idx] = col
@@ -5111,7 +5469,7 @@ func _apply_agent_lbl(idx: int, txt: String, col: Color, pos: Vector2) -> void:
 	_last_agent_lbl_scale = ls
 	if l.scale.x != ls:
 		l.scale = Vector2(ls, ls)
-	var lw: float = l.get_minimum_size().x
+	var lw: float = _last_agent_lbl_w[idx]
 	var centered_pos := Vector2(pos.x - lw * 0.5 * ls, pos.y)
 	if l.position != centered_pos:
 		l.position = centered_pos
@@ -5274,14 +5632,15 @@ func _update_badges_fires_and_glows(vp: Rect2, z: float, gl_idx: int) -> int:
 			continue
 		var aftex: Texture2D = _atlas.get_fx_frame("fire_alt", _anim_time, 8.0, lt.x + lt.y)
 		if aftex != null:
-			_apply_sp(_fire_pool[fr_idx], aftex, lwp + Vector2(0.0, -4.0), Vector2(0.72, 0.72), Vector2(0.0, -10.0))
+			_apply_sp(_fire_pool[fr_idx], aftex, lwp + Vector2(0.0, -4.0 + _tile_elev_lift(lwp)), Vector2(0.72, 0.72), Vector2(0.0, -10.0))
 			fr_idx += 1
 
 	for c: Dictionary in sim.cities:
 		var ct: Vector2i = c["tile"]
-		var wp: Vector2 = sim.world.tile_to_world(ct.x, ct.y)
-		if not padded.has_point(wp):
+		var raw_wp: Vector2 = sim.world.tile_to_world(ct.x, ct.y)
+		if not padded.has_point(raw_wp):
 			continue
+		var wp: Vector2 = raw_wp + Vector2(0.0, _tile_elev_lift(raw_wp))
 		var cid: int = int(c["id"])
 		var kid: int = int(c["kingdom_id"])
 		var is_cap: bool = bool(c["is_capital"])
@@ -5344,6 +5703,16 @@ func _update_badges_fires_and_glows(vp: Rect2, z: float, gl_idx: int) -> int:
 		elif _dusk_glow_mult > 0.60:
 			# Warm localized lantern pool directly over visible town centers at dusk/night
 			gl_idx = _emit_glow(gl_idx, "amber", wp + Vector2(0.0, -2.0), 62.0, 0.26 * _dusk_glow_mult)
+
+	if _atlas.crown_tex != null and not _visible_king_crown_pos.is_empty():
+		var k_bsc: float = clampf(0.68 / maxf(z, 0.65), 0.50, 0.92)
+		for ki in range(_visible_king_crown_pos.size()):
+			if cr_idx >= _crown_pool.size():
+				break
+			var kpos: Vector2 = _visible_king_crown_pos[ki]
+			var kbob: float = sin(_anim_time * 3.6 + float(ki) * 1.3) * 1.2
+			_apply_sp(_crown_pool[cr_idx], _atlas.crown_tex, kpos + Vector2(0.0, kbob), Vector2(k_bsc, k_bsc), Vector2.ZERO, Color(1.0, 0.96, 0.72, _w_diorama))
+			cr_idx += 1
 
 	_hide_from(_crown_pool, cr_idx)
 	_hide_from(_banner_pool, bn_idx)
@@ -5528,7 +5897,7 @@ func _update_city_labels(vp: Rect2, z: float) -> void:
 			if l.scale.x != ls:
 				l.scale = Vector2(ls, ls)
 			var x_off: float = -l.get_minimum_size().x * 0.5 * ls
-			var y_off: float = (-64.0 if is_cap else -46.0) * (0.65 + 0.35 * ls)
+			var y_off: float = (-64.0 if is_cap else -46.0) * (0.65 + 0.35 * ls) + _tile_elev_lift(wp)
 			var target_p: Vector2 = wp + Vector2(x_off, y_off)
 			if l.position != target_p:
 				l.position = target_p
@@ -5842,7 +6211,8 @@ class _SelectionOverlay extends Node2D:
 			var a: Dictionary = s.get_agent_by_id(renderer.selected_agent_id)
 			if a.is_empty() or float(a["hp"]) <= 0.0:
 				return
-			var awp: Vector2 = a["pos"] as Vector2
+			var raw_awp: Vector2 = a.get("_vis_pos", a["pos"]) as Vector2
+			var awp: Vector2 = raw_awp + Vector2(0.0, renderer._tile_elev_lift(raw_awp))
 			var ar: float = 16.0 * pulse * float(a.get("scale_mult", 1.0))
 			var ary: float = ar * 0.56
 			_draw_ellipse_ring(awp, ar + 2.2, ary + 1.4, Color(0.05, 0.04, 0.03, 0.65), 3.0)
@@ -5858,7 +6228,8 @@ class _SelectionOverlay extends Node2D:
 			return
 		var c: Dictionary = s.city_map[renderer.selected_city_id] as Dictionary
 		var ct: Vector2i = c["tile"]
-		var wp: Vector2 = s.world.tile_to_world(ct.x, ct.y)
+		var raw_cwp: Vector2 = s.world.tile_to_world(ct.x, ct.y)
+		var wp: Vector2 = raw_cwp + Vector2(0.0, renderer._tile_elev_lift(raw_cwp))
 		var is_cap: bool = bool(c.get("is_capital", false))
 		var r: float = (44.0 if is_cap else 32.0) * pulse
 		var ry: float = r * 0.56
@@ -6139,70 +6510,61 @@ class _ShipBatchLayer extends Node2D:
 		var ship_alpha: float = clampf(1.0 - renderer._w_atlas * 0.85, 0.0, 1.0)
 		if ship_alpha <= 0.04:
 			return
-		var vis: Array[int] = renderer._ship_vis_cache
-		vis.clear()
-		for si in range(ships.size()):
-			var s_c: Dictionary = ships[si]
-			var prev_c: Vector2 = s_c.get("prev_pos", s_c.get("pos", Vector2.ZERO)) as Vector2
-			var cur_c: Vector2 = s_c.get("pos", Vector2.ZERO) as Vector2
-			var pos_c: Vector2 = prev_c.lerp(cur_c, alpha)
-			if vp.has_area() and not vp.has_point(pos_c):
-				continue
-			vis.append(si)
-		if vis.is_empty():
-			return
-		# Pass 1: All foam wakes batched together
+		var has_vp: bool = vp.has_area()
 		var wake_col := Color(0.92, 0.98, 1.0, 0.42 * ship_alpha)
-		for si in vis:
-			var s_w: Dictionary = ships[si]
-			var prev_w: Vector2 = s_w.get("prev_pos", s_w.get("pos", Vector2.ZERO)) as Vector2
-			var cur_w: Vector2 = s_w.get("pos", Vector2.ZERO) as Vector2
-			var pos_w: Vector2 = prev_w.lerp(cur_w, alpha)
-			var facing_w: Vector2 = s_w.get("facing", Vector2.RIGHT) as Vector2
-			var back_d: Vector2 = -facing_w.normalized() if facing_w.length_squared() > 0.01 else Vector2.LEFT
-			draw_line(pos_w + back_d * (9.0 * sc) + Vector2(0.0, 2.0), pos_w + back_d * (16.0 * sc) + Vector2(0.0, 3.0), wake_col, 1.6 * sc)
-		# Pass 2: Hulls & sails (explicit transform flip — zero negative-width Rect2)
+		var water_shadow_col := Color(0.04, 0.11, 0.24, 0.34 * ship_alpha)
 		var hull_mod := Color(1.0, 1.0, 1.0, ship_alpha)
-		for si in vis:
+		var hull_map: Dictionary = renderer._ship_hull_tex
+		var sail_map: Dictionary = renderer._ship_sail_tex
+		var dims_map: Dictionary = renderer._ship_tex_dims
+		var wake_w: float = 1.6 * sc
+		var flag_w: float = 2.2 * sc
+		var fdir_local: float = -5.5 * sc
+		var drew_any: bool = false
+
+		for si in range(ships.size()):
 			var s: Dictionary = ships[si]
-			var role: String = str(s.get("role", "merchant"))
-			var hull: Texture2D = renderer._ship_hull_tex.get(role, null) as Texture2D
-			var sail: Texture2D = renderer._ship_sail_tex.get(role, null) as Texture2D
-			if hull == null or sail == null:
-				continue
 			var prev_p: Vector2 = s.get("prev_pos", s.get("pos", Vector2.ZERO)) as Vector2
 			var cur_p: Vector2 = s.get("pos", Vector2.ZERO) as Vector2
 			var pos: Vector2 = prev_p.lerp(cur_p, alpha)
+			if has_vp and not vp.has_point(pos):
+				continue
+			var role: String = str(s.get("role", "merchant"))
+			var hull: Texture2D = hull_map.get(role, null) as Texture2D
+			var sail: Texture2D = sail_map.get(role, null) as Texture2D
+			if hull == null or sail == null:
+				continue
+			var dims: Vector2 = dims_map.get(role, Vector2(22.0, 17.0)) as Vector2
+			var tw: float = dims.x * sc
+			var th: float = dims.y * sc
 			var facing: Vector2 = s.get("facing", Vector2.RIGHT) as Vector2
 			var flp: bool = facing.x < -0.05
+			var back_d: Vector2 = -facing.normalized() if facing.length_squared() > 0.01 else Vector2.LEFT
 			var bob: float = sin(t_anim * 2.8 + float(si) * 1.7) * 1.35
 			var draw_p: Vector2 = pos + Vector2(0.0, bob)
-			var tw: float = float(hull.get_width()) * sc
-			var th: float = float(hull.get_height()) * sc
 			var col_raw: Color = s.get("color", Color.WHITE) as Color
-			var sail_col: Color = Color(0.20, 0.14, 0.14, ship_alpha) if role == "pirate" else Color(col_raw.r, col_raw.g, col_raw.b, ship_alpha).lightened(0.22)
+			var is_pirate: bool = (role == "pirate")
+			var sail_col: Color = Color(0.20, 0.14, 0.14, ship_alpha) if is_pirate else Color(col_raw.r, col_raw.g, col_raw.b, ship_alpha).lightened(0.22)
+			var flag_col: Color = Color(0.90, 0.18, 0.20, ship_alpha) if is_pirate else Color(col_raw.r, col_raw.g, col_raw.b, ship_alpha)
+
+			# 1. Foam wake behind stern (world space)
+			if drew_any:
+				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			draw_line(pos + back_d * (9.0 * sc) + Vector2(0.0, 2.0), pos + back_d * (16.0 * sc) + Vector2(0.0, 3.0), wake_col, wake_w)
+
+			# 2. Subtle oval dark-blue water shadow ellipse under hull
+			draw_set_transform(pos + Vector2(0.0, 2.4 * sc), 0.0, Vector2(1.0, 0.40))
+			draw_circle(Vector2.ZERO, tw * 0.42, water_shadow_col)
+
+			# 3. Hull, empire-tinted sail & waving top pennant in a single local transform
 			var dst_local := Rect2(-tw * 0.5, -th * 0.72, tw, th)
 			draw_set_transform(draw_p, 0.0, Vector2(-1.0 if flp else 1.0, 1.0))
 			draw_texture_rect(hull, dst_local, false, hull_mod)
 			draw_texture_rect(sail, dst_local, false, sail_col)
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-		# Pass 3: Waving top pennant flags batched together
-		for si in vis:
-			var s_f: Dictionary = ships[si]
-			var role_f: String = str(s_f.get("role", "merchant"))
-			var hull_f: Texture2D = renderer._ship_hull_tex.get(role_f, null) as Texture2D
-			if hull_f == null:
-				continue
-			var prev_f: Vector2 = s_f.get("prev_pos", s_f.get("pos", Vector2.ZERO)) as Vector2
-			var cur_f: Vector2 = s_f.get("pos", Vector2.ZERO) as Vector2
-			var pos_f: Vector2 = prev_f.lerp(cur_f, alpha)
-			var facing_f: Vector2 = s_f.get("facing", Vector2.RIGHT) as Vector2
-			var flp_f: bool = facing_f.x < -0.05
-			var bob_f: float = sin(t_anim * 2.8 + float(si) * 1.7) * 1.35
-			var th_f: float = float(hull_f.get_height()) * sc
-			var fy_top: float = pos_f.y + bob_f - th_f * 0.66
+			var fy_local: float = -th * 0.66
 			var wave: float = sin(t_anim * 7.5 + float(si) * 2.1) * 1.4
-			var fdir: float = -5.5 * sc if not flp_f else 5.5 * sc
-			var col_f: Color = s_f.get("color", Color.WHITE) as Color
-			var flag_col: Color = Color(0.90, 0.18, 0.20, ship_alpha) if role_f == "pirate" else Color(col_f.r, col_f.g, col_f.b, ship_alpha)
-			draw_line(Vector2(pos_f.x, fy_top), Vector2(pos_f.x + fdir, fy_top + wave), flag_col, 2.2 * sc)
+			draw_line(Vector2(0.0, fy_local), Vector2(fdir_local, fy_local + wave), flag_col, flag_w)
+			drew_any = true
+
+		if drew_any:
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

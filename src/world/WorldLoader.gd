@@ -1,18 +1,20 @@
 class_name WorldLoader
 extends Node
 
-## Living Realms v14.0.0 — Crash-Proof Time-Sliced Async World Loader.
+## Living Realms v16.0.0 — Crash-Proof Time-Sliced Async World Loader.
 ## Safely releases old GPU/CPU world memory (yielding 2 frames for GLES3 RID teardown),
 ## runs pure main-thread sliced loads/generation (zero Thread.new() crashes on Android),
 ## prevents ANRs, falls back gracefully on unreadable saves, and logs boot_trace.log.
 
 signal progress(frac: float, label: String)
 signal finished(ok: bool, msg: String, was_load: bool)
+signal context_changed(ctx: String)
 
 const BOOT_LOCK_PATH: String = "user://boot.lock"
 
 var busy: bool = false
 var recovered_from_crash: bool = false
+var active_context: String = "new_world"
 
 var _sim: RealmWorldSim = null
 var _renderer: WorldObserverRenderer = null
@@ -170,6 +172,8 @@ func _run_boot(prefer_save: bool) -> void:
 
 func _run_new_world(initial_label: String, target_slot: String = "") -> void:
 	busy = true
+	active_context = "new_world"
+	context_changed.emit(active_context)
 	_write_boot_lock()
 	_trace("new_world_start slot=%s" % target_slot)
 	await _exec_new_world(initial_label, target_slot)
@@ -177,6 +181,8 @@ func _run_new_world(initial_label: String, target_slot: String = "") -> void:
 
 func _run_load_slot(slot_id: String, fallback_to_new: bool) -> void:
 	busy = true
+	active_context = "load_world"
+	context_changed.emit(active_context)
 	_write_boot_lock()
 	_trace("load_start slot=%s" % slot_id)
 	await _exec_load_slot(slot_id, fallback_to_new)
@@ -261,6 +267,8 @@ func _exec_load_slot(slot_id: String, fallback_to_new: bool) -> void:
 	_trace("loader:load_failed msg=%s" % err_msg)
 	_sim.is_generating = false
 	if fallback_to_new:
+		active_context = "new_world"
+		context_changed.emit(active_context)
 		await _exec_new_world("%s — forging a new realm..." % err_msg)
 		return
 	clear_boot_lock()

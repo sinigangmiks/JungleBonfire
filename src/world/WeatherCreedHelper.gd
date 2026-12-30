@@ -1,6 +1,8 @@
 class_name WeatherCreedHelper
 extends RefCounted
 
+const _Doctrine = preload("res://src/world/EmpireDoctrine.gd")
+
 ## Living Realms v15.0.0 — Weather, Era Modifiers, Devotion/Dread/Creeds, Relics,
 ## Ruins & Refugees, Divine Grasp & Hover Cue, and Coliseum Writeback Helper.
 ## Strictly statically typed, strictly acyclic (depends only on RealmWorldGen),
@@ -303,6 +305,41 @@ func ensure_kingdom_defaults(k: Dictionary) -> void:
 		k["last_miracle"] = {"power": "", "year": 0, "kind": ""}
 	if not k.has("creed") or not CREED_IDS.has(str(k["creed"])):
 		k["creed"] = "NONE"
+	# v16.0.0 Empire Doctrine & Politics defaults (v7 save-compatible backfill)
+	var kid: int = int(k.get("id", 0))
+	var race: int = int(k.get("race", 0))
+	var arch: String = str(k.get("archetype", ""))
+	var did: String = str(k.get("doctrine_id", "")).strip_edges().to_lower()
+	if did.is_empty() or not _Doctrine.DOCTRINES.has(did):
+		if not did.is_empty():
+			did = _Doctrine.map_legacy_tradition(did)
+		else:
+			did = _Doctrine.roll_doctrine_for_kingdom(race, kid * 37 + race * 13 + 7, arch)
+		k["doctrine_id"] = did
+	var d_def: Dictionary = _Doctrine.get_doctrine(did)
+	k["doctrine_name"] = str(d_def["name"])
+	if not k.has("stability"):
+		var mods: Dictionary = d_def.get("world_mods", {}) as Dictionary
+		var s_bonus: float = float(mods.get("stability_bonus", 0.0))
+		k["stability"] = clampf(72.0 + s_bonus + float(posmod(kid * 17, 13) - 6), 55.0, 95.0)
+	else:
+		k["stability"] = clampf(_sanitize_float(float(k["stability"]), 72.0), 0.0, 100.0)
+	if not k.has("loyalty"):
+		k["loyalty"] = clampf(78.0 + float(posmod(kid * 23, 15) - 7), 60.0, 96.0)
+	else:
+		k["loyalty"] = clampf(_sanitize_float(float(k["loyalty"]), 78.0), 0.0, 100.0)
+	if not k.has("council_mood") or str(k["council_mood"]).is_empty():
+		var st_val: float = float(k["stability"])
+		if st_val >= 75.0:
+			k["council_mood"] = "Unified"
+		elif st_val >= 48.0:
+			k["council_mood"] = "Steady"
+		elif st_val >= 26.0:
+			k["council_mood"] = "Restless"
+		else:
+			k["council_mood"] = "Fractured"
+	if not k.has("sovereign_id"):
+		k["sovereign_id"] = -1
 
 
 func set_weather_state(sim: RefCounted, state: int, duration_sec: float = 28.0) -> void:
@@ -565,7 +602,9 @@ func on_agent_death(sim: RefCounted, victim: Dictionary) -> Dictionary:
 	var tier: String = "Mythic" if is_mythic else "Runed"
 	var kind_i: int = posmod(next_relic_id * 7 + vid, RELIC_KINDS.size())
 	var kind: String = RELIC_KINDS[kind_i]
-	var prefix_pool: Array[String] = RELIC_PREFIX_MYTHIC if is_mythic else RELIC_PREFIX_RUNED
+	var prefix_pool: Array[String] = RELIC_PREFIX_RUNED
+	if is_mythic:
+		prefix_pool = RELIC_PREFIX_MYTHIC
 	var prefix: String = prefix_pool[posmod(next_relic_id * 3 + cur_year, prefix_pool.size())]
 	var rname: String = "%s %s of %s" % [prefix, RELIC_NOUNS[kind_i], str(victim.get("name", "Hero"))]
 	var rel: Dictionary = {

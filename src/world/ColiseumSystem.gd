@@ -1,10 +1,14 @@
 class_name ColiseumSystem
 extends RefCounted
 
-## Living Realms v15.0.0 — Pure Coliseum Logic, Roster Nomination, Bracket & Fallout.
+## Living Realms v16.0.0 — Pure Coliseum Logic, Roster Nomination, EmpireDoctrine Integration, Bracket & Fallout.
 ## Zero Node instantiation or queue_free calls so audit_project.py stays strictly clean.
 
+const EMPIRE_DOCTRINE_PATH: String = "res://src/world/EmpireDoctrine.gd"
+
+## Full 32-fighter Coliseum roster: 21 v15_arena + 11 v154_fighters_0 (synced with AssetAtlas manifests).
 const ALL_FIGHTER_IDS: Array[String] = [
+	# v15_arena (21)
 	"hero_knight_1",
 	"hero_knight_2",
 	"medieval_king_1",
@@ -26,7 +30,7 @@ const ALL_FIGHTER_IDS: Array[String] = [
 	"bat",
 	"imp_red",
 	"demon_axe_red",
-	# v15.4.0 expanded roster (packed in v154_fighters_0.png)
+	# v154_fighters_0 (11)
 	"fire_knight",
 	"ground_monk",
 	"water_priestess",
@@ -37,41 +41,139 @@ const ALL_FIGHTER_IDS: Array[String] = [
 	"mecha_golem",
 	"undead_exec",
 	"cthulu",
+	"spirit_wisp",
 ]
 
 const SUMMON_FIGHTER_ID: String = "spirit_wisp"
 
 const BEAST_IDS: Array[String] = ["demon_axe_red", "imp_red", "slime", "mimic", "bat"]
 
-## Unified Size-Tier Table driving render scale, hurtbox radius, collision body, reach, mass, poise.
+## Unified 5-Tier Size Table synced to GameProportions.TIER_SPECS
+## (tiny corresponds to GameProportions.TIER_SPECS["swarm"]).
 const SIZE_TIERS: Dictionary = {
+	"tiny": {
+		"tier": "tiny", "gp_tier": "swarm", "label": "TINY",
+		"min_h": 26.0, "target_h": 28.0, "max_h": 30.0, "ratio": 0.65, "crystal_r": 3.0,
+		"scale_mult": 0.65, "hurtbox_r": 11.0, "body_r": 9.0,
+		"reach_mult": 0.72, "mass": 0.50, "poise": 0.08, "speed_mult": 1.18,
+		"hp_mult": 0.72,
+	},
 	"small": {
-		"tier": "small", "label": "SMALL",
-		"scale_mult": 0.82, "hurtbox_r": 14.0, "body_r": 10.0,
-		"reach_mult": 0.85, "mass": 0.72, "poise": 0.20, "speed_mult": 1.14,
+		"tier": "small", "gp_tier": "small", "label": "SMALL",
+		"min_h": 34.0, "target_h": 36.0, "max_h": 38.0, "ratio": 0.82, "crystal_r": 3.6,
+		"scale_mult": 0.82, "hurtbox_r": 14.0, "body_r": 11.0,
+		"reach_mult": 0.85, "mass": 0.72, "poise": 0.22, "speed_mult": 1.10,
+		"hp_mult": 0.84,
 	},
 	"medium": {
-		"tier": "medium", "label": "MEDIUM",
-		"scale_mult": 1.00, "hurtbox_r": 18.0, "body_r": 14.0,
-		"reach_mult": 1.00, "mass": 1.00, "poise": 0.45, "speed_mult": 1.00,
+		"tier": "medium", "gp_tier": "medium", "label": "MEDIUM",
+		"min_h": 44.0, "target_h": 46.0, "max_h": 48.0, "ratio": 1.00, "crystal_r": 4.2,
+		"scale_mult": 1.00, "hurtbox_r": 17.5, "body_r": 14.0,
+		"reach_mult": 1.00, "mass": 1.00, "poise": 0.36, "speed_mult": 1.00,
+		"hp_mult": 1.00,
 	},
 	"large": {
-		"tier": "large", "label": "LARGE",
-		"scale_mult": 1.42, "hurtbox_r": 26.0, "body_r": 22.0,
-		"reach_mult": 1.28, "mass": 1.65, "poise": 0.82, "speed_mult": 0.82,
+		"tier": "large", "gp_tier": "large", "label": "LARGE",
+		"min_h": 56.0, "target_h": 59.0, "max_h": 62.0, "ratio": 1.28, "crystal_r": 5.0,
+		"scale_mult": 1.28, "hurtbox_r": 21.5, "body_r": 18.0,
+		"reach_mult": 1.24, "mass": 1.64, "poise": 0.58, "speed_mult": 0.88,
+		"hp_mult": 1.24,
+	},
+	"colossus": {
+		"tier": "colossus", "gp_tier": "colossus", "label": "COLOSSUS",
+		"min_h": 66.0, "target_h": 70.0, "max_h": 74.0, "ratio": 1.50, "crystal_r": 5.8,
+		"scale_mult": 1.50, "hurtbox_r": 25.0, "body_r": 22.0,
+		"reach_mult": 1.46, "mass": 2.25, "poise": 0.72, "speed_mult": 0.80,
+		"hp_mult": 1.38,
 	},
 }
 
+## Canonical 5-tier assignment for ALL 32 fighters (consistent with GameProportions.FIGHTER_TRUE_BOUNDS).
 const FIGHTER_SIZE_TIER: Dictionary = {
-	# Small
-	"bat": "small", "slime": "small", "imp_red": "small", "mimic": "small",
-	"huntress_1": "small", "huntress_2": "small", "gh_archer_green": "small",
-	"spirit_wisp": "small",
-	# Large
-	"mecha_golem": "large", "undead_exec": "large", "cthulu": "large",
-	"crystal_mauler": "large", "demon_axe_red": "large",
-	# Medium (default for others)
+	# Tiny (26..30px — GameProportions "swarm")
+	"slime": "tiny",
+	"bat": "tiny",
+	"imp_red": "tiny",
+	"mimic": "tiny",
+	"spirit_wisp": "tiny",
+	# Small (34..38px)
+	"huntress_1": "small",
+	"huntress_2": "small",
+	"gh_archer_green": "small",
+	"leaf_ranger": "small",
+	# Medium (44..48px)
+	"hero_knight_1": "medium",
+	"hero_knight_2": "medium",
+	"medieval_king_1": "medium",
+	"medieval_king_2": "medium",
+	"medieval_warrior_2": "medium",
+	"medieval_warrior_3": "medium",
+	"martial_hero_1": "medium",
+	"martial_hero_2": "medium",
+	"martial_hero_3": "medium",
+	"fl_warrior_1": "medium",
+	"wizard": "medium",
+	"evil_wizard_1": "medium",
+	"evil_wizard_2": "medium",
+	"fire_knight": "medium",
+	"ground_monk": "medium",
+	"water_priestess": "medium",
+	"wind_hashashin": "medium",
+	"metal_bladekeeper": "medium",
+	# Large (56..62px)
+	"demon_axe_red": "large",
+	"crystal_mauler": "large",
+	"undead_exec": "large",
+	# Colossus (66..74px)
+	"mecha_golem": "colossus",
+	"cthulu": "colossus",
 }
+
+## Canonical combat role for ALL 32 fighters (tank / bruiser / assassin / ranged / caster / support / summoner).
+const FIGHTER_ROLES: Dictionary = {
+	# Tank
+	"mecha_golem": "tank",
+	"crystal_mauler": "tank",
+	"hero_knight_1": "tank",
+	"hero_knight_2": "tank",
+	"medieval_king_1": "tank",
+	"ground_monk": "tank",
+	# Bruiser
+	"demon_axe_red": "bruiser",
+	"fire_knight": "bruiser",
+	"medieval_king_2": "bruiser",
+	"medieval_warrior_2": "bruiser",
+	"medieval_warrior_3": "bruiser",
+	"martial_hero_1": "bruiser",
+	"martial_hero_2": "bruiser",
+	"fl_warrior_1": "bruiser",
+	"slime": "bruiser",
+	"mimic": "bruiser",
+	# Assassin
+	"wind_hashashin": "assassin",
+	"metal_bladekeeper": "assassin",
+	"martial_hero_3": "assassin",
+	"bat": "assassin",
+	"imp_red": "assassin",
+	# Ranged
+	"huntress_1": "ranged",
+	"huntress_2": "ranged",
+	"gh_archer_green": "ranged",
+	"leaf_ranger": "ranged",
+	# Caster
+	"wizard": "caster",
+	"evil_wizard_1": "caster",
+	"evil_wizard_2": "caster",
+	# Support
+	"water_priestess": "support",
+	"spirit_wisp": "support",
+	# Summoner
+	"undead_exec": "summoner",
+	"cthulu": "summoner",
+}
+
+## Cached handle to res://src/world/EmpireDoctrine.gd (loaded lazily via ResourceLoader so parsing never depends on it).
+static var _doctrine_script_cache: Script = null
 
 ## Empire Martial Traditions (~65% specialty pool, ~35% any other role).
 const MARTIAL_TRADITIONS: Dictionary = {
@@ -165,15 +267,119 @@ const STAKES: Dictionary = {
 }
 
 const SYNTHETIC_RIVALS: Array[Dictionary] = [
-	{"name": "Aurelius the Ash-Bound", "kingdom": "Solar Remnant", "race": 0, "color": Color(0.95, 0.78, 0.28), "weapon": "sword", "fighter": "hero_knight_1"},
-	{"name": "Sylvara Wind-Spear", "kingdom": "Elder Glade", "race": 1, "color": Color(0.28, 0.86, 0.52), "weapon": "bow", "fighter": "huntress_2"},
-	{"name": "Malakor Hex-Weaver", "kingdom": "Void Conclave", "race": 2, "color": Color(0.76, 0.36, 0.96), "weapon": "staff", "fighter": "evil_wizard_2"},
-	{"name": "Thrain Iron-Oath", "kingdom": "Basalt Hold", "race": 3, "color": Color(0.38, 0.68, 0.96), "weapon": "halberd", "fighter": "martial_hero_1"},
-	{"name": "Gloom-Cap Devourer", "kingdom": "Deep Mycelium", "race": 4, "color": Color(0.48, 0.94, 0.24), "weapon": "claws", "fighter": "slime"},
-	{"name": "Krag Blood-Axe", "kingdom": "Cinder Horde", "race": 5, "color": Color(0.90, 0.28, 0.22), "weapon": "axe", "fighter": "demon_axe_red"},
-	{"name": "Alden Crown-Guard", "kingdom": "High Citadel", "race": 0, "color": Color(0.88, 0.56, 0.26), "weapon": "sword", "fighter": "medieval_king_2"},
-	{"name": "Vespera Night-Fang", "kingdom": "Dusk Spire", "race": 2, "color": Color(0.92, 0.36, 0.72), "weapon": "dagger", "fighter": "evil_wizard_1"},
+	{"name": "Aurelius the Ash-Bound", "kingdom": "Solar Remnant", "race": 0, "color": Color(0.95, 0.78, 0.28), "weapon": "sword", "fighter": "fire_knight", "doctrine_id": "pyre_covenant", "tradition_id": "arcane_conclave"},
+	{"name": "Sylvara Wind-Spear", "kingdom": "Elder Glade", "race": 1, "color": Color(0.28, 0.86, 0.52), "weapon": "bow", "fighter": "leaf_ranger", "doctrine_id": "tide_wardens", "tradition_id": "verdant_nomad"},
+	{"name": "Malakor Hex-Weaver", "kingdom": "Void Conclave", "race": 2, "color": Color(0.76, 0.36, 0.96), "weapon": "staff", "fighter": "evil_wizard_2", "doctrine_id": "blight_dominion", "tradition_id": "arcane_conclave"},
+	{"name": "Thrain Iron-Oath", "kingdom": "Basalt Hold", "race": 3, "color": Color(0.38, 0.68, 0.96), "weapon": "halberd", "fighter": "crystal_mauler", "doctrine_id": "iron_bulwark", "tradition_id": "iron_bastion"},
+	{"name": "Gloom-Cap Devourer", "kingdom": "Deep Mycelium", "race": 4, "color": Color(0.48, 0.94, 0.24), "weapon": "claws", "fighter": "undead_exec", "doctrine_id": "blight_dominion", "tradition_id": "ashen_warband"},
+	{"name": "Krag Blood-Axe", "kingdom": "Cinder Horde", "race": 5, "color": Color(0.90, 0.28, 0.22), "weapon": "axe", "fighter": "demon_axe_red", "doctrine_id": "ashen_horde", "tradition_id": "ashen_warband"},
+	{"name": "Alden Crown-Guard", "kingdom": "High Citadel", "race": 0, "color": Color(0.88, 0.56, 0.26), "weapon": "sword", "fighter": "medieval_king_2", "doctrine_id": "iron_bulwark", "tradition_id": "iron_bastion"},
+	{"name": "Vespera Night-Fang", "kingdom": "Dusk Spire", "race": 2, "color": Color(0.92, 0.36, 0.72), "weapon": "dagger", "fighter": "wind_hashashin", "doctrine_id": "shadow_guild", "tradition_id": "verdant_nomad"},
 ]
+
+
+static func _get_doctrine_script() -> Script:
+	if _doctrine_script_cache != null:
+		return _doctrine_script_cache
+	if ResourceLoader.exists(EMPIRE_DOCTRINE_PATH):
+		var loaded: Variant = load(EMPIRE_DOCTRINE_PATH)
+		if loaded is Script:
+			_doctrine_script_cache = loaded as Script
+			return _doctrine_script_cache
+	return null
+
+
+static func get_doctrine_data(doctrine_id: String) -> Dictionary:
+	var clean_id: String = doctrine_id.strip_edges().to_lower()
+	if clean_id.is_empty():
+		return {}
+	var ds: Script = _get_doctrine_script()
+	if ds != null and ds.has_method("get_doctrine"):
+		var d_var: Variant = ds.call("get_doctrine", clean_id)
+		if d_var is Dictionary:
+			return (d_var as Dictionary).duplicate(true)
+	return {}
+
+
+static func _doctrine_to_legacy_tradition(doctrine_id: String) -> String:
+	match doctrine_id.strip_edges().to_lower():
+		"pyre_covenant":
+			return "arcane_conclave"
+		"iron_bulwark":
+			return "iron_bastion"
+		"shadow_guild", "tide_wardens":
+			return "verdant_nomad"
+		"ashen_horde", "blight_dominion":
+			return "ashen_warband"
+		_:
+			return "iron_bastion"
+
+
+static func get_empire_doctrine_info(sim: RealmWorldSim, kid: int, k_dict: Dictionary = {}, fallback_seed: int = 0) -> Dictionary:
+	var kd: Dictionary = k_dict
+	if kd.is_empty() and sim != null and kid >= 0:
+		kd = sim.get_kingdom(kid)
+	var trad: Dictionary = get_empire_martial_tradition(kd, kid if kid >= 0 else fallback_seed)
+	var trad_id: String = str(trad.get("id", "iron_bastion"))
+	var trad_lbl: String = str(trad.get("label", "Iron Bastion"))
+
+	var doc_id: String = str(kd.get("doctrine_id", "")).strip_edges().to_lower()
+	var doc_name: String = str(kd.get("doctrine_name", "")).strip_edges()
+	var doc_short: String = ""
+	var doc_ai: Dictionary = {}
+	var doc_mods: Dictionary = {}
+	var doc_pref: Array = []
+
+	if doc_id.is_empty() and sim != null and kid >= 0 and sim.has_method("get_kingdom_politics"):
+		var pol_var: Variant = sim.call("get_kingdom_politics", kid)
+		if pol_var is Dictionary:
+			var pol: Dictionary = pol_var as Dictionary
+			doc_id = str(pol.get("doctrine_id", "")).strip_edges().to_lower()
+			if doc_name.is_empty():
+				doc_name = str(pol.get("doctrine_name", "")).strip_edges()
+
+	var ds: Script = _get_doctrine_script()
+	if doc_id.is_empty() and ds != null:
+		if not kd.is_empty() and ds.has_method("roll_doctrine_for_kingdom"):
+			var k_race: int = posmod(int(kd.get("race", fallback_seed)), 6)
+			var k_seed: int = abs(int(kd.get("id", kid if kid >= 0 else fallback_seed))) + 17
+			var k_arch: String = str(kd.get("archetype", kd.get("creed", "")))
+			doc_id = str(ds.call("roll_doctrine_for_kingdom", k_race, k_seed, k_arch)).strip_edges().to_lower()
+		elif ds.has_method("map_legacy_tradition"):
+			doc_id = str(ds.call("map_legacy_tradition", trad_id)).strip_edges().to_lower()
+
+	if not doc_id.is_empty() and ds != null and ds.has_method("get_doctrine"):
+		var d_var: Variant = ds.call("get_doctrine", doc_id)
+		if d_var is Dictionary and not (d_var as Dictionary).is_empty():
+			var dd: Dictionary = d_var as Dictionary
+			doc_id = str(dd.get("id", doc_id))
+			doc_name = str(dd.get("name", doc_name))
+			doc_short = str(dd.get("short_label", ""))
+			var ai_v: Variant = dd.get("arena_ai", null)
+			if ai_v is Dictionary:
+				doc_ai = (ai_v as Dictionary).duplicate(true)
+			var wm_v: Variant = dd.get("world_mods", null)
+			if wm_v is Dictionary:
+				doc_mods = (wm_v as Dictionary).duplicate(true)
+			var pf_v: Variant = dd.get("preferred_fighters", null)
+			if pf_v is Array:
+				doc_pref = (pf_v as Array).duplicate()
+			# Keep legacy tradition synced with doctrine when k_dict had no explicit tradition
+			var mapped_t: String = _doctrine_to_legacy_tradition(doc_id)
+			if MARTIAL_TRADITIONS.has(mapped_t):
+				trad_id = mapped_t
+				trad_lbl = str((MARTIAL_TRADITIONS[mapped_t] as Dictionary).get("label", trad_lbl))
+
+	return {
+		"doctrine_id": doc_id,
+		"doctrine_name": doc_name,
+		"doctrine_short": doc_short,
+		"doctrine_ai": doc_ai,
+		"world_mods": doc_mods,
+		"preferred_fighters": doc_pref,
+		"tradition_id": trad_id,
+		"tradition_label": trad_lbl,
+	}
 
 
 static func get_stake_ids() -> Array[String]:
@@ -186,9 +392,55 @@ static func get_stake_def(stake_id: String) -> Dictionary:
 	return (STAKES["relic_trophy"] as Dictionary).duplicate(true)
 
 
-static func get_fighter_size_profile(fighter_id: String) -> Dictionary:
-	var tier_key: String = str(FIGHTER_SIZE_TIER.get(fighter_id, "medium"))
-	return (SIZE_TIERS.get(tier_key, SIZE_TIERS["medium"]) as Dictionary).duplicate(true)
+static func get_fighter_role(fighter_id: String) -> String:
+	return str(FIGHTER_ROLES.get(fighter_id, "bruiser"))
+
+
+static func _normalize_size_tier_key(raw_tier: String) -> String:
+	var t: String = raw_tier.strip_edges().to_lower()
+	if t == "swarm":
+		return "tiny"
+	if SIZE_TIERS.has(t):
+		return t
+	return "medium"
+
+
+static func get_fighter_size_profile(fighter_id: String, doctrine_id: String = "") -> Dictionary:
+	var tier_key: String = str(FIGHTER_SIZE_TIER.get(fighter_id, ""))
+	if tier_key.is_empty():
+		var b: Array = GameProportions.get_fighter_bounds(fighter_id)
+		if b.size() >= 7:
+			tier_key = _normalize_size_tier_key(str(b[6]))
+		else:
+			tier_key = "medium"
+	else:
+		tier_key = _normalize_size_tier_key(tier_key)
+
+	var prof: Dictionary = (SIZE_TIERS.get(tier_key, SIZE_TIERS["medium"]) as Dictionary).duplicate(true)
+	var gp_tier: String = str(prof.get("gp_tier", "swarm" if tier_key == "tiny" else tier_key))
+	var gp_spec: Dictionary = GameProportions.get_tier_spec(gp_tier)
+	if not gp_spec.is_empty():
+		prof["min_h"] = float(gp_spec.get("min_h", prof["min_h"]))
+		prof["target_h"] = float(gp_spec.get("target_h", prof["target_h"]))
+		prof["max_h"] = float(gp_spec.get("max_h", prof["max_h"]))
+		prof["ratio"] = float(gp_spec.get("ratio", prof["ratio"]))
+		prof["scale_mult"] = float(gp_spec.get("ratio", prof["scale_mult"]))
+		prof["crystal_r"] = float(gp_spec.get("crystal_r", prof["crystal_r"]))
+	prof["fighter_role"] = get_fighter_role(fighter_id)
+
+	var clean_doc: String = doctrine_id.strip_edges().to_lower()
+	prof["doctrine_id"] = clean_doc
+	if not clean_doc.is_empty():
+		var d_data: Dictionary = get_doctrine_data(clean_doc)
+		if not d_data.is_empty():
+			var wm: Dictionary = d_data.get("world_mods", {}) as Dictionary
+			var spd_m: float = clampf(float(wm.get("speed_mult", 1.0)), 0.88, 1.16)
+			var hp_m: float = clampf(float(wm.get("hp_mult", 1.0)), 0.86, 1.22)
+			var mit_b: float = clampf(float(wm.get("mitigation", 0.0)) * 0.35, -0.04, 0.10)
+			prof["speed_mult"] = clampf(float(prof["speed_mult"]) * spd_m, 0.72, 1.32)
+			prof["hp_mult"] = clampf(float(prof["hp_mult"]) * hp_m, 0.60, 1.65)
+			prof["poise"] = clampf(float(prof["poise"]) + mit_b, 0.05, 0.88)
+	return prof
 
 
 static func get_empire_martial_tradition(kingdom: Dictionary, fallback_seed: int = 0) -> Dictionary:
@@ -216,8 +468,35 @@ static func pick_weighted_fighter_for_tradition(tradition_id: String, roll01: fl
 	var spec_pool: Array = t_def.get("fighters", []) as Array
 	if roll01 < 0.65 and not spec_pool.is_empty():
 		return str(spec_pool[posmod(variant_idx, spec_pool.size())])
-	# 35% off-specialty variety across the full non-summon roster
+	# 35% off-specialty variety across the full 32-fighter roster
 	return ALL_FIGHTER_IDS[posmod(variant_idx * 7 + int(roundf(roll01 * 31.0)), ALL_FIGHTER_IDS.size())]
+
+
+static func pick_weighted_fighter_for_doctrine(
+	doctrine_id: String,
+	tradition_id: String,
+	roll01: float,
+	variant_idx: int,
+	role: String = "",
+	fallback_race: int = 0
+) -> String:
+	var clean_doc: String = doctrine_id.strip_edges().to_lower()
+	var ds: Script = _get_doctrine_script()
+	if not clean_doc.is_empty() and ds != null:
+		var seed_v: int = abs(variant_idx * 37 + int(roundf(roll01 * 997.0)) + fallback_race * 13 + int(clean_doc.hash() & 0xFFFF) + 7)
+		if roll01 < 0.72 and ds.has_method("pick_doctrine_fighter"):
+			var picked: String = str(ds.call("pick_doctrine_fighter", clean_doc, role, "", seed_v, fallback_race))
+			if ALL_FIGHTER_IDS.has(picked):
+				return picked
+		var d_data: Dictionary = get_doctrine_data(clean_doc)
+		var pref_pool: Array = d_data.get("preferred_fighters", []) as Array
+		if roll01 < 0.72 and not pref_pool.is_empty():
+			var cand: String = str(pref_pool[posmod(variant_idx, pref_pool.size())])
+			if ALL_FIGHTER_IDS.has(cand):
+				return cand
+		# 28% off-specialty variety across ALL 32 arena fighters
+		return ALL_FIGHTER_IDS[posmod(seed_v, ALL_FIGHTER_IDS.size())]
+	return pick_weighted_fighter_for_tradition(tradition_id, roll01, variant_idx)
 
 
 static func compute_team_synergy_tag(team: Array) -> String:
@@ -256,7 +535,7 @@ static func compute_team_synergy_tag(team: Array) -> String:
 	return "Balanced Warband"
 
 
-static func pick_fighter_id(agent: Dictionary, manifest: Dictionary = {}) -> String:
+static func pick_fighter_id(agent: Dictionary, manifest: Dictionary = {}, doctrine_id: String = "") -> String:
 	var aid: int = abs(int(agent.get("id", 0)))
 	var race: int = posmod(int(agent.get("race", 0)), 6)
 	var role: String = str(agent.get("role", "citizen")).strip_edges().to_lower()
@@ -265,9 +544,17 @@ static func pick_fighter_id(agent: Dictionary, manifest: Dictionary = {}) -> Str
 	var weapon: String = str(agent.get("weapon_id", "")).strip_edges().to_lower()
 	var is_hero: bool = bool(agent.get("is_hero", false))
 	var is_cap: bool = bool(agent.get("is_captain", false))
+	var is_summon: bool = bool(agent.get("is_summon", false)) or role == "summon"
 
-	var chosen: String = "hero_knight_1"
-	if not species.is_empty():
+	var chosen: String = ""
+	var preset_fid: String = str(agent.get("arena_fighter_id", "")).strip_edges()
+	if not preset_fid.is_empty() and ALL_FIGHTER_IDS.has(preset_fid):
+		chosen = preset_fid
+
+	if chosen.is_empty() and is_summon:
+		chosen = SUMMON_FIGHTER_ID
+
+	if chosen.is_empty() and not species.is_empty():
 		if species.contains("slime"):
 			chosen = "slime"
 		elif species.contains("bat") or species.contains("vamp_bat"):
@@ -280,9 +567,33 @@ static func pick_fighter_id(agent: Dictionary, manifest: Dictionary = {}) -> Str
 			chosen = "imp_red"
 		elif species.begins_with("cult"):
 			chosen = "evil_wizard_2" if (is_hero or is_cap) else "evil_wizard_1"
-		else:
-			chosen = _pick_from_archetype(race, role, title_lc, weapon, is_hero, is_cap, aid)
-	else:
+
+	if chosen.is_empty() and role != "wildlife" and role != "farm" and role != "beast":
+		var eff_doc: String = doctrine_id.strip_edges().to_lower()
+		if eff_doc.is_empty():
+			eff_doc = str(agent.get("doctrine_id", "")).strip_edges().to_lower()
+		if not eff_doc.is_empty():
+			var ds: Script = _get_doctrine_script()
+			if ds != null and ds.has_method("pick_doctrine_fighter"):
+				var doc_role: String = role
+				if role == "leader" or title_lc.contains("king") or title_lc.contains("queen") or title_lc.contains("monarch"):
+					doc_role = "king"
+				elif title_lc.contains("boss") or title_lc.contains("apex"):
+					doc_role = "boss"
+				var size_pref: String = ""
+				var traits_v: Variant = agent.get("traits", null)
+				if traits_v is Array:
+					var tr_arr: Array = traits_v as Array
+					if tr_arr.has("GIANT"):
+						size_pref = "large"
+					elif tr_arr.has("TINY"):
+						size_pref = "small"
+				var d_seed: int = abs(aid * 31 + race * 7 + (11 if is_hero else 0) + (5 if is_cap else 0))
+				var d_pick: String = str(ds.call("pick_doctrine_fighter", eff_doc, doc_role, size_pref, d_seed, race))
+				if ALL_FIGHTER_IDS.has(d_pick):
+					chosen = d_pick
+
+	if chosen.is_empty():
 		chosen = _pick_from_archetype(race, role, title_lc, weapon, is_hero, is_cap, aid)
 
 	if not manifest.is_empty():
@@ -300,69 +611,166 @@ static func pick_fighter_id(agent: Dictionary, manifest: Dictionary = {}) -> Str
 
 
 static func _pick_from_archetype(race: int, role: String, title_lc: String, weapon: String, is_hero: bool, is_cap: bool, aid: int) -> String:
-	if role == "wildlife" or role == "farm":
+	if role == "wildlife" or role == "farm" or role == "beast":
 		return BEAST_IDS[posmod(aid * 3 + race, BEAST_IDS.size())]
+	if role == "summon":
+		return SUMMON_FIGHTER_ID
 	if role == "leader" or title_lc.contains("king") or title_lc.contains("queen") or title_lc.contains("monarch"):
 		match race:
 			0:
-				return "medieval_king_1" if (aid % 2 == 0) else "medieval_king_2"
+				var h0: int = posmod(aid, 3)
+				if h0 == 0:
+					return "medieval_king_1"
+				elif h0 == 1:
+					return "medieval_king_2"
+				return "fire_knight"
 			3:
-				return "medieval_king_2"
+				return "medieval_king_2" if (aid % 2 == 0) else "mecha_golem"
 			1:
-				return "gh_archer_green" if (aid % 2 == 0) else "huntress_2"
+				var h1: int = posmod(aid, 3)
+				if h1 == 0:
+					return "leaf_ranger"
+				elif h1 == 1:
+					return "water_priestess"
+				return "huntress_2"
 			2:
-				return "evil_wizard_2"
+				return "evil_wizard_2" if (aid % 2 == 0) else "wind_hashashin"
 			4:
-				return "evil_wizard_1"
+				return "undead_exec" if (aid % 2 == 0) else "cthulu"
 			5:
 				return "demon_axe_red"
 	if role == "mage" or weapon == "staff":
+		if race == 1:
+			return "water_priestess" if (aid % 2 == 0) else "wizard"
 		if race == 2 or race == 4:
-			return "evil_wizard_2" if (is_hero or is_cap or (aid % 2 == 0)) else "evil_wizard_1"
-		return "wizard"
+			var hm: int = posmod(aid, 3)
+			if hm == 0:
+				return "evil_wizard_2"
+			elif hm == 1:
+				return "evil_wizard_1"
+			return "spirit_wisp"
+		return "wizard" if (aid % 2 == 0) else "water_priestess"
 	if role == "archer" or weapon == "bow" or weapon == "crossbow":
-		var ap: int = posmod(aid + race, 3)
-		return "gh_archer_green" if ap == 0 else ("huntress_1" if ap == 1 else "huntress_2")
+		var ap: int = posmod(aid + race, 4)
+		if ap == 0:
+			return "gh_archer_green"
+		elif ap == 1:
+			return "huntress_1"
+		elif ap == 2:
+			return "huntress_2"
+		return "leaf_ranger"
 
 	var elite: bool = is_hero or is_cap
-	var pick_idx: int = posmod(aid, 3)
+	var pick_idx: int = posmod(aid, 4)
 	match race:
 		0: # HUMANS
 			if is_hero:
-				return "hero_knight_2" if pick_idx == 0 else ("medieval_king_1" if pick_idx == 1 else "hero_knight_1")
+				if pick_idx == 0:
+					return "hero_knight_2"
+				elif pick_idx == 1:
+					return "medieval_king_1"
+				elif pick_idx == 2:
+					return "fire_knight"
+				return "hero_knight_1"
 			if role == "soldier" or elite:
-				return "fl_warrior_1" if pick_idx == 0 else ("hero_knight_2" if pick_idx == 1 else "medieval_warrior_2")
-			return "medieval_warrior_3" if pick_idx == 0 else "fl_warrior_1"
+				if pick_idx == 0:
+					return "fl_warrior_1"
+				elif pick_idx == 1:
+					return "hero_knight_2"
+				elif pick_idx == 2:
+					return "medieval_warrior_2"
+				return "ground_monk"
+			return "medieval_warrior_3" if (pick_idx % 2 == 0) else "fl_warrior_1"
 		1: # SYLVAN
 			if is_hero:
-				return "gh_archer_green" if pick_idx == 0 else ("martial_hero_3" if pick_idx == 1 else "huntress_2")
+				if pick_idx == 0:
+					return "leaf_ranger"
+				elif pick_idx == 1:
+					return "water_priestess"
+				elif pick_idx == 2:
+					return "wind_hashashin"
+				return "huntress_2"
 			if role == "soldier" or elite:
-				return "gh_archer_green" if pick_idx == 0 else ("huntress_1" if pick_idx == 1 else "martial_hero_3")
-			return "huntress_1" if pick_idx == 0 else "martial_hero_2"
+				if pick_idx == 0:
+					return "gh_archer_green"
+				elif pick_idx == 1:
+					return "huntress_1"
+				elif pick_idx == 2:
+					return "martial_hero_3"
+				return "metal_bladekeeper"
+			return "huntress_1" if (pick_idx % 2 == 0) else "martial_hero_2"
 		2: # ASHVEIL
 			if is_hero:
-				return "evil_wizard_2" if pick_idx == 0 else ("martial_hero_3" if pick_idx == 1 else "wizard")
+				if pick_idx == 0:
+					return "evil_wizard_2"
+				elif pick_idx == 1:
+					return "wind_hashashin"
+				elif pick_idx == 2:
+					return "metal_bladekeeper"
+				return "wizard"
 			if role == "soldier" or elite:
-				return "fl_warrior_1" if pick_idx == 0 else ("evil_wizard_1" if pick_idx == 1 else "martial_hero_2")
-			return "evil_wizard_1" if pick_idx == 0 else "bat"
+				if pick_idx == 0:
+					return "fl_warrior_1"
+				elif pick_idx == 1:
+					return "evil_wizard_1"
+				elif pick_idx == 2:
+					return "martial_hero_2"
+				return "spirit_wisp"
+			return "evil_wizard_1" if (pick_idx % 2 == 0) else "bat"
 		3: # IRONKIN
 			if is_hero:
-				return "hero_knight_2" if pick_idx == 0 else ("martial_hero_1" if pick_idx == 1 else "hero_knight_1")
+				if pick_idx == 0:
+					return "mecha_golem"
+				elif pick_idx == 1:
+					return "crystal_mauler"
+				elif pick_idx == 2:
+					return "martial_hero_1"
+				return "hero_knight_1"
 			if role == "soldier" or elite:
-				return "medieval_warrior_2" if pick_idx == 0 else ("hero_knight_2" if pick_idx == 1 else "martial_hero_2")
-			return "medieval_warrior_3" if pick_idx == 0 else "mimic"
+				if pick_idx == 0:
+					return "medieval_warrior_2"
+				elif pick_idx == 1:
+					return "ground_monk"
+				elif pick_idx == 2:
+					return "hero_knight_2"
+				return "martial_hero_2"
+			return "medieval_warrior_3" if (pick_idx % 2 == 0) else "mimic"
 		4: # BLIGHT
 			if is_hero:
-				return "evil_wizard_2" if pick_idx == 0 else "demon_axe_red"
+				if pick_idx == 0:
+					return "cthulu"
+				elif pick_idx == 1:
+					return "undead_exec"
+				elif pick_idx == 2:
+					return "evil_wizard_2"
+				return "demon_axe_red"
 			if role == "soldier" or elite:
-				return "imp_red" if pick_idx == 0 else "slime"
-			return "slime" if pick_idx == 0 else "bat"
+				if pick_idx == 0:
+					return "imp_red"
+				elif pick_idx == 1:
+					return "slime"
+				elif pick_idx == 2:
+					return "undead_exec"
+				return "mimic"
+			return "slime" if (pick_idx % 2 == 0) else "bat"
 		5: # ORCS
 			if is_hero:
-				return "demon_axe_red" if pick_idx == 0 else ("martial_hero_3" if pick_idx == 1 else "martial_hero_2")
+				if pick_idx == 0:
+					return "demon_axe_red"
+				elif pick_idx == 1:
+					return "fire_knight"
+				elif pick_idx == 2:
+					return "martial_hero_3"
+				return "crystal_mauler"
 			if role == "soldier" or elite:
-				return "imp_red" if pick_idx == 0 else ("fl_warrior_1" if pick_idx == 1 else "medieval_warrior_2")
-			return "imp_red" if pick_idx == 0 else "mimic"
+				if pick_idx == 0:
+					return "imp_red"
+				elif pick_idx == 1:
+					return "fl_warrior_1"
+				elif pick_idx == 2:
+					return "medieval_warrior_2"
+				return "martial_hero_2"
+			return "imp_red" if (pick_idx % 2 == 0) else "mimic"
 	return "hero_knight_1"
 
 
@@ -563,6 +971,53 @@ static func _score_candidate(a: Dictionary) -> float:
 	return sc
 
 
+static func _is_beast_or_summon_agent(agent: Dictionary) -> bool:
+	if bool(agent.get("is_summon", false)):
+		return true
+	var role_lc: String = str(agent.get("role", "")).strip_edges().to_lower()
+	return role_lc == "wildlife" or role_lc == "farm" or role_lc == "beast" or role_lc == "summon"
+
+
+static func build_summon_or_beast_entry(fighter_id: String, display_name: String = "", team_idx: int = -1, is_summon: bool = false) -> Dictionary:
+	var fid: String = fighter_id if ALL_FIGHTER_IDS.has(fighter_id) else (SUMMON_FIGHTER_ID if is_summon else BEAST_IDS[0])
+	var sz_prof: Dictionary = get_fighter_size_profile(fid)
+	var nm: String = display_name
+	if nm.is_empty():
+		nm = "Spirit Wisp" if is_summon else "Arena Beast"
+	return {
+		"id": -1,
+		"kingdom_id": -1,
+		"kingdom_name": "Summoned" if is_summon else "Pit Wilds",
+		"name": nm,
+		"title": "Summon" if is_summon else "Pit Beast",
+		"race": 4,
+		"role": "summon" if is_summon else "beast",
+		"level": 1 if is_summon else 3,
+		"kills": 0,
+		"hp": 48.0 if is_summon else 140.0,
+		"max_hp": 48.0 if is_summon else 140.0,
+		"dmg": 8.0 if is_summon else 14.0,
+		"weapon_id": "claws",
+		"relic_id": -1,
+		"fighter_id": fid,
+		"fighter_role": get_fighter_role(fid),
+		"size_tier": str(sz_prof["tier"]),
+		"tradition_id": "",
+		"tradition_label": "",
+		"doctrine_id": "",
+		"doctrine_name": "",
+		"doctrine_ai": {},
+		"crest_idx": 0,
+		"team_idx": team_idx,
+		"stats": {"str": 8 if is_summon else 14, "agi": 13, "int": 12, "vit": 8 if is_summon else 14, "mor": 80},
+		"color": Color(0.68, 0.88, 1.0) if is_summon else Color(0.92, 0.34, 0.24),
+		"arena_wins": 0,
+		"arena_losses": 0,
+		"is_synthetic": true,
+		"is_summon": is_summon,
+	}
+
+
 static func _build_fighter_entry(
 	sim: RealmWorldSim,
 	agent: Dictionary,
@@ -586,10 +1041,15 @@ static func _build_fighter_entry(
 	else:
 		stats_dict = {"str": 10, "agi": 10, "int": 10, "vit": 10, "mor": 75}
 
-	var fid: String = pick_fighter_id(agent)
 	var k_dict: Dictionary = sim.get_kingdom(kid) if (sim != null and kid >= 0) else {}
-	var trad: Dictionary = get_empire_martial_tradition(k_dict, kid)
-	var sz_prof: Dictionary = get_fighter_size_profile(fid)
+	var doc_info: Dictionary = get_empire_doctrine_info(sim, kid, k_dict, kid)
+	var is_beast_or_sum: bool = _is_beast_or_summon_agent(agent)
+	var doc_id: String = "" if is_beast_or_sum else str(doc_info.get("doctrine_id", ""))
+	var doc_name: String = "" if is_beast_or_sum else str(doc_info.get("doctrine_name", ""))
+	var doc_ai: Dictionary = {} if is_beast_or_sum else (doc_info.get("doctrine_ai", {}) as Dictionary).duplicate(true)
+
+	var fid: String = pick_fighter_id(agent, {}, doc_id)
+	var sz_prof: Dictionary = get_fighter_size_profile(fid, doc_id)
 	return {
 		"id": aid,
 		"kingdom_id": kid,
@@ -606,9 +1066,13 @@ static func _build_fighter_entry(
 		"weapon_id": str(agent.get("weapon_id", "sword")),
 		"relic_id": relic_id,
 		"fighter_id": fid,
+		"fighter_role": get_fighter_role(fid),
 		"size_tier": str(sz_prof["tier"]),
-		"tradition_id": str(trad["id"]),
-		"tradition_label": str(trad["label"]),
+		"tradition_id": str(doc_info.get("tradition_id", "iron_bastion")),
+		"tradition_label": str(doc_info.get("tradition_label", "Iron Bastion")),
+		"doctrine_id": doc_id,
+		"doctrine_name": doc_name,
+		"doctrine_ai": doc_ai,
 		"crest_idx": posmod(abs(kid), 6),
 		"stats": stats_dict,
 		"color": k_col,
@@ -631,9 +1095,13 @@ static func get_empire_fighters(sim: RealmWorldSim, kid: int) -> Array[Dictionar
 			if k_dict.has("color") and k_dict["color"] is Color:
 				k_col = k_dict["color"] as Color
 
+	var doc_info: Dictionary = get_empire_doctrine_info(sim, kid, k_dict, abs(kid))
+	var doc_id: String = str(doc_info.get("doctrine_id", ""))
+	var trad_id: String = str(doc_info.get("tradition_id", ""))
+
 	var out: Array[Dictionary] = []
 	if sim == null or kid < 0:
-		out.append(_make_synthetic_champion(kid, k_name, k_race, k_col, abs(kid)))
+		out.append(_make_synthetic_champion(kid, k_name, k_race, k_col, abs(kid), doc_id, trad_id))
 		return out
 
 	var ranked: Array[Dictionary] = []
@@ -652,7 +1120,7 @@ static func get_empire_fighters(sim: RealmWorldSim, kid: int) -> Array[Dictionar
 		})
 
 	if ranked.is_empty():
-		out.append(_make_synthetic_champion(kid, k_name, k_race, k_col, abs(kid)))
+		out.append(_make_synthetic_champion(kid, k_name, k_race, k_col, abs(kid), doc_id, trad_id))
 		return out
 
 	ranked.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
@@ -677,24 +1145,57 @@ static func nominate_champion(sim: RealmWorldSim, kid: int, pick_offset: int = 0
 	return roster[posmod(pick_offset, roster.size())]
 
 
-static func _make_synthetic_champion(kid: int, k_name: String, race: int, col: Color, slot_idx: int) -> Dictionary:
+static func _make_synthetic_champion(
+	kid: int,
+	k_name: String,
+	race: int,
+	col: Color,
+	slot_idx: int,
+	doctrine_id_override: String = "",
+	tradition_id_override: String = ""
+) -> Dictionary:
 	var tmpl: Dictionary = SYNTHETIC_RIVALS[posmod(slot_idx, SYNTHETIC_RIVALS.size())]
 	var use_kid_name: bool = (kid >= 0 and not k_name.is_empty() and k_name != "Independent")
+	var use_custom_rival: bool = (kid < 0 and not k_name.is_empty() and k_name != "Independent")
 	var disp_name: String = ("%s Champion" % k_name) if use_kid_name else str(tmpl["name"])
-	var disp_kingdom: String = k_name if use_kid_name else str(tmpl["kingdom"])
-	var disp_race: int = race if use_kid_name else int(tmpl["race"])
-	var disp_col: Color = col if use_kid_name else (tmpl["color"] as Color)
+	var disp_kingdom: String = k_name if (use_kid_name or use_custom_rival) else str(tmpl["kingdom"])
+	var disp_race: int = posmod(race, 6) if (use_kid_name or use_custom_rival) else int(tmpl["race"])
+	var disp_col: Color = col if (use_kid_name or use_custom_rival) else (tmpl["color"] as Color)
 	var disp_wpn: String = str(tmpl["weapon"])
+
+	var pseudo_k: Dictionary = {
+		"id": kid if kid >= 0 else slot_idx,
+		"name": disp_kingdom,
+		"race": disp_race,
+	}
+	var requested_doc: String = doctrine_id_override.strip_edges().to_lower()
+	if requested_doc.is_empty() and not use_kid_name:
+		requested_doc = str(tmpl.get("doctrine_id", "")).strip_edges().to_lower()
+	if not requested_doc.is_empty():
+		pseudo_k["doctrine_id"] = requested_doc
+
+	var doc_info: Dictionary = get_empire_doctrine_info(null, -1, pseudo_k, abs(kid) + slot_idx)
+	var doc_id: String = str(doc_info.get("doctrine_id", ""))
+	var doc_name: String = str(doc_info.get("doctrine_name", ""))
+	var doc_ai: Dictionary = (doc_info.get("doctrine_ai", {}) as Dictionary).duplicate(true)
+	var trad_id: String = tradition_id_override if MARTIAL_TRADITIONS.has(tradition_id_override) else str(doc_info.get("tradition_id", str(tmpl.get("tradition_id", "iron_bastion"))))
+	var trad_lbl: String = str((MARTIAL_TRADITIONS.get(trad_id, MARTIAL_TRADITIONS["iron_bastion"]) as Dictionary).get("label", str(doc_info.get("tradition_label", "Iron Bastion"))))
+
 	var fid: String = str(tmpl["fighter"])
-	if use_kid_name:
+	if use_kid_name or not doctrine_id_override.is_empty():
 		var pseudo_agent: Dictionary = {
-			"id": kid * 17 + slot_idx * 5 + 1,
+			"id": abs(kid * 17 + slot_idx * 5 + 1),
 			"race": disp_race,
 			"role": "hero",
 			"is_hero": true,
 			"weapon_id": disp_wpn,
+			"doctrine_id": doc_id,
 		}
-		fid = pick_fighter_id(pseudo_agent)
+		fid = pick_fighter_id(pseudo_agent, {}, doc_id)
+	elif not ALL_FIGHTER_IDS.has(fid):
+		fid = "hero_knight_1"
+
+	var sz_prof: Dictionary = get_fighter_size_profile(fid, doc_id)
 	return {
 		"id": -1,
 		"kingdom_id": kid,
@@ -711,12 +1212,95 @@ static func _make_synthetic_champion(kid: int, k_name: String, race: int, col: C
 		"weapon_id": disp_wpn,
 		"relic_id": -1,
 		"fighter_id": fid,
+		"fighter_role": get_fighter_role(fid),
+		"size_tier": str(sz_prof["tier"]),
+		"tradition_id": trad_id,
+		"tradition_label": trad_lbl,
+		"doctrine_id": doc_id,
+		"doctrine_name": doc_name,
+		"doctrine_ai": doc_ai,
+		"crest_idx": posmod(abs(kid) + slot_idx, 6),
 		"stats": {"str": 13, "agi": 12, "int": 11, "vit": 13, "mor": 80},
 		"color": disp_col,
 		"arena_wins": 0,
 		"arena_losses": 0,
 		"is_synthetic": true,
 	}
+
+
+static func _color_distance(a: Color, b: Color) -> float:
+	var dr: float = a.r - b.r
+	var dg: float = a.g - b.g
+	var db: float = a.b - b.b
+	return sqrt(dr * dr + dg * dg + db * db)
+
+
+static func _pick_distinct_synthetic_rival(
+	avoid_kingdoms: Dictionary,
+	avoid_colors: Array,
+	avoid_doctrines: Array,
+	seed_idx: int
+) -> Dictionary:
+	var best_idx: int = posmod(seed_idx, SYNTHETIC_RIVALS.size())
+	var best_score: float = -99999.0
+	var count: int = SYNTHETIC_RIVALS.size()
+	for offset in range(count):
+		var idx: int = posmod(seed_idx + offset, count)
+		var cand: Dictionary = SYNTHETIC_RIVALS[idx]
+		var kname: String = str(cand["kingdom"])
+		var c_col: Color = cand["color"] as Color
+		var c_doc: String = str(cand.get("doctrine_id", "")).strip_edges().to_lower()
+
+		var sc: float = 0.0
+		if avoid_kingdoms.has(kname):
+			sc -= 1000.0
+		else:
+			sc += 200.0
+
+		if not c_doc.is_empty() and avoid_doctrines.has(c_doc):
+			sc -= 120.0
+		else:
+			sc += 120.0
+
+		var min_cd: float = 2.0
+		for ac_var in avoid_colors:
+			if ac_var is Color:
+				min_cd = minf(min_cd, _color_distance(c_col, ac_var as Color))
+		sc += minf(min_cd, 1.0) * 140.0
+		if min_cd < 0.30:
+			sc -= 160.0
+
+		# Mild deterministic tie-break favoring rotated seed order
+		sc -= float(offset) * 0.5
+		if sc > best_score:
+			best_score = sc
+			best_idx = idx
+
+	var picked: Dictionary = (SYNTHETIC_RIVALS[best_idx] as Dictionary).duplicate(true)
+	picked["rival_idx"] = best_idx
+	var picked_k: String = str(picked["kingdom"])
+	if avoid_kingdoms.has(picked_k):
+		var suffix_num: int = 2
+		while avoid_kingdoms.has("%s %d" % [picked_k, suffix_num]):
+			suffix_num += 1
+		picked["kingdom"] = "%s %d" % [picked_k, suffix_num]
+		var base_c: Color = picked["color"] as Color
+		var shifted: Color = Color.from_hsv(fposmod(base_c.h + 0.37 * float(suffix_num - 1), 1.0), clampf(base_c.s, 0.55, 0.90), clampf(base_c.v, 0.72, 0.95))
+		picked["color"] = shifted
+	# If doctrine still collides with avoid_doctrines, pick an unused doctrine from EmpireDoctrine
+	var cur_doc: String = str(picked.get("doctrine_id", "")).strip_edges().to_lower()
+	if not cur_doc.is_empty() and avoid_doctrines.has(cur_doc):
+		var ds: Script = _get_doctrine_script()
+		if ds != null and ds.has_method("get_all_doctrine_ids"):
+			var all_docs_var: Variant = ds.call("get_all_doctrine_ids")
+			if all_docs_var is Array:
+				for d_v in (all_docs_var as Array):
+					var d_s: String = str(d_v)
+					if not avoid_doctrines.has(d_s):
+						picked["doctrine_id"] = d_s
+						picked["tradition_id"] = _doctrine_to_legacy_tradition(d_s)
+						break
+	return picked
 
 
 static func build_team_match(
@@ -735,13 +1319,39 @@ static func build_team_match(
 		team_sz = 3
 	elif norm_mode == "4v4" or norm_mode == "emp_clash":
 		team_sz = 4
-	var team_a: Array[Dictionary] = _build_weighted_squad(sim, kid_a, team_sz, hero_off_a, 0, used_names)
-	var team_b: Array[Dictionary] = _build_weighted_squad(sim, kid_b, team_sz, hero_off_b, 1, used_names)
-	var t_name_a: String = NameGenerator.make_squad_name(str(team_a[0]["kingdom_name"]), str(team_a[0]["tradition_id"]), abs(kid_a * 3 + hero_off_a), used_names)
-	var t_name_b: String = NameGenerator.make_squad_name(str(team_b[0]["kingdom_name"]), str(team_b[0]["tradition_id"]), abs(kid_b * 5 + hero_off_b + 7), used_names)
+
+	var avoid_kingdoms: Dictionary = {}
+	var avoid_colors: Array = []
+	var avoid_doctrines: Array = []
+
+	var rival_a: Dictionary = {}
+	var eff_kid_a: int = kid_a
+	if kid_a < 0 or (sim != null and sim.get_kingdom(kid_a).is_empty()):
+		rival_a = _pick_distinct_synthetic_rival(avoid_kingdoms, avoid_colors, avoid_doctrines, abs(kid_a) + hero_off_a)
+		eff_kid_a = -100 - abs(kid_a)
+	var team_a: Array[Dictionary] = _build_weighted_squad(sim, eff_kid_a, team_sz, hero_off_a, 0, used_names, rival_a)
+
+	var lead_a: Dictionary = team_a[0]
+	avoid_kingdoms[str(lead_a.get("kingdom_name", ""))] = true
+	if lead_a.get("color", null) is Color:
+		avoid_colors.append(lead_a["color"] as Color)
+	var doc_a: String = str(lead_a.get("doctrine_id", "")).strip_edges().to_lower()
+	if not doc_a.is_empty():
+		avoid_doctrines.append(doc_a)
+
+	var rival_b: Dictionary = {}
+	var eff_kid_b: int = kid_b
+	var is_mirror: bool = (kid_b == kid_a) or (kid_b < 0) or (sim != null and sim.get_kingdom(kid_b).is_empty())
+	if is_mirror:
+		rival_b = _pick_distinct_synthetic_rival(avoid_kingdoms, avoid_colors, avoid_doctrines, abs(kid_a) + hero_off_b + 3)
+		eff_kid_b = -200 - abs(kid_a) - 1
+	var team_b: Array[Dictionary] = _build_weighted_squad(sim, eff_kid_b, team_sz, hero_off_b, 1, used_names, rival_b)
+
+	var t_name_a: String = NameGenerator.make_squad_name(str(team_a[0]["kingdom_name"]), str(team_a[0]["tradition_id"]), abs(eff_kid_a * 3 + hero_off_a), used_names)
+	var t_name_b: String = NameGenerator.make_squad_name(str(team_b[0]["kingdom_name"]), str(team_b[0]["tradition_id"]), abs(eff_kid_b * 5 + hero_off_b + 7), used_names)
 	var clean_stake: String = stake_id if STAKES.has(stake_id) else "relic_trophy"
 	return {
-		"match_id": abs(kid_a * 31 + kid_b * 17 + team_sz * 101 + hero_off_a * 7 + hero_off_b * 13),
+		"match_id": abs(eff_kid_a * 31 + eff_kid_b * 17 + team_sz * 101 + hero_off_a * 7 + hero_off_b * 13),
 		"mode": norm_mode,
 		"round": 0,
 		"team_size": team_sz,
@@ -776,7 +1386,8 @@ static func build_team_bracket(
 	var kids_pool: Array[int] = []
 	for kid: int in kingdom_ids:
 		if kid >= 0 and not kids_pool.has(kid):
-			kids_pool.append(kid)
+			if sim == null or not sim.get_kingdom(kid).is_empty():
+				kids_pool.append(kid)
 	if sim != null:
 		for k: Dictionary in sim.kingdoms:
 			if bool(k.get("alive", false)):
@@ -784,16 +1395,30 @@ static func build_team_bracket(
 				if lk_id >= 0 and not kids_pool.has(lk_id):
 					kids_pool.append(lk_id)
 
+	var avoid_kingdoms: Dictionary = {}
+	var avoid_colors: Array = []
+	var avoid_doctrines: Array = []
 	var entries: Array[Dictionary] = []
 	for ei in range(slots):
 		var kid: int = kids_pool[ei] if ei < kids_pool.size() else (-100 - ei)
-		var squad: Array[Dictionary] = _build_weighted_squad(sim, kid, t_sz, seed_offset + ei * 3, ei % 2, used_names)
-		var t_name: String = NameGenerator.make_squad_name(str(squad[0]["kingdom_name"]), str(squad[0]["tradition_id"]), seed_offset + ei * 11, used_names)
+		var syn_rival: Dictionary = {}
+		if kid < 0:
+			syn_rival = _pick_distinct_synthetic_rival(avoid_kingdoms, avoid_colors, avoid_doctrines, seed_offset + ei)
+		var squad: Array[Dictionary] = _build_weighted_squad(sim, kid, t_sz, seed_offset + ei * 3, ei % 2, used_names, syn_rival)
+		var lead_d: Dictionary = squad[0]
+		avoid_kingdoms[str(lead_d.get("kingdom_name", ""))] = true
+		if lead_d.get("color", null) is Color:
+			avoid_colors.append(lead_d["color"] as Color)
+		var lead_doc: String = str(lead_d.get("doctrine_id", "")).strip_edges().to_lower()
+		if not lead_doc.is_empty():
+			avoid_doctrines.append(lead_doc)
+
+		var t_name: String = NameGenerator.make_squad_name(str(lead_d["kingdom_name"]), str(lead_d["tradition_id"]), seed_offset + ei * 11, used_names)
 		entries.append({
 			"team": squad,
 			"team_name": t_name,
 			"synergy": compute_team_synergy_tag(squad),
-			"leader": squad[0],
+			"leader": lead_d,
 		})
 
 	var matches: Array[Dictionary] = []
@@ -830,21 +1455,59 @@ static func build_team_bracket(
 	}
 
 
-static func _build_weighted_squad(sim: RealmWorldSim, kid: int, team_sz: int, base_off: int, side: int, used_names: Dictionary = {}) -> Array[Dictionary]:
+static func _build_weighted_squad(
+	sim: RealmWorldSim,
+	kid: int,
+	team_sz: int,
+	base_off: int,
+	side: int,
+	used_names: Dictionary = {},
+	rival_override: Dictionary = {}
+) -> Array[Dictionary]:
 	var squad: Array[Dictionary] = []
 	var k_dict: Dictionary = sim.get_kingdom(kid) if (sim != null and kid >= 0) else {}
-	var trad: Dictionary = get_empire_martial_tradition(k_dict, kid + side)
-	var roster: Array[Dictionary] = get_empire_fighters(sim, kid)
-	var k_name: String = str(k_dict.get("name", "Empire %d" % (side + 1))) if not k_dict.is_empty() else str(SYNTHETIC_RIVALS[posmod(abs(kid) + side, SYNTHETIC_RIVALS.size())]["kingdom"])
-	var k_col: Color = (k_dict["color"] as Color) if (k_dict.has("color") and k_dict["color"] is Color) else (SYNTHETIC_RIVALS[posmod(abs(kid) + side, SYNTHETIC_RIVALS.size())]["color"] as Color)
-	var k_race: int = posmod(int(k_dict.get("race", side * 2)), 6)
-	var crest_idx: int = posmod(abs(kid + side * 3), 6)
+	var has_rival: bool = k_dict.is_empty() and not rival_override.is_empty()
+	var fallback_rival: Dictionary = rival_override if has_rival else SYNTHETIC_RIVALS[posmod(abs(kid) + side, SYNTHETIC_RIVALS.size())]
+
+	var k_name: String = str(k_dict.get("name", "Empire %d" % (side + 1))) if not k_dict.is_empty() else str(fallback_rival["kingdom"])
+	var k_col: Color = (k_dict["color"] as Color) if (k_dict.has("color") and k_dict["color"] is Color) else (fallback_rival["color"] as Color)
+	var k_race: int = posmod(int(k_dict.get("race", fallback_rival.get("race", side * 2))), 6)
+
+	var doc_k_dict: Dictionary = k_dict
+	if doc_k_dict.is_empty():
+		doc_k_dict = {
+			"id": abs(kid),
+			"name": k_name,
+			"race": k_race,
+			"doctrine_id": str(fallback_rival.get("doctrine_id", "")),
+		}
+	var doc_info: Dictionary = get_empire_doctrine_info(sim, kid, doc_k_dict, abs(kid) + side)
+	var doc_id: String = str(doc_info.get("doctrine_id", ""))
+	var doc_name: String = str(doc_info.get("doctrine_name", ""))
+	var doc_ai: Dictionary = (doc_info.get("doctrine_ai", {}) as Dictionary).duplicate(true)
+	var trad_id: String = str(doc_info.get("tradition_id", str(fallback_rival.get("tradition_id", "iron_bastion"))))
+	var trad_lbl: String = str(doc_info.get("tradition_label", "Iron Bastion"))
+
+	var roster: Array[Dictionary] = []
+	if not k_dict.is_empty():
+		roster = get_empire_fighters(sim, kid)
+	var crest_idx: int = posmod(abs(kid) + side * 3, 6)
 	var seed_v: int = maxi(1, abs(kid * 97 + base_off * 31 + side * 53 + 17))
 	var used_agent_ids: Dictionary = {}
+	var rival_slot: int = int(fallback_rival.get("rival_idx", abs(kid)))
+
 	for si in range(team_sz):
 		seed_v = int((seed_v * 1103515245 + 12345) & 0x7FFFFFFF)
 		var roll01: float = float(seed_v % 1000) / 1000.0
-		var base_e: Dictionary = roster[posmod(base_off + si, roster.size())].duplicate(true) if not roster.is_empty() else _make_synthetic_champion(kid, k_name, k_race, k_col, si + side * 4)
+		var base_e: Dictionary
+		if not roster.is_empty():
+			base_e = roster[posmod(base_off + si, roster.size())].duplicate(true)
+		else:
+			base_e = _make_synthetic_champion(kid, k_name, k_race, k_col, rival_slot + si, doc_id, trad_id)
+			if si == 0 and has_rival and not str(fallback_rival.get("name", "")).is_empty():
+				base_e["name"] = str(fallback_rival["name"])
+				if not str(fallback_rival.get("fighter", "")).is_empty() and ALL_FIGHTER_IDS.has(str(fallback_rival["fighter"])):
+					base_e["fighter_id"] = str(fallback_rival["fighter"])
 		var orig_id: int = int(base_e.get("id", -1))
 		var is_dup_agent: bool = (orig_id >= 0 and used_agent_ids.has(orig_id))
 		if orig_id >= 0:
@@ -858,18 +1521,50 @@ static func _build_weighted_squad(sim: RealmWorldSim, kid: int, team_sz: int, ba
 			base_e["arena_losses"] = 0
 			base_e["is_synthetic"] = true
 			base_e["title"] = "Warband Fighter"
-		# Preserve real living heroes' authentic fighter_id & name; flavor synthetic/duplicate fillers via tradition pool
+		# Preserve real living heroes' authentic fighter_id & name; flavor synthetic/duplicate fillers via doctrine/tradition pool
 		if is_synth_or_dup:
-			var w_fid: String = pick_weighted_fighter_for_tradition(str(trad["id"]), roll01, si + base_off + side * 5)
-			base_e["fighter_id"] = w_fid
+			if not (si == 0 and has_rival):
+				var w_fid: String = pick_weighted_fighter_for_doctrine(doc_id, trad_id, roll01, si + base_off + side * 5, "", k_race)
+				base_e["fighter_id"] = w_fid
 			var arch_id: String = str(pick_archetype(base_e)["id"])
-			if bool(base_e.get("is_synthetic", false)) or is_dup_agent or str(base_e.get("name", "")).contains("Champion") or used_names.has(str(base_e.get("name", ""))):
-				base_e["name"] = NameGenerator.make_gladiator_name(str(trad["id"]), arch_id, abs(kid * 7 + si * 13 + base_off + side * 19), used_names)
+			var cur_nm: String = str(base_e.get("name", ""))
+			if cur_nm.is_empty() or is_dup_agent or cur_nm.contains("Champion") or used_names.has(cur_nm) or (si > 0 and bool(base_e.get("is_synthetic", false))):
+				base_e["name"] = NameGenerator.make_gladiator_name(trad_id, arch_id, abs(kid * 7 + si * 13 + base_off + side * 19), used_names)
+			else:
+				used_names[cur_nm] = true
 		else:
-			used_names[str(base_e.get("name", ""))] = true
-		base_e["size_tier"] = str(get_fighter_size_profile(str(base_e["fighter_id"]))["tier"])
-		base_e["tradition_id"] = str(trad["id"])
-		base_e["tradition_label"] = str(trad["label"])
+			var living_nm: String = str(base_e.get("name", "")).strip_edges()
+			if living_nm.is_empty():
+				living_nm = NameGenerator.make_gladiator_name(trad_id, str(pick_archetype(base_e)["id"]), abs(kid * 7 + si * 13 + base_off + side * 19), used_names)
+			elif used_names.has(living_nm):
+				var roman: Array[String] = ["II", "III", "IV", "V", "VI", "VII", "VIII"]
+				var picked_u: String = ""
+				for rn: String in roman:
+					var cand_nm: String = "%s %s" % [living_nm, rn]
+					if not used_names.has(cand_nm):
+						picked_u = cand_nm
+						break
+				if picked_u.is_empty():
+					picked_u = NameGenerator.make_gladiator_name(trad_id, str(pick_archetype(base_e)["id"]), abs(kid * 11 + si * 17 + base_off + side * 23), used_names)
+				living_nm = picked_u
+			base_e["name"] = living_nm
+			used_names[living_nm] = true
+
+		var final_fid: String = str(base_e.get("fighter_id", "hero_knight_1"))
+		var is_beast_or_sum: bool = _is_beast_or_summon_agent(base_e)
+		var eff_doc_id: String = "" if is_beast_or_sum else doc_id
+		var eff_doc_name: String = "" if is_beast_or_sum else doc_name
+		var eff_doc_ai: Dictionary = {} if is_beast_or_sum else doc_ai.duplicate(true)
+
+		base_e["kingdom_name"] = k_name
+		base_e["color"] = k_col
+		base_e["fighter_role"] = get_fighter_role(final_fid)
+		base_e["size_tier"] = str(get_fighter_size_profile(final_fid, eff_doc_id)["tier"])
+		base_e["tradition_id"] = trad_id
+		base_e["tradition_label"] = trad_lbl
+		base_e["doctrine_id"] = eff_doc_id
+		base_e["doctrine_name"] = eff_doc_name
+		base_e["doctrine_ai"] = eff_doc_ai
 		base_e["crest_idx"] = crest_idx
 		base_e["team_idx"] = side
 		base_e["slot_idx"] = si
@@ -905,28 +1600,39 @@ static func build_bracket(
 
 	var clean_stake: String = stake_id if STAKES.has(stake_id) else "relic_trophy"
 	var chosen_kids: Array[int] = []
+	var force_mirror_rival: bool = false
 
 	if norm_mode == "1v1" and (explicit_a >= 0 or explicit_b >= 0):
 		if explicit_a >= 0:
 			chosen_kids.append(explicit_a)
 		if explicit_b >= 0 and explicit_b != explicit_a:
 			chosen_kids.append(explicit_b)
-	for kid: int in kingdom_ids:
-		if chosen_kids.size() >= slots:
-			break
-		if kid >= 0 and not chosen_kids.has(kid):
-			chosen_kids.append(kid)
+		elif explicit_a >= 0 and explicit_b == explicit_a:
+			# User picked the same empire twice: keep slot 0 as that empire and synthesize a distinct rival for slot 1
+			force_mirror_rival = true
 
-	if sim != null:
-		for k: Dictionary in sim.kingdoms:
+	if not force_mirror_rival:
+		for kid: int in kingdom_ids:
 			if chosen_kids.size() >= slots:
 				break
-			if bool(k.get("alive", false)):
-				var lk_id: int = int(k.get("id", -1))
-				if lk_id >= 0 and not chosen_kids.has(lk_id):
-					chosen_kids.append(lk_id)
+			if kid >= 0 and not chosen_kids.has(kid):
+				if sim == null or not sim.get_kingdom(kid).is_empty():
+					chosen_kids.append(kid)
 
+		if sim != null:
+			for k: Dictionary in sim.kingdoms:
+				if chosen_kids.size() >= slots:
+					break
+				if bool(k.get("alive", false)):
+					var lk_id: int = int(k.get("id", -1))
+					if lk_id >= 0 and not chosen_kids.has(lk_id):
+						chosen_kids.append(lk_id)
+
+	var avoid_kingdoms: Dictionary = {}
+	var avoid_colors: Array = []
+	var avoid_doctrines: Array = []
 	var entrants: Array[Dictionary] = []
+
 	for ci in range(chosen_kids.size()):
 		var kid: int = chosen_kids[ci]
 		var p_off: int = 0
@@ -934,13 +1640,32 @@ static func build_bracket(
 			p_off = pick_offset_a
 		elif ci == 1:
 			p_off = pick_offset_b
-		entrants.append(nominate_champion(sim, kid, p_off))
+		var champ: Dictionary = nominate_champion(sim, kid, p_off)
+		entrants.append(champ)
+		avoid_kingdoms[str(champ.get("kingdom_name", ""))] = true
+		if champ.get("color", null) is Color:
+			avoid_colors.append(champ["color"] as Color)
+		var c_doc: String = str(champ.get("doctrine_id", "")).strip_edges().to_lower()
+		if not c_doc.is_empty():
+			avoid_doctrines.append(c_doc)
 
 	var pad_idx: int = 0
 	while entrants.size() < slots:
-		var syn_kid: int = -100 - pad_idx
-		var tmpl: Dictionary = SYNTHETIC_RIVALS[posmod(pad_idx, SYNTHETIC_RIVALS.size())]
-		entrants.append(_make_synthetic_champion(syn_kid, str(tmpl["kingdom"]), int(tmpl["race"]), tmpl["color"] as Color, pad_idx))
+		var syn_kid: int = (-200 - abs(explicit_a) - pad_idx) if force_mirror_rival else (-100 - pad_idx)
+		var rival: Dictionary = _pick_distinct_synthetic_rival(avoid_kingdoms, avoid_colors, avoid_doctrines, pad_idx + abs(explicit_a) + pick_offset_b)
+		var r_slot: int = int(rival.get("rival_idx", pad_idx))
+		var r_doc: String = str(rival.get("doctrine_id", ""))
+		var r_trad: String = str(rival.get("tradition_id", ""))
+		var syn_champ: Dictionary = _make_synthetic_champion(syn_kid, str(rival["kingdom"]), int(rival["race"]), rival["color"] as Color, r_slot, r_doc, r_trad)
+		if not str(rival.get("name", "")).is_empty():
+			syn_champ["name"] = str(rival["name"])
+		entrants.append(syn_champ)
+		avoid_kingdoms[str(syn_champ.get("kingdom_name", ""))] = true
+		if syn_champ.get("color", null) is Color:
+			avoid_colors.append(syn_champ["color"] as Color)
+		var s_doc: String = str(syn_champ.get("doctrine_id", "")).strip_edges().to_lower()
+		if not s_doc.is_empty():
+			avoid_doctrines.append(s_doc)
 		pad_idx += 1
 
 	var matches: Array[Dictionary] = []
@@ -1013,6 +1738,9 @@ static func advance_bracket(bracket: Dictionary, winner_side: int, winner_mvp: D
 				var l_col: Color = (lead_d.get("color", Color.GOLD) as Color) if (lead_d.get("color", null) is Color) else Color.GOLD
 				var l_trad_id: String = str(lead_d.get("tradition_id", "iron_bastion"))
 				var l_trad_lbl: String = str(lead_d.get("tradition_label", "Iron Bastion"))
+				var l_doc_id: String = str(lead_d.get("doctrine_id", ""))
+				var l_doc_name: String = str(lead_d.get("doctrine_name", ""))
+				var l_doc_ai: Dictionary = (lead_d.get("doctrine_ai", {}) as Dictionary).duplicate(true) if (lead_d.get("doctrine_ai", null) is Dictionary) else {}
 				var l_crest: int = int(lead_d.get("crest_idx", 0))
 				for wi2 in range(1, wt.size()):
 					var mem: Dictionary = wt[wi2] as Dictionary
@@ -1037,15 +1765,19 @@ static func advance_bracket(bracket: Dictionary, winner_side: int, winner_mvp: D
 						# Backward-compatible path: former slot-0 was demoted to index 1 after dying
 						is_dead_mem = true
 					if is_dead_mem:
-						var rep: Dictionary = _make_synthetic_champion(l_kid, l_kname, l_race, l_col, wi2 + cur_idx * 3 + 7)
-						var r_fid: String = pick_weighted_fighter_for_tradition(l_trad_id, 0.35, cur_idx * 7 + wi2 * 5 + 3)
+						var rep: Dictionary = _make_synthetic_champion(l_kid, l_kname, l_race, l_col, wi2 + cur_idx * 3 + 7, l_doc_id, l_trad_id)
+						var r_fid: String = pick_weighted_fighter_for_doctrine(l_doc_id, l_trad_id, 0.35, cur_idx * 7 + wi2 * 5 + 3, "", l_race)
 						rep["fighter_id"] = r_fid
+						rep["fighter_role"] = get_fighter_role(r_fid)
 						var r_arch: String = str(pick_archetype(rep).get("id", "warden"))
 						rep["name"] = NameGenerator.make_gladiator_name(l_trad_id, r_arch, abs(l_kid * 11 + wi2 * 17 + cur_idx * 23 + 5), used_nm)
 						rep["title"] = "Reserve Gladiator"
-						rep["size_tier"] = str(get_fighter_size_profile(r_fid)["tier"])
+						rep["size_tier"] = str(get_fighter_size_profile(r_fid, l_doc_id)["tier"])
 						rep["tradition_id"] = l_trad_id
 						rep["tradition_label"] = l_trad_lbl
+						rep["doctrine_id"] = l_doc_id
+						rep["doctrine_name"] = l_doc_name
+						rep["doctrine_ai"] = l_doc_ai.duplicate(true)
 						rep["crest_idx"] = l_crest
 						rep["team_idx"] = side
 						rep["slot_idx"] = wi2

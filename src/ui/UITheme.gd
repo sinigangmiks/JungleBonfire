@@ -260,6 +260,38 @@ static func make_bar_casing() -> StyleBox:
 	return make_slice_box("bar_casing", 3.0, 3.0)
 
 
+static func make_bar_fill(col: Color) -> StyleBoxFlat:
+	var sf := StyleBoxFlat.new()
+	sf.bg_color = col
+	sf.set_corner_radius_all(2)
+	return sf
+
+
+static func make_pill_badge(px: float = 8.0, py: float = 3.0) -> StyleBox:
+	return make_slice_box("inset_card", px, py)
+
+
+static func make_accent_card(accent_color: Color, px: float = 10.0, py: float = 6.0) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = COL_CARD_BG
+	sb.border_width_left = 4
+	sb.border_width_top = 1
+	sb.border_width_right = 1
+	sb.border_width_bottom = 1
+	var bl: Color = accent_color
+	bl.a = 0.96
+	sb.border_color = bl
+	sb.set_corner_radius_all(6)
+	sb.shadow_color = Color(0.03, 0.03, 0.02, 0.50)
+	sb.shadow_size = 4
+	sb.shadow_offset = Vector2(0, 2)
+	sb.content_margin_left = px
+	sb.content_margin_right = px
+	sb.content_margin_top = py
+	sb.content_margin_bottom = py
+	return sb
+
+
 static func make_primary_btn(px: float = 14.0, py: float = 6.0) -> StyleBox:
 	return make_slice_box("btn_gold_normal", px, py)
 

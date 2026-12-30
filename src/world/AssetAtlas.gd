@@ -33,6 +33,8 @@ var _arena_manifest_loaded: bool = false
 var _arena_manifest: Dictionary = {}
 var _arena_portrait_cache: Dictionary = {} # fighter_id -> Texture2D
 var _arena_clip_cache: Dictionary = {}     # "fighter_id:clip" -> Texture2D
+var _arena_frame_cache: Dictionary = {}    # "fighter_id:clip:frame" -> AtlasTexture (preserved across Arena exits!)
+var _v160_arena_backdrop_tex: Texture2D = null
 var _v153_village_tex: Texture2D = null
 var _v153_village_pools: Dictionary = {"residential": [], "workshop": [], "civic": [], "ruin": []}
 var _v153_wildlife_tex: Texture2D = null
@@ -395,9 +397,7 @@ const V15_ARENA_MANIFEST_PATH: String = "res://assets/v15_arena/manifest.json"
 
 const V15_MACRO_FILES := {
 	"tree_autumn_strip": "tree_autumn_strip.png",
-	"decor_free": "decor_free.png",
 	"props_sheet": "props_sheet.png",
-	"wall_sheet": "wall_sheet.png",
 	"portal_strip": "portal_strip.png",
 	"dog_golden": "dog_golden.png",
 	"dog_akita": "dog_akita.png",
@@ -1331,6 +1331,91 @@ func get_arena_clip_tex(fighter_id: String, clip_name: String) -> Texture2D:
 	return tex
 
 
+func get_arena_anim_frame(fighter_id: String, clip_name: String, time_s: float, seed_id: int = 0) -> Texture2D:
+	if fighter_id.is_empty():
+		return null
+	var manifest: Dictionary = get_arena_manifest()
+	if not manifest.has(fighter_id):
+		return null
+	var entry_var: Variant = manifest[fighter_id]
+	if not (entry_var is Dictionary):
+		return null
+	var entry: Dictionary = entry_var as Dictionary
+	var clips_var: Variant = entry.get("clips", null)
+	if not (clips_var is Dictionary):
+		return null
+	var clips: Dictionary = clips_var as Dictionary
+
+	# Normalize common world animation names to Arena clip names
+	var resolved_clip: String = clip_name
+	if resolved_clip == "walk":
+		resolved_clip = "run"
+	elif resolved_clip == "attack":
+		resolved_clip = "attack1"
+	if not clips.has(resolved_clip):
+		if resolved_clip == "attack2" and clips.has("attack1"):
+			resolved_clip = "attack1"
+		elif clips.has("idle"):
+			resolved_clip = "idle"
+		elif not clips.is_empty():
+			resolved_clip = str(clips.keys()[0])
+		else:
+			return null
+
+	var clip_var: Variant = clips[resolved_clip]
+	if not (clip_var is Dictionary):
+		return null
+	var clip_d: Dictionary = clip_var as Dictionary
+	var frame_count: int = maxi(1, int(clip_d.get("frames", 1)))
+	var fps: float = maxf(2.0, float(clip_d.get("fps", 10.0)))
+	var phase_off: float = float(posmod(seed_id * 37, 100)) * 0.017
+	var f_idx: int = posmod(int(floor((time_s + phase_off) * fps)), frame_count)
+	var fkey: String = "%s:%s:%d" % [fighter_id, resolved_clip, f_idx]
+	if _arena_frame_cache.has(fkey):
+		return _arena_frame_cache[fkey] as Texture2D
+
+	# Slice single frame cleanly from either v154 packed sheet or v15_arena horizontal strip
+	if bool(entry.get("packed_v154", false)):
+		var pg_tex: Texture2D = get_v154_fighter_page_tex(int(clip_d.get("page", 0)))
+		var cw_p: float = float(entry.get("cell_w", 64))
+		var ch_p: float = float(entry.get("cell_h", 64))
+		var clip_w: float = float(clip_d.get("w", 0.0))
+		var clip_h: float = float(clip_d.get("h", ch_p))
+		if pg_tex == null or clip_w <= 0.0:
+			return null
+		var step_w: float = cw_p if cw_p > 0.0 else (clip_w / float(frame_count))
+		var fx: float = float(clip_d["x"]) + float(f_idx) * step_w
+		var fy: float = float(clip_d["y"])
+		var at := AtlasTexture.new()
+		at.atlas = pg_tex
+		at.region = Rect2(fx, fy, step_w, clip_h)
+		at.filter_clip = true
+		_arena_frame_cache[fkey] = at
+		return at
+
+	var strip_tex: Texture2D = get_arena_clip_tex(fighter_id, resolved_clip)
+	if strip_tex == null:
+		return null
+	var fw: float = float(entry.get("frame_w", 0.0))
+	var fh: float = float(entry.get("frame_h", 0.0))
+	if fw <= 0.0:
+		fw = float(strip_tex.get_width()) / float(frame_count)
+	if fh <= 0.0:
+		fh = float(strip_tex.get_height())
+	var at2 := AtlasTexture.new()
+	at2.atlas = strip_tex
+	at2.region = Rect2(float(f_idx) * fw, 0.0, fw, fh)
+	at2.filter_clip = true
+	_arena_frame_cache[fkey] = at2
+	return at2
+
+
+func get_v160_arena_backdrop_tex() -> Texture2D:
+	if _v160_arena_backdrop_tex == null:
+		_v160_arena_backdrop_tex = _load_tex("arena_kitbash/v160_arena_backdrop.png")
+	return _v160_arena_backdrop_tex
+
+
 func _load_v153_atlases() -> void:
 	# 1) Packed v15.3.0 village buildings atlas (33 unique buildings, 2px extrusion)
 	var v_tex: Texture2D = _load_tex("buildings/v153_village_atlas.png")
@@ -1728,3 +1813,4 @@ func get_chronicle_rpg_icon(icon_key: String) -> Texture2D:
 func release_arena_cache() -> void:
 	_arena_portrait_cache.clear()
 	_arena_clip_cache.clear()
+	# Intentionally preserve _arena_frame_cache so world heroes/kings/bosses stay rendered after exiting Coliseum.

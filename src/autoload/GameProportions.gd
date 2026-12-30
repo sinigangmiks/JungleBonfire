@@ -215,6 +215,54 @@ static func get_clip_foot_offset(fid: String, clip_name: String) -> float:
 	return float(cd.get(clip_name, 0.0))
 
 
+# Source sprite frame heights for ALL 32 Arena fighters (exact match to manifest.json & v154_fighters.json)
+const FIGHTER_FRAME_H: Dictionary = {
+	"hero_knight_1": 85.0, "hero_knight_2": 63.0, "medieval_king_1": 84.0, "medieval_king_2": 72.0,
+	"medieval_warrior_2": 78.0, "medieval_warrior_3": 54.0, "martial_hero_1": 73.0, "martial_hero_2": 89.0,
+	"martial_hero_3": 82.0, "fl_warrior_1": 58.0, "huntress_1": 70.0, "huntress_2": 49.0,
+	"gh_archer_green": 48.0, "wizard": 140.0, "evil_wizard_1": 73.0, "evil_wizard_2": 158.0,
+	"slime": 39.0, "mimic": 48.0, "bat": 59.0, "imp_red": 43.0, "demon_axe_red": 58.0,
+	"fire_knight": 80.0, "ground_monk": 46.0, "water_priestess": 53.0, "wind_hashashin": 60.0,
+	"metal_bladekeeper": 80.0, "crystal_mauler": 80.0, "leaf_ranger": 65.0, "mecha_golem": 54.0,
+	"undead_exec": 80.0, "cthulu": 74.0, "spirit_wisp": 28.0,
+}
+
+const WORLD_ARENA_TIER_H: Dictionary = {
+	"swarm": 20.0,
+	"small": 24.0,
+	"medium": 28.0,
+	"large": 34.0,
+	"colossus": 40.0,
+}
+
+
+static func get_world_arena_spec(fighter_id: String, is_king: bool = false, is_boss: bool = false) -> Dictionary:
+	var fid: String = fighter_id if FIGHTER_TRUE_BOUNDS.has(fighter_id) else "hero_knight_1"
+	var b: Array = get_fighter_bounds(fid)
+	var foot_y: float = float(b[1])
+	var true_vis_w: float = maxf(6.0, float(b[2]))
+	var true_vis_h: float = maxf(8.0, float(b[3]))
+	var hover_y: float = float(b[4])
+	var tier_id: String = str(b[6])
+	var target_h: float = float(WORLD_ARENA_TIER_H.get(tier_id, 28.0))
+	if is_king:
+		target_h *= 1.15
+	if is_boss:
+		target_h *= 1.24
+	var sc: float = clampf(target_h / true_vis_h, 0.22, 1.35)
+	var frame_h: float = float(FIGHTER_FRAME_H.get(fid, maxf(foot_y + 2.0, true_vis_h)))
+	# Centered Sprite2D texture-space offset.y so pixel foot_y rests squarely on world ground pos.y
+	var foot_offset_y: float = (frame_h * 0.5) - foot_y - hover_y * 0.35
+	var rendered_w: float = true_vis_w * sc
+	return {
+		"scale": sc,
+		"foot_offset_y": foot_offset_y,
+		"target_h": target_h,
+		"shadow_rx": clampf(rendered_w * 0.44, 6.0, 20.0),
+		"shadow_ry": clampf(rendered_w * 0.18, 2.8, 8.5),
+	}
+
+
 static func get_all_fighter_ids() -> Array[String]:
 	var out: Array[String] = []
 	for k in FIGHTER_TRUE_BOUNDS.keys():

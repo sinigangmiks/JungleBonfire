@@ -361,32 +361,12 @@ static func make_segment_btn_box(active: bool, _idx: int, _total: int) -> StyleB
 
 
 static func make_event_card_box(accent_color: Color) -> StyleBox:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.125, 0.133, 0.086, 0.94)
-	sb.border_width_left = 4
-	sb.border_width_top = 1
-	sb.border_width_right = 1
-	sb.border_width_bottom = 1
-	var bl: Color = accent_color
-	bl.a = 0.96
-	sb.border_color = bl
-	sb.set_corner_radius_all(6)
-	sb.shadow_color = COL_SHADOW
-	sb.shadow_size = 4
-	sb.shadow_offset = Vector2(0, 2)
-	sb.content_margin_left = 10.0
-	sb.content_margin_right = 10.0
-	sb.content_margin_top = 6.0
-	sb.content_margin_bottom = 6.0
-	return sb
+	return UITheme.make_accent_card(accent_color, 10.0, 6.0)
 
 
 static func make_card_box(accent_color: Color = Color(0, 0, 0, 0)) -> StyleBox:
 	if accent_color.a > 0.05:
-		var sb := make_glass_panel(6, COL_BG_CARD, COL_BORDER_SUBTLE, 0, 10.0, 7.0)
-		sb.border_width_left = 3
-		sb.border_color = accent_color
-		return sb
+		return UITheme.make_accent_card(accent_color, 10.0, 7.0)
 	return UITheme.make_card_box(10.0)
 
 
@@ -407,10 +387,7 @@ static func make_ghost_btn_box() -> StyleBox:
 
 
 static func make_bar_fill(col: Color) -> StyleBoxFlat:
-	var sf := StyleBoxFlat.new()
-	sf.bg_color = col
-	sf.set_corner_radius_all(2)
-	return sf
+	return UITheme.make_bar_fill(col)
 
 
 static func make_bar_bg() -> StyleBox:
@@ -420,17 +397,18 @@ static func make_bar_bg() -> StyleBox:
 static func apply_responsive_label(lbl: Label, max_w: float = -1.0, wrap: bool = false) -> void:
 	if lbl == null:
 		return
-	lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	if wrap:
+		lbl.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		lbl.clip_text = false
 		if max_w > 0.0:
-			lbl.custom_maximum_size = Vector2(max_w, 0.0)
+			lbl.custom_maximum_size = Vector2(max_w, -1.0)
 	else:
+		lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 		lbl.clip_text = true
 		if max_w > 0.0:
-			lbl.custom_maximum_size = Vector2(max_w, 0.0)
+			lbl.custom_maximum_size = Vector2(max_w, -1.0)
 
 
 static func _load_font(path: String) -> Font:

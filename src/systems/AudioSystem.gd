@@ -873,6 +873,12 @@ func set_sfx_enabled(enabled: bool) -> void:
 func set_music_volume(v: float) -> void:
 	music_volume = clampf(v, 0.0, 1.0)
 	_apply_bus_states()
+	if music_enabled and not muted and music_volume > 0.0001:
+		var active: AudioStreamPlayer = _music_a if _music_active_is_a else _music_b
+		if active != null and is_instance_valid(active) and active.stream != null and active.stream_paused:
+			active.stream_paused = false
+			if not active.playing:
+				active.play()
 
 
 func set_sfx_volume(v: float) -> void:

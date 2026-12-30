@@ -1,11 +1,12 @@
 class_name ColiseumModal
 extends Control
 
-## Living Realms v15.2.0 — Royal Cartographer Grand Coliseum Modal.
+## Living Realms v16.0.0 — Royal Cartographer Grand Coliseum Modal.
 ## Full-screen PRESET_FULL_RECT overlay displaying a detached 640x360 SubViewport
 ## via a full-bleed TextureRect (STRETCH_KEEP_ASPECT_COVERED, NEAREST) with smart
-## per-edge cutout clearance, tap-to-aim hazard casting, hero cycling, Alagard
-## combat numerals with crisp dark outlines, and a pooled 4/8-Empire bracket ladder.
+## per-edge cutout clearance, 2-row lobby mode matrix, WYSIWYG auto draft with
+## Empire Doctrine badges, lower-third cinematic card, live Pause/Speed/Cooldown
+## dock, and expandable per-unit Fight Stats.
 
 signal coliseum_opened()
 signal coliseum_closed(last_results: Array)
@@ -13,26 +14,46 @@ signal fallout_applied(result: Dictionary)
 signal draft_mode_changed(draft_mode: String)
 
 const ARENA_SCENE_PATH: String = "res://src/world/ColiseumArena.tscn"
+const EMPIRE_DOCTRINE_PATH: String = "res://src/world/EmpireDoctrine.gd"
+const CURTAIN_SPLASH_PATH: String = "res://assets/branding/splash_coliseum.png"
+const CURTAIN_FALLBACK_SPLASH_PATH: String = "res://assets/branding/splash_bg.png"
 const STAGE_W: int = 640
 const STAGE_H: int = 360
 const MAX_LOBBY_W: float = 920.0
-const MAX_FALLOUT_W: float = 720.0
+const MAX_FALLOUT_W: float = 760.0
 const MAX_DOCK_W: float = 980.0
+const INTERVENTION_COOLDOWN: float = 5.5
+const MAX_STATS_ROWS: int = 10
 
 var _sim: RealmWorldSim = null
 var _atlas: AssetAtlas = null
 var _audio: AudioSystem = null
+var _doctrine_script: Script = null
+var _doctrine_checked: bool = false
 var _built: bool = false
 var _is_open: bool = false
 var _in_arena: bool = false
+var _arena_paused: bool = false
 var _speed_mult: float = 1.0
-var _target_side: int = 1 # Default god intervention targets Fighter B (rival)
+var _target_side: int = 1 # Offensive strike target (1 = Rival B, 0 = Ally A); Bless ALWAYS buffs side 0
 var _armed_tap_hazard: String = "lightning"
+var _power_cooldowns: Dictionary = {
+	"bless": 0.0,
+	"lightning": 0.0,
+	"lava_vent": 0.0,
+	"unleash_beast": 0.0,
+}
+var _selected_squad: String = "1v1" # "1v1" | "2v2" | "3v3" | "4v4" | "emp_clash"
+var _selected_format: String = "skirmish" # "skirmish" | "cup4" | "cup8"
 var _selected_mode: String = "1v1"
 var _selected_stake: String = "relic_trophy"
 var _draft_mode: String = "auto" # "auto" or "manual"
+var _draft_seed: int = 0
+var _drafted_preview_bracket: Dictionary = {}
+var _last_launch_bracket_snapshot: Dictionary = {}
 var _shake_mult: float = 0.4
 var _draft_toggle_btn: Button = null
+var _reroll_btn: Button = null
 var _quick_start_btn: Button = null
 var _pick_idx_a: int = 0
 var _pick_idx_b: int = 1
@@ -48,6 +69,9 @@ var _last_fallout_summary: Dictionary = {}
 var _last_fallout_result: Dictionary = {}
 var _last_tap_msec: int = 0
 var _last_tap_pos: Vector2 = Vector2.ZERO
+var _last_cinematic_key: String = ""
+var _last_bottom_inset: int = 10
+var _last_arena_usable_w: float = 960.0
 
 # Detached SubViewport & Full-Bleed Stage
 var _sub_vp: SubViewport = null
@@ -81,9 +105,12 @@ var _fallout_panel: PanelContainer = null
 var _fallout_sticky_bar: PanelContainer = null
 
 # Lobby widgets
-var _mode_btns: Dictionary = {}
+var _squad_btns: Dictionary = {}
+var _format_btns: Dictionary = {}
 var _stake_btns: Dictionary = {}
 var _stake_desc_lbl: Label = null
+var _blood_feud_warn_panel: PanelContainer = null
+var _blood_feud_warn_lbl: Label = null
 var _lobby_note_lbl: Label = null
 var _lobby_ladder_wrap: VBoxContainer = null
 var _lobby_ladder_pool: Dictionary = {}
@@ -94,12 +121,18 @@ var _card_a_port: TextureRect = null
 var _card_a_bar: ColorRect = null
 var _card_a_name: Label = null
 var _card_a_arch_icon: TextureRect = null
+var _card_a_doctrine_panel: PanelContainer = null
+var _card_a_doctrine_lbl: Label = null
 var _card_a_meta: Label = null
+var _card_a_squad_lbl: Label = null
 var _card_b_port: TextureRect = null
 var _card_b_bar: ColorRect = null
 var _card_b_name: Label = null
 var _card_b_arch_icon: TextureRect = null
+var _card_b_doctrine_panel: PanelContainer = null
+var _card_b_doctrine_lbl: Label = null
 var _card_b_meta: Label = null
+var _card_b_squad_lbl: Label = null
 var _hero_prev_a: Button = null
 var _hero_next_a: Button = null
 var _hero_prev_b: Button = null
@@ -137,11 +170,13 @@ var _team_b_strip_wrap: VBoxContainer = null
 var _team_a_strips: Array[Dictionary] = []
 var _team_b_strips: Array[Dictionary] = []
 var _timer_lbl: Label = null
+var _pause_btn: Button = null
 var _speed_btn: Button = null
 var _target_btn: Button = null
 var _bless_btn: Button = null
 var _bolt_btn: Button = null
 var _lava_btn: Button = null
+var _beast_btn: Button = null
 var _ticker_panel: PanelContainer = null
 var _ticker_lbl: Label = null
 
@@ -154,16 +189,22 @@ var _fallout_details_lbl: Label = null
 var _fallout_bracket_lbl: Label = null
 var _fallout_ladder_wrap: VBoxContainer = null
 var _fallout_ladder_pool: Dictionary = {}
+var _fallout_stats_panel: PanelContainer = null
+var _fallout_stats_rows: Array[Dictionary] = []
 var _fallout_stats_lbl: Label = null
 var _fallout_countdown_lbl: Label = null
+var _pause_countdown_btn: Button = null
 var _pause_stats_btn: Button = null
+var _rematch_btn: Button = null
 var _next_bout_btn: Button = null
 var _auto_next_active: bool = false
 var _auto_next_paused: bool = false
 var _auto_next_remaining: float = 0.0
 var _stats_expanded: bool = false
 const AUTO_NEXT_SECONDS: float = 4.5
-const CURTAIN_SECONDS: float = 1.5
+const CURTAIN_FIRST_SECONDS: float = 0.45
+const CURTAIN_ROUND_SECONDS: float = 0.25
+const CURTAIN_SECONDS: float = 0.45
 const ARENA_TIPS: Array[String] = [
 	"Tip: Marksmen & Arcanists hold range and kite along the oval sand.",
 	"Tip: Shadow Lurkers vanish in smoke to ambush from behind.",
@@ -177,15 +218,20 @@ var _curtain_tip_lbl: Label = null
 var _curtain_t: float = 0.0
 var _curtain_active: bool = false
 var _walkout_bar: PanelContainer = null
+var _walkout_accent_bar: ColorRect = null
 var _walkout_round_lbl: Label = null
+var _walkout_doctrine_lbl: Label = null
 var _walkout_vs_lbl: Label = null
 var _walkout_flavor_lbl: Label = null
+var _walkout_default_round: String = "EXHIBITION DUEL"
+var _walkout_default_vs: String = "A VS B"
+var _walkout_default_flavor: String = ""
 var _arena_signals_wired: bool = false
 
 
 func _ready() -> void:
 	_enforce_full_rect()
-	mouse_filter = Control.MOUSE_FILTER_STOP
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	visible = false
 	_ensure_built()
@@ -195,6 +241,11 @@ func _exit_tree() -> void:
 	_auto_next_active = false
 	_auto_next_paused = false
 	_curtain_active = false
+	for k in _view_tweens.keys():
+		var tw: Tween = _view_tweens[k] as Tween
+		if tw != null and is_instance_valid(tw):
+			tw.kill()
+	_view_tweens.clear()
 	_destroy_arena_node()
 
 
@@ -205,10 +256,10 @@ func _process(delta: float) -> void:
 			_finish_curtain_to_arena()
 		return
 	if _in_arena and _arena_node != null and is_instance_valid(_arena_node):
+		if not _arena_paused:
+			_tick_power_cooldowns(maxf(0.0, delta))
 		_refresh_arena_hud()
-		if _walkout_bar != null:
-			var st_w: Dictionary = _arena_node.get_hud_state()
-			_walkout_bar.visible = (int(st_w.get("phase", 2)) == 1)
+		_refresh_cinematic_card()
 	elif _auto_next_active and not _auto_next_paused and _fallout_view != null and _fallout_view.visible:
 		_auto_next_remaining = maxf(0.0, _auto_next_remaining - maxf(0.0, delta))
 		_refresh_countdown_label()
@@ -259,13 +310,190 @@ func get_draft_mode() -> String:
 	return _draft_mode
 
 
+func _normalize_mode_key(mode: String) -> String:
+	var m: String = mode.strip_edges().to_lower()
+	match m:
+		"cup4", "4emp", "4":
+			return "4emp"
+		"cup8", "8emp", "8":
+			return "8emp"
+		"2v2_cup4", "2v2_4":
+			return "2v2_4"
+		"2v2_cup8", "2v2_8":
+			return "2v2_8"
+		"3v3_cup4", "3v3_4":
+			return "3v3_4"
+		"3v3_cup8", "3v3_8":
+			return "3v3_8"
+		"4v4_cup4", "4v4_4":
+			return "4v4_4"
+		"4v4_cup8", "4v4_8":
+			return "4v4_8"
+		"empire_clash", "emp_clash":
+			return "emp_clash"
+		"1v1", "2v2", "3v3", "4v4":
+			return m
+		_:
+			return "1v1"
+
+
+func _compose_mode_key(squad: String, fmt: String) -> String:
+	var sq: String = squad.strip_edges().to_lower()
+	var fm: String = fmt.strip_edges().to_lower()
+	if sq == "emp_clash" or sq == "empire_clash":
+		return "emp_clash"
+	if sq == "1v1":
+		if fm == "cup4":
+			return "4emp"
+		if fm == "cup8":
+			return "8emp"
+		return "1v1"
+	if sq in ["2v2", "3v3", "4v4"]:
+		if fm == "cup4":
+			return "%s_4" % sq
+		if fm == "cup8":
+			return "%s_8" % sq
+		return sq
+	return "1v1"
+
+
+func _decompose_mode_key(mode: String) -> void:
+	var nm: String = _normalize_mode_key(mode)
+	_selected_mode = nm
+	match nm:
+		"1v1":
+			_selected_squad = "1v1"
+			_selected_format = "skirmish"
+		"4emp":
+			_selected_squad = "1v1"
+			_selected_format = "cup4"
+		"8emp":
+			_selected_squad = "1v1"
+			_selected_format = "cup8"
+		"2v2":
+			_selected_squad = "2v2"
+			_selected_format = "skirmish"
+		"2v2_4":
+			_selected_squad = "2v2"
+			_selected_format = "cup4"
+		"2v2_8":
+			_selected_squad = "2v2"
+			_selected_format = "cup8"
+		"3v3":
+			_selected_squad = "3v3"
+			_selected_format = "skirmish"
+		"3v3_4":
+			_selected_squad = "3v3"
+			_selected_format = "cup4"
+		"3v3_8":
+			_selected_squad = "3v3"
+			_selected_format = "cup8"
+		"4v4":
+			_selected_squad = "4v4"
+			_selected_format = "skirmish"
+		"4v4_4":
+			_selected_squad = "4v4"
+			_selected_format = "cup4"
+		"4v4_8":
+			_selected_squad = "4v4"
+			_selected_format = "cup8"
+		"emp_clash":
+			_selected_squad = "emp_clash"
+			_selected_format = "skirmish"
+		_:
+			_selected_squad = "1v1"
+			_selected_format = "skirmish"
+
+
+func _is_tournament(mode: String = "") -> bool:
+	var nm: String = _normalize_mode_key(mode if not mode.is_empty() else _selected_mode)
+	return nm in ["4emp", "8emp", "2v2_4", "2v2_8", "3v3_4", "3v3_8", "4v4_4", "4v4_8"]
+
+
+func _is_active_bracket_tournament() -> bool:
+	if _bracket.is_empty():
+		return _is_tournament(_selected_mode)
+	if int(_bracket.get("rounds", 1)) > 1:
+		return true
+	return _is_tournament(str(_bracket.get("mode", _selected_mode)))
+
+
+func _ensure_doctrine_script() -> Script:
+	if not _doctrine_checked:
+		_doctrine_checked = true
+		if ResourceLoader.exists(EMPIRE_DOCTRINE_PATH):
+			var loaded: Variant = load(EMPIRE_DOCTRINE_PATH)
+			if loaded is Script:
+				_doctrine_script = loaded as Script
+	return _doctrine_script
+
+
+func _get_fighter_doctrine_info(ch: Dictionary) -> Dictionary:
+	var did: String = str(ch.get("doctrine_id", "")).strip_edges()
+	var dname: String = str(ch.get("doctrine_name", "")).strip_edges()
+	if did.is_empty() and _sim != null:
+		var kid: int = int(ch.get("kingdom_id", -1))
+		if kid >= 0 and _sim.has_method("get_kingdom_politics"):
+			var pol_v: Variant = _sim.call("get_kingdom_politics", kid)
+			if pol_v is Dictionary:
+				var pol: Dictionary = pol_v as Dictionary
+				did = str(pol.get("doctrine_id", "")).strip_edges()
+				if dname.is_empty():
+					dname = str(pol.get("doctrine_name", "")).strip_edges()
+	if did.is_empty():
+		did = str(ch.get("tradition_id", "")).strip_edges()
+	var summary: String = ""
+	var accent: Color = PixelTheme.COL_AMBER
+	var dscript: Script = _ensure_doctrine_script()
+	if dscript != null and not did.is_empty():
+		if dscript.has_method("get_doctrine"):
+			var dv: Variant = dscript.call("get_doctrine", did)
+			if dv is Dictionary:
+				var dd: Dictionary = dv as Dictionary
+				if dname.is_empty():
+					dname = str(dd.get("name", "")).strip_edges()
+				if dd.has("color_accent") and dd["color_accent"] is Color:
+					accent = dd["color_accent"] as Color
+		if dscript.has_method("get_doctrine_summary"):
+			summary = str(dscript.call("get_doctrine_summary", did)).strip_edges()
+	if dname.is_empty():
+		dname = str(ch.get("tradition_label", "")).strip_edges()
+	if dname.is_empty():
+		dname = "Free Banner"
+	return {
+		"id": did,
+		"name": dname,
+		"summary": summary,
+		"accent": accent,
+	}
+
+
+func _reset_power_cooldowns() -> void:
+	_power_cooldowns["bless"] = 0.0
+	_power_cooldowns["lightning"] = 0.0
+	_power_cooldowns["lava_vent"] = 0.0
+	_power_cooldowns["unleash_beast"] = 0.0
+
+
+func _tick_power_cooldowns(dt: float) -> void:
+	if dt <= 0.0:
+		return
+	for k in _power_cooldowns.keys():
+		var rem: float = float(_power_cooldowns[k])
+		if rem > 0.0:
+			_power_cooldowns[k] = maxf(0.0, rem - dt)
+
+
 func quick_start() -> bool:
 	_ensure_built()
 	_refresh_kingdom_choices()
-	# Strictly preserve user's selected mode, bracket size, stake, draft mode, and chosen empires.
-	# Only auto-fill missing/unassigned slots before launching cleanly.
-	var m: String = _selected_mode if not _selected_mode.is_empty() else "1v1"
-	var stk: String = _selected_stake if not _selected_stake.is_empty() else "relic_trophy"
+	# Strictly preserve user's selected mode, format, stake, draft mode, and drafted roster.
+	var m: String = _normalize_mode_key(_selected_mode if not _selected_mode.is_empty() else "1v1")
+	var stk: String = _selected_stake if ColiseumSystem.STAKES.has(_selected_stake) else "relic_trophy"
+	if not _drafted_preview_bracket.is_empty() \
+		and str(_drafted_preview_bracket.get("mode", "")) == m \
+		and str(_drafted_preview_bracket.get("stake_id", "")) == stk:
+		return _launch_prepared_bracket(_drafted_preview_bracket)
 	var ka: int = 0
 	var kb: int = -100
 	if _kingdom_choices.size() > 0:
@@ -275,13 +503,8 @@ func quick_start() -> bool:
 		if bi == posmod(_pick_idx_a, _kingdom_choices.size()):
 			bi = posmod(bi + 1, _kingdom_choices.size())
 		kb = _kingdom_choices[bi]
-	var oa: int = _hero_offset_a
-	var ob: int = _hero_offset_b
-	if _draft_mode == "auto" and oa == 0 and ob == 0:
-		var seed_t: int = posmod(int(Time.get_ticks_msec() / 100), 6)
-		oa = seed_t
-		ob = posmod(seed_t + 2, 6)
-	return launch_bout(m, ka, kb, stk, oa, ob)
+	var preview_b: Dictionary = _build_bracket_for_params(m, ka, kb, stk, _hero_offset_a, _hero_offset_b, _draft_seed)
+	return _launch_prepared_bracket(preview_b)
 
 
 func is_open() -> bool:
@@ -349,6 +572,7 @@ func open_lobby() -> void:
 	var was_open: bool = _is_open
 	_is_open = true
 	_in_arena = false
+	mouse_filter = Control.MOUSE_FILTER_STOP
 	visible = true
 	_show_view("lobby")
 	_refresh_lobby()
@@ -357,12 +581,12 @@ func open_lobby() -> void:
 		coliseum_opened.emit()
 
 
-## Opens the Coliseum Lobby pre-loaded with a specific Empire (+ optional Hero) in Slot A
-## and their sworn Nemesis or active War rival in Slot B (one-tap Overworld-to-Coliseum bridge!).
-func open_lobby_for(kid: int, agent_id: int = -1) -> void:
+## Pre-selects an Empire (+ optional Hero) in Slot A and their Nemesis / War rival in Slot B
+## WITHOUT opening the Coliseum modal (so overworld Duel! actions can prime picks cleanly).
+func preselect_empire(kid: int, agent_id: int = -1) -> void:
 	_ensure_built()
-	_enforce_full_rect()
 	_refresh_kingdom_choices()
+	_draft_seed = 0
 	if not _kingdom_choices.is_empty():
 		var idx_a: int = _kingdom_choices.find(kid)
 		if idx_a >= 0:
@@ -399,11 +623,20 @@ func open_lobby_for(kid: int, agent_id: int = -1) -> void:
 			_pick_idx_b = idx_b
 			_hero_offset_b = 0
 		if agent_id >= 0:
-			_selected_mode = "1v1"
+			_decompose_mode_key("1v1")
 			if _draft_mode != "manual":
 				_draft_mode = "manual"
 				_update_draft_btn_label()
 				draft_mode_changed.emit(_draft_mode)
+	_drafted_preview_bracket = {}
+	if _is_open and _lobby_view != null and _lobby_view.visible:
+		_refresh_lobby()
+
+
+## Opens the Coliseum Lobby pre-loaded with a specific Empire (+ optional Hero) in Slot A
+## and their sworn Nemesis or active War rival in Slot B (one-tap Overworld-to-Coliseum bridge!).
+func open_lobby_for(kid: int, agent_id: int = -1) -> void:
+	preselect_empire(kid, agent_id)
 	_lobby_tab_mode = "setup"
 	open_lobby()
 
@@ -412,6 +645,7 @@ func close_coliseum() -> void:
 	_auto_next_active = false
 	_auto_next_paused = false
 	_curtain_active = false
+	_arena_paused = false
 	_park_arena()
 	if _atlas != null:
 		_atlas.release_arena_cache()
@@ -420,6 +654,15 @@ func close_coliseum() -> void:
 	_is_open = false
 	_in_arena = false
 	visible = false
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if _lobby_view != null:
+		_lobby_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if _fallout_view != null:
+		_fallout_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if _curtain_view != null:
+		_curtain_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if _dimmer != null:
+		_dimmer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if _audio != null:
 		if _audio.has_method("reset_music_duck"):
 			_audio.reset_music_duck()
@@ -429,34 +672,32 @@ func close_coliseum() -> void:
 		coliseum_closed.emit(results_copy)
 
 
-func launch_bout(mode: String, kid_a: int, kid_b: int, stake_id: String, hero_off_a: int = 0, hero_off_b: int = 0) -> bool:
-	_ensure_built()
-	_enforce_full_rect()
-	_refresh_kingdom_choices()
-	_apply_safe_margins()
-
-	var norm_mode: String = mode.strip_edges().to_lower()
-	var valid_modes: Array[String] = [
-		"1v1", "2v2", "3v3", "4v4", "emp_clash",
-		"4emp", "8emp",
-		"2v2_4", "2v2_8", "3v3_4", "3v3_8", "4v4_4", "4v4_8",
-	]
-	if not (norm_mode in valid_modes):
-		norm_mode = "1v1"
-	_selected_mode = norm_mode
-	_selected_stake = stake_id if ColiseumSystem.STAKES.has(stake_id) else "relic_trophy"
-
+func _build_bracket_for_params(
+	mode: String,
+	kid_a: int,
+	kid_b: int,
+	stake_id: String,
+	hero_off_a: int = 0,
+	hero_off_b: int = 0,
+	seed_salt: int = 0
+) -> Dictionary:
+	var norm_mode: String = _normalize_mode_key(mode)
+	var clean_stake: String = stake_id if ColiseumSystem.STAKES.has(stake_id) else "relic_trophy"
 	var seeds: Array[int] = _build_seed_order(kid_a, kid_b)
 	if norm_mode in ["2v2_4", "2v2_8", "3v3_4", "3v3_8", "4v4_4", "4v4_8"]:
 		var parts: PackedStringArray = norm_mode.split("_")
 		var t_sz: int = int(parts[0].left(1))
 		var c_slots: int = int(parts[1])
-		_bracket = ColiseumSystem.build_team_bracket(_sim, t_sz, c_slots, seeds, _selected_stake, hero_off_a)
-	elif norm_mode in ["2v2", "3v3", "4v4", "emp_clash"]:
-		var tm: Dictionary = ColiseumSystem.build_team_match(_sim, norm_mode, kid_a, kid_b, _selected_stake, hero_off_a, hero_off_b)
-		_bracket = {
+		return ColiseumSystem.build_team_bracket(_sim, t_sz, c_slots, seeds, clean_stake, hero_off_a + seed_salt * 5)
+	if norm_mode in ["2v2", "3v3", "4v4", "emp_clash"]:
+		var roster_a: Array[Dictionary] = ColiseumSystem.get_empire_fighters(_sim, kid_a)
+		var roster_b: Array[Dictionary] = ColiseumSystem.get_empire_fighters(_sim, kid_b)
+		var team_off_a: int = hero_off_a + seed_salt * maxi(1, roster_a.size())
+		var team_off_b: int = hero_off_b + seed_salt * maxi(1, roster_b.size())
+		var tm: Dictionary = ColiseumSystem.build_team_match(_sim, norm_mode, kid_a, kid_b, clean_stake, team_off_a, team_off_b)
+		return {
 			"mode": norm_mode,
-			"stake_id": _selected_stake,
+			"stake_id": clean_stake,
 			"current_round": 0,
 			"current_match_idx": 0,
 			"rounds": 1,
@@ -465,17 +706,47 @@ func launch_bout(mode: String, kid_a: int, kid_b: int, stake_id: String, hero_of
 			"champion_team_name": "",
 			"completed": false,
 		}
-	else:
-		_bracket = ColiseumSystem.build_bracket(_sim, _selected_mode, seeds, _selected_stake, kid_a, kid_b, hero_off_a, hero_off_b)
+	return ColiseumSystem.build_bracket(_sim, norm_mode, seeds, clean_stake, kid_a, kid_b, hero_off_a, hero_off_b)
+
+
+func _launch_prepared_bracket(prepared: Dictionary) -> bool:
+	if prepared.is_empty():
+		return false
+	_ensure_built()
+	_enforce_full_rect()
+	_refresh_kingdom_choices()
+	_apply_safe_margins()
+
+	var norm_mode: String = _normalize_mode_key(str(prepared.get("mode", _selected_mode)))
+	_decompose_mode_key(norm_mode)
+	var clean_stake: String = str(prepared.get("stake_id", _selected_stake))
+	_selected_stake = clean_stake if ColiseumSystem.STAKES.has(clean_stake) else "relic_trophy"
+
+	_bracket = prepared.duplicate(true)
+	_last_launch_bracket_snapshot = prepared.duplicate(true)
 	_last_results.clear()
 
 	var was_open: bool = _is_open
 	_is_open = true
+	mouse_filter = Control.MOUSE_FILTER_STOP
 	visible = true
 	if not was_open:
 		coliseum_opened.emit()
 
-	return _start_current_bracket_match()
+	return _start_current_bracket_match(false)
+
+
+func launch_bout(mode: String, kid_a: int, kid_b: int, stake_id: String, hero_off_a: int = 0, hero_off_b: int = 0) -> bool:
+	_ensure_built()
+	_enforce_full_rect()
+	_refresh_kingdom_choices()
+	_apply_safe_margins()
+
+	var norm_mode: String = _normalize_mode_key(mode)
+	_decompose_mode_key(norm_mode)
+	_selected_stake = stake_id if ColiseumSystem.STAKES.has(stake_id) else "relic_trophy"
+	var built_bracket: Dictionary = _build_bracket_for_params(norm_mode, kid_a, kid_b, _selected_stake, hero_off_a, hero_off_b, 0)
+	return _launch_prepared_bracket(built_bracket)
 
 
 func _build_seed_order(kid_a: int, kid_b: int) -> Array[int]:
@@ -519,7 +790,7 @@ func _ensure_arena_node() -> bool:
 	return true
 
 
-func _start_current_bracket_match() -> bool:
+func _start_current_bracket_match(between_rounds: bool = false) -> bool:
 	if _bracket.is_empty():
 		return false
 	var matches: Array = _bracket.get("matches", []) as Array
@@ -540,6 +811,10 @@ func _start_current_bracket_match() -> bool:
 	if _sub_vp != null:
 		_sub_vp.process_mode = Node.PROCESS_MODE_INHERIT
 		_sub_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+
+	_arena_paused = false
+	_reset_power_cooldowns()
+	_last_cinematic_key = ""
 
 	_arena_node.set_graphics_quality(_graphics_quality)
 	_arena_node.set_shake_mult(_shake_mult)
@@ -562,7 +837,8 @@ func _start_current_bracket_match() -> bool:
 	_auto_next_paused = false
 	_in_arena = false
 	_curtain_active = true
-	_curtain_t = CURTAIN_SECONDS
+	var use_short_curtain: bool = between_rounds or midx > 0
+	_curtain_t = CURTAIN_ROUND_SECONDS if use_short_curtain else CURTAIN_FIRST_SECONDS
 	if _curtain_tip_lbl != null:
 		_curtain_tip_lbl.text = ARENA_TIPS[posmod(midx + int(_elapsed_tip_idx()), ARENA_TIPS.size())]
 	_show_view("curtain")
@@ -579,6 +855,10 @@ func _elapsed_tip_idx() -> int:
 func _finish_curtain_to_arena() -> void:
 	_curtain_active = false
 	_in_arena = true
+	_arena_paused = false
+	if _pause_btn != null:
+		_pause_btn.text = "||"
+		UITheme.style_button(_pause_btn, "secondary", UITheme.MIN_BUTTON_FONT, 48.0)
 	if _arena_node != null and is_instance_valid(_arena_node):
 		_arena_node.set_live_tick_enabled(true)
 	_apply_safe_margins()
@@ -588,14 +868,15 @@ func _finish_curtain_to_arena() -> void:
 		dh.call("set_arena_mode", true)
 		dh.call("record_action", "fight_start")
 	_show_view("arena")
-	if _walkout_bar != null:
-		_walkout_bar.visible = true
+	_last_cinematic_key = ""
+	_refresh_cinematic_card()
 	_play_sfx("walkout_confirm")
 
 
 func _park_arena() -> void:
 	_in_arena = false
 	_curtain_active = false
+	_arena_paused = false
 	var dh: Node = _dbg_hud()
 	if dh != null:
 		dh.call("set_arena_mode", false)
@@ -751,16 +1032,19 @@ func _apply_safe_margins() -> void:
 	if _fallout_panel != null:
 		_fallout_panel.custom_minimum_size = Vector2(minf(usable_w, MAX_FALLOUT_W), 0.0)
 	var arena_usable_w: float = maxf(480.0, vp_sz.x - float(a_l + a_r))
+	_last_bottom_inset = a_b
+	_last_arena_usable_w = arena_usable_w
 	if _arena_node != null and is_instance_valid(_arena_node):
 		_arena_node.set_viewport_aspect(vp_sz.x / maxf(1.0, vp_sz.y))
 	if _bottom_dock_wrap != null:
 		_bottom_dock_wrap.custom_minimum_size = Vector2(minf(arena_usable_w, MAX_DOCK_W), 48.0)
 	if _walkout_bar != null:
-		var wb_half_w: float = minf(310.0, maxf(180.0, (arena_usable_w - 24.0) * 0.5))
+		var wb_half_w: float = minf(280.0, maxf(180.0, (arena_usable_w - 28.0) * 0.5))
+		var lower_bottom: float = -float(a_b + 60)
 		_walkout_bar.offset_left = -wb_half_w
 		_walkout_bar.offset_right = wb_half_w
-		_walkout_bar.offset_top = -88.0
-		_walkout_bar.offset_bottom = 88.0
+		_walkout_bar.offset_bottom = lower_bottom
+		_walkout_bar.offset_top = lower_bottom - 88.0
 	var dh_m: Node = _dbg_hud()
 	if dh_m != null and dh_m.has_method("set_arena_strip_top"):
 		dh_m.call("set_arena_strip_top", float(a_t) + 196.0)
@@ -830,10 +1114,12 @@ func _show_view(which: String) -> void:
 	# Keep dimmed vignetted arena visible behind Fallout instead of opaque black void!
 	if _dimmer != null:
 		_dimmer.visible = not show_arena and not show_curtain
+		_dimmer.mouse_filter = Control.MOUSE_FILTER_STOP if _dimmer.visible else Control.MOUSE_FILTER_IGNORE
 		_dimmer.color = Color(0.035, 0.022, 0.015, 0.56) if show_fallout else Color(0.035, 0.024, 0.016, 0.92)
 	if _lobby_view != null:
 		var was_l: bool = _lobby_view.visible
 		_lobby_view.visible = show_lobby
+		_lobby_view.mouse_filter = Control.MOUSE_FILTER_STOP if show_lobby else Control.MOUSE_FILTER_IGNORE
 		if show_lobby and not was_l:
 			_soft_fade_node(_lobby_panel, 0.0, 0.18)
 		elif not show_lobby:
@@ -842,11 +1128,17 @@ func _show_view(which: String) -> void:
 				_lobby_panel.modulate.a = 1.0
 	if _arena_view != null:
 		_arena_view.visible = show_arena or show_fallout
+	if _stage_rect != null:
+		_stage_rect.mouse_filter = Control.MOUSE_FILTER_STOP if show_arena else Control.MOUSE_FILTER_IGNORE
 	if _arena_hud_margin != null:
 		_arena_hud_margin.visible = show_arena
+	if _walkout_bar != null and not show_arena:
+		_walkout_bar.visible = false
+		_walkout_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if _fallout_view != null:
 		var was_f: bool = _fallout_view.visible
 		_fallout_view.visible = show_fallout
+		_fallout_view.mouse_filter = Control.MOUSE_FILTER_STOP if show_fallout else Control.MOUSE_FILTER_IGNORE
 		if show_fallout and not was_f:
 			_soft_fade_node(_fallout_panel, 0.0, 0.20)
 		elif not show_fallout:
@@ -856,8 +1148,9 @@ func _show_view(which: String) -> void:
 	if _curtain_view != null:
 		var was_c: bool = _curtain_view.visible
 		_curtain_view.visible = show_curtain
+		_curtain_view.mouse_filter = Control.MOUSE_FILTER_STOP if show_curtain else Control.MOUSE_FILTER_IGNORE
 		if show_curtain and not was_c:
-			_soft_fade_node(_curtain_view, 0.0, 0.16)
+			_soft_fade_node(_curtain_view, 0.0, 0.14)
 		elif not show_curtain:
 			_cancel_view_tween(_curtain_view)
 			_curtain_view.modulate.a = 1.0
@@ -955,7 +1248,7 @@ func _build_arena_view() -> void:
 	mid_v.add_theme_constant_override("separation", 1)
 	mid_box.add_child(mid_v)
 
-	_round_lbl = _make_heading_label("1v1 DUEL", 11, PixelTheme.COL_GOLD, false)
+	_round_lbl = _make_heading_label("1v1 DUEL", UITheme.FONT_BADGE, PixelTheme.COL_GOLD, false)
 	_round_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_round_lbl.clip_text = false
 	_round_lbl.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
@@ -1091,42 +1384,46 @@ func _build_arena_view() -> void:
 	_bottom_dock_wrap.name = "BottomDockRow"
 	_bottom_dock_wrap.alignment = BoxContainer.ALIGNMENT_CENTER
 	_bottom_dock_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_bottom_dock_wrap.add_theme_constant_override("separation", 6)
+	_bottom_dock_wrap.add_theme_constant_override("separation", 5)
 	dock_center.add_child(_bottom_dock_wrap)
 
-	_target_btn = _make_btn("Target: B", 88.0, 48.0)
+	_target_btn = _make_btn("Aim: B (Foe)", 108.0, 48.0, false, UITheme.MIN_BUTTON_FONT)
 	_target_btn.pressed.connect(_on_toggle_target)
 	_bottom_dock_wrap.add_child(_target_btn)
 
-	_bless_btn = _make_btn("Bless", 76.0, 48.0)
+	_bless_btn = _make_btn("Bless A", 86.0, 48.0, false, UITheme.MIN_BUTTON_FONT)
 	_bless_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_bless_btn.pressed.connect(_on_intervention_pressed.bind("bless"))
 	_bottom_dock_wrap.add_child(_bless_btn)
 
-	_bolt_btn = _make_btn("Lightning", 92.0, 48.0)
+	_bolt_btn = _make_btn("Lightning", 92.0, 48.0, false, UITheme.MIN_BUTTON_FONT)
 	_bolt_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_bolt_btn.pressed.connect(_on_intervention_pressed.bind("lightning"))
 	_bottom_dock_wrap.add_child(_bolt_btn)
 
-	_lava_btn = _make_btn("Lava Vent", 92.0, 48.0)
+	_lava_btn = _make_btn("Lava", 74.0, 48.0, false, UITheme.MIN_BUTTON_FONT)
 	_lava_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lava_btn.pressed.connect(_on_intervention_pressed.bind("lava_vent"))
 	_bottom_dock_wrap.add_child(_lava_btn)
 
-	var beast_btn: Button = _make_btn("Beast", 78.0, 48.0)
-	beast_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	beast_btn.pressed.connect(_on_intervention_pressed.bind("unleash_beast"))
-	_bottom_dock_wrap.add_child(beast_btn)
+	_beast_btn = _make_btn("Beast", 108.0, 48.0, false, UITheme.MIN_BUTTON_FONT)
+	_beast_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_beast_btn.pressed.connect(_on_intervention_pressed.bind("unleash_beast"))
+	_bottom_dock_wrap.add_child(_beast_btn)
 
-	_speed_btn = _make_btn("1x", 56.0, 48.0)
+	_pause_btn = _make_btn("||", 46.0, 48.0, false, UITheme.MIN_BUTTON_FONT)
+	_pause_btn.pressed.connect(_on_toggle_pause)
+	_bottom_dock_wrap.add_child(_pause_btn)
+
+	_speed_btn = _make_btn("1x", 50.0, 48.0, false, UITheme.MIN_BUTTON_FONT)
 	_speed_btn.pressed.connect(_on_toggle_speed)
 	_bottom_dock_wrap.add_child(_speed_btn)
 
-	var skip_btn: Button = _make_btn("Skip", 62.0, 48.0)
+	var skip_btn: Button = _make_btn("Skip", 58.0, 48.0, false, UITheme.MIN_BUTTON_FONT)
 	skip_btn.pressed.connect(_on_skip_bout)
 	_bottom_dock_wrap.add_child(skip_btn)
 
-	var exit_btn: Button = _make_btn("Exit", 60.0, 48.0)
+	var exit_btn: Button = _make_btn("Exit", 56.0, 48.0, false, UITheme.MIN_BUTTON_FONT)
 	exit_btn.pressed.connect(close_coliseum)
 	_bottom_dock_wrap.add_child(exit_btn)
 
@@ -1173,7 +1470,8 @@ func _build_fighter_hud(parent: HBoxContainer, is_left: bool) -> Dictionary:
 	arch_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	arch_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
-	var name_lbl := _make_heading_label("Fighter", 13, PixelTheme.COL_GOLD_TEXT, false)
+	var name_lbl := _make_heading_label("Fighter", UITheme.FONT_BADGE, PixelTheme.COL_GOLD_TEXT, false)
+	name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if is_left else HORIZONTAL_ALIGNMENT_RIGHT
 	name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
@@ -1307,21 +1605,21 @@ func _build_lobby_view() -> void:
 	var title := _make_heading_label("THE GRAND COLISEUM", UITheme.FONT_TITLE, UITheme.COL_GOLD_TEXT, true)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(title)
-	_lobby_tab_setup_btn = _make_btn("Setup", 78.0, 40.0, true, 12)
+	_lobby_tab_setup_btn = _make_btn("Setup", 80.0, UITheme.BTN_MIN_H, true, UITheme.MIN_BUTTON_FONT)
 	_lobby_tab_setup_btn.pressed.connect(func() -> void:
 		_lobby_tab_mode = "setup"
 		_apply_lobby_tab_visibility()
 		_play_sfx("tab")
 	)
 	hdr.add_child(_lobby_tab_setup_btn)
-	_lobby_tab_bracket_btn = _make_btn("Bracket", 84.0, 40.0, false, 12)
+	_lobby_tab_bracket_btn = _make_btn("Bracket", 88.0, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
 	_lobby_tab_bracket_btn.pressed.connect(func() -> void:
 		_lobby_tab_mode = "bracket"
 		_apply_lobby_tab_visibility()
 		_play_sfx("tab")
 	)
 	hdr.add_child(_lobby_tab_bracket_btn)
-	var close_top: Button = _make_btn("Close", 74.0, 40.0, false, 12)
+	var close_top: Button = _make_btn("Close", 76.0, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
 	close_top.pressed.connect(close_coliseum)
 	hdr.add_child(close_top)
 
@@ -1330,23 +1628,61 @@ func _build_lobby_view() -> void:
 	vb.add_child(_lobby_setup_section)
 	var setup_vb: VBoxContainer = _lobby_setup_section
 
-	# Mode selector (wrapped cleanly for phone landscape safe areas)
-	var mode_row := HFlowContainer.new()
-	mode_row.add_theme_constant_override("h_separation", 6)
-	mode_row.add_theme_constant_override("v_separation", 6)
-	mode_row.alignment = FlowContainer.ALIGNMENT_CENTER
-	setup_vb.add_child(mode_row)
-	for pair in [
-		["1v1", "1v1"], ["2v2", "2v2"], ["3v3", "3v3"], ["4v4", "4v4"], ["emp_clash", "Emp Clash"],
-		["4emp", "4-Emp Cup"], ["8emp", "8-Emp Cup"],
-		["2v2_4", "2v2 4T"], ["2v2_8", "2v2 8T"], ["3v3_4", "3v3 4T"], ["3v3_8", "3v3 8T"], ["4v4_4", "4v4 4T"], ["4v4_8", "4v4 8T"],
+	# 2-Row Lobby Mode Matrix: Row 1 Squad Size, Row 2 Format (replaces 13-button wall)
+	var mode_matrix_vb := VBoxContainer.new()
+	mode_matrix_vb.name = "LobbyModeMatrix"
+	mode_matrix_vb.add_theme_constant_override("separation", 6)
+	setup_vb.add_child(mode_matrix_vb)
+
+	var squad_row := HFlowContainer.new()
+	squad_row.name = "SquadSizeRow"
+	squad_row.add_theme_constant_override("h_separation", 6)
+	squad_row.add_theme_constant_override("v_separation", 6)
+	squad_row.alignment = FlowContainer.ALIGNMENT_CENTER
+	mode_matrix_vb.add_child(squad_row)
+
+	var squad_lbl := _make_heading_label("SQUAD", UITheme.FONT_BADGE, PixelTheme.COL_MUTED, false)
+	squad_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	squad_lbl.custom_minimum_size = Vector2(68.0, UITheme.BTN_MIN_H)
+	squad_row.add_child(squad_lbl)
+
+	for spair in [
+		["1v1", "1v1"],
+		["2v2", "2v2"],
+		["3v3", "3v3"],
+		["4v4", "4v4"],
+		["emp_clash", "Emp Clash"],
 	]:
-		var m_id: String = str(pair[0])
-		var min_bw: float = 68.0 if m_id.length() <= 3 else 88.0
-		var btn: Button = _make_btn(str(pair[1]), min_bw, 40.0, false, 11)
-		btn.pressed.connect(_on_select_mode.bind(m_id))
-		mode_row.add_child(btn)
-		_mode_btns[m_id] = btn
+		var sq_id: String = str(spair[0])
+		var sq_w: float = 114.0 if sq_id == "emp_clash" else 76.0
+		var s_btn: Button = _make_btn(str(spair[1]), sq_w, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
+		s_btn.pressed.connect(_on_select_squad.bind(sq_id))
+		squad_row.add_child(s_btn)
+		_squad_btns[sq_id] = s_btn
+
+	var fmt_row := HFlowContainer.new()
+	fmt_row.name = "FormatRow"
+	fmt_row.add_theme_constant_override("h_separation", 6)
+	fmt_row.add_theme_constant_override("v_separation", 6)
+	fmt_row.alignment = FlowContainer.ALIGNMENT_CENTER
+	mode_matrix_vb.add_child(fmt_row)
+
+	var fmt_lbl := _make_heading_label("FORMAT", UITheme.FONT_BADGE, PixelTheme.COL_MUTED, false)
+	fmt_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	fmt_lbl.custom_minimum_size = Vector2(68.0, UITheme.BTN_MIN_H)
+	fmt_row.add_child(fmt_lbl)
+
+	for fpair in [
+		["skirmish", "Skirmish"],
+		["cup4", "4-Team Cup"],
+		["cup8", "8-Team Cup"],
+	]:
+		var fm_id: String = str(fpair[0])
+		var fm_w: float = 116.0 if fm_id == "skirmish" else 132.0
+		var f_btn: Button = _make_btn(str(fpair[1]), fm_w, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
+		f_btn.pressed.connect(_on_select_format.bind(fm_id))
+		fmt_row.add_child(f_btn)
+		_format_btns[fm_id] = f_btn
 
 	# VS Fighter Cards
 	var vs_row := HBoxContainer.new()
@@ -1359,7 +1695,10 @@ func _build_lobby_view() -> void:
 	_card_a_bar = card_a["bar"] as ColorRect
 	_card_a_name = card_a["name"] as Label
 	_card_a_arch_icon = card_a["arch_icon"] as TextureRect
+	_card_a_doctrine_panel = card_a["doctrine_panel"] as PanelContainer
+	_card_a_doctrine_lbl = card_a["doctrine_lbl"] as Label
 	_card_a_meta = card_a["meta"] as Label
+	_card_a_squad_lbl = card_a["squad_lbl"] as Label
 	_hero_prev_a = card_a["hero_prev"] as Button
 	_hero_next_a = card_a["hero_next"] as Button
 
@@ -1381,7 +1720,10 @@ func _build_lobby_view() -> void:
 	_card_b_bar = card_b["bar"] as ColorRect
 	_card_b_name = card_b["name"] as Label
 	_card_b_arch_icon = card_b["arch_icon"] as TextureRect
+	_card_b_doctrine_panel = card_b["doctrine_panel"] as PanelContainer
+	_card_b_doctrine_lbl = card_b["doctrine_lbl"] as Label
 	_card_b_meta = card_b["meta"] as Label
+	_card_b_squad_lbl = card_b["squad_lbl"] as Label
 	_hero_prev_b = card_b["hero_prev"] as Button
 	_hero_next_b = card_b["hero_next"] as Button
 
@@ -1392,20 +1734,21 @@ func _build_lobby_view() -> void:
 	_lobby_note_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	setup_vb.add_child(_lobby_note_lbl)
 
-	# 5 Divine Decree stake buttons
-	var stake_hdr := _make_heading_label("DIVINE DECREE STAKE", 13, PixelTheme.COL_GOLD_TEXT, false)
+	# 5 Divine Decree stake buttons in wrapping HFlowContainer
+	var stake_hdr := _make_heading_label("DIVINE DECREE STAKE", UITheme.FONT_BADGE, PixelTheme.COL_GOLD_TEXT, false)
 	stake_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	stake_hdr.clip_text = false
 	setup_vb.add_child(stake_hdr)
 
-	var stake_row := HBoxContainer.new()
-	stake_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	stake_row.add_theme_constant_override("separation", 6)
+	var stake_row := HFlowContainer.new()
+	stake_row.name = "StakeFlowRow"
+	stake_row.alignment = FlowContainer.ALIGNMENT_CENTER
+	stake_row.add_theme_constant_override("h_separation", 6)
+	stake_row.add_theme_constant_override("v_separation", 6)
 	setup_vb.add_child(stake_row)
 	for sid: String in ColiseumSystem.get_stake_ids():
 		var sd: Dictionary = ColiseumSystem.get_stake_def(sid)
-		var sbtn: Button = _make_btn(str(sd["label"]), 92.0, 42.0, false, 12)
-		sbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var sbtn: Button = _make_btn(str(sd["label"]), 124.0, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
 		sbtn.pressed.connect(_on_select_stake.bind(sid))
 		stake_row.add_child(sbtn)
 		_stake_btns[sid] = sbtn
@@ -1416,6 +1759,22 @@ func _build_lobby_view() -> void:
 	_stake_desc_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
 	_stake_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	setup_vb.add_child(_stake_desc_lbl)
+
+	# Dedicated crimson warning banner when Blood Feud is selected
+	_blood_feud_warn_panel = PanelContainer.new()
+	_blood_feud_warn_panel.name = "BloodFeudWarningPanel"
+	_blood_feud_warn_panel.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(6, Color(0.28, 0.06, 0.06, 0.92), Color(0.92, 0.28, 0.24, 0.95), 0, 12.0, 6.0))
+	_blood_feud_warn_panel.visible = false
+	setup_vb.add_child(_blood_feud_warn_panel)
+
+	_blood_feud_warn_lbl = Label.new()
+	_blood_feud_warn_lbl.text = "LETHAL WARNING: Defeated heroes are permanently slain — igniting War, Dread, and Sworn Nemesis rivalries!"
+	_blood_feud_warn_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_blood_feud_warn_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_blood_feud_warn_lbl.add_theme_font_override("font", UITheme.get_ui_font_bold())
+	_blood_feud_warn_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+	_blood_feud_warn_lbl.add_theme_color_override("font_color", Color(1.0, 0.78, 0.74, 1.0))
+	_blood_feud_warn_panel.add_child(_blood_feud_warn_lbl)
 
 	# Bracket & Recent Pit History tab container (keeps Setup uncluttered on 960x540!)
 	_lobby_bracket_section = VBoxContainer.new()
@@ -1438,7 +1797,7 @@ func _build_lobby_view() -> void:
 	hist_vb.add_theme_constant_override("separation", 4)
 	_pit_history_panel.add_child(hist_vb)
 
-	var hist_hdr: Label = _make_heading_label("RECENT PIT HISTORY", 13, PixelTheme.COL_GOLD, false)
+	var hist_hdr: Label = _make_heading_label("RECENT PIT HISTORY", UITheme.FONT_BADGE, PixelTheme.COL_GOLD, false)
 	hist_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hist_vb.add_child(hist_hdr)
 
@@ -1459,25 +1818,29 @@ func _build_lobby_view() -> void:
 
 	var cta_row := HBoxContainer.new()
 	cta_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	cta_row.add_theme_constant_override("separation", 10)
+	cta_row.add_theme_constant_override("separation", 8)
 	_sticky_cta_bar.add_child(cta_row)
 
-	_draft_toggle_btn = _make_btn("Draft: Auto", 124.0, 44.0, false, 13)
+	_draft_toggle_btn = _make_btn("Draft: Auto", 124.0, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
 	_draft_toggle_btn.pressed.connect(_on_toggle_draft_mode)
 	cta_row.add_child(_draft_toggle_btn)
 
-	_quick_start_btn = _make_btn("Quick Start", 128.0, 44.0, false, 13)
+	_reroll_btn = _make_btn("Reroll", 92.0, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
+	_reroll_btn.pressed.connect(_on_reroll_draft_pressed)
+	cta_row.add_child(_reroll_btn)
+
+	_quick_start_btn = _make_btn("Quick Start", 124.0, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
 	_quick_start_btn.pressed.connect(func() -> void:
 		_play_sfx("tap")
 		quick_start()
 	)
 	cta_row.add_child(_quick_start_btn)
 
-	var enter_btn: Button = _make_btn("ENTER ARENA", 180.0, 44.0, true, 15)
+	var enter_btn: Button = _make_btn("ENTER ARENA", 168.0, UITheme.BTN_MIN_H, true, UITheme.MIN_BUTTON_FONT)
 	enter_btn.pressed.connect(_on_enter_arena_pressed)
 	cta_row.add_child(enter_btn)
 
-	var close_bot: Button = _make_btn("Cancel", 94.0, 44.0, false, 13)
+	var close_bot: Button = _make_btn("Cancel", 88.0, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
 	close_bot.pressed.connect(close_coliseum)
 	cta_row.add_child(close_bot)
 
@@ -1536,6 +1899,19 @@ func _build_fighter_card(parent: HBoxContainer, side: int) -> Dictionary:
 	name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cname_row.add_child(name_lbl)
 
+	var doctrine_panel := PanelContainer.new()
+	doctrine_panel.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(4, Color(0.11, 0.085, 0.05, 0.90), PixelTheme.COL_BORDER_SUBTLE, 0, 8.0, 2.0))
+	info_box.add_child(doctrine_panel)
+
+	var doctrine_lbl := Label.new()
+	doctrine_lbl.text = "Doctrine: Free Banner"
+	doctrine_lbl.add_theme_font_override("font", UITheme.get_ui_font_bold())
+	doctrine_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+	doctrine_lbl.add_theme_color_override("font_color", PixelTheme.COL_AMBER)
+	doctrine_lbl.clip_text = true
+	doctrine_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	doctrine_panel.add_child(doctrine_lbl)
+
 	var meta_lbl := Label.new()
 	meta_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
 	meta_lbl.add_theme_constant_override("line_spacing", 3)
@@ -1544,16 +1920,25 @@ func _build_fighter_card(parent: HBoxContainer, side: int) -> Dictionary:
 	meta_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info_box.add_child(meta_lbl)
 
+	var squad_lbl := Label.new()
+	squad_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+	squad_lbl.add_theme_constant_override("line_spacing", 2)
+	squad_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT)
+	squad_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	squad_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	squad_lbl.visible = false
+	vbox.add_child(squad_lbl)
+
 	var emp_row := HBoxContainer.new()
 	emp_row.add_theme_constant_override("separation", 6)
 	vbox.add_child(emp_row)
 
-	var prev_emp: Button = _make_btn("< Prev Empire", 90.0, 40.0, false, 12)
+	var prev_emp: Button = _make_btn("< Prev Empire", 94.0, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
 	prev_emp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	prev_emp.pressed.connect(_on_cycle_kingdom.bind(side, -1))
 	emp_row.add_child(prev_emp)
 
-	var next_emp: Button = _make_btn("Next Empire >", 90.0, 40.0, false, 12)
+	var next_emp: Button = _make_btn("Next Empire >", 94.0, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
 	next_emp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	next_emp.pressed.connect(_on_cycle_kingdom.bind(side, 1))
 	emp_row.add_child(next_emp)
@@ -1577,7 +1962,10 @@ func _build_fighter_card(parent: HBoxContainer, side: int) -> Dictionary:
 		"bar": bar,
 		"name": name_lbl,
 		"arch_icon": arch_ic,
+		"doctrine_panel": doctrine_panel,
+		"doctrine_lbl": doctrine_lbl,
 		"meta": meta_lbl,
+		"squad_lbl": squad_lbl,
 		"hero_prev": prev_hero,
 		"hero_next": next_hero,
 	}
@@ -1787,7 +2175,8 @@ func _build_fallout_view() -> void:
 	f_title_center.add_child(f_title_ribbon)
 	_fallout_title = _make_heading_label("BOUT CONCLUDED", 23, PixelTheme.COL_GOLD, true)
 	_fallout_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_fallout_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_fallout_title.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_fallout_title.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	_fallout_title.clip_text = false
 	f_title_ribbon.add_child(_fallout_title)
 
@@ -1824,6 +2213,7 @@ func _build_fallout_view() -> void:
 
 	_fallout_winner_lbl = _make_heading_label("VICTOR", 19, PixelTheme.COL_GOLD_TEXT, false)
 	_fallout_winner_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_fallout_winner_lbl.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	_fallout_winner_lbl.clip_text = false
 	w_info.add_child(_fallout_winner_lbl)
 
@@ -1855,19 +2245,123 @@ func _build_fallout_view() -> void:
 	_fallout_ladder_wrap = fallout_ladder["wrap"] as VBoxContainer
 	_fallout_ladder_pool = fallout_ladder
 
+	# Expandable pooled per-unit Fight Stats table (zero per-bout allocations, ORPHAN_NODE_COUNT=0)
+	_fallout_stats_panel = PanelContainer.new()
+	_fallout_stats_panel.name = "FalloutStatsPanel"
+	_fallout_stats_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_fallout_stats_panel.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(6, Color(0.055, 0.04, 0.028, 0.92), PixelTheme.COL_BORDER_SUBTLE, 0, 10.0, 8.0))
+	_fallout_stats_panel.visible = false
+	cv.add_child(_fallout_stats_panel)
+
+	var st_vb := VBoxContainer.new()
+	st_vb.add_theme_constant_override("separation", 3)
+	_fallout_stats_panel.add_child(st_vb)
+
+	var st_hdr := HBoxContainer.new()
+	st_hdr.add_theme_constant_override("separation", 6)
+	st_vb.add_child(st_hdr)
+	for hpair in [
+		["FIGHTER", 180.0, HORIZONTAL_ALIGNMENT_LEFT],
+		["TEAM", 62.0, HORIZONTAL_ALIGNMENT_CENTER],
+		["DMG", 68.0, HORIZONTAL_ALIGNMENT_RIGHT],
+		["KILLS", 56.0, HORIZONTAL_ALIGNMENT_RIGHT],
+		["PARRY", 60.0, HORIZONTAL_ALIGNMENT_RIGHT],
+		["HEALS", 62.0, HORIZONTAL_ALIGNMENT_RIGHT],
+		["STATUS", 72.0, HORIZONTAL_ALIGNMENT_RIGHT],
+	]:
+		var hl := Label.new()
+		hl.text = str(hpair[0])
+		hl.custom_minimum_size = Vector2(float(hpair[1]), 0.0)
+		if str(hpair[0]) == "FIGHTER":
+			hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hl.horizontal_alignment = int(hpair[2]) as HorizontalAlignment
+		hl.add_theme_font_override("font", UITheme.get_ui_font_bold())
+		hl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+		hl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
+		st_hdr.add_child(hl)
+
+	_fallout_stats_rows.clear()
+	for _ri in range(MAX_STATS_ROWS):
+		var r_row := HBoxContainer.new()
+		r_row.add_theme_constant_override("separation", 6)
+		r_row.visible = false
+		st_vb.add_child(r_row)
+
+		var l_nm := Label.new()
+		l_nm.custom_minimum_size = Vector2(180.0, 0.0)
+		l_nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l_nm.clip_text = true
+		l_nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		l_nm.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+		l_nm.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
+		r_row.add_child(l_nm)
+
+		var l_tm := Label.new()
+		l_tm.custom_minimum_size = Vector2(62.0, 0.0)
+		l_tm.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l_tm.add_theme_font_override("font", UITheme.get_ui_font_bold())
+		l_tm.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+		r_row.add_child(l_tm)
+
+		var l_dmg := Label.new()
+		l_dmg.custom_minimum_size = Vector2(68.0, 0.0)
+		l_dmg.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		l_dmg.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+		l_dmg.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT)
+		r_row.add_child(l_dmg)
+
+		var l_k := Label.new()
+		l_k.custom_minimum_size = Vector2(56.0, 0.0)
+		l_k.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		l_k.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+		l_k.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
+		r_row.add_child(l_k)
+
+		var l_p := Label.new()
+		l_p.custom_minimum_size = Vector2(60.0, 0.0)
+		l_p.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		l_p.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+		l_p.add_theme_color_override("font_color", PixelTheme.COL_SKY)
+		r_row.add_child(l_p)
+
+		var l_h := Label.new()
+		l_h.custom_minimum_size = Vector2(62.0, 0.0)
+		l_h.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		l_h.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+		l_h.add_theme_color_override("font_color", PixelTheme.COL_EMERALD)
+		r_row.add_child(l_h)
+
+		var l_st := Label.new()
+		l_st.custom_minimum_size = Vector2(72.0, 0.0)
+		l_st.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		l_st.add_theme_font_override("font", UITheme.get_ui_font_bold())
+		l_st.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+		r_row.add_child(l_st)
+
+		_fallout_stats_rows.append({
+			"row": r_row,
+			"name": l_nm,
+			"team": l_tm,
+			"dmg": l_dmg,
+			"kills": l_k,
+			"parries": l_p,
+			"heals": l_h,
+			"status": l_st,
+		})
+
 	_fallout_stats_lbl = Label.new()
 	_fallout_stats_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_fallout_stats_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_fallout_stats_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BODY)
+	_fallout_stats_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
 	_fallout_stats_lbl.add_theme_constant_override("line_spacing", 3)
-	_fallout_stats_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT)
+	_fallout_stats_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 	_fallout_stats_lbl.visible = false
-	cv.add_child(_fallout_stats_lbl)
+	st_vb.add_child(_fallout_stats_lbl)
 
 	_fallout_countdown_lbl = Label.new()
 	_fallout_countdown_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_fallout_countdown_lbl.add_theme_font_override("font", PixelTheme.get_body_font_semi())
-	_fallout_countdown_lbl.add_theme_font_size_override("font_size", 14)
+	_fallout_countdown_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
 	_fallout_countdown_lbl.add_theme_color_override("font_color", PixelTheme.COL_AMBER)
 	fv.add_child(_fallout_countdown_lbl)
 
@@ -1883,20 +2377,31 @@ func _build_fallout_view() -> void:
 	btn_row.add_theme_constant_override("separation", 8)
 	_fallout_sticky_bar.add_child(btn_row)
 
-	_next_bout_btn = _make_btn("Next Bout Now", 158.0, 48.0, true, 14)
+	_rematch_btn = _make_btn("Rematch", 104.0, 48.0, true, UITheme.MIN_BUTTON_FONT)
+	_rematch_btn.name = "RematchBtn"
+	_rematch_btn.pressed.connect(_on_rematch_pressed)
+	btn_row.add_child(_rematch_btn)
+
+	_next_bout_btn = _make_btn("Next Bout Now", 148.0, 48.0, true, UITheme.MIN_BUTTON_FONT)
 	_next_bout_btn.name = "NextBoutBtn"
 	_next_bout_btn.pressed.connect(_on_next_bout_pressed)
 	btn_row.add_child(_next_bout_btn)
 
-	_pause_stats_btn = _make_btn("Pause / Fight Stats", 164.0, 48.0, false, 13)
+	_pause_countdown_btn = _make_btn("Pause Countdown", 164.0, 48.0, false, UITheme.MIN_BUTTON_FONT)
+	_pause_countdown_btn.name = "PauseCountdownBtn"
+	_pause_countdown_btn.pressed.connect(_on_pause_countdown_pressed)
+	btn_row.add_child(_pause_countdown_btn)
+
+	_pause_stats_btn = _make_btn("Fight Stats", 118.0, 48.0, false, UITheme.MIN_BUTTON_FONT)
+	_pause_stats_btn.name = "FightStatsBtn"
 	_pause_stats_btn.pressed.connect(_on_pause_stats_pressed)
 	btn_row.add_child(_pause_stats_btn)
 
-	var lobby_btn: Button = _make_btn("New Match", 118.0, 48.0, false, 13)
+	var lobby_btn: Button = _make_btn("Lobby", 84.0, 48.0, false, UITheme.MIN_BUTTON_FONT)
 	lobby_btn.pressed.connect(open_lobby)
 	btn_row.add_child(lobby_btn)
 
-	var ret_btn: Button = _make_btn("Return to Realm", 150.0, 48.0, false, 13)
+	var ret_btn: Button = _make_btn("Return to Realm", 152.0, 48.0, false, UITheme.MIN_BUTTON_FONT)
 	ret_btn.pressed.connect(close_coliseum)
 	btn_row.add_child(ret_btn)
 	_fallout_view.visible = false
@@ -1906,10 +2411,25 @@ func _build_curtain_view() -> void:
 	_curtain_view = Control.new()
 	_curtain_view.name = "ColiseumCurtainView"
 	_curtain_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_curtain_view.mouse_filter = Control.MOUSE_FILTER_STOP
+	_curtain_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_curtain_view.visible = false
 	_curtain_view.gui_input.connect(func(ev: InputEvent) -> void:
-		if _curtain_active and ((ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed) or (ev is InputEventScreenTouch and (ev as InputEventScreenTouch).pressed)):
+		if not _curtain_active:
+			return
+		var pressed_tap: bool = false
+		if ev is InputEventMouseButton:
+			var mb_c := ev as InputEventMouseButton
+			if mb_c.device == InputEvent.DEVICE_ID_EMULATION:
+				return
+			if mb_c.pressed and mb_c.button_index == MOUSE_BUTTON_LEFT:
+				pressed_tap = true
+		elif ev is InputEventScreenTouch:
+			var st_c := ev as InputEventScreenTouch
+			if st_c.device == InputEvent.DEVICE_ID_EMULATION:
+				return
+			if st_c.pressed:
+				pressed_tap = true
+		if pressed_tap:
 			_finish_curtain_to_arena()
 			_curtain_view.accept_event()
 	)
@@ -1921,16 +2441,18 @@ func _build_curtain_view() -> void:
 	cbg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_curtain_view.add_child(cbg)
 
-	# Warm-graded existing splash art so the Arena loading curtain is never blank!
+	# Dedicated Coliseum branding splash curtain (fast 0.45s / 0.25s transition)
 	var art_rect := TextureRect.new()
 	art_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	art_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	art_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	art_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	art_rect.modulate = Color(0.92, 0.72, 0.50, 0.82)
+	art_rect.modulate = Color(0.96, 0.84, 0.68, 0.90)
 	art_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	if ResourceLoader.exists("res://assets/branding/splash_bg.png"):
-		art_rect.texture = load("res://assets/branding/splash_bg.png") as Texture2D
+	if ResourceLoader.exists(CURTAIN_SPLASH_PATH):
+		art_rect.texture = load(CURTAIN_SPLASH_PATH) as Texture2D
+	elif ResourceLoader.exists(CURTAIN_FALLBACK_SPLASH_PATH):
+		art_rect.texture = load(CURTAIN_FALLBACK_SPLASH_PATH) as Texture2D
 	elif _atlas != null and _atlas.get_v1531_stage_tex() != null:
 		var st_at := AtlasTexture.new()
 		st_at.atlas = _atlas.get_v1531_stage_tex()
@@ -1940,7 +2462,7 @@ func _build_curtain_view() -> void:
 
 	var scrim := ColorRect.new()
 	scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	scrim.color = Color(0.08, 0.044, 0.024, 0.52)
+	scrim.color = Color(0.07, 0.038, 0.020, 0.46)
 	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_curtain_view.add_child(scrim)
 
@@ -1951,11 +2473,11 @@ func _build_curtain_view() -> void:
 
 	var card := PanelContainer.new()
 	card.custom_minimum_size = Vector2(460.0, 0.0)
-	card.add_theme_stylebox_override("panel", PixelTheme.make_9p("frame_panel_9p.png", 20.0, 18.0, 16.0))
+	card.add_theme_stylebox_override("panel", PixelTheme.make_9p("frame_panel_9p.png", 20.0, 18.0, 14.0))
 	cc.add_child(card)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 10)
+	vb.add_theme_constant_override("separation", 8)
 	card.add_child(vb)
 
 	var hdr: Label = _make_heading_label("THE GRAND COLISEUM", 22, PixelTheme.COL_GOLD, true)
@@ -1963,7 +2485,7 @@ func _build_curtain_view() -> void:
 	vb.add_child(hdr)
 
 	var sub := Label.new()
-	sub.text = "Raising the iron gates & warming the crowd..."
+	sub.text = "Raising the iron gates..."
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
 	sub.add_theme_color_override("font_color", PixelTheme.COL_AMBER)
@@ -1977,52 +2499,96 @@ func _build_curtain_view() -> void:
 	vb.add_child(_curtain_tip_lbl)
 
 	var hint := Label.new()
-	hint.text = "Tap anywhere to enter immediately"
+	hint.text = "Tap anywhere to enter"
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.add_theme_font_size_override("font_size", 14)
+	hint.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
 	hint.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 	vb.add_child(hint)
 
-	# Skippable per-match walkout banner inside ArenaView!
+	# Bottom-center lower-third movie card (~560x88, safe-area inset, never blocks center arena!)
 	if _arena_view != null:
 		_walkout_bar = PanelContainer.new()
+		_walkout_bar.name = "CinematicLowerThird"
 		_walkout_bar.anchor_left = 0.5
 		_walkout_bar.anchor_right = 0.5
-		_walkout_bar.anchor_top = 0.5
-		_walkout_bar.anchor_bottom = 0.5
-		_walkout_bar.offset_left = -310.0
-		_walkout_bar.offset_right = 310.0
-		_walkout_bar.offset_top = -88.0
-		_walkout_bar.offset_bottom = 88.0
+		_walkout_bar.anchor_top = 1.0
+		_walkout_bar.anchor_bottom = 1.0
+		_walkout_bar.offset_left = -280.0
+		_walkout_bar.offset_right = 280.0
+		_walkout_bar.offset_top = -158.0
+		_walkout_bar.offset_bottom = -70.0
 		_walkout_bar.visible = false
-		_walkout_bar.mouse_filter = Control.MOUSE_FILTER_STOP
-		_walkout_bar.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(8, Color(0.06, 0.036, 0.022, 0.90), PixelTheme.COL_GOLD, 2, 18.0, 14.0))
+		_walkout_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_walkout_bar.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(8, Color(0.055, 0.036, 0.022, 0.90), PixelTheme.COL_GOLD, 2, 14.0, 8.0))
 		_walkout_bar.gui_input.connect(func(ev: InputEvent) -> void:
-			if (ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed) or (ev is InputEventScreenTouch and (ev as InputEventScreenTouch).pressed):
-				if _arena_node != null and is_instance_valid(_arena_node):
-					_arena_node.skip_walkout()
-				_walkout_bar.visible = false
-				_walkout_bar.accept_event()
+			var pressed_w: bool = false
+			if ev is InputEventMouseButton:
+				var mb_w := ev as InputEventMouseButton
+				if mb_w.device == InputEvent.DEVICE_ID_EMULATION:
+					return
+				if mb_w.pressed and mb_w.button_index == MOUSE_BUTTON_LEFT:
+					pressed_w = true
+			elif ev is InputEventScreenTouch:
+				var st_w := ev as InputEventScreenTouch
+				if st_w.device == InputEvent.DEVICE_ID_EMULATION:
+					return
+				if st_w.pressed:
+					pressed_w = true
+			if pressed_w:
+				if _try_skip_active_cinematic():
+					_walkout_bar.accept_event()
 		)
 		_arena_view.add_child(_walkout_bar)
 
+		var w_root := HBoxContainer.new()
+		w_root.add_theme_constant_override("separation", 10)
+		w_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_walkout_bar.add_child(w_root)
+
+		_walkout_accent_bar = ColorRect.new()
+		_walkout_accent_bar.custom_minimum_size = Vector2(5.0, 0.0)
+		_walkout_accent_bar.color = PixelTheme.COL_GOLD
+		_walkout_accent_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		w_root.add_child(_walkout_accent_bar)
+
 		var wv := VBoxContainer.new()
-		wv.add_theme_constant_override("separation", 7)
-		_walkout_bar.add_child(wv)
+		wv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		wv.alignment = BoxContainer.ALIGNMENT_CENTER
+		wv.add_theme_constant_override("separation", 2)
+		wv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		w_root.add_child(wv)
+
+		var w_top := HBoxContainer.new()
+		w_top.add_theme_constant_override("separation", 8)
+		w_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		wv.add_child(w_top)
+
 		_walkout_round_lbl = _make_heading_label("EXHIBITION DUEL", 16, PixelTheme.COL_GOLD, true)
-		_walkout_round_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		wv.add_child(_walkout_round_lbl)
-		_walkout_vs_lbl = _make_heading_label("A VS B", 20, PixelTheme.COL_GOLD_TEXT, false)
-		_walkout_vs_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		_walkout_vs_lbl.clip_text = false
-		_walkout_vs_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_walkout_round_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_walkout_round_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		w_top.add_child(_walkout_round_lbl)
+
+		_walkout_doctrine_lbl = Label.new()
+		_walkout_doctrine_lbl.text = ""
+		_walkout_doctrine_lbl.add_theme_font_override("font", UITheme.get_ui_font_bold())
+		_walkout_doctrine_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+		_walkout_doctrine_lbl.add_theme_color_override("font_color", PixelTheme.COL_AMBER)
+		_walkout_doctrine_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_walkout_doctrine_lbl.visible = false
+		w_top.add_child(_walkout_doctrine_lbl)
+
+		_walkout_vs_lbl = _make_heading_label("A VS B", 15, PixelTheme.COL_GOLD_TEXT, false)
+		_walkout_vs_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_walkout_vs_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		wv.add_child(_walkout_vs_lbl)
+
 		_walkout_flavor_lbl = Label.new()
-		_walkout_flavor_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		_walkout_flavor_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		_walkout_flavor_lbl.add_theme_font_size_override("font_size", 14)
-		_walkout_flavor_lbl.add_theme_constant_override("line_spacing", 3)
-		_walkout_flavor_lbl.add_theme_color_override("font_color", PixelTheme.COL_AMBER)
+		_walkout_flavor_lbl.text = "Tap anywhere to skip"
+		_walkout_flavor_lbl.clip_text = true
+		_walkout_flavor_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		_walkout_flavor_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+		_walkout_flavor_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
+		_walkout_flavor_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		wv.add_child(_walkout_flavor_lbl)
 
 
@@ -2039,16 +2605,143 @@ func _populate_walkout_card(is_gf: bool, cur_r: int, tot_r: int) -> void:
 	var t_sz: int = int(_active_match.get("team_size", 1))
 	if t_sz > 1:
 		rlbl = "%dv%d %s" % [t_sz, t_sz, "EMPIRE CLASH" if str(_active_match.get("mode", "")) == "emp_clash" else "SQUAD BOUT"]
-		var syn_a: String = str(_active_match.get("synergy_a", "Warband"))
-		var syn_b: String = str(_active_match.get("synergy_b", "Warband"))
 		var tn_a: String = str(_active_match.get("team_name_a", fa.get("kingdom_name", "A")))
 		var tn_b: String = str(_active_match.get("team_name_b", fb.get("kingdom_name", "B")))
-		_walkout_round_lbl.text = rlbl
-		_walkout_vs_lbl.text = "%s (%s)\nVS\n%s (%s)" % [tn_a, syn_a, tn_b, syn_b]
+		_walkout_default_round = rlbl
+		_walkout_default_vs = "%s  VS  %s" % [tn_a, tn_b]
 	else:
-		_walkout_round_lbl.text = rlbl
-		_walkout_vs_lbl.text = "%s (%s)\nVS\n%s (%s)" % [str(fa.get("name", "A")), arch_a, str(fb.get("name", "B")), arch_b]
-	_walkout_flavor_lbl.text = ColiseumSystem.build_walkout_flavor(str(_active_match.get("stake_id", _selected_stake)), fa, fb, rlbl)
+		_walkout_default_round = rlbl
+		_walkout_default_vs = "%s (%s)  VS  %s (%s)" % [str(fa.get("name", "A")), arch_a, str(fb.get("name", "B")), arch_b]
+	_walkout_default_flavor = ColiseumSystem.build_walkout_flavor(str(_active_match.get("stake_id", _selected_stake)), fa, fb, rlbl)
+	_walkout_round_lbl.text = _walkout_default_round
+	_walkout_vs_lbl.text = _walkout_default_vs
+	_walkout_flavor_lbl.text = "Tap anywhere to skip · %s" % _walkout_default_flavor
+	if _walkout_doctrine_lbl != null:
+		_walkout_doctrine_lbl.visible = false
+
+
+func _get_arena_cinematic_state() -> Dictionary:
+	if _arena_node == null or not is_instance_valid(_arena_node):
+		return {"phase": "done", "beat": 0, "speaker_name": "", "speaker_title": "", "doctrine_name": "", "side": -1, "can_skip": false}
+	if _arena_node.has_method("get_cinematic_state"):
+		var cv: Variant = _arena_node.call("get_cinematic_state")
+		if cv is Dictionary:
+			return cv as Dictionary
+	var st_w: Dictionary = _arena_node.get_hud_state()
+	var ph_i: int = int(st_w.get("phase", 2))
+	if ph_i == 1:
+		return {
+			"phase": "intro",
+			"beat": 0,
+			"speaker_name": "",
+			"speaker_title": "",
+			"doctrine_name": "",
+			"side": -1,
+			"can_skip": true,
+		}
+	if ph_i == 3:
+		return {
+			"phase": "outro",
+			"beat": 0,
+			"speaker_name": "",
+			"speaker_title": "",
+			"doctrine_name": "",
+			"side": -1,
+			"can_skip": true,
+		}
+	return {
+		"phase": "done" if ph_i == 4 else "combat",
+		"beat": 0,
+		"speaker_name": "",
+		"speaker_title": "",
+		"doctrine_name": "",
+		"side": -1,
+		"can_skip": false,
+	}
+
+
+func _refresh_cinematic_card() -> void:
+	if _walkout_bar == null:
+		return
+	var cst: Dictionary = _get_arena_cinematic_state()
+	var phase: String = str(cst.get("phase", "combat")).strip_edges().to_lower()
+	var show_card: bool = (phase == "intro" or phase == "outro")
+	_walkout_bar.visible = show_card
+	_walkout_bar.mouse_filter = Control.MOUSE_FILTER_STOP if show_card else Control.MOUSE_FILTER_IGNORE
+	if _ticker_panel != null:
+		if show_card:
+			_ticker_panel.visible = false
+		elif _ticker_lbl != null and not _ticker_lbl.text.strip_edges().is_empty():
+			_ticker_panel.visible = true
+	if not show_card:
+		_last_cinematic_key = ""
+		return
+	var beat: int = int(cst.get("beat", 0))
+	var sp_name: String = str(cst.get("speaker_name", "")).strip_edges()
+	var sp_title: String = str(cst.get("speaker_title", "")).strip_edges()
+	var doc_name: String = str(cst.get("doctrine_name", "")).strip_edges()
+	var side_i: int = int(cst.get("side", -1))
+	var can_skip: bool = bool(cst.get("can_skip", true))
+	var ckey: String = "%s|%d|%s|%s|%s|%d|%s" % [phase, beat, sp_name, sp_title, doc_name, side_i, str(can_skip)]
+	if ckey == _last_cinematic_key:
+		return
+	_last_cinematic_key = ckey
+
+	if _walkout_accent_bar != null:
+		if side_i == 0:
+			_walkout_accent_bar.color = PixelTheme.COL_GOLD
+		elif side_i == 1:
+			_walkout_accent_bar.color = PixelTheme.COL_SKY
+		else:
+			_walkout_accent_bar.color = PixelTheme.COL_AMBER
+
+	if not sp_name.is_empty():
+		var prefix: String = "VICTOR · " if phase == "outro" else ""
+		_walkout_round_lbl.text = "%s%s" % [prefix, sp_name.to_upper()]
+		_walkout_vs_lbl.text = sp_title if not sp_title.is_empty() else _walkout_default_vs
+	else:
+		_walkout_round_lbl.text = "MATCH CONCLUDED" if phase == "outro" else _walkout_default_round
+		_walkout_vs_lbl.text = _walkout_default_vs
+
+	if _walkout_doctrine_lbl != null:
+		_walkout_doctrine_lbl.visible = not doc_name.is_empty()
+		if not doc_name.is_empty():
+			_walkout_doctrine_lbl.text = "[%s]" % doc_name
+
+	if can_skip:
+		if phase == "outro":
+			_walkout_flavor_lbl.text = "Tap anywhere to skip outro"
+		elif not _walkout_default_flavor.is_empty() and sp_name.is_empty():
+			_walkout_flavor_lbl.text = "Tap anywhere to skip · %s" % _walkout_default_flavor
+		else:
+			_walkout_flavor_lbl.text = "Tap anywhere to skip"
+	else:
+		_walkout_flavor_lbl.text = _walkout_default_flavor
+
+
+func _try_skip_active_cinematic() -> bool:
+	if not _in_arena or _arena_node == null or not is_instance_valid(_arena_node):
+		return false
+	var cst: Dictionary = _get_arena_cinematic_state()
+	var phase: String = str(cst.get("phase", "combat")).strip_edges().to_lower()
+	var can_skip: bool = bool(cst.get("can_skip", true))
+	if phase == "intro":
+		if can_skip and _arena_node.has_method("skip_walkout"):
+			_arena_node.skip_walkout()
+			if _walkout_bar != null:
+				_walkout_bar.visible = false
+				_walkout_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_last_cinematic_key = ""
+		return true
+	if phase == "outro":
+		if can_skip and _arena_node.has_method("skip_outro"):
+			_arena_node.call("skip_outro")
+			if _walkout_bar != null:
+				_walkout_bar.visible = false
+				_walkout_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_last_cinematic_key = ""
+		return true
+	return false
 
 
 # ------------------------------------------------------------------------------
@@ -2073,21 +2766,38 @@ func _refresh_kingdom_choices() -> void:
 
 
 func _refresh_lobby() -> void:
-	for m_id_v in _mode_btns.keys():
-		var m_id: String = str(m_id_v)
-		var btn: Button = _mode_btns[m_id] as Button
-		var active: bool = (m_id == _selected_mode)
-		btn.add_theme_stylebox_override("normal", PixelTheme.make_solid_gold_btn_box() if active else PixelTheme.make_normal_btn_box())
-		btn.add_theme_color_override("font_color", PixelTheme.COL_TEXT_DARK if active else PixelTheme.COL_TEXT)
+	_decompose_mode_key(_selected_mode)
+	var is_emp_clash: bool = (_selected_squad == "emp_clash")
+	for sq_id_v in _squad_btns.keys():
+		var sq_id: String = str(sq_id_v)
+		var btn: Button = _squad_btns[sq_id] as Button
+		var active: bool = (sq_id == _selected_squad)
+		UITheme.style_button(btn, "primary" if active else "secondary", UITheme.MIN_BUTTON_FONT, UITheme.BTN_MIN_H)
+
+	for fm_id_v in _format_btns.keys():
+		var fm_id: String = str(fm_id_v)
+		var fbtn: Button = _format_btns[fm_id] as Button
+		var disable_fmt: bool = is_emp_clash and (fm_id != "skirmish")
+		fbtn.disabled = disable_fmt
+		var active_f: bool = (fm_id == _selected_format) and not disable_fmt
+		UITheme.style_button(fbtn, "primary" if active_f else "secondary", UITheme.MIN_BUTTON_FONT, UITheme.BTN_MIN_H)
 
 	for s_id_v in _stake_btns.keys():
 		var s_id: String = str(s_id_v)
 		var sbtn: Button = _stake_btns[s_id] as Button
 		var active_s: bool = (s_id == _selected_stake)
-		sbtn.add_theme_stylebox_override("normal", PixelTheme.make_active_gold_btn_box() if active_s else PixelTheme.make_normal_btn_box())
-		sbtn.add_theme_color_override("font_color", PixelTheme.COL_GOLD if active_s else PixelTheme.COL_TEXT)
+		if s_id == "blood_feud":
+			if active_s:
+				UITheme.style_button(sbtn, "destructive", UITheme.MIN_BUTTON_FONT, UITheme.BTN_MIN_H)
+				sbtn.add_theme_color_override("font_color", Color(1.0, 0.90, 0.88, 1.0))
+			else:
+				UITheme.style_button(sbtn, "secondary", UITheme.MIN_BUTTON_FONT, UITheme.BTN_MIN_H)
+				sbtn.add_theme_color_override("font_color", PixelTheme.COL_CRIMSON)
+		else:
+			UITheme.style_button(sbtn, "primary" if active_s else "secondary", UITheme.MIN_BUTTON_FONT, UITheme.BTN_MIN_H)
 
 	var stake: Dictionary = ColiseumSystem.get_stake_def(_selected_stake)
+	var is_blood_feud: bool = (_selected_stake == "blood_feud")
 	var tag: String = "LETHAL" if bool(stake["lethal"]) else "Safe"
 	_stake_desc_lbl.text = "%s (%s, %dg wager, %+.0f Devotion, %+.0f Dread): %s" % [
 		str(stake["label"]),
@@ -2097,6 +2807,9 @@ func _refresh_lobby() -> void:
 		float(stake["dread_delta"]),
 		str(stake["desc"]),
 	]
+	_stake_desc_lbl.add_theme_color_override("font_color", Color(1.0, 0.64, 0.60, 1.0) if is_blood_feud else PixelTheme.COL_TEXT)
+	if _blood_feud_warn_panel != null:
+		_blood_feud_warn_panel.visible = is_blood_feud
 
 	var kid_a: int = _kingdom_choices[posmod(_pick_idx_a, _kingdom_choices.size())]
 	var kid_b: int = _kingdom_choices[posmod(_pick_idx_b, _kingdom_choices.size())]
@@ -2104,10 +2817,30 @@ func _refresh_lobby() -> void:
 	var roster_b: Array[Dictionary] = ColiseumSystem.get_empire_fighters(_sim, kid_b)
 	_hero_offset_a = posmod(_hero_offset_a, maxi(1, roster_a.size()))
 	_hero_offset_b = posmod(_hero_offset_b, maxi(1, roster_b.size()))
-	var ca: Dictionary = roster_a[_hero_offset_a]
-	var cb: Dictionary = roster_b[_hero_offset_b]
-	_populate_fighter_card(ca, _card_a_port, _card_a_bar, _card_a_name, _card_a_meta, _hero_offset_a, roster_a.size())
-	_populate_fighter_card(cb, _card_b_port, _card_b_bar, _card_b_name, _card_b_meta, _hero_offset_b, roster_b.size())
+
+	# WYSIWYG: build and store the exact bracket/roster that Enter Arena will launch!
+	_drafted_preview_bracket = _build_bracket_for_params(
+		_selected_mode, kid_a, kid_b, _selected_stake, _hero_offset_a, _hero_offset_b, _draft_seed
+	)
+	var preview_matches: Array = _drafted_preview_bracket.get("matches", []) as Array
+	var m0: Dictionary = (preview_matches[0] as Dictionary) if not preview_matches.is_empty() else {}
+	var ca: Dictionary = m0.get("fighter_a", roster_a[_hero_offset_a]) as Dictionary
+	var cb: Dictionary = m0.get("fighter_b", roster_b[_hero_offset_b]) as Dictionary
+	var team_a_prev: Array = m0.get("team_a", []) as Array
+	var team_b_prev: Array = m0.get("team_b", []) as Array
+	var syn_a: String = str(m0.get("synergy_a", ""))
+	var syn_b: String = str(m0.get("synergy_b", ""))
+
+	_populate_fighter_card(
+		ca, _card_a_port, _card_a_bar, _card_a_name, _card_a_doctrine_panel,
+		_card_a_doctrine_lbl, _card_a_meta, _card_a_squad_lbl,
+		_hero_offset_a, roster_a.size(), team_a_prev, syn_a
+	)
+	_populate_fighter_card(
+		cb, _card_b_port, _card_b_bar, _card_b_name, _card_b_doctrine_panel,
+		_card_b_doctrine_lbl, _card_b_meta, _card_b_squad_lbl,
+		_hero_offset_b, roster_b.size(), team_b_prev, syn_b
+	)
 
 	if _hero_prev_a != null:
 		_hero_prev_a.disabled = (roster_a.size() <= 1)
@@ -2119,28 +2852,24 @@ func _refresh_lobby() -> void:
 		_hero_next_b.disabled = (roster_b.size() <= 1)
 
 	if _selected_mode == "1v1":
-		_lobby_note_lbl.text = "Single duel between your two chosen empire champions."
+		_lobby_note_lbl.text = "Single duel — the exact champions previewed above enter the sand."
 		if _lobby_ladder_wrap != null:
 			_lobby_ladder_wrap.visible = false
 	elif _selected_mode in ["2v2", "3v3", "4v4", "emp_clash"]:
 		var lbl_m: String = "4v4 Empire vs Empire Clash" if _selected_mode == "emp_clash" else ("%s Squad Skirmish" % _selected_mode.to_upper())
-		_lobby_note_lbl.text = "%s · Weighted by each empire's Martial Tradition & banner crest." % lbl_m
+		_lobby_note_lbl.text = "%s · Exact drafted squads previewed above · Tap Reroll to redraft." % lbl_m
 		if _lobby_ladder_wrap != null:
 			_lobby_ladder_wrap.visible = false
 	elif _selected_mode in ["2v2_4", "2v2_8", "3v3_4", "3v3_8", "4v4_4", "4v4_8"]:
 		var mp: PackedStringArray = _selected_mode.split("_")
 		_lobby_note_lbl.text = "%s %s-Team Knockout Cup · Named warbands & living MVP tracking." % [mp[0].to_upper(), mp[1]]
-		var tseeds: Array[int] = _build_seed_order(kid_a, kid_b)
-		var tpreview: Dictionary = ColiseumSystem.build_team_bracket(_sim, int(mp[0].left(1)), int(mp[1]), tseeds, _selected_stake, _hero_offset_a + _hero_offset_b)
-		_populate_ladder_widget(_lobby_ladder_pool, tpreview)
+		_populate_ladder_widget(_lobby_ladder_pool, _drafted_preview_bracket)
 	else:
 		if _selected_mode == "4emp":
-			_lobby_note_lbl.text = "4-Empire knockout cup: additional empires join automatically."
+			_lobby_note_lbl.text = "4-Team knockout cup: additional empires join automatically."
 		else:
-			_lobby_note_lbl.text = "8-Empire grand tournament: 3 rounds to crown the realm's supreme champion."
-		var seeds: Array[int] = _build_seed_order(kid_a, kid_b)
-		var preview: Dictionary = ColiseumSystem.build_bracket(_sim, _selected_mode, seeds, _selected_stake, kid_a, kid_b, _hero_offset_a, _hero_offset_b)
-		_populate_ladder_widget(_lobby_ladder_pool, preview)
+			_lobby_note_lbl.text = "8-Team grand tournament: 3 rounds to crown the realm's supreme champion."
+		_populate_ladder_widget(_lobby_ladder_pool, _drafted_preview_bracket)
 	_update_draft_btn_label()
 	_refresh_pit_history()
 	_apply_lobby_tab_visibility()
@@ -2151,9 +2880,14 @@ func _populate_fighter_card(
 	port: TextureRect,
 	bar: ColorRect,
 	name_l: Label,
+	doctrine_panel: PanelContainer,
+	doctrine_l: Label,
 	meta_l: Label,
+	squad_l: Label,
 	hero_idx: int,
-	roster_sz: int
+	roster_sz: int,
+	team_list: Array,
+	synergy_tag: String
 ) -> void:
 	var fid: String = str(ch.get("fighter_id", "hero_knight_1"))
 	var arch_d: Dictionary = ColiseumSystem.pick_archetype(ch)
@@ -2168,14 +2902,24 @@ func _populate_fighter_card(
 	var col: Color = ch.get("color", PixelTheme.COL_GOLD) as Color
 	bar.color = col
 	name_l.text = str(ch.get("name", "Champion"))
+
+	var doc_info: Dictionary = _get_fighter_doctrine_info(ch)
+	var doc_name: String = str(doc_info.get("name", "Free Banner"))
+	var doc_accent: Color = doc_info.get("accent", PixelTheme.COL_AMBER) as Color
+	var doc_summary: String = str(doc_info.get("summary", ""))
+	if doctrine_l != null:
+		doctrine_l.text = "Doctrine: %s" % doc_name
+		doctrine_l.add_theme_color_override("font_color", doc_accent)
+		doctrine_l.tooltip_text = doc_summary if not doc_summary.is_empty() else doc_name
+	if doctrine_panel != null:
+		doctrine_panel.tooltip_text = doc_summary if not doc_summary.is_empty() else doc_name
+		doctrine_panel.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(4, Color(0.10, 0.08, 0.05, 0.90), Color(doc_accent.r, doc_accent.g, doc_accent.b, 0.72), 0, 8.0, 2.0))
+
 	var relic_tag: String = " | Relic" if int(ch.get("relic_id", -1)) >= 0 else ""
 	var syn_tag: String = " (Stand-in)" if bool(ch.get("is_synthetic", false)) else ""
 	var hero_tag: String = (" · Hero %d/%d" % [hero_idx + 1, roster_sz]) if roster_sz > 1 else ""
-	var trad_str: String = str(ch.get("tradition_label", ""))
-	var trad_tag: String = (" · " + trad_str) if not trad_str.is_empty() else ""
-	meta_l.text = "%s%s%s%s\nLv.%d %s · %s\nHP %.0f · DMG %.0f · %dW-%dL%s" % [
+	meta_l.text = "%s%s%s\nLv.%d %s · %s\nHP %.0f · DMG %.0f · %dW-%dL%s" % [
 		str(ch.get("kingdom_name", "Empire")),
-		trad_tag,
 		syn_tag,
 		hero_tag,
 		int(ch.get("level", 1)),
@@ -2187,6 +2931,22 @@ func _populate_fighter_card(
 		int(ch.get("arena_losses", 0)),
 		relic_tag,
 	]
+
+	if squad_l != null:
+		if team_list.size() > 1:
+			var member_parts: Array[String] = []
+			for mv in team_list:
+				if mv is Dictionary:
+					var md: Dictionary = mv as Dictionary
+					var mn: String = str(md.get("name", "Fighter")).strip_edges()
+					var m_arch: String = str(ColiseumSystem.pick_archetype(md).get("label", "Fighter")).capitalize()
+					member_parts.append("%s (%s)" % [mn, m_arch])
+			var syn_suffix: String = (" · %s" % synergy_tag) if not synergy_tag.is_empty() else ""
+			squad_l.text = "Drafted Squad%s: %s" % [syn_suffix, ", ".join(member_parts)]
+			squad_l.visible = true
+		else:
+			squad_l.text = ""
+			squad_l.visible = false
 
 
 func _prepare_arena_hud() -> void:
@@ -2226,9 +2986,56 @@ func _prepare_arena_hud() -> void:
 	_round_lbl_sd_state = 0
 	_hud_a_hp_tier = -1
 	_hud_b_hp_tier = -1
+	if _pause_btn != null:
+		_pause_btn.text = ">" if _arena_paused else "||"
+		UITheme.style_button(_pause_btn, "primary" if _arena_paused else "secondary", UITheme.MIN_BUTTON_FONT, 48.0)
 	_speed_btn.text = "%.0fx" % _speed_mult
-	_target_btn.text = "Target: A" if _target_side == 0 else "Target: B"
+	_update_target_btn_label()
 	_refresh_hazard_highlights()
+	_refresh_power_buttons()
+
+
+func _update_target_btn_label() -> void:
+	if _target_btn == null:
+		return
+	_target_btn.text = "Aim: A (Ally)" if _target_side == 0 else "Aim: B (Foe)"
+
+
+func _is_arena_beast_active() -> bool:
+	if _arena_node == null or not is_instance_valid(_arena_node):
+		return false
+	if _arena_node.has_method("is_beast_active"):
+		return bool(_arena_node.call("is_beast_active"))
+	var st: Dictionary = _arena_node.get_hud_state()
+	return bool(st.get("beast_active", false))
+
+
+func _refresh_power_buttons() -> void:
+	var cd_bless: float = float(_power_cooldowns.get("bless", 0.0))
+	var cd_bolt: float = float(_power_cooldowns.get("lightning", 0.0))
+	var cd_lava: float = float(_power_cooldowns.get("lava_vent", 0.0))
+	var cd_beast: float = float(_power_cooldowns.get("unleash_beast", 0.0))
+	var beast_on: bool = _is_arena_beast_active()
+
+	if _bless_btn != null:
+		_bless_btn.disabled = (cd_bless > 0.0)
+		_bless_btn.text = ("Bless %.1fs" % cd_bless) if cd_bless > 0.0 else "Bless A"
+	if _bolt_btn != null:
+		_bolt_btn.disabled = (cd_bolt > 0.0)
+		_bolt_btn.text = ("Bolt %.1fs" % cd_bolt) if cd_bolt > 0.0 else "Lightning"
+	if _lava_btn != null:
+		_lava_btn.disabled = (cd_lava > 0.0)
+		_lava_btn.text = ("Lava %.1fs" % cd_lava) if cd_lava > 0.0 else "Lava"
+	if _beast_btn != null:
+		if beast_on:
+			_beast_btn.disabled = true
+			_beast_btn.text = "Beast Active"
+		elif cd_beast > 0.0:
+			_beast_btn.disabled = true
+			_beast_btn.text = "Beast %.1fs" % cd_beast
+		else:
+			_beast_btn.disabled = false
+			_beast_btn.text = "Beast"
 
 
 func _refresh_hazard_highlights() -> void:
@@ -2325,6 +3132,7 @@ func _refresh_arena_hud() -> void:
 			else:
 				_round_lbl.text = _base_round_text
 				_round_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
+	_refresh_power_buttons()
 
 
 func _build_team_strips(parent: HBoxContainer, is_left: bool, out_arr: Array[Dictionary]) -> VBoxContainer:
@@ -2430,14 +3238,48 @@ func _hp_color(ratio: float) -> Color:
 	return PixelTheme.COL_CRIMSON
 
 
+func _on_select_squad(sq_id: String) -> void:
+	_selected_squad = sq_id.strip_edges().to_lower()
+	if _selected_squad == "emp_clash":
+		_selected_format = "skirmish"
+	_selected_mode = _compose_mode_key(_selected_squad, _selected_format)
+	_play_sfx("tap")
+	_refresh_lobby()
+
+
+func _on_select_format(fm_id: String) -> void:
+	if _selected_squad == "emp_clash":
+		_selected_format = "skirmish"
+	else:
+		_selected_format = fm_id.strip_edges().to_lower()
+	_selected_mode = _compose_mode_key(_selected_squad, _selected_format)
+	_play_sfx("tap")
+	_refresh_lobby()
+
+
 func _on_select_mode(m_id: String) -> void:
-	_selected_mode = m_id
+	_decompose_mode_key(m_id)
 	_play_sfx("tap")
 	_refresh_lobby()
 
 
 func _on_select_stake(s_id: String) -> void:
-	_selected_stake = s_id
+	_selected_stake = s_id if ColiseumSystem.STAKES.has(s_id) else "relic_trophy"
+	_play_sfx("tap")
+	_refresh_lobby()
+
+
+func _on_reroll_draft_pressed() -> void:
+	_draft_seed += 1
+	if not _kingdom_choices.is_empty():
+		var kid_a: int = _kingdom_choices[posmod(_pick_idx_a, _kingdom_choices.size())]
+		var kid_b: int = _kingdom_choices[posmod(_pick_idx_b, _kingdom_choices.size())]
+		var ra: Array[Dictionary] = ColiseumSystem.get_empire_fighters(_sim, kid_a)
+		var rb: Array[Dictionary] = ColiseumSystem.get_empire_fighters(_sim, kid_b)
+		if ra.size() > 1:
+			_hero_offset_a = posmod(_hero_offset_a + 1, ra.size())
+		if rb.size() > 1:
+			_hero_offset_b = posmod(_hero_offset_b + 1, rb.size())
 	_play_sfx("tap")
 	_refresh_lobby()
 
@@ -2502,7 +3344,7 @@ func _refresh_pit_history() -> void:
 
 
 func _apply_lobby_tab_visibility() -> void:
-	var has_bracket: bool = (_selected_mode in ["4emp", "8emp", "2v2_4", "2v2_8", "3v3_4", "3v3_8", "4v4_4", "4v4_8"])
+	var has_bracket: bool = _is_tournament(_selected_mode)
 	var has_history: bool = (_pit_history_panel != null and _pit_history_panel.visible)
 	var allow_second_tab: bool = has_bracket or has_history
 	if _lobby_tab_bracket_btn != null:
@@ -2519,11 +3361,9 @@ func _apply_lobby_tab_visibility() -> void:
 	if _lobby_ladder_wrap != null:
 		_lobby_ladder_wrap.visible = show_bracket and has_bracket
 	if _lobby_tab_setup_btn != null:
-		_lobby_tab_setup_btn.add_theme_stylebox_override("normal", PixelTheme.make_solid_gold_btn_box() if (not show_bracket) else PixelTheme.make_normal_btn_box())
-		_lobby_tab_setup_btn.add_theme_color_override("font_color", PixelTheme.COL_TEXT_DARK if (not show_bracket) else PixelTheme.COL_TEXT)
+		UITheme.style_button(_lobby_tab_setup_btn, "primary" if (not show_bracket) else "secondary", UITheme.MIN_BUTTON_FONT, UITheme.BTN_MIN_H)
 	if _lobby_tab_bracket_btn != null:
-		_lobby_tab_bracket_btn.add_theme_stylebox_override("normal", PixelTheme.make_solid_gold_btn_box() if show_bracket else PixelTheme.make_normal_btn_box())
-		_lobby_tab_bracket_btn.add_theme_color_override("font_color", PixelTheme.COL_TEXT_DARK if show_bracket else PixelTheme.COL_TEXT)
+		UITheme.style_button(_lobby_tab_bracket_btn, "primary" if show_bracket else "secondary", UITheme.MIN_BUTTON_FONT, UITheme.BTN_MIN_H)
 
 
 func _update_draft_btn_label() -> void:
@@ -2536,31 +3376,57 @@ func _on_toggle_draft_mode() -> void:
 	_update_draft_btn_label()
 	draft_mode_changed.emit(_draft_mode)
 	_play_sfx("tap")
+	_refresh_lobby()
 
 
 func _on_enter_arena_pressed() -> void:
 	if _kingdom_choices.is_empty():
 		_refresh_kingdom_choices()
+	# WYSIWYG: launch the exact drafted roster & bracket shown in the lobby!
+	if not _drafted_preview_bracket.is_empty() \
+		and str(_drafted_preview_bracket.get("mode", "")) == _selected_mode \
+		and str(_drafted_preview_bracket.get("stake_id", "")) == _selected_stake:
+		_launch_prepared_bracket(_drafted_preview_bracket)
+		return
 	var kid_a: int = _kingdom_choices[posmod(_pick_idx_a, _kingdom_choices.size())]
 	var kid_b: int = _kingdom_choices[posmod(_pick_idx_b, _kingdom_choices.size())]
-	var oa: int = _hero_offset_a
-	var ob: int = _hero_offset_b
-	if _draft_mode == "auto":
-		var tseed: int = int(Time.get_ticks_msec() / 50)
-		oa = posmod(tseed, maxi(1, 6))
-		ob = posmod(tseed * 3 + 1, maxi(1, 6))
-	launch_bout(_selected_mode, kid_a, kid_b, _selected_stake, oa, ob)
+	var built_b: Dictionary = _build_bracket_for_params(_selected_mode, kid_a, kid_b, _selected_stake, _hero_offset_a, _hero_offset_b, _draft_seed)
+	_launch_prepared_bracket(built_b)
 
 
 func _on_toggle_target() -> void:
 	_target_side = 1 - _target_side
-	_target_btn.text = "Target: A" if _target_side == 0 else "Target: B"
+	_update_target_btn_label()
+	_play_sfx("tap")
+
+
+func _on_toggle_pause() -> void:
+	if not _in_arena or _arena_node == null or not is_instance_valid(_arena_node):
+		return
+	_arena_paused = not _arena_paused
+	_arena_node.set_live_tick_enabled(not _arena_paused)
+	if _pause_btn != null:
+		_pause_btn.text = ">" if _arena_paused else "||"
+		UITheme.style_button(_pause_btn, "primary" if _arena_paused else "secondary", UITheme.MIN_BUTTON_FONT, 48.0)
+	if _ticker_lbl != null:
+		if _arena_paused:
+			_ticker_lbl.text = "Arena Paused — tap > to resume"
+			_ticker_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
+		else:
+			_ticker_lbl.text = "Combat resumed"
+			_ticker_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT)
 	_play_sfx("tap")
 
 
 func _on_toggle_speed() -> void:
-	_speed_mult = 2.0 if _speed_mult < 1.5 else 1.0
-	_speed_btn.text = "%.0fx" % _speed_mult
+	if _speed_mult < 1.5:
+		_speed_mult = 2.0
+	elif _speed_mult < 2.5:
+		_speed_mult = 3.0
+	else:
+		_speed_mult = 1.0
+	if _speed_btn != null:
+		_speed_btn.text = "%.0fx" % _speed_mult
 	if _arena_node != null and is_instance_valid(_arena_node):
 		_arena_node.set_speed_mult(_speed_mult)
 	_play_sfx("tap")
@@ -2570,9 +3436,18 @@ func _on_intervention_pressed(kind: String) -> void:
 	if kind == "bless" or kind == "lightning" or kind == "lava_vent":
 		_armed_tap_hazard = kind
 		_refresh_hazard_highlights()
-	if _arena_node == null or not is_instance_valid(_arena_node):
+	if _arena_node == null or not is_instance_valid(_arena_node) or _arena_paused:
 		return
-	if _arena_node.trigger_intervention(kind, _target_side):
+	if float(_power_cooldowns.get(kind, 0.0)) > 0.0:
+		return
+	if kind == "unleash_beast" and _is_arena_beast_active():
+		_refresh_power_buttons()
+		return
+	# CRITICAL Bless fix: Bless ALWAYS buffs Side 0 (ally), NEVER opponent!
+	var eff_side: int = 0 if kind == "bless" else _target_side
+	if _arena_node.trigger_intervention(kind, eff_side):
+		_power_cooldowns[kind] = INTERVENTION_COOLDOWN
+		_refresh_power_buttons()
 		_play_intervention_sfx(kind)
 
 
@@ -2583,11 +3458,15 @@ func _on_stage_rect_gui_input(event: InputEvent) -> void:
 	var is_tap: bool = false
 	if event is InputEventScreenTouch:
 		var te := event as InputEventScreenTouch
+		if te.device == InputEvent.DEVICE_ID_EMULATION:
+			return
 		if te.pressed:
 			tap_pos = te.position
 			is_tap = true
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if mb.device == InputEvent.DEVICE_ID_EMULATION:
+			return
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
 			tap_pos = mb.position
 			is_tap = true
@@ -2600,15 +3479,26 @@ func _on_stage_rect_gui_input(event: InputEvent) -> void:
 	_last_tap_msec = now_ms
 	_last_tap_pos = tap_pos
 
-	if _in_arena and _arena_node != null and is_instance_valid(_arena_node):
-		var st_skip: Dictionary = _arena_node.get_hud_state()
-		if int(st_skip.get("phase", 2)) == 1:
-			_arena_node.skip_walkout()
-			if _walkout_bar != null:
-				_walkout_bar.visible = false
-			return
-	var arena_pos: Vector2 = map_stage_touch_to_arena(tap_pos)
-	if _arena_node.trigger_intervention(_armed_tap_hazard, _target_side, arena_pos):
+	if _try_skip_active_cinematic():
+		if _stage_rect != null:
+			_stage_rect.accept_event()
+		return
+
+	if _arena_paused:
+		return
+	if float(_power_cooldowns.get(_armed_tap_hazard, 0.0)) > 0.0:
+		return
+
+	var triggered: bool = false
+	if _armed_tap_hazard == "bless":
+		# Bless ALWAYS buffs Side 0 lowest-HP ally (never accidentally targets an enemy near the tap!)
+		triggered = _arena_node.trigger_intervention("bless", 0, Vector2(-1.0, -1.0))
+	else:
+		var arena_pos: Vector2 = map_stage_touch_to_arena(tap_pos)
+		triggered = _arena_node.trigger_intervention(_armed_tap_hazard, _target_side, arena_pos)
+	if triggered:
+		_power_cooldowns[_armed_tap_hazard] = INTERVENTION_COOLDOWN
+		_refresh_power_buttons()
 		_play_intervention_sfx(_armed_tap_hazard)
 	if _stage_rect != null:
 		_stage_rect.accept_event()
@@ -2628,6 +3518,7 @@ func _play_intervention_sfx(kind: String) -> void:
 func _on_skip_bout() -> void:
 	if _arena_node == null or not is_instance_valid(_arena_node):
 		return
+	_arena_paused = false
 	_play_sfx("tap")
 	_arena_node.fast_forward_to_finish(2400)
 
@@ -2745,10 +3636,11 @@ func _populate_fallout_view(summary: Dictionary, payload: Dictionary, result: Di
 	]
 
 	var completed: bool = bool(_bracket.get("completed", true))
-	_next_bout_btn.visible = true
+	var is_cup: bool = _is_active_bracket_tournament()
+	var has_more_cup_bouts: bool = is_cup and not completed
 	if completed:
 		var champ: Dictionary = _bracket.get("champion", winner) as Dictionary
-		if str(_bracket.get("mode", "1v1")) != "1v1":
+		if is_cup:
 			_fallout_title.text = "TOURNAMENT CHAMPION CROWNED"
 			var champ_team: String = str(_bracket.get("champion_team_name", ""))
 			if not champ_team.is_empty():
@@ -2781,84 +3673,185 @@ func _populate_fallout_view(summary: Dictionary, payload: Dictionary, result: Di
 	_populate_stats_breakdown(summary)
 	_populate_ladder_widget(_fallout_ladder_pool, _bracket)
 
-	# Stop 4.5s auto-next completely after Grand Final crowns a tournament champion!
-	var is_tournament_done: bool = completed and str(_bracket.get("mode", "1v1")) != "1v1"
+	# Solo auto-next fix: 4.5s countdown ONLY when in an active tournament cup with bouts remaining!
 	_stats_expanded = false
-	if _fallout_stats_lbl != null:
-		_fallout_stats_lbl.visible = false
+	if _fallout_stats_panel != null:
+		_fallout_stats_panel.visible = false
+	if _rematch_btn != null:
+		_rematch_btn.visible = not is_cup
 	if _next_bout_btn != null:
-		_next_bout_btn.visible = not is_tournament_done
+		_next_bout_btn.visible = has_more_cup_bouts or (not is_cup)
+		UITheme.style_button(_next_bout_btn, "primary" if has_more_cup_bouts else "secondary", UITheme.MIN_BUTTON_FONT, 48.0)
+	if _pause_countdown_btn != null:
+		_pause_countdown_btn.visible = has_more_cup_bouts
+		_pause_countdown_btn.text = "Pause Countdown"
+	if _pause_stats_btn != null:
+		_pause_stats_btn.text = "Fight Stats"
 	_auto_next_paused = false
-	if is_tournament_done:
-		_auto_next_active = false
-		_auto_next_remaining = 0.0
-		if _pause_stats_btn != null:
-			_pause_stats_btn.text = "View Stats"
-	else:
+	if has_more_cup_bouts:
 		_auto_next_active = true
 		_auto_next_remaining = AUTO_NEXT_SECONDS
-		if _pause_stats_btn != null:
-			_pause_stats_btn.text = "Pause / Fight Stats"
+	else:
+		_auto_next_active = false
+		_auto_next_remaining = 0.0
 	_refresh_countdown_label()
 
 
-func _populate_stats_breakdown(summary: Dictionary) -> void:
-	if _fallout_stats_lbl == null:
-		return
-	var sa: Dictionary = summary.get("stats_a", {}) as Dictionary
-	var sb: Dictionary = summary.get("stats_b", {}) as Dictionary
-	_fallout_stats_lbl.text = (
-		"FIGHT STATS BREAKDOWN\n"
-		+ "%s — DMG %d · Crits %d · Dodges %d · Parries %d · Specials %d\n" % [
-			str(sa.get("name", "Fighter A")),
-			int(sa.get("dmg", 0)),
-			int(sa.get("crits", 0)),
-			int(sa.get("dodges", 0)),
-			int(sa.get("parries", 0)),
-			int(sa.get("specials", 0)),
-		]
-		+ "%s — DMG %d · Crits %d · Dodges %d · Parries %d · Specials %d" % [
-			str(sb.get("name", "Fighter B")),
-			int(sb.get("dmg", 0)),
-			int(sb.get("crits", 0)),
-			int(sb.get("dodges", 0)),
-			int(sb.get("parries", 0)),
-			int(sb.get("specials", 0)),
-		]
+func _collect_unit_stats(summary: Dictionary) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var src_v: Variant = summary.get("unit_stats", null)
+	if src_v is Array and not (src_v as Array).is_empty():
+		for item in (src_v as Array):
+			if item is Dictionary:
+				out.append(item as Dictionary)
+	elif _arena_node != null and is_instance_valid(_arena_node) and _arena_node.has_method("get_unit_stats"):
+		var av: Variant = _arena_node.call("get_unit_stats")
+		if av is Array:
+			for item2 in (av as Array):
+				if item2 is Dictionary:
+					out.append(item2 as Dictionary)
+	if out.is_empty():
+		var sa: Dictionary = summary.get("stats_a", {}) as Dictionary
+		var sb: Dictionary = summary.get("stats_b", {}) as Dictionary
+		var w_side: int = int(summary.get("winner_side", 0))
+		if not sa.is_empty():
+			out.append({
+				"name": str(sa.get("name", "Fighter A")),
+				"fighter_id": "",
+				"team": 0,
+				"damage": int(sa.get("dmg", 0)),
+				"kills": 1 if w_side == 0 else 0,
+				"parries": int(sa.get("parries", 0)),
+				"heals": int(sa.get("heals", 0)),
+				"alive": (w_side == 0),
+			})
+		if not sb.is_empty():
+			out.append({
+				"name": str(sb.get("name", "Fighter B")),
+				"fighter_id": "",
+				"team": 1,
+				"damage": int(sb.get("dmg", 0)),
+				"kills": 1 if w_side == 1 else 0,
+				"parries": int(sb.get("parries", 0)),
+				"heals": int(sb.get("heals", 0)),
+				"alive": (w_side == 1),
+			})
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var ta: int = int(a.get("team", 0))
+		var tb: int = int(b.get("team", 0))
+		if ta != tb:
+			return ta < tb
+		return float(a.get("damage", 0.0)) > float(b.get("damage", 0.0))
 	)
+	return out
+
+
+func _populate_stats_breakdown(summary: Dictionary) -> void:
+	var rows_data: Array[Dictionary] = _collect_unit_stats(summary)
+	for ri in range(_fallout_stats_rows.size()):
+		var slot: Dictionary = _fallout_stats_rows[ri]
+		var r_ctrl: HBoxContainer = slot["row"] as HBoxContainer
+		if ri >= rows_data.size():
+			r_ctrl.visible = false
+			continue
+		r_ctrl.visible = true
+		var ud: Dictionary = rows_data[ri]
+		var team_i: int = int(ud.get("team", 0))
+		var alive_b: bool = bool(ud.get("alive", false))
+		var l_nm: Label = slot["name"] as Label
+		var l_tm: Label = slot["team"] as Label
+		var l_dmg: Label = slot["dmg"] as Label
+		var l_k: Label = slot["kills"] as Label
+		var l_p: Label = slot["parries"] as Label
+		var l_h: Label = slot["heals"] as Label
+		var l_st: Label = slot["status"] as Label
+		l_nm.text = str(ud.get("name", "Fighter"))
+		l_nm.add_theme_color_override("font_color", PixelTheme.COL_TEXT if alive_b else PixelTheme.COL_MUTED)
+		l_tm.text = "A" if team_i == 0 else "B"
+		l_tm.add_theme_color_override("font_color", PixelTheme.COL_GOLD if team_i == 0 else PixelTheme.COL_SKY)
+		l_dmg.text = "%d" % int(roundf(float(ud.get("damage", 0.0))))
+		l_k.text = "%d" % int(ud.get("kills", 0))
+		l_p.text = "%d" % int(ud.get("parries", 0))
+		l_h.text = "%d" % int(roundf(float(ud.get("heals", 0.0))))
+		l_st.text = "ALIVE" if alive_b else "K.O."
+		l_st.add_theme_color_override("font_color", PixelTheme.COL_EMERALD if alive_b else PixelTheme.COL_CRIMSON)
+
+	if _fallout_stats_lbl != null:
+		var sa: Dictionary = summary.get("stats_a", {}) as Dictionary
+		var sb: Dictionary = summary.get("stats_b", {}) as Dictionary
+		if not sa.is_empty() or not sb.is_empty():
+			_fallout_stats_lbl.text = "Crits: %d vs %d · Dodges: %d vs %d · Specials: %d vs %d" % [
+				int(sa.get("crits", 0)),
+				int(sb.get("crits", 0)),
+				int(sa.get("dodges", 0)),
+				int(sb.get("dodges", 0)),
+				int(sa.get("specials", 0)),
+				int(sb.get("specials", 0)),
+			]
+			_fallout_stats_lbl.visible = true
+		else:
+			_fallout_stats_lbl.visible = false
 
 
 func _refresh_countdown_label() -> void:
 	if _fallout_countdown_lbl == null:
 		return
-	if _auto_next_paused:
-		if _next_bout_btn != null and not _next_bout_btn.visible:
-			_fallout_countdown_lbl.text = "Tournament complete — inspect stats or start a New Match"
+	var is_cup: bool = _is_active_bracket_tournament()
+	var completed: bool = bool(_bracket.get("completed", true))
+	if is_cup and not completed:
+		if _auto_next_paused:
+			_fallout_countdown_lbl.text = "Cup countdown paused — inspect stats or tap Next Bout Now"
+		elif _auto_next_active:
+			_fallout_countdown_lbl.text = "Next cup bout in %.1fs..." % _auto_next_remaining
 		else:
-			_fallout_countdown_lbl.text = "Countdown paused — inspect stats or tap Next Bout Now"
-	elif _auto_next_active:
-		var lbl: String = "next duel" if bool(_bracket.get("completed", true)) else "next bout"
-		_fallout_countdown_lbl.text = "Auto-starting %s in %.1fs..." % [lbl, _auto_next_remaining]
+			_fallout_countdown_lbl.text = ""
+	elif is_cup and completed:
+		_fallout_countdown_lbl.text = "Tournament complete — review Fight Stats or return to Lobby"
 	else:
-		_fallout_countdown_lbl.text = ""
+		_fallout_countdown_lbl.text = "Bout finished — tap Rematch, Fight Stats, or Return to Realm"
+
+
+func _on_pause_countdown_pressed() -> void:
+	if not _auto_next_active:
+		return
+	_play_sfx("tap")
+	_auto_next_paused = not _auto_next_paused
+	if _pause_countdown_btn != null:
+		_pause_countdown_btn.text = "Resume Countdown" if _auto_next_paused else "Pause Countdown"
+	_refresh_countdown_label()
 
 
 func _on_pause_stats_pressed() -> void:
 	_play_sfx("tap")
-	_auto_next_paused = true
+	if _auto_next_active and not _auto_next_paused:
+		_auto_next_paused = true
+		if _pause_countdown_btn != null:
+			_pause_countdown_btn.text = "Resume Countdown"
 	_stats_expanded = not _stats_expanded
-	if _fallout_stats_lbl != null:
-		_fallout_stats_lbl.visible = _stats_expanded
+	if _fallout_stats_panel != null:
+		_fallout_stats_panel.visible = _stats_expanded
 	if _pause_stats_btn != null:
-		_pause_stats_btn.text = "Hide Stats" if _stats_expanded else "Show Fight Stats"
+		_pause_stats_btn.text = "Hide Stats" if _stats_expanded else "Fight Stats"
 	_refresh_countdown_label()
+
+
+func _on_rematch_pressed() -> void:
+	_play_sfx("tap")
+	_auto_next_active = false
+	_auto_next_paused = false
+	if not _last_launch_bracket_snapshot.is_empty():
+		_launch_prepared_bracket(_last_launch_bracket_snapshot)
+		return
+	var kid_a: int = _kingdom_choices[posmod(_pick_idx_a, maxi(1, _kingdom_choices.size()))]
+	var kid_b: int = _kingdom_choices[posmod(_pick_idx_b, maxi(1, _kingdom_choices.size()))]
+	launch_bout(_selected_mode, kid_a, kid_b, _selected_stake, _hero_offset_a, _hero_offset_b)
 
 
 func _launch_auto_next_bout() -> void:
 	if not bool(_bracket.get("completed", true)):
-		_start_current_bracket_match()
+		_start_current_bracket_match(true)
 		return
-	# Cycle to a fresh matchup for continuous 1v1 / post-cup arena spectacle
+	# Cycle to a fresh rival matchup when player explicitly taps Next Bout Now after a skirmish
 	if _kingdom_choices.size() >= 2:
 		_pick_idx_b = posmod(_pick_idx_b + 1, _kingdom_choices.size())
 		if _pick_idx_b == _pick_idx_a:

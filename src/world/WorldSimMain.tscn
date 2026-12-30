@@ -76,6 +76,13 @@ clip_text = true
 text_overrun_behavior = 3
 mouse_filter = 2
 
+[node name="EraChevron" type="Label" parent="HUDLayer/Root/RealmRibbon/VBox/TopRow"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_font_sizes/font_size = 14
+text = "▾"
+mouse_filter = 2
+
 [node name="DatePill" type="PanelContainer" parent="HUDLayer/Root/RealmRibbon/VBox/TopRow"]
 layout_mode = 2
 size_flags_vertical = 4
@@ -764,7 +771,7 @@ anchors_preset = 12
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_top = -400.0
+offset_top = -440.0
 grow_horizontal = 2
 grow_vertical = 0
 mouse_filter = 2
@@ -806,7 +813,7 @@ anchor_top = 1.0
 anchor_right = 0.5
 anchor_bottom = 1.0
 offset_left = -360.0
-offset_top = -340.0
+offset_top = -400.0
 offset_right = 360.0
 offset_bottom = -34.0
 grow_horizontal = 2
@@ -904,6 +911,36 @@ theme_override_constants/icon_max_width = 20
 theme_override_font_sizes/font_size = 17
 text = "Descend into a New Realm"
 
+[node name="TitleSizeRow" type="HBoxContainer" parent="HUDLayer/Root/TitleOverlay/CenterHero/ActionBox"]
+layout_mode = 2
+alignment = 1
+theme_override_constants/separation = 6
+
+[node name="SizeLbl" type="Label" parent="HUDLayer/Root/TitleOverlay/CenterHero/ActionBox/TitleSizeRow"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_font_sizes/font_size = 14
+theme_override_colors/font_color = Color(0.725, 0.675, 0.569, 0.95)
+text = "World:"
+
+[node name="TitleCompactBtn" type="Button" parent="HUDLayer/Root/TitleOverlay/CenterHero/ActionBox/TitleSizeRow"]
+custom_minimum_size = Vector2(88, 40)
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "Compact"
+
+[node name="TitleStandardBtn" type="Button" parent="HUDLayer/Root/TitleOverlay/CenterHero/ActionBox/TitleSizeRow"]
+custom_minimum_size = Vector2(96, 40)
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "Standard"
+
+[node name="TitleGrandBtn" type="Button" parent="HUDLayer/Root/TitleOverlay/CenterHero/ActionBox/TitleSizeRow"]
+custom_minimum_size = Vector2(84, 40)
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "Grand"
+
 [node name="VersionMark" type="Label" parent="HUDLayer/Root/TitleOverlay"]
 layout_mode = 1
 anchors_preset = 3
@@ -919,7 +956,7 @@ grow_horizontal = 0
 grow_vertical = 0
 theme_override_font_sizes/font_size = 14
 theme_override_colors/font_color = Color(0.725, 0.675, 0.569, 0.66)
-text = "v15.9.0"
+text = "v16.0.0"
 horizontal_alignment = 2
 
 [node name="ModalScrim" type="ColorRect" parent="HUDLayer/Root"]
@@ -1147,6 +1184,71 @@ theme_override_constants/icon_max_width = 20
 theme_override_font_sizes/font_size = 15
 text = "SFX: ON"
 
+[node name="AudioVolGrid" type="GridContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/h_separation = 6
+theme_override_constants/v_separation = 6
+columns = 2
+
+[node name="MusicVolRow" type="HBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/AudioVolGrid"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 4
+
+[node name="MusicVolDownBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/AudioVolGrid/MusicVolRow"]
+custom_minimum_size = Vector2(40, 40)
+layout_mode = 2
+mouse_filter = 1
+theme_override_font_sizes/font_size = 16
+text = "−"
+
+[node name="MusicVolValBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/AudioVolGrid/MusicVolRow"]
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 1
+clip_text = true
+text_overrun_behavior = 3
+theme_override_font_sizes/font_size = 15
+text = "75%"
+
+[node name="MusicVolUpBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/AudioVolGrid/MusicVolRow"]
+custom_minimum_size = Vector2(40, 40)
+layout_mode = 2
+mouse_filter = 1
+theme_override_font_sizes/font_size = 16
+text = "+"
+
+[node name="SfxVolRow" type="HBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/AudioVolGrid"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 4
+
+[node name="SfxVolDownBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/AudioVolGrid/SfxVolRow"]
+custom_minimum_size = Vector2(40, 40)
+layout_mode = 2
+mouse_filter = 1
+theme_override_font_sizes/font_size = 16
+text = "−"
+
+[node name="SfxVolValBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/AudioVolGrid/SfxVolRow"]
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 1
+clip_text = true
+text_overrun_behavior = 3
+theme_override_font_sizes/font_size = 15
+text = "85%"
+
+[node name="SfxVolUpBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/AudioVolGrid/SfxVolRow"]
+custom_minimum_size = Vector2(40, 40)
+layout_mode = 2
+mouse_filter = 1
+theme_override_font_sizes/font_size = 16
+text = "+"
+
 [node name="FooterRow" type="HBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
 layout_mode = 2
 theme_override_constants/separation = 10
@@ -1156,7 +1258,7 @@ alignment = 2
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 14
-text = "v15.9.0"
+text = "v16.0.0"
 
 [node name="ReturnTitleBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow"]
 visible = false

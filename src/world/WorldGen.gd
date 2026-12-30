@@ -813,79 +813,8 @@ func generate_terrain_passes() -> void:
 	# Pass 4d: 2-pass biome majority smoothing (removes isolated single-tile speckles while protecting water/lava/snow)
 	_smooth_biomes_majority(2)
 
-	# Pass 5: Biome-specific flora placement
-	var rf_ids: Array[int] = [1, 2, 3, 4, 5, 15, 16, 17, 45, 46, 49, 50, 51, 55, 56, 57, 60, 61, 62]
-	var gr_ids: Array[int] = [3, 4, 5, 6, 15, 20, 23, 24, 47, 48, 51, 52, 53, 54, 58, 59, 60, 62, 63]
-	var hl_ids: Array[int] = [9, 10, 22, 52, 58, 61, 63, 100, 101, 102]
-	var aw_ids: Array[int] = [13, 14, 18, 19, 21, 64, 103]
-	var bl_ids: Array[int] = [33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 64]
-	var palm_ids: Array[int] = [7, 8, 43, 44]
-
-	for y in range(map_h):
-		var row: int = y * map_w
-		for x in range(map_w):
-			var idx: int = row + x
-			var b: int = biomes[idx]
-			if b == Biome.DEEP_OCEAN or b == Biome.SHALLOW_WATER or b == Biome.RIVER or b == Biome.VOLCANO_LAVA:
-				continue
-			if prop_grid[idx] > 0:
-				continue
-			var h: int = absi(x * 73856093 ^ y * 19349663 ^ world_seed)
-			var cd: int = coast_dist[idx]
-			match b:
-				Biome.RAINFOREST:
-					if h % 24 == 0:
-						prop_grid[idx] = rf_ids[h % rf_ids.size()]
-				Biome.GRASSLAND:
-					if h % 72 == 0:
-						prop_grid[idx] = gr_ids[h % gr_ids.size()]
-				Biome.SAND_BEACH:
-					if cd >= 1 and cd <= 3 and h % 32 == 0:
-						prop_grid[idx] = palm_ids[h % palm_ids.size()]
-				Biome.HIGHLAND:
-					if h % 44 == 0:
-						prop_grid[idx] = hl_ids[h % hl_ids.size()]
-				Biome.MOUNTAIN:
-					if h % 36 == 0:
-						prop_grid[idx] = 100 + (h % 38)
-				Biome.SNOW_PEAK:
-					if h % 56 == 0:
-						prop_grid[idx] = 65 if (h % 3 == 0) else (11 if (h % 2 == 0) else 12)
-				Biome.TUNDRA:
-					if h % 56 == 0:
-						prop_grid[idx] = 65 if (h % 2 == 0) else 66
-					elif h % 172 == 0:
-						prop_grid[idx] = 100 + (h % 6)
-				Biome.SAVANNA:
-					if h % 88 == 0:
-						prop_grid[idx] = 67
-					elif h % 188 == 0:
-						prop_grid[idx] = 104 + (h % 4)
-				Biome.BADLANDS:
-					if h % 72 == 0:
-						prop_grid[idx] = 73 if (h % 3 != 0) else 68
-					elif h % 100 == 0:
-						prop_grid[idx] = 104 + (h % 8)
-				Biome.BLOSSOM_GROVE:
-					if h % 28 == 0:
-						prop_grid[idx] = 70 if (h % 2 == 0) else 71
-				Biome.OASIS:
-					if h % 20 == 0:
-						prop_grid[idx] = 69
-				Biome.VOLCANIC_ASH:
-					if h % 44 == 0:
-						prop_grid[idx] = 72 if (h % 3 != 0) else 74
-					elif h % 92 == 0:
-						prop_grid[idx] = 100 + (h % 6)
-				Biome.ASH_SWAMP:
-					if h % 36 == 0:
-						prop_grid[idx] = aw_ids[h % aw_ids.size()]
-				Biome.DESERT:
-					if h % 120 == 0:
-						prop_grid[idx] = 68 if (h % 2 == 0) else (104 + (h % 8))
-				Biome.BLIGHT:
-					if h % 20 == 0:
-						prop_grid[idx] = bl_ids[h % bl_ids.size()]
+	# Pass 5: Organic clustered biome-specific flora & outcrops (in full parity with async path)
+	_place_flora_clustered_sync()
 
 	# Pass 6: Organic weathered ruins & war relics (NO gray squares!)
 	var ruins_placed: int = 0
@@ -940,6 +869,7 @@ func generate_terrain_passes() -> void:
 
 	_place_starter_bridges(rng, blight_centers)
 	_place_landmarks(rng)
+	_enforce_prop_clearances()
 
 
 func _generate_terrain_passes_async(progress: Callable) -> void:
@@ -1243,6 +1173,7 @@ func _generate_terrain_passes_async(progress: Callable) -> void:
 	await _slice_yield()
 	_place_starter_bridges(rng, blight_centers)
 	_place_landmarks(rng)
+	_enforce_prop_clearances()
 	await _slice_yield()
 
 
@@ -1441,122 +1372,653 @@ func _smooth_biomes_majority_async(passes: int = 2) -> void:
 	biomes = src
 
 
-func _place_flora_clustered_async(progress: Callable) -> void:
-	var rf_ids: Array[int] = [1, 2, 3, 4, 5, 15, 16, 17, 45, 46, 49, 50, 51, 55, 56, 57, 60, 61, 62]
-	var gr_ids: Array[int] = [3, 4, 5, 6, 15, 20, 23, 24, 47, 48, 51, 52, 53, 54, 58, 59, 60, 62, 63]
-	var hl_ids: Array[int] = [9, 10, 22, 52, 58, 61, 63, 100, 101, 102]
-	var aw_ids: Array[int] = [13, 14, 18, 19, 21, 64, 103]
-	var bl_ids: Array[int] = [33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 64]
-	var palm_ids: Array[int] = [7, 8, 43, 44]
-	var flower_ids: Array[int] = [77, 78, 79, 80, 81]
-	var gr_decor: Array[int] = [77, 78, 79, 80, 81, 82, 83, 86, 88, 99]
+func _build_flora_palettes() -> Dictionary:
+	var rf_trees: Array[int] = [1, 2, 3, 4, 5, 15, 16, 17, 45, 46, 49, 50, 51, 55, 56, 57, 60, 61, 62]
 	var rf_decor: Array[int] = [82, 83, 87, 88, 98, 99]
+	var gr_trees: Array[int] = [3, 4, 5, 6, 15, 20, 23, 24, 47, 48, 51, 52, 53, 54, 58, 59, 60, 62, 63]
+	var gr_fringe: Array[int] = [82, 83, 88, 99]
+	var gr_flowers: Array[int] = [77, 78, 79, 80, 81, 82, 82, 99]
+	var blossom_trees: Array[int] = [70, 71, 70, 71, 6, 48]
+	var blossom_decor: Array[int] = [81, 80, 81, 77, 78, 79, 82, 99]
+	var swamp_trees: Array[int] = [13, 14, 18, 19, 21, 64]
+	var swamp_decor: Array[int] = [98, 87, 88, 83, 84]
+	var blight_trees: Array[int] = [33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 64]
+	var blight_decor: Array[int] = [98, 97, 41, 40, 37]
+	var tundra_trees: Array[int] = [65, 66, 11, 12]
+	var tundra_decor: Array[int] = [95, 96, 86]
+	var sav_trees: Array[int] = [67]
+	var sav_fringe: Array[int] = [82, 92, 86]
+	var sav_flowers: Array[int] = [82, 82, 92, 93, 78, 86]
+	var palm_beach: Array[int] = [7, 8, 43, 44]
 	var beach_decor: Array[int] = [89, 90, 91, 86]
+	var palm_oasis: Array[int] = [69, 69, 7, 43]
+	var oasis_decor: Array[int] = [89, 90, 83, 84]
+	var hl_trees: Array[int] = [9, 10, 22, 52, 58, 61, 63]
+	var hl_fringe: Array[int] = [87, 86, 83]
+	var hl_rocks: Array[int] = [100, 101, 102, 103, 104, 105, 87, 86]
+	var mtn_rocks: Array[int] = [100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115]
+	var badlands_rocks: Array[int] = [73, 104, 105, 106, 107, 108, 109, 110, 111]
 	var arid_decor: Array[int] = [92, 93, 94, 86]
-	var cold_decor: Array[int] = [95, 96, 86]
-	for y in range(map_h):
-		var row: int = y * map_w
-		for x in range(map_w):
+	var volc_rocks: Array[int] = [72, 72, 74, 100, 101, 102, 103, 104, 105]
+	var volc_decor: Array[int] = [97]
+	var desert_outcrop: Array[int] = [68, 94, 104, 105, 106, 107]
+	var river_reeds: Array[int] = [84, 84, 84, 82]
+	var empty_ids: Array[int] = []
+	return {
+		"rf_trees": rf_trees,
+		"rf_decor": rf_decor,
+		"gr_trees": gr_trees,
+		"gr_fringe": gr_fringe,
+		"gr_flowers": gr_flowers,
+		"blossom_trees": blossom_trees,
+		"blossom_decor": blossom_decor,
+		"swamp_trees": swamp_trees,
+		"swamp_decor": swamp_decor,
+		"blight_trees": blight_trees,
+		"blight_decor": blight_decor,
+		"tundra_trees": tundra_trees,
+		"tundra_decor": tundra_decor,
+		"sav_trees": sav_trees,
+		"sav_fringe": sav_fringe,
+		"sav_flowers": sav_flowers,
+		"palm_beach": palm_beach,
+		"beach_decor": beach_decor,
+		"palm_oasis": palm_oasis,
+		"oasis_decor": oasis_decor,
+		"hl_trees": hl_trees,
+		"hl_fringe": hl_fringe,
+		"hl_rocks": hl_rocks,
+		"mtn_rocks": mtn_rocks,
+		"badlands_rocks": badlands_rocks,
+		"arid_decor": arid_decor,
+		"volc_rocks": volc_rocks,
+		"volc_decor": volc_decor,
+		"desert_outcrop": desert_outcrop,
+		"river_reeds": river_reeds,
+		"empty": empty_ids,
+	}
+
+
+func _build_prop_block_mask() -> PackedByteArray:
+	var total: int = map_w * map_h
+	var mask := PackedByteArray()
+	mask.resize(total)
+	mask.fill(0)
+	var mw: int = map_w
+	var mh: int = map_h
+	for y in range(mh):
+		var row: int = y * mw
+		for x in range(mw):
 			var idx: int = row + x
 			var b: int = biomes[idx]
-			if b == Biome.DEEP_OCEAN or b == Biome.SHALLOW_WATER or b == Biome.RIVER or b == Biome.VOLCANO_LAVA:
+			if b <= Biome.RIVER or b == Biome.VOLCANO_LAVA or road_grid[idx] > 0 or bridge_walk[idx] > 0:
+				mask[idx] = 1
+			if b == Biome.VOLCANO_LAVA:
+				var y0: int = maxi(0, y - 2)
+				var y1: int = mini(mh - 1, y + 2)
+				var x0: int = maxi(0, x - 2)
+				var x1: int = mini(mw - 1, x + 2)
+				for ny in range(y0, y1 + 1):
+					var nrow: int = ny * mw
+					for nx in range(x0, x1 + 1):
+						mask[nrow + nx] = 1
+	for vc: Vector2i in volcanoes:
+		var vy0: int = maxi(0, vc.y - 2)
+		var vy1: int = mini(mh - 1, vc.y + 2)
+		var vx0: int = maxi(0, vc.x - 2)
+		var vx1: int = mini(mw - 1, vc.x + 2)
+		for ny in range(vy0, vy1 + 1):
+			var nrow: int = ny * mw
+			for nx in range(vx0, vx1 + 1):
+				mask[nrow + nx] = 1
+	for lm: Dictionary in landmarks:
+		var lt: Vector2i = lm["tile"] as Vector2i
+		var ly0: int = maxi(0, lt.y - 2)
+		var ly1: int = mini(mh - 1, lt.y + 2)
+		var lx0: int = maxi(0, lt.x - 2)
+		var lx1: int = mini(mw - 1, lt.x + 2)
+		for ny in range(ly0, ly1 + 1):
+			var nrow: int = ny * mw
+			for nx in range(lx0, lx1 + 1):
+				mask[nrow + nx] = 1
+	return mask
+
+
+func _enforce_prop_clearances() -> void:
+	var total: int = map_w * map_h
+	if prop_grid.size() < total or biomes.size() < total:
+		return
+	var mw: int = map_w
+	var mh: int = map_h
+	for y in range(mh):
+		var row: int = y * mw
+		for x in range(mw):
+			var idx: int = row + x
+			var b: int = biomes[idx]
+			if b <= Biome.RIVER or b == Biome.VOLCANO_LAVA or road_grid[idx] > 0 or bridge_walk[idx] > 0:
+				prop_grid[idx] = 0
+			if b == Biome.VOLCANO_LAVA:
+				var y0: int = maxi(0, y - 2)
+				var y1: int = mini(mh - 1, y + 2)
+				var x0: int = maxi(0, x - 2)
+				var x1: int = mini(mw - 1, x + 2)
+				for ny in range(y0, y1 + 1):
+					var nrow: int = ny * mw
+					for nx in range(x0, x1 + 1):
+						prop_grid[nrow + nx] = 0
+	for vc: Vector2i in volcanoes:
+		var vy0: int = maxi(0, vc.y - 2)
+		var vy1: int = mini(mh - 1, vc.y + 2)
+		var vx0: int = maxi(0, vc.x - 2)
+		var vx1: int = mini(mw - 1, vc.x + 2)
+		for ny in range(vy0, vy1 + 1):
+			var nrow: int = ny * mw
+			for nx in range(vx0, vx1 + 1):
+				prop_grid[nrow + nx] = 0
+	for lm: Dictionary in landmarks:
+		var lt: Vector2i = lm["tile"] as Vector2i
+		var ly0: int = maxi(0, lt.y - 2)
+		var ly1: int = mini(mh - 1, lt.y + 2)
+		var lx0: int = maxi(0, lt.x - 2)
+		var lx1: int = mini(mw - 1, lt.x + 2)
+		for ny in range(ly0, ly1 + 1):
+			var nrow: int = ny * mw
+			for nx in range(lx0, lx1 + 1):
+				prop_grid[nrow + nx] = 0
+	for br: Dictionary in bridges:
+		var bt: Vector2i = br["tile"] as Vector2i
+		var span: int = int(br["span"])
+		var bdir: String = str(br["dir"])
+		var sx: int = 1 if bdir == "h" else 0
+		var sy: int = 0 if bdir == "h" else 1
+		for k in range(-1, span + 1):
+			var bx: int = bt.x + sx * k
+			var by: int = bt.y + sy * k
+			if in_bounds(bx, by):
+				prop_grid[by * mw + bx] = 0
+
+
+func _count_adj_river4(x: int, y: int) -> int:
+	var c: int = 0
+	var mw: int = map_w
+	var idx: int = y * mw + x
+	if x > 0 and biomes[idx - 1] == Biome.RIVER:
+		c += 1
+	if x < mw - 1 and biomes[idx + 1] == Biome.RIVER:
+		c += 1
+	if y > 0 and biomes[idx - mw] == Biome.RIVER:
+		c += 1
+	if y < map_h - 1 and biomes[idx + mw] == Biome.RIVER:
+		c += 1
+	return c
+
+
+func _is_adj_river8(x: int, y: int) -> bool:
+	var mw: int = map_w
+	var y0: int = maxi(0, y - 1)
+	var y1: int = mini(map_h - 1, y + 1)
+	var x0: int = maxi(0, x - 1)
+	var x1: int = mini(mw - 1, x + 1)
+	for ny in range(y0, y1 + 1):
+		var nrow: int = ny * mw
+		for nx in range(x0, x1 + 1):
+			if nx == x and ny == y:
 				continue
-			if prop_grid[idx] > 0:
+			if biomes[nrow + nx] == Biome.RIVER:
+				return true
+	return false
+
+
+func _is_near_shallow_water(x: int, y: int, rad: int) -> bool:
+	var mw: int = map_w
+	var y0: int = maxi(0, y - rad)
+	var y1: int = mini(map_h - 1, y + rad)
+	var x0: int = maxi(0, x - rad)
+	var x1: int = mini(mw - 1, x + rad)
+	for ny in range(y0, y1 + 1):
+		var nrow: int = ny * mw
+		for nx in range(x0, x1 + 1):
+			if biomes[nrow + nx] == Biome.SHALLOW_WATER:
+				return true
+	return false
+
+
+func _tile_local_slope(x: int, y: int) -> float:
+	var mw: int = map_w
+	var row: int = y * mw
+	var x_w: int = maxi(x - 1, 0)
+	var x_e: int = mini(x + 1, mw - 1)
+	var y_n: int = maxi(y - 1, 0)
+	var y_s: int = mini(map_h - 1, y + 1)
+	var gx: float = absf(elevation[row + x_e] - elevation[row + x_w])
+	var gy: float = absf(elevation[y_s * mw + x] - elevation[y_n * mw + x])
+	return maxf(gx, gy)
+
+
+func _shuffle_vec2i_inplace(arr: Array[Vector2i], frng: RandomNumberGenerator) -> void:
+	var n: int = arr.size()
+	for i in range(n - 1, 0, -1):
+		var j: int = frng.randi() % (i + 1)
+		var tmp: Vector2i = arr[i]
+		arr[i] = arr[j]
+		arr[j] = tmp
+
+
+func _stamp_organic_oval(
+	ax: int,
+	ay: int,
+	target_biome: int,
+	core_cnt: int,
+	core_ids: Array[int],
+	fringe_cnt: int,
+	fringe_ids: Array[int],
+	rx: float,
+	ry: float,
+	rot: float,
+	block_mask: PackedByteArray,
+	frng: RandomNumberGenerator,
+	coast_mode: int = 0,
+	require_river_bank: bool = false
+) -> void:
+	if core_cnt <= 0 or core_ids.is_empty():
+		return
+	var mw: int = map_w
+	var mh: int = map_h
+	var cos_a: float = cos(rot)
+	var sin_a: float = sin(rot)
+	var inv_rx: float = 1.0 / maxf(rx, 0.5)
+	var inv_ry: float = 1.0 / maxf(ry, 0.5)
+	var has_fringe: bool = fringe_cnt > 0 and (not fringe_ids.is_empty())
+	var max_r: int = int(ceil(maxf(rx, ry) * (1.50 if has_fringe else 1.05)))
+	var core_cands: Array[Vector2i] = []
+	var fringe_cands: Array[Vector2i] = []
+	var y0: int = maxi(1, ay - max_r)
+	var y1: int = mini(mh - 2, ay + max_r)
+	var x0: int = maxi(1, ax - max_r)
+	var x1: int = mini(mw - 2, ax + max_r)
+
+	for py in range(y0, y1 + 1):
+		var dy: float = float(py - ay)
+		var row: int = py * mw
+		for px in range(x0, x1 + 1):
+			var pidx: int = row + px
+			if block_mask[pidx] != 0 or prop_grid[pidx] > 0:
 				continue
-			var h: int = absi(x * 73856093 ^ y * 19349663 ^ world_seed)
-			var cd: int = coast_dist[idx]
-			var clust: float = _n_macro.get_noise_2d(float(x) * 1.15 + 140.0, float(y) * 1.15 - 90.0) * 0.5 + 0.5
-			var near_riv: bool = (x > 0 and biomes[idx - 1] == Biome.RIVER) or (x < map_w - 1 and biomes[idx + 1] == Biome.RIVER) or (y > 0 and biomes[idx - map_w] == Biome.RIVER) or (y < map_h - 1 and biomes[idx + map_w] == Biome.RIVER)
-			if near_riv and h % 18 == 0:
-				prop_grid[idx] = 84 if (h % 3 != 0) else 85
+			var dx: float = float(px - ax)
+			var ux: float = (dx * cos_a + dy * sin_a) * inv_rx
+			var uy: float = (-dx * sin_a + dy * cos_a) * inv_ry
+			var nd2: float = ux * ux + uy * uy
+			if nd2 > (2.25 if has_fringe else 1.0):
 				continue
-			match b:
-				Biome.RAINFOREST:
-					var mod_rf: int = 16 if clust > 0.56 else 44
-					if h % mod_rf == 0:
-						prop_grid[idx] = rf_ids[h % rf_ids.size()]
-					elif h % 38 == 0:
-						prop_grid[idx] = rf_decor[h % rf_decor.size()]
-				Biome.GRASSLAND:
-					if clust > 0.52 and h % 48 == 0:
-						prop_grid[idx] = gr_ids[h % gr_ids.size()]
-					elif h % 128 == 0:
-						prop_grid[idx] = gr_ids[h % gr_ids.size()]
-					elif h % 34 == 0:
-						prop_grid[idx] = gr_decor[h % gr_decor.size()]
-				Biome.SAND_BEACH:
-					if cd >= 1 and cd <= 3 and h % 32 == 0 and clust > 0.35:
-						prop_grid[idx] = palm_ids[h % palm_ids.size()]
-					elif cd >= 1 and cd <= 3 and h % 48 == 0:
-						prop_grid[idx] = beach_decor[h % beach_decor.size()]
-				Biome.HIGHLAND:
-					if h % 44 == 0:
-						prop_grid[idx] = hl_ids[h % hl_ids.size()]
-					elif h % 64 == 0:
-						prop_grid[idx] = 87 if (h % 2 == 0) else 86
-				Biome.MOUNTAIN:
-					if h % 36 == 0:
-						prop_grid[idx] = 100 + (h % 38)
-				Biome.SNOW_PEAK:
-					if h % 56 == 0:
-						prop_grid[idx] = 65 if (h % 3 == 0) else (11 if (h % 2 == 0) else 12)
-					elif h % 72 == 0:
-						prop_grid[idx] = 95
-				Biome.TUNDRA:
-					if clust > 0.48 and h % 44 == 0:
-						prop_grid[idx] = 65 if (h % 2 == 0) else 66
-					elif h % 172 == 0:
-						prop_grid[idx] = 100 + (h % 6)
-					elif h % 58 == 0:
-						prop_grid[idx] = cold_decor[h % cold_decor.size()]
-				Biome.SAVANNA:
-					if clust > 0.46 and h % 70 == 0:
-						prop_grid[idx] = 67
-					elif h % 188 == 0:
-						prop_grid[idx] = 104 + (h % 4)
-					elif h % 52 == 0:
-						prop_grid[idx] = 82 if (h % 2 == 0) else 92
-				Biome.BADLANDS:
-					if h % 72 == 0:
-						prop_grid[idx] = 73 if (h % 3 != 0) else 68
-					elif h % 100 == 0:
-						prop_grid[idx] = 104 + (h % 8)
-					elif h % 62 == 0:
-						prop_grid[idx] = arid_decor[h % arid_decor.size()]
-				Biome.BLOSSOM_GROVE:
-					if h % (20 if clust > 0.48 else 42) == 0:
-						prop_grid[idx] = 70 if (h % 2 == 0) else 71
-					elif h % 30 == 0:
-						prop_grid[idx] = flower_ids[h % flower_ids.size()]
-				Biome.OASIS:
-					if h % 20 == 0:
-						prop_grid[idx] = 69
-					elif h % 32 == 0:
-						prop_grid[idx] = 83 if (h % 2 == 0) else 84
-				Biome.VOLCANIC_ASH:
-					if h % 44 == 0:
-						prop_grid[idx] = 72 if (h % 3 != 0) else 74
-					elif h % 92 == 0:
-						prop_grid[idx] = 100 + (h % 6)
-					elif h % 48 == 0:
-						prop_grid[idx] = 97
-				Biome.ASH_SWAMP:
-					if h % 36 == 0:
-						prop_grid[idx] = aw_ids[h % aw_ids.size()]
-					elif h % 44 == 0:
-						prop_grid[idx] = 98 if (h % 2 == 0) else 87
-				Biome.DESERT:
-					if h % 120 == 0:
-						prop_grid[idx] = 68 if (h % 2 == 0) else (104 + (h % 8))
-					elif h % 68 == 0:
-						prop_grid[idx] = arid_decor[h % arid_decor.size()]
-				Biome.BLIGHT:
-					if h % 20 == 0:
-						prop_grid[idx] = bl_ids[h % bl_ids.size()]
-					elif h % 52 == 0:
-						prop_grid[idx] = 98
-		if (y & 15) == 15:
-			_emit_progress(progress, 0.38 + 0.04 * (float(y) / float(map_h)), "Planting forests & glades...")
+			var pb: int = biomes[pidx]
+			if require_river_bank:
+				if pb <= Biome.RIVER or pb == Biome.VOLCANO_LAVA or pb == Biome.MOUNTAIN or pb == Biome.SNOW_PEAK or pb == Biome.VOLCANIC_ASH:
+					continue
+				if not _is_adj_river8(px, py):
+					continue
+			else:
+				if pb != target_biome:
+					continue
+				if coast_mode == 1:
+					var cd_p: int = coast_dist[pidx]
+					if cd_p < 1 or cd_p > 3:
+						continue
+				elif coast_mode == 2:
+					if not _is_near_shallow_water(px, py, 5):
+						continue
+			if nd2 <= 1.0:
+				core_cands.append(Vector2i(px, py))
+			elif has_fringe:
+				fringe_cands.append(Vector2i(px, py))
+
+	if core_cands.is_empty():
+		return
+	_shuffle_vec2i_inplace(core_cands, frng)
+
+	var placed_core: Array[Vector2i] = []
+	var core_n: int = core_ids.size()
+	# Pass 1: spaced organic placement (avoid tight orthogonal crowding)
+	for pt: Vector2i in core_cands:
+		if placed_core.size() >= core_cnt:
+			break
+		var crowded: bool = false
+		for prev: Vector2i in placed_core:
+			var ddx: int = pt.x - prev.x
+			var ddy: int = pt.y - prev.y
+			if ddx * ddx + ddy * ddy <= 1:
+				crowded = true
+				break
+		if crowded:
+			continue
+		prop_grid[pt.y * mw + pt.x] = core_ids[frng.randi() % core_n]
+		placed_core.append(pt)
+	# Pass 2: fill remaining target count if terrain band was narrow (e.g. beach/river bend)
+	if placed_core.size() < core_cnt:
+		for pt: Vector2i in core_cands:
+			if placed_core.size() >= core_cnt:
+				break
+			var pidx2: int = pt.y * mw + pt.x
+			if prop_grid[pidx2] > 0:
+				continue
+			prop_grid[pidx2] = core_ids[frng.randi() % core_n]
+			placed_core.append(pt)
+
+	if has_fringe and not fringe_cands.is_empty():
+		_shuffle_vec2i_inplace(fringe_cands, frng)
+		var placed_fringe: Array[Vector2i] = []
+		var fringe_n: int = fringe_ids.size()
+		for pt: Vector2i in fringe_cands:
+			if placed_fringe.size() >= fringe_cnt:
+				break
+			var crowded_f: bool = false
+			for prev_f: Vector2i in placed_fringe:
+				var fdx: int = pt.x - prev_f.x
+				var fdy: int = pt.y - prev_f.y
+				if fdx * fdx + fdy * fdy <= 1:
+					crowded_f = true
+					break
+			if crowded_f:
+				continue
+			prop_grid[pt.y * mw + pt.x] = fringe_ids[frng.randi() % fringe_n]
+			placed_fringe.append(pt)
+		if placed_fringe.size() < fringe_cnt:
+			for pt: Vector2i in fringe_cands:
+				if placed_fringe.size() >= fringe_cnt:
+					break
+				var fidx2: int = pt.y * mw + pt.x
+				if prop_grid[fidx2] > 0:
+					continue
+				prop_grid[fidx2] = fringe_ids[frng.randi() % fringe_n]
+				placed_fringe.append(pt)
+
+
+func _place_flora_cell(
+	gx: int,
+	gy: int,
+	cell_sz: int,
+	block_mask: PackedByteArray,
+	palettes: Dictionary,
+	frng: RandomNumberGenerator
+) -> void:
+	var mw: int = map_w
+	var mh: int = map_h
+	var x0: int = gx * cell_sz
+	var y0: int = gy * cell_sz
+	var x1: int = mini(mw - 2, x0 + cell_sz - 1)
+	var y1: int = mini(mh - 2, y0 + cell_sz - 1)
+	if x0 >= x1 or y0 >= y1:
+		return
+
+	# Jittered primary cluster anchor inside the coarse cell
+	var pad_x: int = mini(2, (x1 - x0) / 3)
+	var pad_y: int = mini(2, (y1 - y0) / 3)
+	var ax: int = clampi(frng.randi_range(x0 + pad_x, x1 - pad_x), 1, mw - 2)
+	var ay: int = clampi(frng.randi_range(y0 + pad_y, y1 - pad_y), 1, mh - 2)
+
+	# Lightweight single scan of cell to locate narrow features (beach coves, oases, river bends, rocky rims)
+	var beach_x: int = -1
+	var beach_y: int = -1
+	var oasis_x: int = -1
+	var oasis_y: int = -1
+	var riv_x: int = -1
+	var riv_y: int = -1
+	var best_riv_adj: int = 0
+	var rim_x: int = -1
+	var rim_y: int = -1
+	var rim_biome: int = -1
+	var best_slope: float = -1.0
+	var any_land: bool = false
+
+	for cy in range(y0, y1 + 1):
+		var row: int = cy * mw
+		for cx in range(x0, x1 + 1):
+			var cidx: int = row + cx
+			if block_mask[cidx] != 0:
+				continue
+			var cb: int = biomes[cidx]
+			if cb <= Biome.RIVER or cb == Biome.VOLCANO_LAVA:
+				continue
+			any_land = true
+			if cb == Biome.SAND_BEACH:
+				var cd_c: int = coast_dist[cidx]
+				if cd_c >= 1 and cd_c <= 3 and (beach_x < 0 or (cx == ax and cy == ay)):
+					beach_x = cx
+					beach_y = cy
+			elif cb == Biome.OASIS:
+				if oasis_x < 0 and _is_near_shallow_water(cx, cy, 4):
+					oasis_x = cx
+					oasis_y = cy
+			if cb != Biome.MOUNTAIN and cb != Biome.SNOW_PEAK and cb != Biome.VOLCANIC_ASH:
+				var radj: int = _count_adj_river4(cx, cy)
+				if radj > best_riv_adj:
+					best_riv_adj = radj
+					riv_x = cx
+					riv_y = cy
+			if cb == Biome.HIGHLAND or cb == Biome.MOUNTAIN or cb == Biome.BADLANDS or cb == Biome.VOLCANIC_ASH:
+				var sl: float = _tile_local_slope(cx, cy)
+				if sl > best_slope:
+					best_slope = sl
+					rim_x = cx
+					rim_y = cy
+					rim_biome = cb
+
+	if not any_land:
+		return
+
+	var empty_ids: Array[int] = palettes["empty"] as Array[int]
+	var clust: float = _n_macro.get_noise_2d(float(ax) * 0.85 + 140.0, float(ay) * 0.85 - 90.0) * 0.5 + 0.5
+
+	# 1. River-bank reed/cattail patches (3 to 4 reeds along river bends)
+	if riv_x >= 0:
+		var riv_prob: float = 0.76 if best_riv_adj >= 2 else 0.28
+		if frng.randf() < riv_prob:
+			var reed_cnt: int = frng.randi_range(3, 4)
+			var reed_ids: Array[int] = palettes["river_reeds"] as Array[int]
+			_stamp_organic_oval(
+				riv_x, riv_y, biomes[riv_y * mw + riv_x],
+				reed_cnt, reed_ids, 0, empty_ids,
+				3.4, 3.0, frng.randf() * TAU, block_mask, frng, 0, true
+			)
+
+	# 2. Beach & Oasis palm + shell/driftwood clusters strictly near water
+	if beach_x >= 0 and clust > 0.48 and frng.randf() < 0.72:
+		var palm_cnt: int = frng.randi_range(4, 5)
+		var bdec_cnt: int = frng.randi_range(2, 4)
+		var pb_ids: Array[int] = palettes["palm_beach"] as Array[int]
+		var bd_ids: Array[int] = palettes["beach_decor"] as Array[int]
+		_stamp_organic_oval(
+			beach_x, beach_y, Biome.SAND_BEACH,
+			palm_cnt, pb_ids, bdec_cnt, bd_ids,
+			3.6, 2.8, frng.randf() * TAU, block_mask, frng, 1, false
+		)
+	if oasis_x >= 0 and frng.randf() < 0.65:
+		var opalm_cnt: int = frng.randi_range(4, 5)
+		var odec_cnt: int = frng.randi_range(2, 4)
+		var po_ids: Array[int] = palettes["palm_oasis"] as Array[int]
+		var od_ids: Array[int] = palettes["oasis_decor"] as Array[int]
+		_stamp_organic_oval(
+			oasis_x, oasis_y, Biome.OASIS,
+			opalm_cnt, po_ids, odec_cnt, od_ids,
+			3.4, 2.6, frng.randf() * TAU, block_mask, frng, 2, false
+		)
+
+	# 3. Primary biome grove / copse / meadow patch / rocky outcrop anchor
+	var aidx: int = ay * mw + ax
+	if block_mask[aidx] != 0:
+		return
+	var ab: int = biomes[aidx]
+	if ab <= Biome.RIVER or ab == Biome.VOLCANO_LAVA or ab == Biome.SAND_BEACH or ab == Biome.OASIS:
+		return
+
+	var rot: float = frng.randf() * TAU
+	var oval_rx: float = frng.randf_range(2.35, 3.05)
+	var oval_ry: float = frng.randf_range(1.90, 2.55)
+
+	match ab:
+		Biome.RAINFOREST:
+			if clust > 0.34:
+				_stamp_organic_oval(
+					ax, ay, ab,
+					frng.randi_range(5, 7), palettes["rf_trees"] as Array[int],
+					frng.randi_range(2, 4), palettes["rf_decor"] as Array[int],
+					oval_rx, oval_ry, rot, block_mask, frng
+				)
+		Biome.BLOSSOM_GROVE:
+			if clust > 0.36:
+				_stamp_organic_oval(
+					ax, ay, ab,
+					frng.randi_range(5, 7), palettes["blossom_trees"] as Array[int],
+					frng.randi_range(2, 4), palettes["blossom_decor"] as Array[int],
+					oval_rx, oval_ry, rot, block_mask, frng
+				)
+		Biome.ASH_SWAMP:
+			if clust > 0.42:
+				_stamp_organic_oval(
+					ax, ay, ab,
+					frng.randi_range(5, 7), palettes["swamp_trees"] as Array[int],
+					frng.randi_range(2, 4), palettes["swamp_decor"] as Array[int],
+					oval_rx, oval_ry, rot, block_mask, frng
+				)
+		Biome.BLIGHT:
+			if clust > 0.38:
+				_stamp_organic_oval(
+					ax, ay, ab,
+					frng.randi_range(5, 7), palettes["blight_trees"] as Array[int],
+					frng.randi_range(2, 4), palettes["blight_decor"] as Array[int],
+					oval_rx, oval_ry, rot, block_mask, frng
+				)
+		Biome.TUNDRA:
+			if clust > 0.46:
+				_stamp_organic_oval(
+					ax, ay, ab,
+					frng.randi_range(5, 7), palettes["tundra_trees"] as Array[int],
+					frng.randi_range(2, 4), palettes["tundra_decor"] as Array[int],
+					oval_rx, oval_ry, rot, block_mask, frng
+				)
+		Biome.SNOW_PEAK:
+			if clust > 0.56:
+				_stamp_organic_oval(
+					ax, ay, ab,
+					frng.randi_range(3, 4), palettes["tundra_trees"] as Array[int],
+					frng.randi_range(1, 2), palettes["tundra_decor"] as Array[int],
+					2.4, 2.0, rot, block_mask, frng
+				)
+		Biome.GRASSLAND:
+			if clust > 0.56:
+				# 3 to 5 tree copse + sparse undergrowth fringe
+				_stamp_organic_oval(
+					ax, ay, ab,
+					frng.randi_range(3, 5), palettes["gr_trees"] as Array[int],
+					frng.randi_range(1, 2), palettes["gr_fringe"] as Array[int],
+					frng.randf_range(2.1, 2.7), frng.randf_range(1.8, 2.3), rot, block_mask, frng
+				)
+			elif clust > 0.32 and frng.randf() < 0.70:
+				# 4 to 6 wildflower/grass meadow patch
+				_stamp_organic_oval(
+					ax, ay, ab,
+					frng.randi_range(4, 6), palettes["gr_flowers"] as Array[int],
+					0, empty_ids,
+					frng.randf_range(2.2, 2.9), frng.randf_range(1.8, 2.4), rot, block_mask, frng
+				)
+		Biome.SAVANNA:
+			if clust > 0.58:
+				# 3 to 5 acacia copse
+				_stamp_organic_oval(
+					ax, ay, ab,
+					frng.randi_range(3, 5), palettes["sav_trees"] as Array[int],
+					frng.randi_range(1, 2), palettes["sav_fringe"] as Array[int],
+					frng.randf_range(2.1, 2.7), frng.randf_range(1.8, 2.3), rot, block_mask, frng
+				)
+			elif clust > 0.36 and frng.randf() < 0.65:
+				# 4 to 6 golden grass/wildflower/shrub patch
+				_stamp_organic_oval(
+					ax, ay, ab,
+					frng.randi_range(4, 6), palettes["sav_flowers"] as Array[int],
+					0, empty_ids,
+					frng.randf_range(2.2, 2.9), frng.randf_range(1.8, 2.4), rot, block_mask, frng
+				)
+		Biome.HIGHLAND:
+			if rim_x >= 0 and rim_biome == Biome.HIGHLAND and best_slope > 0.020 and frng.randf() < 0.65:
+				# 3 to 5 rock/boulder outcrops along highland slopes/rims
+				_stamp_organic_oval(
+					rim_x, rim_y, Biome.HIGHLAND,
+					frng.randi_range(3, 5), palettes["hl_rocks"] as Array[int],
+					0, empty_ids,
+					frng.randf_range(2.2, 2.8), frng.randf_range(1.8, 2.3), rot, block_mask, frng
+				)
+			elif clust > 0.48:
+				_stamp_organic_oval(
+					ax, ay, ab,
+					frng.randi_range(4, 6), palettes["hl_trees"] as Array[int],
+					frng.randi_range(2, 3), palettes["hl_fringe"] as Array[int],
+					oval_rx, oval_ry, rot, block_mask, frng
+				)
+		Biome.MOUNTAIN:
+			var mx: int = rim_x if (rim_x >= 0 and rim_biome == Biome.MOUNTAIN) else ax
+			var my: int = rim_y if (rim_x >= 0 and rim_biome == Biome.MOUNTAIN) else ay
+			if frng.randf() < 0.68:
+				_stamp_organic_oval(
+					mx, my, Biome.MOUNTAIN,
+					frng.randi_range(3, 5), palettes["mtn_rocks"] as Array[int],
+					0, empty_ids,
+					frng.randf_range(2.2, 2.9), frng.randf_range(1.8, 2.4), rot, block_mask, frng
+				)
+		Biome.BADLANDS:
+			var blx: int = rim_x if (rim_x >= 0 and rim_biome == Biome.BADLANDS) else ax
+			var bly: int = rim_y if (rim_x >= 0 and rim_biome == Biome.BADLANDS) else ay
+			if frng.randf() < 0.60:
+				_stamp_organic_oval(
+					blx, bly, Biome.BADLANDS,
+					frng.randi_range(3, 5), palettes["badlands_rocks"] as Array[int],
+					frng.randi_range(1, 2), palettes["arid_decor"] as Array[int],
+					frng.randf_range(2.2, 2.9), frng.randf_range(1.8, 2.4), rot, block_mask, frng
+				)
+		Biome.VOLCANIC_ASH:
+			var vx: int = rim_x if (rim_x >= 0 and rim_biome == Biome.VOLCANIC_ASH) else ax
+			var vy: int = rim_y if (rim_x >= 0 and rim_biome == Biome.VOLCANIC_ASH) else ay
+			if frng.randf() < 0.62:
+				_stamp_organic_oval(
+					vx, vy, Biome.VOLCANIC_ASH,
+					frng.randi_range(3, 5), palettes["volc_rocks"] as Array[int],
+					frng.randi_range(1, 2), palettes["volc_decor"] as Array[int],
+					frng.randf_range(2.2, 2.9), frng.randf_range(1.8, 2.4), rot, block_mask, frng
+				)
+		Biome.DESERT:
+			if clust > 0.56 and frng.randf() < 0.52:
+				_stamp_organic_oval(
+					ax, ay, ab,
+					frng.randi_range(3, 4), palettes["desert_outcrop"] as Array[int],
+					frng.randi_range(1, 2), palettes["arid_decor"] as Array[int],
+					2.4, 2.0, rot, block_mask, frng
+				)
+
+
+func _place_flora_clustered_sync() -> void:
+	const CELL_SZ: int = 9
+	var block_mask: PackedByteArray = _build_prop_block_mask()
+	var palettes: Dictionary = _build_flora_palettes()
+	var frng := RandomNumberGenerator.new()
+	frng.seed = world_seed ^ 0x5F10EA7
+	var cells_x: int = (map_w + CELL_SZ - 1) / CELL_SZ
+	var cells_y: int = (map_h + CELL_SZ - 1) / CELL_SZ
+	for gy in range(cells_y):
+		for gx in range(cells_x):
+			_place_flora_cell(gx, gy, CELL_SZ, block_mask, palettes, frng)
+
+
+func _place_flora_clustered_async(progress: Callable) -> void:
+	const CELL_SZ: int = 9
+	var block_mask: PackedByteArray = _build_prop_block_mask()
+	var palettes: Dictionary = _build_flora_palettes()
+	var frng := RandomNumberGenerator.new()
+	frng.seed = world_seed ^ 0x5F10EA7
+	var cells_x: int = (map_w + CELL_SZ - 1) / CELL_SZ
+	var cells_y: int = (map_h + CELL_SZ - 1) / CELL_SZ
+	for gy in range(cells_y):
+		for gx in range(cells_x):
+			_place_flora_cell(gx, gy, CELL_SZ, block_mask, palettes, frng)
+		if (gy & 3) == 3:
+			_emit_progress(progress, 0.38 + 0.04 * (float(gy) / float(maxi(cells_y, 1))), "Planting forests & glades...")
 			await _slice_yield()
 
 
@@ -2669,7 +3131,7 @@ func _bake_single_chunk(ci: int, buf: PackedByteArray, tuft_cnt: int) -> void:
 				break
 			var idx_s: int = row_s + tx_s
 			var pid_s: int = prop_grid[idx_s]
-			if pid_s == 0 or pid_s >= 100 or road_grid[idx_s] > 0:
+			if pid_s == 0 or pid_s >= 77 or road_grid[idx_s] > 0:
 				continue
 			var cx_px: int = lx_s * TEX_SCALE + 2
 			var cy_px: int = ly_s * TEX_SCALE + 2
@@ -2707,7 +3169,7 @@ func _bake_single_chunk(ci: int, buf: PackedByteArray, tuft_cnt: int) -> void:
 					continue
 				if ty2 < map_h - 1:
 					var idx_s2: int = (ty2 + 1) * map_w + tx2
-					if elevation[idx2] - elevation[idx_s2] > 0.045:
+					if elevation[idx2] - elevation[idx_s2] > 0.024:
 						continue
 					var bs2: int = biomes[idx_s2]
 					if b2 == Biome.HIGHLAND and bs2 != Biome.HIGHLAND and bs2 != Biome.MOUNTAIN and bs2 != Biome.SNOW_PEAK and bs2 != Biome.VOLCANO_LAVA:
@@ -2863,17 +3325,7 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 	var b_s: int = biomes[(ty + 1) * map_w + tx] if ty < map_h - 1 else Biome.DEEP_OCEAN
 	var b_n: int = biomes[(ty - 1) * map_w + tx] if ty > 0 else Biome.DEEP_OCEAN
 	var s_is_water: bool = (b_s == Biome.DEEP_OCEAN or b_s == Biome.SHALLOW_WATER or b_s == Biome.RIVER)
-	var n_is_high: bool = (b_n == Biome.MOUNTAIN or b_n == Biome.HIGHLAND or b_n == Biome.BADLANDS)
-	var cliff_mode: int = 0
-	if not is_w and b != Biome.VOLCANO_LAVA:
-		if b == Biome.MOUNTAIN and b_s != Biome.MOUNTAIN and b_s != Biome.SNOW_PEAK and b_s != Biome.VOLCANO_LAVA:
-			cliff_mode = 1
-		elif (b == Biome.HIGHLAND or b == Biome.BADLANDS) and (b_s == Biome.GRASSLAND or b_s == Biome.RAINFOREST or b_s == Biome.SAND_BEACH or b_s == Biome.DESERT or b_s == Biome.ASH_SWAMP or b_s == Biome.SAVANNA or b_s == Biome.TUNDRA or b_s == Biome.BLOSSOM_GROVE or b_s == Biome.OASIS or s_is_water):
-			cliff_mode = 1
-		elif s_is_water:
-			cliff_mode = 2
-	var water_under_cliff: bool = is_w and b_n > Biome.RIVER and b_n != Biome.VOLCANO_LAVA
-	var grass_under_cliff: bool = (not is_w) and (b != Biome.MOUNTAIN and b != Biome.HIGHLAND and b != Biome.SNOW_PEAK and b != Biome.BADLANDS and b != Biome.VOLCANO_LAVA) and n_is_high
+	var b_n_is_land: bool = (ty > 0 and b_n > Biome.RIVER and b_n != Biome.VOLCANO_LAVA)
 
 	var cd: int = coast_dist[idx]
 	var h: int = absi(tx * 374761393 + ty * 668265263 + world_seed)
@@ -2904,18 +3356,110 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 	var w_blend_e: bool = is_w and (b_e == Biome.DEEP_OCEAN or b_e == Biome.SHALLOW_WATER or b_e == Biome.RIVER) and b_e != b
 	var w_blend_w: bool = is_w and (b_w == Biome.DEEP_OCEAN or b_w == Biome.SHALLOW_WATER or b_w == Biome.RIVER) and b_w != b
 
-	# 2.5D depth cues: 2-6px south-edge cliff skirts on sharp elevation drops (seamless across chunks)
-	var elev_drop_s: float = (elevation[idx] - elevation[idx_s]) if (ty < map_h - 1 and not is_w and b != Biome.VOLCANO_LAVA) else 0.0
+	# v16.0.0 Strengthened 2.5D cliff skirts, plateau rim bevels & base AO creases (seamless across chunks)
+	var e_cur: float = elevation[idx]
+	var elev_drop_s: float = (e_cur - elevation[idx_s]) if (ty < map_h - 1 and not is_w and b != Biome.VOLCANO_LAVA) else 0.0
+	var elev_drop_n: float = (e_cur - elevation[idx_n]) if (ty > 0 and not is_w and b != Biome.VOLCANO_LAVA) else 0.0
+	var elev_drop_e: float = (e_cur - elevation[idx_e]) if (tx < map_w - 1 and not is_w and b != Biome.VOLCANO_LAVA) else 0.0
+	var elev_drop_w: float = (e_cur - elevation[idx_w]) if (tx > 0 and not is_w and b != Biome.VOLCANO_LAVA) else 0.0
+	var w_elev_drop: float = (elevation[idx_w] - e_cur) if (tx > 0 and b_w > Biome.RIVER and b_w != Biome.VOLCANO_LAVA) else 0.0
+
 	var cliff_skirt_h: int = 0
-	if elev_drop_s > 0.045:
-		cliff_skirt_h = clampi(int(round(2.0 + (elev_drop_s - 0.045) * 40.0)), 2, 6)
-	var b_n_is_land: bool = (ty > 0 and b_n > Biome.RIVER and b_n != Biome.VOLCANO_LAVA)
-	var n_elev_drop: float = (elevation[idx_n] - elevation[idx]) if b_n_is_land else 0.0
-	var n_skirt_overhang: int = 0
-	if n_elev_drop > 0.045:
-		var n_skirt_h: int = clampi(int(round(2.0 + (n_elev_drop - 0.045) * 40.0)), 2, 6)
-		n_skirt_overhang = maxi(0, n_skirt_h - TEX_SCALE)
+	var shoreline_bank: bool = false
+	if not is_w and b != Biome.VOLCANO_LAVA:
+		if b == Biome.SNOW_PEAK and b_s != Biome.SNOW_PEAK and b_s != Biome.VOLCANO_LAVA:
+			cliff_skirt_h = 3
+		elif b == Biome.MOUNTAIN and b_s != Biome.MOUNTAIN and b_s != Biome.SNOW_PEAK and b_s != Biome.VOLCANO_LAVA:
+			cliff_skirt_h = 5 if elev_drop_s > 0.032 else 4
+		elif (b == Biome.HIGHLAND or b == Biome.BADLANDS or b == Biome.VOLCANIC_ASH) and (b_s != Biome.MOUNTAIN and b_s != Biome.SNOW_PEAK and b_s != Biome.HIGHLAND and b_s != Biome.BADLANDS and b_s != Biome.VOLCANIC_ASH and b_s != Biome.VOLCANO_LAVA):
+			cliff_skirt_h = 4 if (s_is_water or elev_drop_s > 0.028) else 3
+		if elev_drop_s > 0.024:
+			var e_sk: int = clampi(int(round(2.0 + (elev_drop_s - 0.024) * 58.0)), 2, 6)
+			if b == Biome.SAND_BEACH and s_is_water and elev_drop_s < 0.045:
+				e_sk = mini(e_sk, 2)
+			if e_sk > cliff_skirt_h:
+				cliff_skirt_h = e_sk
+		if cliff_skirt_h == 0 and s_is_water:
+			if b == Biome.SAND_BEACH:
+				shoreline_bank = true
+			else:
+				cliff_skirt_h = 2
+
+	# Mirror south-skirt height of the north neighbor (tx, ty - 1) for seamless overhangs & base AO creases
+	var n_elev_drop: float = (elevation[idx_n] - e_cur) if b_n_is_land else 0.0
+	var n_skirt_h: int = 0
+	if b_n_is_land:
+		if b_n == Biome.SNOW_PEAK and b != Biome.SNOW_PEAK and b != Biome.VOLCANO_LAVA:
+			n_skirt_h = 3
+		elif b_n == Biome.MOUNTAIN and b != Biome.MOUNTAIN and b != Biome.SNOW_PEAK and b != Biome.VOLCANO_LAVA:
+			n_skirt_h = 5 if n_elev_drop > 0.032 else 4
+		elif (b_n == Biome.HIGHLAND or b_n == Biome.BADLANDS or b_n == Biome.VOLCANIC_ASH) and (b != Biome.MOUNTAIN and b != Biome.SNOW_PEAK and b != Biome.HIGHLAND and b != Biome.BADLANDS and b != Biome.VOLCANIC_ASH and b != Biome.VOLCANO_LAVA):
+			n_skirt_h = 4 if (is_w or n_elev_drop > 0.028) else 3
+		if n_elev_drop > 0.024:
+			var ne_sk: int = clampi(int(round(2.0 + (n_elev_drop - 0.024) * 58.0)), 2, 6)
+			if b_n == Biome.SAND_BEACH and is_w and n_elev_drop < 0.045:
+				ne_sk = mini(ne_sk, 2)
+			if ne_sk > n_skirt_h:
+				n_skirt_h = ne_sk
+		if n_skirt_h == 0 and is_w and b_n != Biome.SAND_BEACH:
+			n_skirt_h = 2
+	var n_skirt_overhang: int = maxi(0, n_skirt_h - TEX_SCALE)
+	var n_has_cliff: bool = (n_skirt_h >= 2) or (b_n_is_land and is_w)
 	var river_north_inset: bool = (b == Biome.RIVER and b_n_is_land)
+
+	# Biome-matched cliff rock face color (computed once per tile, zero per-pixel allocations)
+	var cf_r: float = 0.25
+	var cf_g: float = 0.27
+	var cf_b: float = 0.33
+	if cliff_skirt_h > 0:
+		if b == Biome.BADLANDS or b == Biome.DESERT:
+			cf_r = 0.44
+			cf_g = 0.24
+			cf_b = 0.16
+		elif b == Biome.VOLCANIC_ASH or b == Biome.ASH_SWAMP:
+			cf_r = 0.17
+			cf_g = 0.16
+			cf_b = 0.20
+		elif b == Biome.SNOW_PEAK or b == Biome.TUNDRA:
+			cf_r = 0.34
+			cf_g = 0.41
+			cf_b = 0.50
+		elif b == Biome.BLIGHT:
+			cf_r = 0.20
+			cf_g = 0.24
+			cf_b = 0.18
+		elif b != Biome.MOUNTAIN and b != Biome.HIGHLAND:
+			cf_r = 0.29
+			cf_g = 0.24
+			cf_b = 0.19
+
+	var ncf_r: float = 0.25
+	var ncf_g: float = 0.27
+	var ncf_b: float = 0.33
+	if n_skirt_overhang > 0:
+		if b_n == Biome.BADLANDS or b_n == Biome.DESERT:
+			ncf_r = 0.44
+			ncf_g = 0.24
+			ncf_b = 0.16
+		elif b_n == Biome.VOLCANIC_ASH or b_n == Biome.ASH_SWAMP:
+			ncf_r = 0.17
+			ncf_g = 0.16
+			ncf_b = 0.20
+		elif b_n == Biome.SNOW_PEAK or b_n == Biome.TUNDRA:
+			ncf_r = 0.34
+			ncf_g = 0.41
+			ncf_b = 0.50
+		elif b_n == Biome.BLIGHT:
+			ncf_r = 0.20
+			ncf_g = 0.24
+			ncf_b = 0.18
+		elif b_n != Biome.MOUNTAIN and b_n != Biome.HIGHLAND:
+			ncf_r = 0.29
+			ncf_g = 0.24
+			ncf_b = 0.19
+
+	var skirt_vis_h: int = mini(cliff_skirt_h, TEX_SCALE)
+	var skirt_start_y: int = TEX_SCALE - skirt_vis_h
 	var er: float = float(_tile_r[idx_e]) * 0.0039215686
 	var eg: float = float(_tile_g[idx_e]) * 0.0039215686
 	var eb_c: float = float(_tile_b[idx_e]) * 0.0039215686
@@ -2995,52 +3539,104 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 			pg += grain * g_amp
 			pb += grain * g_amp
 
-			if cliff_skirt_h > 0 and py >= TEX_SCALE - mini(cliff_skirt_h, TEX_SCALE):
-				var skirt_depth: int = TEX_SCALE - 1 - py
-				var rib_s: float = 0.86 if ((wx_i + py) & 3) == 0 else 1.0
-				var shade_s: float = 0.56 if skirt_depth == 0 else (0.68 if skirt_depth == 1 else (0.78 if skirt_depth == 2 else 0.86))
-				pr = lerpf(pr * shade_s, 0.22, 0.42) * rib_s
-				pg = lerpf(pg * shade_s, 0.24, 0.42) * rib_s
-				pb = lerpf(pb * shade_s, 0.30, 0.46) * rib_s
-			elif cliff_mode == 1:
-				if py == TEX_SCALE - 2:
-					pr = lerpf(pr * 0.80, 0.28, 0.36)
-					pg = lerpf(pg * 0.80, 0.29, 0.36)
-					pb = lerpf(pb * 0.80, 0.34, 0.40)
-				elif py == TEX_SCALE - 1:
-					var rib: float = 0.88 if ((wx_i + py) & 3) == 0 else 1.0
-					pr = lerpf(pr * 0.58, 0.26, 0.44) * rib
-					pg = lerpf(pg * 0.58, 0.27, 0.44) * rib
-					pb = lerpf(pb * 0.58, 0.32, 0.46) * rib
-			elif cliff_mode == 2 and py == TEX_SCALE - 1:
+			# Upper plateau NW sunlit rim highlights & east/west lateral cliff bevels
+			if not is_w and b != Biome.VOLCANO_LAVA:
+				if elev_drop_n > 0.024 and py == 0:
+					pr = minf(1.0, pr * 1.11 + 0.025)
+					pg = minf(1.0, pg * 1.10 + 0.022)
+					pb = minf(1.0, pb * 1.07 + 0.015)
+				if elev_drop_w > 0.024 and px == 0:
+					pr = minf(1.0, pr * 1.08 + 0.018)
+					pg = minf(1.0, pg * 1.07 + 0.015)
+					pb = minf(1.0, pb * 1.05 + 0.010)
+				if elev_drop_e > 0.024 and px == TEX_SCALE - 1:
+					pr *= 0.74
+					pg *= 0.75
+					pb *= 0.81
+				elif w_elev_drop > 0.028 and px == 0:
+					pr *= 0.78
+					pg *= 0.79
+					pb *= 0.85
+
+			# Multi-pixel south-facing cliff face skirt + crisp upper plateau ledge lip
+			if cliff_skirt_h > 0:
+				if skirt_start_y > 0 and py == skirt_start_y - 1:
+					# Sunlit upper plateau ledge lip immediately above cliff drop
+					pr = minf(1.0, pr * 1.10 + 0.028)
+					pg = minf(1.0, pg * 1.09 + 0.024)
+					pb = minf(1.0, pb * 1.06 + 0.014)
+				elif py >= skirt_start_y:
+					var face_row: int = py - skirt_start_y
+					var fissure: int = (wx_i * 3 + (py >> 1) + (h & 3)) & 3
+					var rib_s: float = 0.79 if fissure == 0 else (1.08 if fissure == 2 else 0.96)
+					var shade_s: float = 0.74
+					var rock_w: float = 0.58
+					if py == TEX_SCALE - 1 and cliff_skirt_h <= TEX_SCALE:
+						# Deep AO contact crease at bottom edge of cliff face
+						shade_s = 0.50
+						rock_w = 0.68
+					elif face_row == 0:
+						# Shadowed lip overhang directly under plateau cap
+						shade_s = 0.70 if skirt_vis_h >= 3 else 0.76
+						rock_w = 0.54
+					elif face_row == 1:
+						shade_s = 0.82
+						rock_w = 0.62
+					else:
+						shade_s = 0.66
+						rock_w = 0.66
+					pr = lerpf(pr * shade_s, cf_r * shade_s * 1.18, rock_w) * rib_s
+					pg = lerpf(pg * shade_s, cf_g * shade_s * 1.18, rock_w) * rib_s
+					pb = lerpf(pb * shade_s, cf_b * shade_s * 1.22, rock_w) * rib_s
+			elif shoreline_bank and py == TEX_SCALE - 1:
 				if b_s == Biome.RIVER:
-					pr *= 0.60
-					pg *= 0.60
-					pb *= 0.58
+					pr *= 0.58
+					pg *= 0.58
+					pb *= 0.56
 				else:
 					pr *= 0.66
 					pg *= 0.63
 					pb *= 0.59
 
-			if river_north_inset:
+			# North-side cliff skirt overhang (for tall 5-6px cliffs) & base ambient-occlusion shadow creases
+			if n_skirt_overhang > 0 and py < n_skirt_overhang:
+				var is_ov_base: bool = (py == n_skirt_overhang - 1)
+				var ov_shade: float = 0.48 if is_ov_base else 0.62
+				var ov_fiss: int = (wx_i * 3 + (py >> 1) + (h & 3)) & 3
+				var rib_ov: float = 0.79 if ov_fiss == 0 else (1.08 if ov_fiss == 2 else 0.96)
+				pr = lerpf(pr * ov_shade, ncf_r * ov_shade * 1.18, 0.70) * rib_ov
+				pg = lerpf(pg * ov_shade, ncf_g * ov_shade * 1.18, 0.70) * rib_ov
+				pb = lerpf(pb * ov_shade, ncf_b * ov_shade * 1.22, 0.70) * rib_ov
+			elif river_north_inset:
 				if py == 0:
-					pr *= 0.62
-					pg *= 0.66
-					pb *= 0.72
+					pr *= 0.54
+					pg *= 0.59
+					pb *= 0.68
 				elif py == 1:
-					pr *= 0.80
-					pg *= 0.83
-					pb *= 0.87
-			elif n_skirt_overhang > 0 and py < n_skirt_overhang:
-				var ov_mul: float = 0.56 if py == 0 else 0.68
-				var rib_ov: float = 0.86 if ((wx_i + py) & 3) == 0 else 1.0
-				pr = lerpf(pr * ov_mul, 0.22, 0.42) * rib_ov
-				pg = lerpf(pg * ov_mul, 0.24, 0.42) * rib_ov
-				pb = lerpf(pb * ov_mul, 0.30, 0.46) * rib_ov
-			elif (water_under_cliff or grass_under_cliff) and py == 0:
-				pr *= 0.76
-				pg *= 0.78
-				pb *= 0.84
+					pr *= 0.76
+					pg *= 0.80
+					pb *= 0.86
+			elif n_has_cliff:
+				if py == n_skirt_overhang:
+					# Crisp ambient-occlusion rim shadow crease right at the cliff foot
+					if is_w:
+						pr *= 0.54
+						pg *= 0.60
+						pb *= 0.70
+					else:
+						pr *= 0.58
+						pg *= 0.60
+						pb *= 0.68
+				elif py == n_skirt_overhang + 1:
+					# Soft secondary AO penumbra fading onto lower ground/water
+					if is_w:
+						pr *= 0.78
+						pg *= 0.82
+						pb *= 0.88
+					else:
+						pr *= 0.82
+						pg *= 0.84
+						pb *= 0.89
 
 			var off3: int = row_off3 + px * 4
 			buf[off3] = clampi(int(pr * 255.0), 0, 255)

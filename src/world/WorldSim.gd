@@ -1,6 +1,8 @@
 class_name RealmWorldSim
 extends RefCounted
 
+const _Doctrine = preload("res://src/world/EmpireDoctrine.gd")
+
 ## Living Realms v13.0.0 — Crash-Proof Time-Sliced Simulator & Async Save/Load (768x768 @ 8px)!
 ## - 12 starting kingdoms, 44 v9_* buildings, 100% animated cit_*/v10_* roster
 ## - Real bounded 8-way A* road pathfinding (min-heap, 1600-node cap, trunk reuse 0.58,
@@ -456,7 +458,7 @@ func _max_agents_for_size() -> int:
 
 
 func _is_priority_agent_spec(role: String, is_hero: bool, is_captain: bool) -> bool:
-	return is_hero or is_captain or role == "leader" or role == "hero"
+	return is_hero or is_captain or role == "king" or role == "leader" or role == "hero" or role == "captain"
 
 
 func _reset_agent_cursor() -> void:
@@ -748,12 +750,13 @@ func spawn_empires_step() -> void:
 		k["capital_id"] = cid
 		var cap_wp: Vector2 = world.tile_to_world(spawn_tile.x, spawn_tile.y)
 		capital_pos_map[kid] = cap_wp
-		# Initial citizens, builders, guards, captain & faction leader!
+		# Initial citizens, builders, guards, captain, hero & physical Sovereign!
 		for i in range(10):
 			var role: String = "soldier" if i < 3 else ("builder" if i == 3 else "citizen")
 			var off := Vector2(rng.randf_range(-28.0, 28.0), rng.randf_range(-28.0, 28.0))
 			_spawn_agent(kid, cid, race, role, cap_wp + off, false, i == 0)
-		_spawn_agent(kid, cid, race, "hero", cap_wp, true, false)
+		_spawn_agent(kid, cid, race, "hero", cap_wp + Vector2(14.0, 8.0), true, false)
+		_spawn_sovereign_for_kingdom(k, cap_wp, cid)
 		if race != Race.BLIGHT:
 			_spawn_farm_cluster(kid, cid, spawn_tile)
 
@@ -810,7 +813,8 @@ func spawn_empires_async(progress: Callable = Callable(), p_lo: float = 0.55, p_
 				var role: String = "soldier" if i < 3 else ("builder" if i == 3 else "citizen")
 				var off := Vector2(rng.randf_range(-28.0, 28.0), rng.randf_range(-28.0, 28.0))
 				_spawn_agent(kid, cid, race, role, cap_wp + off, false, i == 0)
-			_spawn_agent(kid, cid, race, "hero", cap_wp, true, false)
+			_spawn_agent(kid, cid, race, "hero", cap_wp + Vector2(14.0, 8.0), true, false)
+			_spawn_sovereign_for_kingdom(k, cap_wp, cid)
 			if race != Race.BLIGHT:
 				_spawn_farm_cluster(kid, cid, spawn_tile)
 		_report_progress(progress, lerpf(p_lo, p_hi, float(idx) / float(total_p)), "Founding %s..." % str(preset["name"]))
@@ -954,18 +958,29 @@ func _create_kingdom(kname: String, race: int, col: Color, arch: String = "") ->
 		arch = ARCHETYPES[rng.randi() % ARCHETYPES.size()]
 	var dyn_prefix: String = "Clan " if (race == Race.IRONKIN or race == Race.ORCS) else ("Brood " if race == Race.BLIGHT else "House ")
 	var ruler_name: String = LEADER_TITLES[rng.randi() % LEADER_TITLES.size()]
+	var doc_id: String = _Doctrine.roll_doctrine_for_kingdom(race, kid * 41 + int(world.world_seed) + race * 17, arch)
+	var doc_def: Dictionary = _Doctrine.get_doctrine(doc_id)
+	var doc_mods: Dictionary = doc_def.get("world_mods", {}) as Dictionary
+	var init_stab: float = clampf(rng.randf_range(64.0, 84.0) + float(doc_mods.get("stability_bonus", 0.0)), 60.0, 90.0)
+	var init_loy: float = clampf(rng.randf_range(68.0, 92.0) + float(doc_mods.get("stability_bonus", 0.0)) * 0.5, 65.0, 95.0)
+	var init_mood: String = "Unified" if init_stab >= 75.0 else "Steady"
 	var k: Dictionary = {
 		"id": kid,
 		"name": kname,
 		"race": race,
 		"color": col,
 		"archetype": arch,
+		"doctrine_id": doc_id,
+		"doctrine_name": str(doc_def["name"]),
 		"leader": ruler_name,
+		"sovereign_id": -1,
 		"dynasty": dyn_prefix + _roll_agent_epithet(race, "hero", kid + 3),
 		"ruler_age": rng.randi_range(24, 48) if race != Race.ASHVEIL else rng.randi_range(120, 320),
 		"ruler_reign": 0,
 		"temperament": RULER_TEMPERAMENTS[rng.randi() % RULER_TEMPERAMENTS.size()],
-		"stability": 78.0,
+		"stability": init_stab,
+		"loyalty": init_loy,
+		"council_mood": init_mood,
 		"war_exhaustion": 0.0,
 		"tech": 0, # 0..3 -> I..IV
 		"alive": true,
@@ -984,6 +999,64 @@ func _create_kingdom(kname: String, race: int, col: Color, arch: String = "") ->
 	kingdom_color_map[kid] = col
 	kingdom_race_map[kid] = race
 	return k
+
+
+func _sovereign_title_for_race(race: int) -> String:
+	match race:
+		Race.SYLVAN:
+			return "Arch-Warden"
+		Race.ASHVEIL:
+			return "Dusk Sovereign"
+		Race.IRONKIN:
+			return "Iron Thane"
+		Race.BLIGHT:
+			return "Overmind"
+		Race.ORCS:
+			return "Warchief"
+		_:
+			return "High Sovereign"
+
+
+func _spawn_sovereign_for_kingdom(k: Dictionary, cap_wp: Vector2, cid: int) -> Dictionary:
+	if k.is_empty() or not bool(k.get("alive", true)):
+		return {}
+	var kid: int = int(k["id"])
+	var race: int = int(k["race"])
+	var sov: Dictionary = _spawn_agent(kid, cid, race, "king", cap_wp + Vector2(0.0, 10.0), true, false)
+	if sov.is_empty():
+		return {}
+	sov["name"] = str(k.get("leader", sov.get("name", "Sovereign")))
+	sov["title"] = _sovereign_title_for_race(race)
+	sov["vocation"] = "Sovereign"
+	sov["mood"] = "Inspired"
+	sov["goal"] = "GOVERN"
+	sov["goal_label"] = "Governing %s" % str(k.get("name", "Realm"))
+	var deeds_arr: Array = sov.get("deeds", []) as Array
+	deeds_arr.append("Crowned Ruler of %s" % str(k.get("name", "Realm")))
+	k["sovereign_id"] = int(sov["id"])
+	return sov
+
+
+func _ensure_kingdom_sovereigns() -> void:
+	var live_kings: Dictionary = {}
+	for a: Dictionary in agents:
+		if float(a.get("hp", 0.0)) > 0.0 and str(a.get("role", "")) == "king":
+			live_kings[int(a["kingdom_id"])] = int(a["id"])
+	for k: Dictionary in kingdoms:
+		if not bool(k.get("alive", false)):
+			continue
+		weather_creed.ensure_kingdom_defaults(k)
+		var kid: int = int(k["id"])
+		if live_kings.has(kid):
+			k["sovereign_id"] = int(live_kings[kid])
+			continue
+		var cap_id: int = int(k.get("capital_id", -1))
+		var cap_c: Dictionary = get_city(cap_id)
+		if cap_c.is_empty():
+			cap_c = _find_kingdom_capital(kid)
+		if not cap_c.is_empty():
+			var ct: Vector2i = cap_c["tile"] as Vector2i
+			_spawn_sovereign_for_kingdom(k, world.tile_to_world(ct.x, ct.y), int(cap_c["id"]))
 
 
 func _pick_city_spec(tile: Vector2i, race: int, is_capital: bool) -> String:
@@ -1032,22 +1105,40 @@ func _create_city(kingdom_id: int, tile: Vector2i, is_capital: bool) -> Dictiona
 		"under_siege": false,
 		"siege_timer": 0.0,
 		"siege_flash": 0.0,
+		"garrison_cd": 0.0,
+		"muster_cd": 0.0,
 	}
 	cities.append(c)
 	city_map[cid] = c
 	_claim_disk(kingdom_id, tile.x, tile.y, 14)
-	_place_city_building(c, tile, true)
+	# Ring 0: Keep + clear 2-tile central plaza apron
+	for pdy in range(-2, 3):
+		for pdx in range(-2, 3):
+			var ptx: int = tile.x + pdx
+			var pty: int = tile.y + pdy
+			if world.in_bounds(ptx, pty):
+				world.prop_grid[pty * world.map_w + ptx] = 0
+	_place_city_building(c, tile, true, "civic")
 	var k: Dictionary = get_kingdom(kingdom_id)
 	var rk: int = _race_road_kind(int(k["race"])) if not k.is_empty() else 5
 	var bstyle: String = _race_bridge_style(int(k["race"])) if not k.is_empty() else "wood"
-	# Generous starter district yard (scaled cleanly with map_size)
-	var dx_off: int = maxi(6, int(round(10.0 * _size_scale())))
-	var dy_off: int = maxi(3, int(round(4.0 * _size_scale())))
-	for off: Vector2i in [Vector2i(-dx_off, -dy_off), Vector2i(dx_off, -dy_off)]:
+	# Ring 1: Coherent Civic/Market flank flanking the central plaza (4-6 tiles from Keep)
+	var ring1_d: int = clampi(int(round(5.0 * _size_scale())), 4, 6)
+	var ring1_offsets: Array[Vector2i] = [
+		Vector2i(-ring1_d, -2),
+		Vector2i(ring1_d, -2),
+		Vector2i(0, ring1_d),
+	]
+	var placed_r1: int = 0
+	for off: Vector2i in ring1_offsets:
+		if placed_r1 >= 2:
+			break
 		var bt: Vector2i = tile + off
-		if _is_passable_land(bt.x, bt.y):
-			if _place_city_building(c, bt, false):
-				var anchor_t: Vector2i = _find_nearest_road_tile(bt, 18)
+		if _is_passable_land(bt.x, bt.y) and _is_tile_clear_of_buildings(bt.x, bt.y, 3.5):
+			var dcat: String = "civic" if placed_r1 == 0 else "residential"
+			if _place_city_building(c, bt, false, dcat):
+				placed_r1 += 1
+				var anchor_t: Vector2i = _find_nearest_road_tile(bt, 14)
 				if anchor_t.x < 0 or anchor_t == bt:
 					anchor_t = tile
 				_pave_road_line(anchor_t, bt, rk, bstyle)
@@ -1074,7 +1165,7 @@ func _claim_disk(kingdom_id: int, cx: int, cy: int, rad: int) -> void:
 				minimap_dirty = true
 
 
-func _place_city_building(c: Dictionary, tile: Vector2i, is_center: bool) -> bool:
+func _place_city_building(c: Dictionary, tile: Vector2i, is_center: bool, district_cat: String = "") -> bool:
 	if buildings.size() >= _max_buildings_for_size() or not world.in_bounds(tile.x, tile.y):
 		return false
 	var k: Dictionary = get_kingdom(int(c["kingdom_id"]))
@@ -1088,14 +1179,16 @@ func _place_city_building(c: Dictionary, tile: Vector2i, is_center: bool) -> boo
 		sprite_name = str(CENTER_BUILDING_BY_RACE.get(race, "v9_hum_keep.png"))
 	else:
 		var bm: int = world.get_biome(tile.x, tile.y)
-		if BIOME_BUILDING_OVERRIDES.has(bm) and rng.randf() < 0.40:
+		if BIOME_BUILDING_OVERRIDES.has(bm) and rng.randf() < 0.36:
 			var bpool: Array = BIOME_BUILDING_OVERRIDES[bm] as Array
 			if not bpool.is_empty():
 				sprite_name = str(bpool[rng.randi() % bpool.size()])
 				used_biome_override = true
-		elif (race == Race.HUMANS or race == Race.IRONKIN or race == Race.SYLVAN or race == Race.ASHVEIL) and rng.randf() < 0.42:
+		elif (race == Race.HUMANS or race == Race.IRONKIN or race == Race.SYLVAN or race == Race.ASHVEIL) and rng.randf() < 0.50:
 			var c_tier: int = int(c.get("tier", 0))
-			var v153_cat: String = "civic" if (c_tier >= 2 and rng.randf() < 0.45) else ("workshop" if (c_tier >= 1 and rng.randf() < 0.65) else "residential")
+			var v153_cat: String = district_cat
+			if v153_cat.is_empty() or (v153_cat != "civic" and v153_cat != "workshop" and v153_cat != "residential"):
+				v153_cat = "civic" if (c_tier >= 2 and rng.randf() < 0.40) else ("workshop" if (c_tier >= 1 and rng.randf() < 0.55) else "residential")
 			var v153_pool: Array[String] = atlas.get_v153_building_pool(v153_cat)
 			if v153_pool.is_empty():
 				v153_pool = atlas.get_v153_building_pool("workshop")
@@ -1124,6 +1217,7 @@ func _place_city_building(c: Dictionary, tile: Vector2i, is_center: bool) -> boo
 		"sprite": sprite_name,
 		"tex_ref": tex_ref,
 		"is_center": is_center,
+		"district": district_cat if not district_cat.is_empty() else ("center" if is_center else "residential"),
 		"is_fire": is_center and rng.randf() < 0.85,
 	}
 	buildings.append(b)
@@ -1131,9 +1225,74 @@ func _place_city_building(c: Dictionary, tile: Vector2i, is_center: bool) -> boo
 	if ci >= 0 and ci < chunk_buildings.size():
 		(chunk_buildings[ci] as Array).append(b)
 	_next_bld_id += 1
-	if world.in_bounds(tile.x, tile.y):
-		world.prop_grid[tile.y * world.map_w + tile.x] = 0
+	# Clear prop_grid in a 1-tile apron around every placed building so foliage never clips structures!
+	for ady in range(-1, 2):
+		for adx in range(-1, 2):
+			var ax: int = tile.x + adx
+			var ay: int = tile.y + ady
+			if world.in_bounds(ax, ay):
+				world.prop_grid[ay * world.map_w + ax] = 0
 	return true
+
+
+func _pick_district_building_site(c: Dictionary, race: int) -> Dictionary:
+	var cp: Vector2i = c["tile"] as Vector2i
+	var cid: int = int(c["id"])
+	var city_blds: Array[Vector2i] = []
+	for b: Dictionary in buildings:
+		if int(b["city_id"]) == cid:
+			city_blds.append(b["tile"] as Vector2i)
+	var b_count: int = city_blds.size()
+	var d_cat: String = "civic"
+	var r_min: int = 3
+	var r_max: int = 6
+	if b_count <= 3:
+		# Ring 1: Civic / Market near the Keep plaza (3-6 tiles)
+		d_cat = "civic"
+		r_min = 3
+		r_max = 6
+	elif b_count <= 8:
+		# Ring 2: Clustered Residential Hamlets (6-11 tiles)
+		d_cat = "residential"
+		r_min = 6
+		r_max = 11
+	else:
+		# Ring 3: Workshops, Farms, Watchtowers & Shore Docks (10-15 tiles)
+		d_cat = "workshop"
+		r_min = 10
+		r_max = 15
+	var min_sp: float = 4.2 if d_cat == "residential" else maxf(5.0, 6.2 * _size_scale())
+	for _att in range(18):
+		var tx: int = 0
+		var ty: int = 0
+		if d_cat == "residential" and city_blds.size() >= 2 and rng.randf() < 0.65:
+			# Cluster near an existing non-center building to form organic hamlets
+			var anchor: Vector2i = city_blds[rng.randi_range(1, city_blds.size() - 1)]
+			var ang_h: float = rng.randf() * TAU
+			var dist_h: float = rng.randf_range(4.5, 6.5)
+			tx = anchor.x + int(round(cos(ang_h) * dist_h))
+			ty = anchor.y + int(round(sin(ang_h) * dist_h))
+		else:
+			var ang: float = rng.randf() * TAU
+			var rad_f: float = rng.randf_range(float(r_min), float(r_max))
+			tx = cp.x + int(round(cos(ang) * rad_f))
+			ty = cp.y + int(round(sin(ang) * rad_f))
+		if not world.in_bounds(tx, ty) or not _is_passable_land(tx, ty):
+			continue
+		var d_center: float = Vector2(float(tx - cp.x), float(ty - cp.y)).length()
+		if d_center < float(r_min) - 0.5 or d_center > float(r_max) + 2.0:
+			continue
+		if not _is_tile_clear_of_buildings(tx, ty, min_sp):
+			continue
+		var idx: int = ty * world.map_w + tx
+		if world.road_grid[idx] > 0:
+			continue
+		# Ring 3 coastal check: prefer shore-adjacent spot for Port cities
+		if d_cat == "workshop" and str(c.get("spec", "")) == "Port" and world.get_shore_mask(tx, ty) > 0:
+			return {"tile": Vector2i(tx, ty), "cat": "workshop"}
+		return {"tile": Vector2i(tx, ty), "cat": d_cat}
+	var _unused_race: int = race
+	return {}
 
 
 func _is_tile_clear_of_buildings(tx: int, ty: int, min_dist: float) -> bool:
@@ -1334,15 +1493,46 @@ func _spawn_agent(kingdom_id: int, city_id: int, race: int, role: String, wpos: 
 			return {}
 	var aid: int = _next_agent_id
 	_next_agent_id += 1
-	var max_hp: float = 120.0 if is_hero else (58.0 if role == "soldier" else 30.0)
-	var dmg: float = 19.0 if is_hero else (9.5 if role == "soldier" else 3.0)
-	var spd: float = 44.0 if is_hero else (38.0 if role == "soldier" else 28.0)
-	var lvl: int = 3 if is_hero else (2 if is_captain else 1)
+	var is_king: bool = (role == "king")
+	# v16.0.0 Longer readable World battles: ~1.8x-2.2x EHP on combat roles
+	var max_hp: float = 285.0 if is_king else (225.0 if is_hero else (148.0 if (is_captain or role == "captain") else (108.0 if role == "soldier" else 42.0)))
+	var dmg: float = 26.0 if is_king else (21.0 if is_hero else (14.5 if (is_captain or role == "captain") else (11.0 if role == "soldier" else 3.5)))
+	var spd: float = 42.0 if is_king else (45.0 if is_hero else (40.0 if (is_captain or role == "captain") else (38.0 if role == "soldier" else 28.0)))
+	var lvl: int = 5 if is_king else (3 if is_hero else (2 if (is_captain or role == "captain") else 1))
+
+	# Cultural Doctrine inheritance flowing from Kingdom down to every subject!
+	var doc_id: String = ""
+	var k_ref: Dictionary = get_kingdom(kingdom_id)
+	if not k_ref.is_empty():
+		weather_creed.ensure_kingdom_defaults(k_ref)
+		doc_id = str(k_ref.get("doctrine_id", ""))
+	elif kingdom_id >= 0 or (role != "wildlife" and role != "farm"):
+		doc_id = _Doctrine.roll_doctrine_for_kingdom(race, aid * 13 + race * 7)
+	var cult_trait: Dictionary = {}
+	var doc_mods: Dictionary = {}
+	var cult_stat_mods: Dictionary = {}
+	var cult_vocs: Array = []
+	if not doc_id.is_empty() and role != "wildlife" and role != "farm":
+		var doc_d: Dictionary = _Doctrine.get_doctrine(doc_id)
+		doc_mods = doc_d.get("world_mods", {}) as Dictionary
+		var ct_full: Dictionary = _Doctrine.get_citizen_cultural_trait(doc_id)
+		cult_trait = {"id": str(ct_full["id"]), "label": str(ct_full["label"])}
+		cult_stat_mods = ct_full.get("stat_mods", {}) as Dictionary
+		cult_vocs = ct_full.get("vocation_bias", []) as Array
+		if is_king or is_hero or is_captain or role == "soldier" or role == "captain":
+			max_hp *= float(doc_mods.get("hp_mult", 1.0))
+			dmg *= float(doc_mods.get("dmg_mult", 1.0))
+			spd *= float(doc_mods.get("speed_mult", 1.0))
+		else:
+			max_hp *= float(cult_stat_mods.get("hp_mult", 1.0))
+			dmg *= float(cult_stat_mods.get("dmg_mult", 1.0))
+			spd *= float(cult_stat_mods.get("speed_mult", 1.0))
+
 	var clamped_pos := Vector2(
 		clampf(wpos.x, 8.0, float(world.world_w_px) - 8.0),
 		clampf(wpos.y, 8.0, float(world.world_h_px) - 8.0)
 	)
-	var sp_id: String = _pick_agent_species(race, role, is_hero, is_captain)
+	var sp_id: String = _pick_agent_species(race, role, is_hero or is_king, is_captain)
 	if sp_id != "swarm" and world != null:
 		var st_chk: Vector2i = world.world_to_tile(clamped_pos)
 		if not world.is_walkable(st_chk.x, st_chk.y):
@@ -1350,10 +1540,10 @@ func _spawn_agent(kingdom_id: int, city_id: int, race: int, role: String, wpos: 
 			if snapped.x >= 0.0:
 				clamped_pos = snapped
 	var npc_idx: int = -1
-	var traits: Array[String] = _roll_agent_traits(role, is_hero, is_captain)
-	var sc_mult: float = 1.06 if is_hero else (1.02 if is_captain else lerpf(0.94, 1.06, float(posmod(aid * 41 + 7, 100)) / 99.0))
-	var aura: String = _hero_aura_for_race(race) if is_hero else ""
-	var mood: String = "Content"
+	var traits: Array[String] = _roll_agent_traits(role, is_hero or is_king, is_captain)
+	var sc_mult: float = 1.14 if is_king else (1.06 if is_hero else (1.02 if is_captain else lerpf(0.94, 1.06, float(posmod(aid * 41 + 7, 100)) / 99.0)))
+	var aura: String = _hero_aura_for_race(race) if (is_hero or is_king) else ""
+	var mood: String = "Inspired" if is_king else "Content"
 	var deeds: Array[String] = []
 	for tk: String in traits:
 		match tk:
@@ -1394,19 +1584,28 @@ func _spawn_agent(kingdom_id: int, city_id: int, race: int, role: String, wpos: 
 				dmg *= 1.15
 				lvl = maxi(lvl, 2)
 				deeds.append("Veteran of Old Borders")
-	var voc: String = "Livestock" if role == "farm" else ("Wild Beast" if role == "wildlife" else VOCATIONS[posmod(aid * 19 + race * 5, VOCATIONS.size())])
-	var title: String = "Hero" if is_hero else ("Captain" if is_captain else ("Guard" if role == "soldier" else voc))
+	var voc: String = "Livestock" if role == "farm" else ("Wild Beast" if role == "wildlife" else ("Sovereign" if is_king else VOCATIONS[posmod(aid * 19 + race * 5, VOCATIONS.size())]))
+	if (role == "citizen" or role == "builder") and not cult_vocs.is_empty() and posmod(aid * 31 + 5, 100) < 62:
+		voc = str(cult_vocs[posmod(aid * 13, cult_vocs.size())])
+	var title: String = _sovereign_title_for_race(race) if is_king else ("Hero" if is_hero else ("Captain" if (is_captain or role == "captain") else ("Guard" if role == "soldier" else voc)))
 	var age: int = rng.randi_range(1, 6) if (role == "farm" or role == "wildlife") else (rng.randi_range(115, 420) if sp_id.begins_with("vamp") else rng.randi_range(16, 46))
+
+	# Unified 32-Fighter World Roster assignment for Kings, Heroes, Captains, and Boss Monsters
+	var arena_fid: String = _assign_arena_fighter_id(doc_id, role, is_hero, is_captain, sp_id, aid, race)
+
 	var a: Dictionary = {
 		"id": aid,
 		"kingdom_id": kingdom_id,
 		"city_id": city_id,
 		"race": race,
-		"role": role, # citizen, builder, soldier, hero, wildlife, farm
+		"role": role, # king, hero, captain, soldier, builder, citizen, wildlife, farm
 		"species": sp_id,
+		"arena_fighter_id": arena_fid,
+		"doctrine_id": doc_id,
+		"cultural_trait": cult_trait,
 		"npc_idx": npc_idx,
-		"is_hero": is_hero,
-		"is_captain": is_captain,
+		"is_hero": is_hero or is_king,
+		"is_captain": is_captain or role == "captain",
 		"name": _roll_agent_name(race, role, aid),
 		"epithet": _roll_agent_epithet(race, role, aid),
 		"title": title,
@@ -1419,7 +1618,7 @@ func _spawn_agent(kingdom_id: int, city_id: int, race: int, role: String, wpos: 
 		"scale_mult": clampf(sc_mult, 0.80, 1.32),
 		"aura": aura,
 		"passive_timer": rng.randf() * 2.5,
-		"anim_state": "idle", # idle | walk | attack | pray
+		"anim_state": "idle", # idle | walk | attack | pray | swim
 		"atk_timer": 0.0,
 		"pos": clamped_pos,
 		"prev_pos": clamped_pos,
@@ -1432,15 +1631,36 @@ func _spawn_agent(kingdom_id: int, city_id: int, race: int, role: String, wpos: 
 		"cooldown": 0.0,
 		"combat_target_id": -1,
 		"think_timer": rng.randf() * 1.6,
+		"water_recover_t": 0.0,
+		"tick_gen": _sim_tick_counter,
 		"level": lvl,
 		"xp": 0,
-		"gear_tier": 2 if is_hero else (1 if (is_captain or role == "soldier") else 0),
+		"gear_tier": 3 if is_king else (2 if is_hero else (1 if (is_captain or role == "soldier" or role == "captain") else 0)),
 		"kills": 0,
 		"flash": 0.0,
 	}
-	_init_agent_rpg_brain(a, traits, role, race, is_hero, is_captain, sp_id, aid)
+	_init_agent_rpg_brain(a, traits, role, race, is_hero or is_king, is_captain, sp_id, aid)
+	if not cult_stat_mods.is_empty():
+		var st_d: Dictionary = a["stats"] as Dictionary
+		st_d["str"] = clampi(int(st_d.get("str", 10)) + int(cult_stat_mods.get("str_bonus", 0)), 3, 40)
+		st_d["agi"] = clampi(int(st_d.get("agi", 10)) + int(cult_stat_mods.get("agi_bonus", 0)), 3, 40)
+		st_d["vit"] = clampi(int(st_d.get("vit", 10)) + int(cult_stat_mods.get("vit_bonus", 0)), 3, 40)
+		st_d["int"] = clampi(int(st_d.get("int", 10)) + int(cult_stat_mods.get("wis_bonus", 0)), 3, 40)
 	agents.append(a)
 	return a
+
+
+func _assign_arena_fighter_id(doc_id: String, role: String, is_hero: bool, is_captain: bool, sp_id: String, aid: int, race: int) -> String:
+	var is_boss_sp: bool = (sp_id == "apex_alpha" or sp_id == "armored_ape")
+	if role == "king":
+		return _Doctrine.pick_doctrine_fighter(doc_id, "king", "", aid, race)
+	if is_boss_sp:
+		return _Doctrine.pick_doctrine_fighter("blight_dominion" if doc_id.is_empty() else doc_id, "boss", "colossus", aid, race)
+	if is_hero or role == "hero":
+		return _Doctrine.pick_doctrine_fighter(doc_id, "hero", "", aid, race)
+	if is_captain or role == "captain":
+		return _Doctrine.pick_doctrine_fighter(doc_id, "captain", "", aid, race)
+	return ""
 
 
 func _pick_weapon_for_agent(race: int, role: String, is_hero: bool, sp_id: String, seed_id: int) -> String:
@@ -1623,6 +1843,29 @@ func _ensure_agent_brain_fields(ad: Dictionary) -> void:
 		ad["id"] = aid
 	if not ad.has("last_tick_t"):
 		ad["last_tick_t"] = total_sim_time
+	if not ad.has("tick_gen"):
+		ad["tick_gen"] = 0
+	if not ad.has("water_recover_t"):
+		ad["water_recover_t"] = 0.0
+	# v16.0.0 Doctrine cultural trait & 32-fighter world roster backfill (v7 save-compatible!)
+	var k_id_b: int = int(ad.get("kingdom_id", -1))
+	var doc_b: String = str(ad.get("doctrine_id", ""))
+	if doc_b.is_empty() and k_id_b >= 0:
+		var k_b: Dictionary = get_kingdom(k_id_b)
+		if not k_b.is_empty():
+			weather_creed.ensure_kingdom_defaults(k_b)
+			doc_b = str(k_b.get("doctrine_id", ""))
+	if doc_b.is_empty() and role != "wildlife" and role != "farm":
+		doc_b = _Doctrine.roll_doctrine_for_kingdom(race, aid * 13 + race * 7)
+	ad["doctrine_id"] = doc_b
+	if not ad.has("cultural_trait") or not (ad["cultural_trait"] is Dictionary) or (ad["cultural_trait"] as Dictionary).is_empty():
+		if not doc_b.is_empty() and role != "wildlife" and role != "farm":
+			var ct_b: Dictionary = _Doctrine.get_citizen_cultural_trait(doc_b)
+			ad["cultural_trait"] = {"id": str(ct_b["id"]), "label": str(ct_b["label"])}
+		else:
+			ad["cultural_trait"] = {}
+	if not ad.has("arena_fighter_id") or str(ad.get("arena_fighter_id", "")).is_empty():
+		ad["arena_fighter_id"] = _assign_arena_fighter_id(doc_b, role, is_hero, is_cap, sp_id, aid, race)
 
 
 func _pick_agent_species(race: int, role: String, is_hero: bool, is_captain: bool) -> String:
@@ -1859,6 +2102,110 @@ func step_budgeted(dt: float, speed_mult: float = 1.0, fixed_dt: float = 0.1) ->
 	return steps_done
 
 
+func get_sim_alpha(fixed_dt: float = 0.1) -> float:
+	return clampf(_sim_frame_accum / maxf(fixed_dt, 0.001), 0.0, 1.0)
+
+
+func get_kingdom_politics(kid: int) -> Dictionary:
+	var k: Dictionary = get_kingdom(kid)
+	if k.is_empty():
+		return {
+			"doctrine_id": "iron_bulwark",
+			"doctrine_name": "Iron Bulwark",
+			"doctrine_summary": _Doctrine.get_doctrine_summary("iron_bulwark"),
+			"stability": 50.0,
+			"loyalty": 50.0,
+			"sovereign_name": "None",
+			"sovereign_id": -1,
+			"hero_count": 0,
+			"captain_count": 0,
+			"soldier_count": 0,
+			"citizen_count": 0,
+			"council_mood": "Steady",
+		}
+	weather_creed.ensure_kingdom_defaults(k)
+	var doc_id: String = str(k.get("doctrine_id", "iron_bulwark"))
+	var doc_name: String = str(k.get("doctrine_name", "Iron Bulwark"))
+	var sov_id: int = int(k.get("sovereign_id", -1))
+	var sov_name: String = str(k.get("leader", "Sovereign"))
+	var hero_cnt: int = 0
+	var cap_cnt: int = 0
+	var sol_cnt: int = 0
+	var cit_cnt: int = 0
+	for a: Dictionary in agents:
+		if int(a["kingdom_id"]) != kid or float(a["hp"]) <= 0.0:
+			continue
+		var r: String = str(a["role"])
+		if r == "king":
+			sov_id = int(a["id"])
+			sov_name = str(a.get("name", sov_name))
+		elif bool(a.get("is_hero", false)) or r == "hero":
+			hero_cnt += 1
+		elif bool(a.get("is_captain", false)) or r == "captain":
+			cap_cnt += 1
+		elif r == "soldier":
+			sol_cnt += 1
+		elif r == "citizen" or r == "builder":
+			cit_cnt += 1
+	return {
+		"doctrine_id": doc_id,
+		"doctrine_name": doc_name,
+		"doctrine_summary": _Doctrine.get_doctrine_summary(doc_id),
+		"stability": float(k.get("stability", 72.0)),
+		"loyalty": float(k.get("loyalty", 78.0)),
+		"sovereign_name": sov_name,
+		"sovereign_id": sov_id,
+		"hero_count": hero_cnt,
+		"captain_count": cap_cnt,
+		"soldier_count": sol_cnt,
+		"citizen_count": cit_cnt,
+		"council_mood": str(k.get("council_mood", "Steady")),
+	}
+
+
+func get_war_front_pos(kid_a: int, kid_b: int) -> Vector2:
+	# 1) Prefer any besieged city belonging to either belligerent
+	for c: Dictionary in cities:
+		var ckid: int = int(c["kingdom_id"])
+		if (ckid == kid_a or ckid == kid_b) and bool(c.get("under_siege", false)):
+			var ct: Vector2i = c["tile"] as Vector2i
+			return world.tile_to_world(ct.x, ct.y)
+	# 2) Active combat cluster between the two kingdoms
+	for a: Dictionary in agents:
+		if float(a["hp"]) <= 0.0:
+			continue
+		var akid: int = int(a["kingdom_id"])
+		if akid != kid_a and akid != kid_b:
+			continue
+		var tid: int = int(a.get("combat_target_id", -1))
+		if tid >= 0:
+			var foe: Dictionary = get_agent_by_id(tid)
+			if not foe.is_empty():
+				var fkid: int = int(foe["kingdom_id"])
+				if (akid == kid_a and fkid == kid_b) or (akid == kid_b and fkid == kid_a):
+					return ((a["pos"] as Vector2) + (foe["pos"] as Vector2)) * 0.5
+	# 3) Closest city pair midpoint (border front), falling back to capital midpoint
+	var best_d2: float = 1e20
+	var best_mid: Vector2 = Vector2(-1.0, -1.0)
+	for ca: Dictionary in cities:
+		if int(ca["kingdom_id"]) != kid_a:
+			continue
+		var pa: Vector2 = world.tile_to_world((ca["tile"] as Vector2i).x, (ca["tile"] as Vector2i).y)
+		for cb: Dictionary in cities:
+			if int(cb["kingdom_id"]) != kid_b:
+				continue
+			var pb: Vector2 = world.tile_to_world((cb["tile"] as Vector2i).x, (cb["tile"] as Vector2i).y)
+			var d2: float = pa.distance_squared_to(pb)
+			if d2 < best_d2:
+				best_d2 = d2
+				best_mid = (pa + pb) * 0.5
+	if best_mid.x >= 0.0:
+		return best_mid
+	var cap_a: Vector2 = capital_pos_map.get(kid_a, _world_center()) as Vector2
+	var cap_b: Vector2 = capital_pos_map.get(kid_b, _world_center()) as Vector2
+	return (cap_a + cap_b) * 0.5
+
+
 func get_swimming_agent_count() -> int:
 	var cnt: int = 0
 	for a: Dictionary in agents:
@@ -1907,6 +2254,12 @@ func _step_fast_internal(dt: float, is_fast: bool) -> void:
 		var sf: float = float(c.get("siege_flash", 0.0))
 		if sf > 0.0:
 			c["siege_flash"] = maxf(0.0, sf - dt * 1.4)
+		var gcd: float = float(c.get("garrison_cd", 0.0))
+		if gcd > 0.0:
+			c["garrison_cd"] = maxf(0.0, gcd - dt)
+		var mcd: float = float(c.get("muster_cd", 0.0))
+		if mcd > 0.0:
+			c["muster_cd"] = maxf(0.0, mcd - dt)
 
 	# Stagger heavy systems across tick buckets so economy, diplomacy, and road pruning never spike on the same tick!
 	var did_heavy_tick: bool = false
@@ -2005,10 +2358,11 @@ func _on_new_year() -> void:
 	for ek: String in expired_tr:
 		truce_years.erase(ek)
 
-	# Dynasty aging, succession, stability & war exhaustion across living empires!
+	# Dynasty aging, succession, stability, loyalty & war exhaustion across living empires!
 	for k: Dictionary in kingdoms:
 		if not bool(k["alive"]):
 			continue
+		weather_creed.ensure_kingdom_defaults(k)
 		var kid: int = int(k["id"])
 		var race: int = int(k["race"])
 		k["ruler_reign"] = int(k.get("ruler_reign", 0)) + 1
@@ -2021,12 +2375,67 @@ func _on_new_year() -> void:
 		var exh: float = float(k.get("war_exhaustion", 0.0))
 		exh = clampf(exh + (float(at_war_cnt) * 6.5 if at_war_cnt > 0 else -8.0), 0.0, 100.0)
 		k["war_exhaustion"] = exh
+		var doc_id_y: String = str(k.get("doctrine_id", "iron_bulwark"))
+		var doc_mods_y: Dictionary = _Doctrine.get_doctrine(doc_id_y).get("world_mods", {}) as Dictionary
+		var doc_stab_tick: float = float(doc_mods_y.get("stability_bonus", 0.0)) * 0.18
 		var stab: float = float(k.get("stability", 78.0))
 		var food_ok: float = 2.0 if float(k["food"]) > 30.0 else -6.0
-		var war_pen: float = -float(at_war_cnt) * 2.8 - exh * 0.04
-		stab = clampf(stab + food_ok + war_pen + (1.5 if at_war_cnt == 0 else 0.0), 5.0, 100.0)
+		var war_pen: float = -float(at_war_cnt) * 2.6 - exh * 0.04
+		var sov_alive: bool = int(k.get("sovereign_id", -1)) >= 0 and not get_agent_by_id(int(k.get("sovereign_id", -1))).is_empty()
+		var sov_bonus: float = 1.0 if sov_alive else -3.0
+		stab = clampf(stab + food_ok + war_pen + doc_stab_tick + sov_bonus + (1.5 if at_war_cnt == 0 else 0.0), 5.0, 100.0)
 		k["stability"] = stab
-		# Ruler succession for mortal races
+		var loy: float = float(k.get("loyalty", 78.0))
+		var loy_target: float = clampf(stab * 0.72 + (24.0 if at_war_cnt == 0 else 10.0) + (6.0 if sov_alive else -10.0), 10.0, 100.0)
+		loy = clampf(lerpf(loy, loy_target, 0.25), 5.0, 100.0)
+		k["loyalty"] = loy
+		if stab >= 75.0:
+			k["council_mood"] = "Unified"
+		elif stab >= 48.0:
+			k["council_mood"] = "Steady"
+		elif stab >= 26.0:
+			k["council_mood"] = "Restless"
+		else:
+			k["council_mood"] = "Fractured"
+		# Noble Succession Crisis / Rebellion or Council Reform if stability < 22 and >= 3 cities
+		if stab < 22.0:
+			var k_cities: Array[Dictionary] = []
+			for kc: Dictionary in cities:
+				if int(kc["kingdom_id"]) == kid:
+					k_cities.append(kc)
+			if k_cities.size() >= 3:
+				var rebel_c: Dictionary = {}
+				for kc2: Dictionary in k_cities:
+					if not bool(kc2.get("is_capital", false)):
+						rebel_c = kc2
+						break
+				if not rebel_c.is_empty() and kingdoms.size() < _max_kingdoms_for_size():
+					var rct: Vector2i = rebel_c["tile"] as Vector2i
+					var rwp: Vector2 = world.tile_to_world(rct.x, rct.y)
+					var rcol := Color(rng.randf_range(0.32, 0.96), rng.randf_range(0.32, 0.96), rng.randf_range(0.32, 0.96))
+					var rk_reb: Dictionary = _create_kingdom("House " + str(rebel_c["name"]), race, rcol)
+					var nkid_r: int = int(rk_reb["id"])
+					rebel_c["kingdom_id"] = nkid_r
+					rebel_c["is_capital"] = true
+					rebel_c["spec"] = "Capital"
+					rk_reb["capital_id"] = int(rebel_c["id"])
+					capital_pos_map[nkid_r] = rwp
+					_claim_rebel_territory(rebel_c, kid, nkid_r)
+					_spawn_sovereign_for_kingdom(rk_reb, rwp, int(rebel_c["id"]))
+					set_relation(nkid_r, kid, Relation.WAR)
+					k["stability"] = 52.0
+					k["loyalty"] = 58.0
+					k["council_mood"] = "Steady"
+					_log("Y%d: Succession Crisis! %s seceded from %s!" % [year, str(rebel_c["name"]), str(k["name"])], rcol, rwp, "flame")
+					sound_cue.emit("alert")
+				else:
+					k["stability"] = 50.0
+					k["loyalty"] = 60.0
+					k["council_mood"] = "Steady"
+					k["temperament"] = RULER_TEMPERAMENTS[rng.randi() % RULER_TEMPERAMENTS.size()]
+					var kp_ref: Vector2 = capital_pos_map.get(kid, _world_center()) as Vector2
+					_log("Y%d: Council Reform steadied %s under %s." % [year, str(k["name"]), str(k["leader"])], k["color"] as Color, kp_ref, "scroll")
+		# Ruler succession for mortal races (syncs with physical Sovereign agent!)
 		if race != Race.ASHVEIL and int(k["ruler_age"]) >= rng.randi_range(68, 88):
 			var old_r: String = str(k["leader"])
 			var new_r: String = _roll_agent_name(race, "hero", kid * 31 + year)
@@ -2034,7 +2443,12 @@ func _on_new_year() -> void:
 			k["ruler_age"] = rng.randi_range(20, 34)
 			k["ruler_reign"] = 0
 			k["temperament"] = RULER_TEMPERAMENTS[rng.randi() % RULER_TEMPERAMENTS.size()]
-			k["stability"] = clampf(stab - 6.0, 10.0, 100.0)
+			k["stability"] = clampf(float(k["stability"]) - 6.0, 10.0, 100.0)
+			var cur_sov: Dictionary = get_agent_by_id(int(k.get("sovereign_id", -1)))
+			if not cur_sov.is_empty():
+				cur_sov["name"] = new_r
+				cur_sov["age"] = int(k["ruler_age"])
+				cur_sov["hp"] = cur_sov["max_hp"]
 			var kp: Vector2 = capital_pos_map.get(kid, _world_center()) as Vector2
 			_log("Y%d: %s succeeded %s (%s, %s)." % [year, new_r, old_r, str(k["dynasty"]), str(k["temperament"])], k["color"] as Color, kp, "crown")
 
@@ -2226,9 +2640,15 @@ func _tick_cities_and_expansion() -> void:
 						minimap_dirty = true
 						_log("Y%d: %s grew into a %s (%s)!" % [year, str(c["name"]), CITY_TIERS[new_tier], str(k["name"])], k["color"] as Color, world.tile_to_world(cp.x, cp.y), "crown")
 						sound_cue.emit("upgrade")
+				var doc_id_sp: String = str(k.get("doctrine_id", "iron_bulwark"))
+				var doc_hmult: float = float(_Doctrine.get_doctrine(doc_id_sp).get("world_mods", {}).get("hero_chance_mult", 1.0))
 				var role: String = "soldier" if rng.randf() < 0.45 else ("builder" if rng.randf() < 0.16 else "citizen")
 				var off := Vector2(rng.randf_range(-24.0, 24.0), rng.randf_range(-24.0, 24.0))
-				_spawn_agent(kid, int(c["id"]), race, role, world.tile_to_world(cp.x, cp.y) + off, false, role == "soldier" and rng.randf() < 0.16)
+				var roll_hero: bool = (role == "soldier" and int(c["tier"]) >= 2 and rng.randf() < clampf(0.055 * doc_hmult, 0.02, 0.18))
+				var roll_cap: bool = (not roll_hero and role == "soldier" and rng.randf() < clampf(0.16 * doc_hmult, 0.10, 0.34))
+				if roll_hero:
+					role = "hero"
+				_spawn_agent(kid, int(c["id"]), race, role, world.tile_to_world(cp.x, cp.y) + off, roll_hero, roll_cap)
 
 		c["expand_timer"] = float(c["expand_timer"]) + 1.0
 		if float(c["expand_timer"]) >= 2.2:
@@ -2243,20 +2663,22 @@ func _tick_cities_and_expansion() -> void:
 						world.owner_grid[idx] = kid
 						border_dirty = true
 						minimap_dirty = true
-					# Proportionate spacing scaled to map_size
-					var bld_min_sp: float = maxf(7.0, 10.0 * _size_scale())
-					if float(k["wood"]) >= 16.0 and rng.randf() < 0.46 and _is_passable_land(tx, ty) and _is_tile_clear_of_buildings(tx, ty, bld_min_sp):
-						var bt_new := Vector2i(tx, ty)
-						if _place_city_building(c, bt_new, false):
-							k["wood"] = float(k["wood"]) - 14.0
-							if _road_astar_budget_tick > 0 and (_agent_slice_deadline_usec <= 0 or Time.get_ticks_usec() < _agent_slice_deadline_usec - 2500):
-								_road_astar_budget_tick -= 1
-								var r_anchor: Vector2i = _find_nearest_road_tile(bt_new, 18)
-								if r_anchor.x < 0 or r_anchor == bt_new:
-									r_anchor = cp
-								_pave_road_line(r_anchor, bt_new, _race_road_kind(race), _race_bridge_style(race))
 				elif world.get_biome(tx, ty) == RealmWorldGen.Biome.RIVER and rng.randf() < 0.42:
 					world.try_build_bridge(tx, ty, _race_bridge_style(race))
+			# Coherent Ring 1 / Ring 2 / Ring 3 urban district building growth!
+			if float(k["wood"]) >= 16.0 and rng.randf() < 0.46:
+				var site_d: Dictionary = _pick_district_building_site(c, race)
+				if not site_d.is_empty():
+					var bt_new: Vector2i = site_d["tile"] as Vector2i
+					var d_cat: String = str(site_d.get("cat", "residential"))
+					if _place_city_building(c, bt_new, false, d_cat):
+						k["wood"] = float(k["wood"]) - 14.0
+						if _road_astar_budget_tick > 0 and (_agent_slice_deadline_usec <= 0 or Time.get_ticks_usec() < _agent_slice_deadline_usec - 2500):
+							_road_astar_budget_tick -= 1
+							var r_anchor: Vector2i = _find_nearest_road_tile(bt_new, 18)
+							if r_anchor.x < 0 or r_anchor == bt_new:
+								r_anchor = cp
+							_pave_road_line(r_anchor, bt_new, _race_road_kind(race), _race_bridge_style(race))
 
 		var max_c_now: int = _max_cities_for_size()
 		var pop_req: int = 28 if world.map_w <= 400 else (24 if world.map_w <= 544 else 20)
@@ -3838,7 +4260,8 @@ func _rebuild_tree_accents() -> void:
 	var sc: float = _size_scale()
 	var max_accents: int = maxi(18, int(round(44.0 * sc)))
 	var margin: int = maxi(12, int(round(20.0 * sc)))
-	for att in range(600):
+	# Cluster macro great-trees near existing forest groves (2-4 per copse) for natural composition!
+	for att in range(280):
 		if tree_accents.size() >= max_accents:
 			break
 		var tx: int = arng.randi_range(margin, mw - margin - 1)
@@ -3847,16 +4270,43 @@ func _rebuild_tree_accents() -> void:
 		var bm: int = world.biomes[idx]
 		if bm != RealmWorldGen.Biome.GRASSLAND and bm != RealmWorldGen.Biome.HIGHLAND and bm != RealmWorldGen.Biome.SAVANNA and bm != RealmWorldGen.Biome.RAINFOREST:
 			continue
+		# Prefer grove anchors that already have natural tree props nearby
+		if world.prop_grid[idx] == 0 and arng.randf() < 0.65:
+			continue
 		if world.road_grid[idx] > 0 or not _is_tile_clear_of_buildings(tx, ty, 6.0):
 			continue
 		var is_autumn: bool = (bm == RealmWorldGen.Biome.SAVANNA or bm == RealmWorldGen.Biome.HIGHLAND or (bm == RealmWorldGen.Biome.GRASSLAND and (att % 3 == 0)))
-		var tkey: String = V15_MACRO_AUTUMN_TREE_KEY if is_autumn else V15_MACRO_TREE_KEYS[att % V15_MACRO_TREE_KEYS.size()]
-		tree_accents.append({
-			"pos": world.tile_to_world(tx, ty),
-			"key": tkey,
-			"is_autumn": is_autumn,
-			"biome": bm,
-		})
+		var cluster_cnt: int = arng.randi_range(2, 4)
+		for ci in range(cluster_cnt):
+			if tree_accents.size() >= max_accents:
+				break
+			var cx_t: int = tx + (0 if ci == 0 else arng.randi_range(-4, 4))
+			var cy_t: int = ty + (0 if ci == 0 else arng.randi_range(-3, 3))
+			if not world.in_bounds(cx_t, cy_t) or not world.is_land(cx_t, cy_t):
+				continue
+			var cidx: int = cy_t * mw + cx_t
+			if world.road_grid[cidx] > 0 or not _is_tile_clear_of_buildings(cx_t, cy_t, 6.0):
+				continue
+			var tkey: String = V15_MACRO_AUTUMN_TREE_KEY if is_autumn else V15_MACRO_TREE_KEYS[(att + ci) % V15_MACRO_TREE_KEYS.size()]
+			tree_accents.append({
+				"pos": world.tile_to_world(cx_t, cy_t),
+				"key": tkey,
+				"is_autumn": is_autumn,
+				"biome": world.biomes[cidx],
+			})
+
+
+func _estimate_kingdom_power(kid: int) -> float:
+	var k: Dictionary = get_kingdom(kid)
+	if k.is_empty() or not bool(k.get("alive", false)):
+		return 1.0
+	var c_cnt: int = 0
+	var pop_sum: int = 0
+	for c: Dictionary in cities:
+		if int(c["kingdom_id"]) == kid:
+			c_cnt += 1
+			pop_sum += int(c.get("pop", 6))
+	return maxf(10.0, float(c_cnt) * 28.0 + float(pop_sum) * 1.4 + float(int(k.get("tech", 0))) * 22.0)
 
 
 func _tick_diplomacy() -> void:
@@ -3877,21 +4327,34 @@ func _tick_diplomacy() -> void:
 	var rel: int = get_relation(ida, idb)
 	var is_blight: bool = int(a["race"]) == Race.BLIGHT or int(b["race"]) == Race.BLIGHT
 	var pos_a: Vector2 = capital_pos_map.get(ida, _world_center()) as Vector2
+	var pos_b: Vector2 = capital_pos_map.get(idb, _world_center()) as Vector2
 	var r: float = rng.randf()
 	var tkey: String = "%d_%d" % [mini(ida, idb), maxi(ida, idb)]
 	var has_truce: bool = truce_years.has(tkey)
 	var arch_a: String = str(a.get("archetype", ""))
 	var temp_a: String = str(a.get("temperament", ""))
 	var exh_max: float = maxf(float(a.get("war_exhaustion", 0.0)), float(b.get("war_exhaustion", 0.0)))
+	var doc_a: String = str(a.get("doctrine_id", "iron_bulwark"))
+	var doc_mods_a: Dictionary = _Doctrine.get_doctrine(doc_a).get("world_mods", {}) as Dictionary
+	var doc_war_bias: float = float(doc_mods_a.get("war_bias", 0.0))
+	var doc_trade_bias: float = float(doc_mods_a.get("trade_bias", 0.0))
+
+	# Relative power ratio & proximity awareness (weak empires avoid suicidal wars!)
+	var pow_a: float = _estimate_kingdom_power(ida)
+	var pow_b: float = _estimate_kingdom_power(idb)
+	var power_ratio: float = pow_a / maxf(pow_b, 1.0)
+	var cap_dist: float = pos_a.distance_to(pos_b)
+	var prox_mult: float = 1.35 if cap_dist < 1400.0 else (0.70 if cap_dist > 2600.0 else 1.0)
+	var suicidal_deter: float = 0.25 if (power_ratio < 0.55 and doc_a != "ashen_horde" and doc_a != "blight_dominion") else (1.25 if power_ratio > 1.35 else 1.0)
 
 	var war_cap: int = maxi(3, alive_k.size() / 2)
 	var at_war_now: int = active_wars.size()
 
 	if is_blight:
-		if rel != Relation.WAR and not has_truce and at_war_now < war_cap + 1 and r < 0.35:
+		if rel != Relation.WAR and not has_truce and at_war_now < war_cap + 1 and r < clampf(0.32 * prox_mult, 0.14, 0.48):
 			set_relation(ida, idb, Relation.WAR)
 			_log("Y%d: %s marched against %s!" % [year, str(a["name"]), str(b["name"])], Color(0.96, 0.34, 0.30), pos_a, "flame")
-			sound_cue.emit("dusk")
+			sound_cue.emit("alert")
 		elif rel == Relation.WAR and exh_max >= 55.0 and r < 0.28:
 			set_relation(ida, idb, Relation.TRUCE)
 			truce_years[tkey] = rng.randi_range(4, 7)
@@ -3903,8 +4366,10 @@ func _tick_diplomacy() -> void:
 	var era_war_mult: float = float(weather_creed.get_era_modifiers(era_name).get("war_chance", 1.0))
 	match rel:
 		Relation.NEUTRAL:
-			var trade_p: float = 0.38 if (arch_a == "Mercantile" or temp_a == "Merchant" or temp_a == "Scholar") else 0.28
-			var war_p: float = (0.14 if (arch_a == "Expansionist" or arch_a == "Predator" or temp_a == "Warmonger") else 0.07) * era_war_mult
+			var base_trade: float = 0.38 if (arch_a == "Mercantile" or temp_a == "Merchant" or temp_a == "Scholar") else 0.26
+			var trade_p: float = clampf((base_trade + doc_trade_bias) * prox_mult, 0.06, 0.56)
+			var base_war: float = 0.14 if (arch_a == "Expansionist" or arch_a == "Predator" or temp_a == "Warmonger") else 0.07
+			var war_p: float = clampf((base_war + doc_war_bias) * era_war_mult * prox_mult * suicidal_deter, 0.01, 0.34)
 			if r < trade_p:
 				set_relation(ida, idb, Relation.TRADE)
 				_log("Y%d: %s & %s opened Trade." % [year, str(a["name"]), str(b["name"])], Color(0.55, 0.88, 0.96), pos_a, "gold")
@@ -3912,13 +4377,13 @@ func _tick_diplomacy() -> void:
 				set_relation(ida, idb, Relation.WAR)
 				var wn: String = _get_war_name(ida, idb)
 				_log("Y%d: %s erupted (%s vs %s)!" % [year, wn, str(a["name"]), str(b["name"])], Color(0.98, 0.34, 0.28), pos_a, "flame")
-				sound_cue.emit("dusk")
+				sound_cue.emit("alert")
 		Relation.TRADE:
-			if r < 0.28:
+			if r < clampf(0.28 + doc_trade_bias * 0.4, 0.12, 0.44):
 				set_relation(ida, idb, Relation.ALLIANCE)
 				_log("Y%d: Alliance: %s + %s!" % [year, str(a["name"]), str(b["name"])], Color(0.45, 0.98, 0.62), pos_a, "shield")
 				sound_cue.emit("dawn")
-			elif not has_truce and at_war_now < war_cap and temp_a == "Warmonger" and r < 0.32:
+			elif not has_truce and at_war_now < war_cap and (temp_a == "Warmonger" or doc_war_bias > 0.15) and power_ratio >= 0.75 and r < 0.32:
 				set_relation(ida, idb, Relation.WAR)
 				_log("Y%d: Betrayal! %s attacked %s!" % [year, str(a["name"]), str(b["name"])], Color(1.0, 0.42, 0.24), pos_a, "flame")
 				sound_cue.emit("alert")
@@ -4058,18 +4523,18 @@ func cast_power(power_id: String, world_pos: Vector2, charge_or_instant: Variant
 			var gk: Dictionary = _find_kingdom_near(clamped_wp)
 			if gk.is_empty():
 				return {"ok": false, "msg": "No living kingdom found.", "color": Color(0.72, 0.70, 0.65), "city_id": -1}
-			gk["food"] = float(gk["food"]) + 120.0 * charge_mult
-			gk["gold"] = float(gk["gold"]) + 120.0 * charge_mult
-			gk["wood"] = float(gk["wood"]) + 60.0 * charge_mult
-			var gwp: Vector2 = capital_pos_map.get(int(gk["id"]), clamped_wp) as Vector2
+			gk["food"] = float(gk.get("food", 0.0)) + 120.0 * charge_mult
+			gk["gold"] = float(gk.get("gold", 0.0)) + 120.0 * charge_mult
+			gk["wood"] = float(gk.get("wood", 0.0)) + 60.0 * charge_mult
+			var gwp: Vector2 = capital_pos_map.get(int(gk.get("id", -1)), clamped_wp) as Vector2
 			var heal_p: Vector2 = clamped_wp if gwp.distance_to(clamped_wp) > 200.0 else gwp
 			var g_rad: float = 120.0 * lerpf(1.0, 1.50, cm01)
 			_heal_units_and_cities(heal_p, g_rad, 55.0 * charge_mult, 75.0 * charge_mult, "Touched by Solar Blessing", "Inspired")
 			var gcol := Color(1.0, 0.86, 0.36)
 			_emit_power_fx("golden_age", clamped_wp, g_rad, gcol, 1, Vector2(-1, -1), 0.0, [], charge_mult)
 			weather_creed.record_power_cast(self, "golden_age", clamped_wp, charge_mult)
-			_log("Y%d: Golden Age blessed %s!" % [year, str(gk["name"])], gcol, clamped_wp, "crown")
-			return {"ok": true, "msg": "Blessed %s!" % str(gk["name"]), "color": gcol, "city_id": int(gk["capital_id"])}
+			_log("Y%d: Golden Age blessed %s!" % [year, str(gk.get("name", "Empire"))], gcol, clamped_wp, "crown")
+			return {"ok": true, "msg": "Blessed %s!" % str(gk.get("name", "Empire")), "color": gcol, "city_id": int(gk.get("capital_id", -1))}
 
 		"bloom":
 			var rad_b: int = clampi(int(round(22.0 * lerpf(1.0, 1.45, cm01))), 22, 34)
@@ -4424,8 +4889,78 @@ func _find_kingdom_near(wp: Vector2) -> Dictionary:
 func _finalize_non_combat_kill(victim: Dictionary) -> void:
 	total_deaths += 1
 	weather_creed.on_agent_death(self, victim)
-	if ghosts.size() < MAX_GHOSTS and (bool(victim.get("is_hero", false)) or str(victim.get("role", "")) == "soldier"):
+	_handle_sovereign_death_if_needed(victim)
+	if ghosts.size() < MAX_GHOSTS and (bool(victim.get("is_hero", false)) or str(victim.get("role", "")) == "soldier" or str(victim.get("role", "")) == "king"):
 		ghosts.append({"pos": victim["pos"] as Vector2, "age": 0.0, "ttl": 2.4})
+
+
+func _handle_sovereign_death_if_needed(victim: Dictionary) -> void:
+	var v_kid: int = int(victim.get("kingdom_id", -1))
+	if v_kid < 0:
+		return
+	var k: Dictionary = get_kingdom(v_kid)
+	if k.is_empty() or not bool(k.get("alive", false)):
+		return
+	var vid: int = int(victim.get("id", -1))
+	if str(victim.get("role", "")) != "king" and int(k.get("sovereign_id", -1)) != vid:
+		return
+	var old_name: String = str(victim.get("name", k.get("leader", "Sovereign")))
+	k["stability"] = clampf(float(k.get("stability", 70.0)) - 10.0, 10.0, 100.0)
+	k["loyalty"] = clampf(float(k.get("loyalty", 75.0)) - 6.0, 10.0, 100.0)
+	# Crown top living Hero or Captain as successor!
+	var best_heir: Dictionary = {}
+	var best_score: float = -1.0
+	for cand: Dictionary in agents:
+		if int(cand["id"]) == vid or int(cand["kingdom_id"]) != v_kid or float(cand["hp"]) <= 0.0:
+			continue
+		var cr: String = str(cand["role"])
+		if cr == "farm" or cr == "wildlife":
+			continue
+		var sc: float = float(int(cand.get("kills", 0))) * 10.0 + float(int(cand.get("level", 1))) * 8.0
+		if bool(cand.get("is_hero", false)) or cr == "hero":
+			sc += 100.0
+		elif bool(cand.get("is_captain", false)) or cr == "captain":
+			sc += 50.0
+		elif cr == "soldier":
+			sc += 15.0
+		if sc > best_score:
+			best_score = sc
+			best_heir = cand
+	var race: int = int(k["race"])
+	var doc_id: String = str(k.get("doctrine_id", "iron_bulwark"))
+	var cap_c: Dictionary = get_city(int(k.get("capital_id", -1)))
+	if cap_c.is_empty():
+		cap_c = _find_kingdom_capital(v_kid)
+	var cap_wp: Vector2 = capital_pos_map.get(v_kid, _world_center()) as Vector2
+	if not best_heir.is_empty():
+		best_heir["role"] = "king"
+		best_heir["is_hero"] = true
+		best_heir["title"] = _sovereign_title_for_race(race)
+		best_heir["vocation"] = "Sovereign"
+		best_heir["max_hp"] = maxf(float(best_heir["max_hp"]) + 65.0, 260.0)
+		best_heir["hp"] = best_heir["max_hp"]
+		best_heir["dmg"] = maxf(float(best_heir["dmg"]) + 5.0, 24.0)
+		best_heir["arena_fighter_id"] = _Doctrine.pick_doctrine_fighter(doc_id, "king", "", int(best_heir["id"]), race)
+		best_heir["goal"] = "GOVERN"
+		best_heir["goal_label"] = "Governing %s" % str(k["name"])
+		if not cap_c.is_empty():
+			best_heir["city_id"] = int(cap_c["id"])
+		add_agent_deed(best_heir, "Crowned %s of %s" % [_sovereign_title_for_race(race), str(k["name"])])
+		k["leader"] = str(best_heir["name"])
+		k["sovereign_id"] = int(best_heir["id"])
+		k["ruler_reign"] = 0
+		k["ruler_age"] = int(best_heir.get("age", 28))
+		visual_fx_cue.emit("promote", best_heir["pos"] as Vector2, k["color"] as Color)
+		_log("Y%d: %s fell! %s crowned Sovereign of %s (-10 stability)." % [year, old_name, str(best_heir["name"]), str(k["name"])], k["color"] as Color, best_heir["pos"] as Vector2, "crown")
+	elif not cap_c.is_empty():
+		k["leader"] = _roll_agent_name(race, "hero", v_kid * 47 + year)
+		k["ruler_reign"] = 0
+		k["ruler_age"] = rng.randi_range(22, 36)
+		var new_sov: Dictionary = _spawn_sovereign_for_kingdom(k, cap_wp, int(cap_c["id"]))
+		if not new_sov.is_empty():
+			_log("Y%d: %s fell! %s ascended the throne of %s." % [year, old_name, str(new_sov["name"]), str(k["name"])], k["color"] as Color, cap_wp, "crown")
+	else:
+		k["sovereign_id"] = -1
 
 
 func _damage_units_aoe(center: Vector2, radius: float, unit_dmg: float, knockback: float, city_dmg: float, exclude_blight: bool = false, attacker_kid: int = -1, deed_if_survive: String = "") -> int:
@@ -4629,12 +5164,15 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 		if float(a["hp"]) <= 0.0:
 			_dead_indices.append(i)
 			continue
+		var role: String = str(a["role"])
+		# Thermal optimization: stagger idle wildlife on 4x/8x BEFORE updating prev_pos or last_tick_t (prevents snap!)
+		if is_fast and role == "wildlife" and int(a["combat_target_id"]) < 0 and float(a["flash"]) <= 0.0 and ((i & 1) != (_tick_parity & 1)):
+			continue
 		var last_t: float = float(a.get("last_tick_t", total_sim_time - dt))
 		if not is_finite(last_t):
 			last_t = total_sim_time - dt
 		var eff_dt: float = clampf(total_sim_time - last_t, dt, 0.50)
 		a["last_tick_t"] = total_sim_time
-		a["prev_pos"] = a["pos"]
 		var cd_a: float = float(a.get("cooldown", 0.0))
 		if cd_a > 0.0:
 			a["cooldown"] = maxf(0.0, cd_a - eff_dt)
@@ -4648,10 +5186,11 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 			a["rally_cd"] = maxf(0.0, float(a["rally_cd"]) - eff_dt)
 
 		var pos: Vector2 = a["pos"] as Vector2
-		var role: String = str(a["role"])
 		var my_kid: int = int(a["kingdom_id"])
 		var my_race: int = int(a["race"])
 		var my_species: String = str(a["species"])
+		var is_king_r: bool = (role == "king")
+		var is_combat_role: bool = (role == "soldier" or role == "hero" or role == "captain" or is_king_r)
 
 		# Status effects (burn, poison, slow, stagger)
 		var slow_mult: float = 1.0
@@ -4683,15 +5222,13 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 			continue
 
 		if weather_creed.is_agent_held(int(a["id"])):
+			a["prev_pos"] = a["pos"]
 			a["anim_state"] = "idle"
 			continue
 
 		if ((int(a["id"]) + _sim_tick_counter) & 3) == 0:
 			weather_creed.tick_agent_v15(self, world, city_map, a, minf(eff_dt * 4.0, 1.0))
 
-		# Thermal optimization: stagger idle wildlife on 4x/8x fast-forward frames!
-		if is_fast and role == "wildlife" and int(a["combat_target_id"]) < 0 and float(a["flash"]) <= 0.0 and ((i & 1) != (_tick_parity & 1)):
-			continue
 		var step_dt: float = minf(eff_dt * 2.0, 0.50) if (is_fast and role == "wildlife" and int(a["combat_target_id"]) < 0 and float(a["flash"]) <= 0.0) else eff_dt
 		var eval_ai: bool = (not is_fast) or ((i & 1) == _rr_parity)
 		var traits: Array = a.get("traits", []) as Array
@@ -4769,6 +5306,29 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 					if str(ha.get("mood", "")) != "Inspired":
 						ha["mood"] = "Joyful"
 					visual_fx_cue.emit("heal", (ha["pos"] as Vector2) + Vector2(0.0, -10.0), Color(0.38, 0.98, 0.58))
+			# Builders repair damaged home city HP when nearby!
+			if role == "builder" and not hc_need.is_empty() and in_home_city:
+				var chp_r: float = float(hc_need.get("hp", 100.0))
+				var cmax_r: float = float(hc_need.get("max_hp", 140.0))
+				if chp_r < cmax_r and not bool(hc_need.get("under_siege", false)):
+					hc_need["hp"] = minf(cmax_r, chp_r + 12.0)
+					visual_fx_cue.emit("heal", pos + Vector2(0.0, -8.0), Color(0.95, 0.84, 0.42))
+			# Monarch passive royal presence: boost nearby allies' morale at the capital plaza!
+			if is_king_r and my_kid >= 0 and in_home_city:
+				var kcx: int = clampi(int(pos.x / HASH_CELL_PX), 0, HASH_W - 1)
+				var kcy: int = clampi(int(pos.y / HASH_CELL_PX), 0, HASH_W - 1)
+				var k_bkt: Array = _hash_buckets[kcy * HASH_W + kcx]
+				var k_insp: int = 0
+				for kj_v in k_bkt:
+					if k_insp >= 6:
+						break
+					var kj: int = int(kj_v)
+					if kj == i or kj < 0 or kj >= agent_count:
+						continue
+					var subj: Dictionary = agents[kj]
+					if int(subj["kingdom_id"]) == my_kid and float(subj["hp"]) > 0.0:
+						subj["morale"] = minf(100.0, float(subj.get("morale", 72.0)) + 5.0)
+						k_insp += 1
 			var hp_ratio_m: float = float(a["hp"]) / maxf(float(a["max_hp"]), 1.0)
 			if hp_ratio_m < 0.34:
 				a["mood"] = "Shaken" if cur_mo < 35.0 else "Wounded"
@@ -4785,8 +5345,9 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 		var hp_frac: float = float(a["hp"]) / maxf(float(a["max_hp"]), 1.0)
 		var morale_v: float = float(a.get("morale", 75.0))
 		var should_flee: bool = (
-			(role == "soldier" or role == "hero")
+			is_combat_role
 			and not is_berserker
+			and not is_king_r
 			and my_kid >= 0
 			and (hp_frac < 0.24 or (morale_v < 22.0 and hp_frac < 0.55))
 		)
@@ -4795,9 +5356,19 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 		var combat_target_idx: int = -1
 		var nem_id: int = int(a.get("nemesis_id", -1))
 
-		if (not should_flee) and (role == "soldier" or role == "hero") and not is_pacifist:
+		# Monarchs only engage in combat if their capital is besieged or hostiles threaten the capital!
+		var king_can_sally: bool = true
+		if is_king_r and my_kid >= 0:
+			var k_cap_pos: Vector2 = capital_pos_map.get(my_kid, pos) as Vector2
+			var k_cap_c: Dictionary = get_city(int(a.get("city_id", -1)))
+			var cap_besieged: bool = (not k_cap_c.is_empty()) and bool(k_cap_c.get("under_siege", false))
+			king_can_sally = cap_besieged or pos.distance_squared_to(k_cap_pos) <= 165.0 * 165.0
+
+		if (not should_flee) and is_combat_role and king_can_sally and not is_pacifist:
 			if eval_ai:
 				var aggro_r2: float = AGGRO_RANGE_SQ * (1.35 if wpn_range > 50.0 else 1.0)
+				if is_king_r:
+					aggro_r2 = 150.0 * 150.0
 				var best_score: float = -1000000.0
 				var cx: int = clampi(int(pos.x / HASH_CELL_PX), 0, HASH_W - 1)
 				var cy: int = clampi(int(pos.y / HASH_CELL_PX), 0, HASH_W - 1)
@@ -4846,6 +5417,7 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 					a["combat_target_id"] = -1
 
 		if stagger_t > 0.0:
+			a["prev_pos"] = a["pos"]
 			a["anim_state"] = "idle"
 			continue
 
@@ -4863,11 +5435,28 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 			a["goal"] = "VENGEANCE" if int(foe_ref["id"]) == nem_id else "DUEL"
 			a["goal_label"] = ("Avenging vs %s" % foe_nm) if int(foe_ref["id"]) == nem_id else ("Fighting %s" % foe_nm)
 			var dist: float = pos.distance_to(combat_target_pos)
-			# Hero Rally War-Cry when charging into combat alongside allies
-			if (bool(a["is_hero"]) or bool(a.get("is_captain", false))) and float(a.get("rally_cd", 0.0)) <= 0.0:
-				a["rally_cd"] = 18.0
+			# Hero / Sovereign / Captain O(bucket) Rally War-Cry when engaging alongside allies!
+			if (bool(a["is_hero"]) or bool(a.get("is_captain", false)) or is_king_r) and float(a.get("rally_cd", 0.0)) <= 0.0:
+				a["rally_cd"] = 16.0
 				visual_fx_cue.emit("rally", pos, kingdom_color_map.get(my_kid, Color(1.0, 0.86, 0.36)) as Color)
 				a["morale"] = minf(100.0, float(a.get("morale", 75.0)) + 16.0)
+				if my_kid >= 0:
+					var rcx: int = clampi(int(pos.x / HASH_CELL_PX), 0, HASH_W - 1)
+					var rcy: int = clampi(int(pos.y / HASH_CELL_PX), 0, HASH_W - 1)
+					var r_bkt: Array = _hash_buckets[rcy * HASH_W + rcx]
+					var rallied: int = 0
+					for rj_v in r_bkt:
+						if rallied >= 8:
+							break
+						var rj: int = int(rj_v)
+						if rj == i or rj < 0 or rj >= agent_count:
+							continue
+						var ally_r: Dictionary = agents[rj]
+						if int(ally_r["kingdom_id"]) == my_kid and float(ally_r["hp"]) > 0.0:
+							ally_r["morale"] = minf(100.0, float(ally_r.get("morale", 70.0)) + 14.0)
+							ally_r["hp"] = minf(float(ally_r["max_hp"]), float(ally_r["hp"]) + float(ally_r["max_hp"]) * 0.08)
+							ally_r["mood"] = "Inspired"
+							rallied += 1
 			if dist <= wpn_range:
 				a["facing"] = (combat_target_pos - pos).normalized()
 				if float(a["cooldown"]) <= 0.0:
@@ -4881,7 +5470,7 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 			else:
 				a["target"] = combat_target_pos
 		elif eval_ai:
-			if (role == "soldier" or role == "hero") and my_kid >= 0 and float(a["cooldown"]) <= 0.0:
+			if is_combat_role and (not is_king_r) and my_kid >= 0 and float(a["cooldown"]) <= 0.0:
 				var near_ec: Dictionary = _find_enemy_city_in_range(my_kid, pos, maxf(48.0, wpn_range * 0.65))
 				if not near_ec.is_empty():
 					a["cooldown"] = float(wpn.get("cd", ATTACK_COOLDOWN))
@@ -4889,12 +5478,16 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 					a["anim_state"] = "attack"
 					a["goal"] = "RAID"
 					a["goal_label"] = "Besieging %s" % str(near_ec["name"])
-					_siege_city(near_ec, my_kid, float(a["dmg"]) * float(wpn.get("dmg_mult", 1.0)) * 1.15)
-			var think_step: float = eff_dt * 2.0 if is_fast else eff_dt
-			a["think_timer"] = float(a["think_timer"]) - think_step
-			if float(a["think_timer"]) <= 0.0:
-				_evaluate_agent_goal(a, pos, role, my_kid, my_race, traits, nem_id)
+					_siege_city(near_ec, my_kid, float(a["dmg"]) * float(wpn.get("dmg_mult", 1.0)) * 1.05)
+			if float(a.get("water_recover_t", 0.0)) <= 0.0:
+				var think_step: float = eff_dt * 2.0 if is_fast else eff_dt
+				a["think_timer"] = float(a["think_timer"]) - think_step
+				if float(a["think_timer"]) <= 0.0:
+					_evaluate_agent_goal(a, pos, role, my_kid, my_race, traits, nem_id)
 
+		# Stamp prev_pos & tick_gen ONLY when this agent actually executes its movement step!
+		a["prev_pos"] = a["pos"]
+		a["tick_gen"] = _sim_tick_counter
 		_steer_agent_smooth(a, pos, i, agent_count, my_species, my_race, role, slow_mult, step_dt)
 
 	var removed_any: bool = false
@@ -4934,11 +5527,15 @@ func _execute_weapon_attack(a: Dictionary, foe: Dictionary, wpn: Dictionary, wpn
 	a["atk_timer"] = ATTACK_LUNGE_TIME
 	a["anim_state"] = "attack"
 
-	# Check defender parry/block chance
+	# Check defender parry/block chance (readable sword-clashes in World battles!)
 	var foe_wpn_id: String = str(foe.get("weapon_id", "sword"))
 	var foe_wpn: Dictionary = WEAPONS.get(foe_wpn_id, WEAPONS["sword"]) as Dictionary
-	var parry_ch: float = float(foe_wpn.get("parry", 0.05)) + float(stats_f.get("agi", 10)) * 0.004 - float(wpn.get("pierce", 0.0)) * 0.25
-	if float(foe.get("stagger_t", 0.0)) <= 0.0 and dist < 48.0 and rng.randf() < clampf(parry_ch, 0.0, 0.28):
+	var foe_doc_id: String = str(foe.get("doctrine_id", ""))
+	var foe_doc_mit: float = 0.0
+	if not foe_doc_id.is_empty():
+		foe_doc_mit = float(_Doctrine.get_doctrine(foe_doc_id).get("world_mods", {}).get("mitigation", 0.0))
+	var parry_ch: float = float(foe_wpn.get("parry", 0.06)) + float(stats_f.get("agi", 10)) * 0.005 + foe_doc_mit * 0.35 - float(wpn.get("pierce", 0.0)) * 0.22
+	if float(foe.get("stagger_t", 0.0)) <= 0.0 and dist < 52.0 and rng.randf() < clampf(parry_ch, 0.04, 0.34):
 		foe["flash"] = 0.65
 		foe["morale"] = minf(100.0, float(foe.get("morale", 70.0)) + 4.0)
 		visual_fx_cue.emit("parry", (pos + foe_pos) * 0.5 + Vector2(0.0, -8.0), Color(0.86, 0.94, 1.0))
@@ -4949,9 +5546,23 @@ func _execute_weapon_attack(a: Dictionary, foe: Dictionary, wpn: Dictionary, wpn
 	var stat_mult: float = 1.0 + (str_a - 10.0) * 0.022 if float(wpn.get("range", 28.0)) < 60.0 else (1.0 + (agi_a + int_a * 0.5 - 14.0) * 0.018)
 	var crit_ch: float = float(wpn.get("crit", 0.12)) + (agi_a * 0.005)
 	var is_crit: bool = rng.randf() < clampf(crit_ch, 0.05, 0.52)
-	var crit_mult: float = 1.75 if is_crit else 1.0
+	var crit_mult: float = 1.65 if is_crit else 1.0
 	var era_dmg_mult: float = float(weather_creed.get_era_modifiers(era_name).get("combat_dmg", 1.0))
-	var dealt: float = float(a["dmg"]) * float(wpn.get("dmg_mult", 1.0)) * tech_mult * clampf(stat_mult, 0.85, 1.85) * crit_mult * era_dmg_mult * (1.25 if bool(a["is_hero"]) else 1.0)
+	# Armor / VIT / Gear / Doctrine mitigation for longer, readable world skirmishes
+	var vit_f: float = float(stats_f.get("vit", 10))
+	var foe_gt: int = int(foe.get("gear_tier", 0))
+	var foe_role: String = str(foe.get("role", "citizen"))
+	var armor_mit: float = clampf(
+		foe_doc_mit
+		+ maxf(0.0, (vit_f - 8.0) * 0.012)
+		+ float(foe_gt) * 0.035
+		+ (0.08 if foe_role == "king" else (0.04 if bool(foe.get("is_hero", false)) else 0.0))
+		- float(wpn.get("pierce", 0.0)) * 0.18,
+		0.0,
+		0.52
+	)
+	var dealt: float = float(a["dmg"]) * float(wpn.get("dmg_mult", 1.0)) * tech_mult * clampf(stat_mult, 0.85, 1.85) * crit_mult * era_dmg_mult * (1.20 if bool(a["is_hero"]) else 1.0) * (1.0 - armor_mit)
+	dealt = maxf(2.0, dealt)
 	var foe_was_alive: bool = float(foe["hp"]) > 0.0
 	foe["hp"] = float(foe["hp"]) - dealt
 	foe["flash"] = 1.0
@@ -5069,6 +5680,7 @@ func _on_agent_kill(a: Dictionary, foe: Dictionary, mk_tech: Dictionary, traits:
 		a["mood"] = "Inspired"
 	total_deaths += 1
 	weather_creed.on_agent_death(self, foe)
+	_handle_sovereign_death_if_needed(foe)
 	var cur_gt: int = int(a.get("gear_tier", 0))
 	var target_gt: int = 4 if new_kills >= 10 else (3 if new_kills >= 6 else (2 if new_kills >= 3 else (1 if new_kills >= 1 else 0)))
 	if target_gt > cur_gt:
@@ -5140,6 +5752,48 @@ func _on_agent_kill(a: Dictionary, foe: Dictionary, mk_tech: Dictionary, traits:
 		_log("Y%d: %s became Immortal!" % [year, aname], Color(1.0, 0.88, 0.42), pos, "crown")
 
 
+func _has_nearby_hostile_agent(my_kid: int, my_race: int, my_species: String, pos: Vector2, radius_px: float) -> bool:
+	var agent_count: int = agents.size()
+	if agent_count == 0:
+		return false
+	var r2: float = radius_px * radius_px
+	var cx: int = clampi(int(pos.x / HASH_CELL_PX), 0, HASH_W - 1)
+	var cy: int = clampi(int(pos.y / HASH_CELL_PX), 0, HASH_W - 1)
+	var checked: int = 0
+	for by in range(maxi(cy - 1, 0), mini(cy + 1, HASH_W - 1) + 1):
+		var row_off: int = by * HASH_W
+		for bx in range(maxi(cx - 1, 0), mini(cx + 1, HASH_W - 1) + 1):
+			var bkt: Array = _hash_buckets[row_off + bx]
+			for j_v in bkt:
+				checked += 1
+				if checked > 18:
+					return false
+				var j: int = int(j_v)
+				if j < 0 or j >= agent_count:
+					continue
+				var other: Dictionary = agents[j]
+				if float(other["hp"]) <= 0.0 or str(other["role"]) == "farm":
+					continue
+				if _are_agents_hostile(my_kid, my_race, my_species, other):
+					if pos.distance_squared_to(other["pos"] as Vector2) <= r2:
+						return true
+	return false
+
+
+func _find_besieged_kingdom_city(my_kid: int, pos: Vector2) -> Dictionary:
+	var best: Dictionary = {}
+	var best_d2: float = 1e20
+	for c: Dictionary in cities:
+		if int(c["kingdom_id"]) != my_kid or not bool(c.get("under_siege", false)):
+			continue
+		var ct: Vector2i = c["tile"] as Vector2i
+		var d2: float = pos.distance_squared_to(world.tile_to_world(ct.x, ct.y))
+		if d2 < best_d2:
+			best_d2 = d2
+			best = c
+	return best
+
+
 func _evaluate_agent_goal(a: Dictionary, pos: Vector2, role: String, my_kid: int, my_race: int, traits: Array, nem_id: int) -> void:
 	a["think_timer"] = rng.randf_range(1.6, 3.6)
 	if role == "wildlife":
@@ -5159,6 +5813,39 @@ func _evaluate_agent_goal(a: Dictionary, pos: Vector2, role: String, my_kid: int
 	var hc: Dictionary = get_city(int(a.get("city_id", -1)))
 	var en_v: float = float(a.get("energy", 90.0))
 	var hu_v: float = float(a.get("hunger", 90.0))
+	var is_king_g: bool = (role == "king")
+	var is_cap_g: bool = bool(a.get("is_captain", false)) or role == "captain"
+	var is_hero_g: bool = (role == "hero" or (bool(a.get("is_hero", false)) and not is_king_g))
+	var is_mil_g: bool = (role == "soldier" or is_hero_g or is_cap_g)
+
+	# 0. Sovereign Hierarchy AI: govern/rally at the capital plaza; ONLY sally when capital is besieged!
+	if is_king_g and my_kid >= 0:
+		var k_ref_g: Dictionary = get_kingdom(my_kid)
+		var cap_c: Dictionary = get_city(int(k_ref_g.get("capital_id", int(a.get("city_id", -1)))))
+		if cap_c.is_empty():
+			cap_c = hc
+		if not cap_c.is_empty():
+			var cap_t: Vector2i = cap_c["tile"] as Vector2i
+			var cap_wp: Vector2 = world.tile_to_world(cap_t.x, cap_t.y)
+			if bool(cap_c.get("under_siege", false)):
+				a["goal"] = "DEFEND_CITY"
+				a["goal_label"] = "Defending Capital %s" % str(cap_c["name"])
+				a["target"] = cap_wp + Vector2(rng.randf_range(-34.0, 34.0), rng.randf_range(-34.0, 34.0))
+			else:
+				a["goal"] = "GOVERN"
+				a["goal_label"] = "Governing %s" % str(cap_c["name"])
+				a["target"] = cap_wp + Vector2(rng.randf_range(-28.0, 28.0), rng.randf_range(-22.0, 26.0))
+			return
+
+	# 0b. Citizens & Builders shelter/flee to home keep when hostiles enter 110px!
+	if (role == "citizen" or role == "builder") and my_kid >= 0 and not hc.is_empty():
+		if _has_nearby_hostile_agent(my_kid, my_race, str(a.get("species", "")), pos, 110.0):
+			var sct: Vector2i = hc["tile"] as Vector2i
+			a["goal"] = "FLEE"
+			a["goal_label"] = "Sheltering in %s" % str(hc["name"])
+			a["target"] = world.tile_to_world(sct.x, sct.y) + Vector2(rng.randf_range(-16.0, 16.0), rng.randf_range(-16.0, 16.0))
+			a["think_timer"] = 1.4
+			return
 
 	# 1. Rest when exhausted or hungry
 	if (en_v < 34.0 or hu_v < 32.0) and not hc.is_empty():
@@ -5168,16 +5855,24 @@ func _evaluate_agent_goal(a: Dictionary, pos: Vector2, role: String, my_kid: int
 		a["target"] = world.tile_to_world(rct.x, rct.y) + Vector2(rng.randf_range(-28.0, 28.0), rng.randf_range(-28.0, 28.0))
 		return
 
-	# 2. Defend home city if under siege!
-	if (role == "soldier" or role == "hero") and not hc.is_empty() and bool(hc.get("under_siege", false)):
-		var dct: Vector2i = hc["tile"] as Vector2i
-		a["goal"] = "DEFEND_CITY"
-		a["goal_label"] = "Defending %s" % str(hc["name"])
-		a["target"] = world.tile_to_world(dct.x, dct.y) + Vector2(rng.randf_range(-42.0, 42.0), rng.randf_range(-42.0, 42.0))
-		return
+	# 2. Homeland Defense FIRST: defend besieged home city OR reinforce besieged sister city!
+	if is_mil_g and my_kid >= 0:
+		if not hc.is_empty() and bool(hc.get("under_siege", false)):
+			var dct: Vector2i = hc["tile"] as Vector2i
+			a["goal"] = "DEFEND_CITY"
+			a["goal_label"] = "Defending %s" % str(hc["name"])
+			a["target"] = world.tile_to_world(dct.x, dct.y) + Vector2(rng.randf_range(-42.0, 42.0), rng.randf_range(-42.0, 42.0))
+			return
+		var sister_siege: Dictionary = _find_besieged_kingdom_city(my_kid, pos)
+		if not sister_siege.is_empty() and (is_cap_g or is_hero_g or rng.randf() < 0.72):
+			var ss_t: Vector2i = sister_siege["tile"] as Vector2i
+			a["goal"] = "DEFEND_CITY"
+			a["goal_label"] = "Reinforcing %s" % str(sister_siege["name"])
+			a["target"] = world.tile_to_world(ss_t.x, ss_t.y) + Vector2(rng.randf_range(-36.0, 36.0), rng.randf_range(-36.0, 36.0))
+			return
 
 	# 3. Vengeance hunt against live nemesis
-	if (role == "soldier" or role == "hero") and nem_id >= 0 and rng.randf() < 0.65:
+	if is_mil_g and nem_id >= 0 and rng.randf() < 0.65:
 		var nem: Dictionary = get_agent_by_id(nem_id)
 		if not nem.is_empty() and float(nem["hp"]) > 0.0:
 			a["goal"] = "VENGEANCE"
@@ -5188,7 +5883,7 @@ func _evaluate_agent_goal(a: Dictionary, pos: Vector2, role: String, my_kid: int
 		a["nemesis_name"] = ""
 
 	# 4. Pilgrimage to world wonders for morale/inspiration!
-	if not world.landmarks.is_empty() and (role == "hero" or traits.has("WISE")) and rng.randf() < 0.14:
+	if not world.landmarks.is_empty() and (is_hero_g or traits.has("WISE")) and rng.randf() < 0.14:
 		var lm: Dictionary = world.landmarks[rng.randi() % world.landmarks.size()]
 		var lmt: Vector2i = lm["tile"] as Vector2i
 		var lmp: Vector2 = world.tile_to_world(lmt.x, lmt.y)
@@ -5198,20 +5893,30 @@ func _evaluate_agent_goal(a: Dictionary, pos: Vector2, role: String, my_kid: int
 			a["target"] = lmp
 			return
 
-	# 5. March to War / Raid enemy city
-	if (role == "soldier" or role == "hero") and rng.randf() < 0.60:
-		var enemy_city: Dictionary = _find_nearest_enemy_city(my_kid, pos)
-		if not enemy_city.is_empty():
-			var ect: Vector2i = enemy_city["tile"] as Vector2i
-			var is_raid: bool = (str(a.get("weapon_id", "")) == "dagger" or str(a.get("weapon_id", "")) == "bow" or rng.randf() < 0.42)
-			a["goal"] = "RAID" if is_raid else "MARCH_WAR"
-			a["goal_label"] = ("Raiding %s" if is_raid else "Marching: %s") % str(enemy_city["name"])
-			a["target"] = world.tile_to_world(ect.x, ect.y) + Vector2(rng.randf_range(-26.0, 26.0), rng.randf_range(-26.0, 26.0))
-			return
+	# 5. Doctrine-aware March to War / Raid enemy city (Heroes lead offensives; Iron Bulwark holds tighter)
+	if is_mil_g:
+		var doc_id_g: String = str(a.get("doctrine_id", "iron_bulwark"))
+		var doc_wb: float = float(_Doctrine.get_doctrine(doc_id_g).get("world_mods", {}).get("war_bias", 0.0))
+		var march_chance: float = 0.72 if is_hero_g else (0.52 if is_cap_g else 0.44)
+		march_chance = clampf(march_chance + doc_wb * 0.65, 0.25, 0.86)
+		if rng.randf() < march_chance:
+			var enemy_city: Dictionary = _find_nearest_enemy_city(my_kid, pos)
+			if not enemy_city.is_empty():
+				var ect: Vector2i = enemy_city["tile"] as Vector2i
+				var is_raid: bool = (doc_id_g == "shadow_guild" or str(a.get("weapon_id", "")) == "dagger" or str(a.get("weapon_id", "")) == "bow" or rng.randf() < 0.40)
+				a["goal"] = "RAID" if is_raid else "MARCH_WAR"
+				a["goal_label"] = ("Raiding %s" if is_raid else "Marching: %s") % str(enemy_city["name"])
+				a["target"] = world.tile_to_world(ect.x, ect.y) + Vector2(rng.randf_range(-26.0, 26.0), rng.randf_range(-26.0, 26.0))
+				return
 
-	# 6. Citizen / Builder vocation-aware goals (Forage / Build / Trade / Patrol)
+	# 6. Artisan / Builder repairs siege damage near home city or builds districts
 	if role == "builder" and not hc.is_empty():
 		var bct: Vector2i = hc["tile"] as Vector2i
+		if float(hc.get("hp", 140.0)) < float(hc.get("max_hp", 140.0)):
+			a["goal"] = "BUILD"
+			a["goal_label"] = "Repairing %s" % str(hc["name"])
+			a["target"] = world.tile_to_world(bct.x, bct.y) + Vector2(rng.randf_range(-24.0, 24.0), rng.randf_range(-24.0, 24.0))
+			return
 		var br: float = float(int(hc["radius"]) * RealmWorldGen.TILE_PX) * 0.90
 		a["goal"] = "BUILD"
 		a["goal_label"] = "Building %s" % str(hc["name"])
@@ -5228,15 +5933,15 @@ func _evaluate_agent_goal(a: Dictionary, pos: Vector2, role: String, my_kid: int
 			a["target"] = world.tile_to_world(fmc.x, fmc.y) + Vector2(rng.randf_range(-32.0, 32.0), rng.randf_range(-24.0, 24.0))
 			return
 		var hct2: Vector2i = hc["tile"] as Vector2i
-		var rad_px: float = float(int(hc["radius"]) * RealmWorldGen.TILE_PX) * 0.85
+		var rad_px: float = float(int(hc["radius"]) * RealmWorldGen.TILE_PX) * (0.98 if is_cap_g else 0.82)
 		if my_race == Race.ASHVEIL and role == "citizen" and rng.randf() < 0.25:
 			a["goal"] = "PILGRIMAGE"
 			a["goal_label"] = "Night Vigil"
-		elif role == "soldier" or role == "hero":
+		elif is_mil_g:
 			a["goal"] = "PATROL"
-			a["goal_label"] = "Patrolling %s" % str(hc["name"])
+			a["goal_label"] = ("Border Patrol: %s" if is_cap_g else "Patrolling %s") % str(hc["name"])
 		else:
-			a["goal"] = "TRADE" if rng.randf() < 0.25 else "FORAGE"
+			a["goal"] = "TRADE" if rng.randf() < 0.28 else "FORAGE"
 			a["goal_label"] = ("Trading in %s" if a["goal"] == "TRADE" else "Tending %s") % str(hc["name"])
 		a["target"] = world.tile_to_world(hct2.x, hct2.y) + Vector2(rng.randf_range(-rad_px, rad_px), rng.randf_range(-rad_px, rad_px))
 
@@ -5245,15 +5950,22 @@ func _steer_agent_smooth(a: Dictionary, pos: Vector2, self_idx: int, agent_count
 	var target: Vector2 = a["target"] as Vector2
 	var diff: Vector2 = target - pos
 	var cur_vel: Vector2 = a.get("vel", Vector2.ZERO) as Vector2
+	var wrec: float = float(a.get("water_recover_t", 0.0))
+	if wrec > 0.0:
+		a["water_recover_t"] = maxf(0.0, wrec - step_dt)
 	if float(a["atk_timer"]) > 0.0:
 		a["vel"] = cur_vel * 0.5
 		return
-	if diff.length_squared() <= 25.0:
-		a["vel"] = cur_vel * 0.4
+	# Arrival hysteresis (arrived_r2 = 25.0 to enter idle, resume_r2 = 64.0 to resume walking)
+	var cur_state: String = str(a.get("anim_state", "walk"))
+	var is_idle_now: bool = (cur_state == "idle" or cur_state == "pray")
+	var stop_r2: float = 64.0 if is_idle_now else 25.0
+	if diff.length_squared() <= stop_r2:
+		a["vel"] = cur_vel * 0.35
 		a["anim_state"] = "pray" if (my_race == Race.ASHVEIL and role == "citizen" and (int(a["id"]) & 1) == 0) else "idle"
 		return
 	var desired_dir: Vector2 = diff.normalized()
-	# O(1) lightweight crowd separation (checks at most 3 neighbors in same spatial hash cell)
+	# O(1) lightweight crowd separation (softened 0.32 weight; skipped when idle/pray!)
 	var sep := Vector2.ZERO
 	var scx: int = clampi(int(pos.x / HASH_CELL_PX), 0, HASH_W - 1)
 	var scy: int = clampi(int(pos.y / HASH_CELL_PX), 0, HASH_W - 1)
@@ -5271,31 +5983,38 @@ func _steer_agent_smooth(a: Dictionary, pos: Vector2, self_idx: int, agent_count
 		if d2 > 0.5 and d2 < 225.0:
 			sep += dv / maxf(sqrt(d2), 1.0) * (1.0 - sqrt(d2) / 15.0)
 			checked += 1
-	var steer_dir: Vector2 = (desired_dir + sep * 0.55).normalized()
+	var steer_dir: Vector2 = (desired_dir + sep * 0.32).normalized()
 	var cur_at: Vector2i = world.world_to_tile(pos)
 	var on_road_a: bool = _is_tile_road_or_bridge(cur_at.x, cur_at.y)
 	var agi_spd: float = 1.0 + clampf((float((a.get("stats", {}) as Dictionary).get("agi", 10)) - 10.0) * 0.015, -0.08, 0.24)
 	var spd_a: float = float(a["speed"]) * agi_spd * slow_mult * (1.35 if on_road_a else 1.0)
+	var max_step_d: float = maxf(spd_a * step_dt * 1.15, 1.0)
 	var desired_vel: Vector2 = steer_dir * spd_a
 	var blend_v: float = clampf(step_dt * 8.5, 0.15, 1.0)
 	var smooth_vel: Vector2 = cur_vel.lerp(desired_vel, blend_v)
 	var move_dir: Vector2 = smooth_vel.normalized() if smooth_vel.length_squared() > 1.0 else desired_dir
-	var nxt: Vector2 = pos + smooth_vel * step_dt
+	var disp: Vector2 = smooth_vel * step_dt
+	var disp_len: float = disp.length()
+	if disp_len > max_step_d:
+		disp = disp * (max_step_d / disp_len)
+	var nxt: Vector2 = pos + disp
 	var nt: Vector2i = world.world_to_tile(nxt)
 	var can_fly: bool = (my_species == "swarm")
 	var max_w: float = float(world.world_w_px) - 8.0
 	var max_h: float = float(world.world_h_px) - 8.0
-	# v15.3.1 Water-stuck recovery: if a land unit ever ends up in water, swim/drift back to nearest land!
+	# Water-stuck recovery with 0.8s inland water_recover_t so units don't ping-pong back to water!
 	if (not can_fly) and not world.is_walkable(cur_at.x, cur_at.y):
 		var shore: Vector2 = find_nearest_land_pos(pos, 18)
 		if shore.x >= 0.0:
 			var sw_dir: Vector2 = (shore - pos).normalized()
 			var sw_spd: float = maxf(10.0, spd_a * 0.48)
-			var sw_nxt: Vector2 = pos + sw_dir * sw_spd * step_dt
+			var sw_step: float = minf(sw_spd * step_dt, max_step_d)
+			var sw_nxt: Vector2 = pos + sw_dir * sw_step
 			a["pos"] = Vector2(clampf(sw_nxt.x, 8.0, max_w), clampf(sw_nxt.y, 8.0, max_h))
 			a["vel"] = sw_dir * sw_spd
 			a["facing"] = sw_dir
-			a["target"] = shore
+			a["target"] = shore + sw_dir * 18.0
+			a["water_recover_t"] = 0.8
 			a["anim_state"] = "swim"
 			if (_tick_parity & 7) == (self_idx & 7):
 				visual_fx_cue.emit("ripple", pos, Color(0.76, 0.90, 1.0, 0.65))
@@ -5306,19 +6025,25 @@ func _steer_agent_smooth(a: Dictionary, pos: Vector2, self_idx: int, agent_count
 		a["facing"] = move_dir
 		a["anim_state"] = "walk"
 		return
-	# 4-angle tangent obstacle sliding (+45, -45, +90, -90) with zero per-tick allocation!
+	# 4-angle tangent obstacle sliding: separate probe_d (lookahead) from move_d (no 10px teleports!)
 	var probe_d: float = maxf(spd_a * step_dt, 10.0)
-	var angles: Array[float] = _SLIDE_ANGLES_NEG if ((int(a["id"]) & 1) == 1) else _SLIDE_ANGLES_POS
+	var move_d: float = minf(spd_a * step_dt * 0.85, max_step_d)
+	var angles: Array[float] = _SLIDE_ANGLES_POS
+	if (int(a["id"]) & 1) == 1:
+		angles = _SLIDE_ANGLES_NEG
 	for ang: float in angles:
 		var sd: Vector2 = desired_dir.rotated(ang)
-		var cand: Vector2 = pos + sd * probe_d
-		var ct: Vector2i = world.world_to_tile(cand)
-		if world.is_walkable(ct.x, ct.y):
-			a["pos"] = Vector2(clampf(cand.x, 8.0, max_w), clampf(cand.y, 8.0, max_h))
-			a["vel"] = sd * spd_a * 0.78
-			a["facing"] = sd
-			a["anim_state"] = "walk"
-			return
+		var probe_pt: Vector2 = pos + sd * probe_d
+		var pt_t: Vector2i = world.world_to_tile(probe_pt)
+		if world.is_walkable(pt_t.x, pt_t.y):
+			var cand: Vector2 = pos + sd * move_d
+			var ct: Vector2i = world.world_to_tile(cand)
+			if world.is_walkable(ct.x, ct.y):
+				a["pos"] = Vector2(clampf(cand.x, 8.0, max_w), clampf(cand.y, 8.0, max_h))
+				a["vel"] = sd * spd_a * 0.78
+				a["facing"] = sd
+				a["anim_state"] = "walk"
+				return
 	a["vel"] = Vector2.ZERO
 	a["target"] = pos + Vector2(rng.randf_range(-56.0, 56.0), rng.randf_range(-56.0, 56.0))
 	a["anim_state"] = "idle"
@@ -5329,6 +6054,75 @@ func _siege_city(c: Dictionary, attacker_kid: int, dmg: float) -> void:
 	c["siege_timer"] = 3.5
 	c["siege_flash"] = 1.0
 	c["hp"] = float(c["hp"]) - dmg
+	var def_kid: int = int(c["kingdom_id"])
+	var c_tile_s: Vector2i = c["tile"] as Vector2i
+	var c_wp_s: Vector2 = world.tile_to_world(c_tile_s.x, c_tile_s.y)
+
+	# Besieged city garrison arrow retaliation (O(local hash buckets), cooldown-gated)
+	if float(c["hp"]) > 0.0 and float(c.get("garrison_cd", 0.0)) <= 0.0:
+		c["garrison_cd"] = 1.8
+		var agent_count: int = agents.size()
+		if agent_count > 0:
+			var gcx: int = clampi(int(c_wp_s.x / HASH_CELL_PX), 0, HASH_W - 1)
+			var gcy: int = clampi(int(c_wp_s.y / HASH_CELL_PX), 0, HASH_W - 1)
+			var shots: int = 0
+			var max_shots: int = 2 if int(c.get("tier", 0)) >= 2 else 1
+			for by in range(maxi(gcy - 1, 0), mini(gcy + 1, HASH_W - 1) + 1):
+				if shots >= max_shots:
+					break
+				var row_g: int = by * HASH_W
+				for bx in range(maxi(gcx - 1, 0), mini(gcx + 1, HASH_W - 1) + 1):
+					if shots >= max_shots:
+						break
+					var gbkt: Array = _hash_buckets[row_g + bx]
+					for gj_v in gbkt:
+						if shots >= max_shots:
+							break
+						var gj: int = int(gj_v)
+						if gj < 0 or gj >= agent_count:
+							continue
+						var bes: Dictionary = agents[gj]
+						if int(bes["kingdom_id"]) != attacker_kid or float(bes["hp"]) <= 0.0:
+							continue
+						var bpos: Vector2 = bes["pos"] as Vector2
+						if c_wp_s.distance_squared_to(bpos) <= 135.0 * 135.0:
+							var arr_dmg: float = 12.0 + float(int(c.get("tier", 0))) * 3.0
+							bes["hp"] = float(bes["hp"]) - arr_dmg
+							bes["flash"] = 0.85
+							if projectiles.size() < MAX_PROJECTILES:
+								var d_arr: float = maxf(c_wp_s.distance_to(bpos), 1.0)
+								var dur_a: float = clampf(d_arr / 250.0, 0.16, 0.42)
+								projectiles.append({
+									"kind": "arrow",
+									"pos": c_wp_s + Vector2(0.0, -10.0),
+									"start_pos": c_wp_s + Vector2(0.0, -10.0),
+									"end_pos": bpos,
+									"vel": (bpos - c_wp_s) / dur_a,
+									"arc_h": 24.0,
+									"age": 0.0,
+									"life": dur_a,
+									"ttl": dur_a,
+									"color": Color(0.96, 0.90, 0.62),
+								})
+							shots += 1
+
+	# Cooldown-capped emergency militia muster when city walls are battered!
+	if float(c["hp"]) > 0.0 and float(c["hp"]) < float(c.get("max_hp", 140.0)) * 0.72 and float(c.get("muster_cd", 0.0)) <= 0.0:
+		c["muster_cd"] = 14.0
+		var def_k: Dictionary = get_kingdom(def_kid)
+		if not def_k.is_empty() and bool(def_k.get("alive", false)) and agents.size() < _max_agents_for_size():
+			var m_race: int = int(def_k["race"])
+			var m_cnt: int = 2 if int(c.get("tier", 0)) >= 2 else 1
+			for _mi in range(m_cnt):
+				if agents.size() >= _max_agents_for_size():
+					break
+				var moff := Vector2(rng.randf_range(-20.0, 20.0), rng.randf_range(-20.0, 20.0))
+				var mil: Dictionary = _spawn_agent(def_kid, int(c["id"]), m_race, "soldier", c_wp_s + moff, false, false)
+				if not mil.is_empty():
+					mil["goal"] = "DEFEND_CITY"
+					mil["goal_label"] = "Defending %s" % str(c["name"])
+			visual_fx_cue.emit("rally", c_wp_s, def_k["color"] as Color)
+
 	if float(c["hp"]) <= 0.0:
 		var old_kid: int = int(c["kingdom_id"])
 		var old_k: Dictionary = get_kingdom(old_kid)
@@ -5931,7 +6725,7 @@ func get_city(cid: int) -> Dictionary:
 func _find_kingdom_capital(kid: int) -> Dictionary:
 	var k: Dictionary = get_kingdom(kid)
 	if not k.is_empty():
-		var cap: Dictionary = get_city(int(k["capital_id"]))
+		var cap: Dictionary = get_city(int(k.get("capital_id", -1)))
 		if not cap.is_empty() and int(cap["kingdom_id"]) == kid:
 			return cap
 	for c: Dictionary in cities:
@@ -7409,6 +8203,7 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 	_report_progress(progress, 0.95, "Painting borders...")
 	weather_creed.load_from_dict(d, weather, do_pos_scale, tile_scale, world_scale, target_sz, max_w, target_h, max_h, tile_scale_y, world_scale_y)
 	weather = weather_creed.get_legacy_weather_code()
+	_ensure_kingdom_sovereigns()
 	border_image = Image.create(world.map_w, world.map_h, false, Image.FORMAT_RGBA8)
 	border_frontier_image = Image.create(world.map_w, world.map_h, false, Image.FORMAT_L8)
 	_recount_wars()
@@ -7901,6 +8696,7 @@ func load_save_data(d: Dictionary) -> bool:
 	world._bake_all_chunks()
 	weather_creed.load_from_dict(d, weather, do_pos_scale, tile_scale, world_scale, target_sz, max_w, target_h, max_h, tile_scale_y, world_scale_y)
 	weather = weather_creed.get_legacy_weather_code()
+	_ensure_kingdom_sovereigns()
 	border_image = Image.create(world.map_w, world.map_h, false, Image.FORMAT_RGBA8)
 	border_frontier_image = Image.create(world.map_w, world.map_h, false, Image.FORMAT_L8)
 	_recount_wars()

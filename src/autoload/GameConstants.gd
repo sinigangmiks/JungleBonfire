@@ -1,7 +1,8 @@
 extends Node
 
 ## App & release metadata (validated against git tags by release-android.yml).
-const APP_VERSION: String = "15.9.0"
+const APP_VERSION: String = "16.0.0"
+const APP_VERSION_CODE: int = 160000
 const GITHUB_OWNER: String = "sinigangmiks"
 const GITHUB_REPO: String = "JungleBonfire"
 

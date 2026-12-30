@@ -73,13 +73,27 @@ func start_boot(prefer_save: bool = true) -> void:
 func start_new_world() -> void:
 	if busy:
 		return
-	_run_new_world("Forging a new realm...")
+	var target_slot: String = ""
+	if SaveManager != null and SaveManager.has_method("get_first_empty_slot_id"):
+		target_slot = str(SaveManager.get_first_empty_slot_id())
+	_run_new_world("Forging a new realm...", target_slot)
 
 
-func start_continue(slot_id: String = "auto") -> void:
+func start_new_world_in_slot(slot_id: String) -> void:
 	if busy:
 		return
-	_run_load_slot(slot_id, true)
+	_run_new_world("Forging a new realm...", slot_id)
+
+
+func start_continue(slot_id: String = "") -> void:
+	if busy:
+		return
+	var sid: String = slot_id
+	if sid.is_empty() and SaveManager != null and SaveManager.has_method("get_latest_slot_id"):
+		sid = str(SaveManager.get_latest_slot_id())
+	if sid.is_empty():
+		sid = "slot1"
+	_run_load_slot(sid, false)
 
 
 func _has_valid_slot(slot_id: String) -> bool:
@@ -144,17 +158,21 @@ func _run_boot(prefer_save: bool) -> void:
 	busy = true
 	_write_boot_lock()
 	_trace("boot_start prefer_save=%s" % str(prefer_save))
-	if prefer_save and _has_valid_slot("auto"):
-		await _exec_load_slot("auto", true)
+	if SaveManager != null and SaveManager.has_method("migrate_legacy_auto_if_needed"):
+		SaveManager.migrate_legacy_auto_if_needed()
+	var latest: String = str(SaveManager.get_latest_slot_id()) if (SaveManager != null and SaveManager.has_method("get_latest_slot_id")) else ""
+	if prefer_save and not latest.is_empty() and _has_valid_slot(latest):
+		await _exec_load_slot(latest, false)
 		return
-	await _exec_new_world("Awakening a new continent...")
+	var empty_s: String = str(SaveManager.get_first_empty_slot_id()) if (SaveManager != null and SaveManager.has_method("get_first_empty_slot_id")) else "slot1"
+	await _exec_new_world("Awakening a new continent...", empty_s)
 
 
-func _run_new_world(initial_label: String) -> void:
+func _run_new_world(initial_label: String, target_slot: String = "") -> void:
 	busy = true
 	_write_boot_lock()
-	_trace("new_world_start")
-	await _exec_new_world(initial_label)
+	_trace("new_world_start slot=%s" % target_slot)
+	await _exec_new_world(initial_label, target_slot)
 
 
 func _run_load_slot(slot_id: String, fallback_to_new: bool) -> void:
@@ -164,7 +182,7 @@ func _run_load_slot(slot_id: String, fallback_to_new: bool) -> void:
 	await _exec_load_slot(slot_id, fallback_to_new)
 
 
-func _exec_new_world(initial_label: String) -> void:
+func _exec_new_world(initial_label: String, target_slot: String = "") -> void:
 	if _sim == null:
 		clear_boot_lock()
 		busy = false
@@ -184,6 +202,12 @@ func _exec_new_world(initial_label: String) -> void:
 		progress.emit(clampf(0.06 + frac * 0.82, 0.0, 0.88), lbl)
 	await _sim.new_world_async(-1, on_prog)
 	_sim.is_generating = false
+
+	# Bind the new realm strictly to target_slot and persist its initial snapshot safely.
+	if SaveManager != null and not target_slot.is_empty():
+		if SaveManager.has_method("set_active_slot"):
+			SaveManager.set_active_slot(target_slot)
+		SaveManager.save_realm_slot(target_slot, _sim)
 
 	await _finalize_attach("New realm forged!", false)
 

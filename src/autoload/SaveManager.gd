@@ -1,16 +1,12 @@
 extends Node
 
-## Living Realms v15.0.0 — Crash-Proof Multi-Slot Compressed Save/Load & Storage Manager.
-## Schema v7 persists weather_state, wind_vec, drought_heat, relics, ruins, coliseum_history,
-## grasp_state, kingdom devotion/dread/creed/last_miracle, weapon archetypes, RPG stats, live AI
-## goals, morale/needs, ambitions, A* road_paths, milestones_unlocked, fertility_years, farm_meta
-## & volcano calderas, and loads legacy v1..v6 saves seamlessly (auto-rescaling 320x320 -> 768x768).
-## Uses pure main-thread frame-sliced GZIP reads (ZERO worker Thread.new() crashes on Android!)
-## plus corrupt-slot quarantine (*.corrupt) and boot_trace.log diagnostics.
-## Stores compact GZIP-compressed binary world snapshots (`user://lr_slot_<name>.lrs`)
-## with tiny JSON metadata sidecars (`user://lr_slot_<name>.meta`) so slot menus open
-## instantaneously with exact Year/Empires/Cities/Pop/KB info!
-## Preserves legacy save_game() / load_game() API for compatibility.
+## Living Realms v15.8.0 — Crash-Proof 5-Slot Atomic Save/Load & Storage Manager.
+## Schema v7 persists full world state across 5 dedicated realm slots (`slot1`..`slot5`).
+## Autosave and app-pause saves bind strictly to `active_slot_id` (never overwriting other slots).
+## Legacy `user://lr_auto.lrs` migrates safely into the first empty slot on boot.
+## Uses pure main-thread frame-sliced GZIP reads (ZERO worker Thread.new() crashes on Android!),
+## atomic `.tmp` -> verify -> `.bak` -> rename commits for both `.lrs` and `.meta`,
+## corrupt-slot quarantine (*.corrupt), and boot_trace.log diagnostics.
 
 signal save_completed(ok: bool, path: String)
 signal load_completed(ok: bool, data: Dictionary)
@@ -20,7 +16,8 @@ const SAVE_TMP_PATH: String = "user://savegame.tmp"
 const SAVE_BAK_PATH: String = "user://savegame.bak"
 const SAVE_SCHEMA_VERSION: int = 7
 
-const REALM_SLOTS: Array[String] = ["auto", "slot1", "slot2", "slot3"]
+const REALM_SLOTS: Array[String] = ["slot1", "slot2", "slot3", "slot4", "slot5"]
+const LEGACY_AUTO_SLOT: String = "auto"
 const SLOT_PREFIX: String = "user://lr_"
 const SLOT_MAGIC: String = "LRSV"
 
@@ -28,14 +25,25 @@ const MAX_DECOMPRESSED_BYTES: int = 67108864 # 64 MB safety cap
 const BOOT_TRACE_PATH: String = "user://boot_trace.log"
 const BOOT_TRACE_MAX_BYTES: int = 65536 # 64 KB cap
 
+const REALM_ADJECTIVES: Array[String] = [
+	"Ashen", "Sunken", "Gilded", "Iron", "Amber", "Verdant", "Crowned", "Frost",
+	"Sovereign", "Oaken", "Storm", "Sunlit", "Hollow", "Crimson", "Briar", "Silver",
+]
+const REALM_NOUNS: Array[String] = [
+	"March", "Vale", "Reach", "Crown", "Throne", "Expanse", "Basin", "Highlands",
+	"Coast", "Dominion", "Shire", "Sanctum", "Frontier", "Keep", "Realm", "Sands",
+]
+
 var active_world_sim: RefCounted = null
 var active_camera: Camera2D = null
+var active_slot_id: String = ""
 var _saving_in_progress: bool = false
 var _loading_in_progress: bool = false
 
 
 func _ready() -> void:
 	cleanup_temp_files()
+	migrate_legacy_auto_if_needed()
 
 
 func append_boot_trace(line: String) -> void:
@@ -90,8 +98,9 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST:
 		if _saving_in_progress or _loading_in_progress or _is_sim_generating(active_world_sim):
 			return
-		if active_world_sim != null and active_world_sim.has_method("get_save_data"):
-			save_realm_slot("auto")
+		# Bind app-pause saves strictly to the currently active slot (never overwrite another realm!).
+		if active_world_sim != null and active_world_sim.has_method("get_save_data") and _is_valid_slot_id(active_slot_id):
+			save_realm_slot(active_slot_id)
 		else:
 			var sim: Node = get_node_or_null("/root/SimManager")
 			if sim != null and is_instance_valid(sim) and sim.get("grid") != null and sim.has_method("get_save_data"):
@@ -103,15 +112,201 @@ func bind_realm(world_sim: RefCounted, camera: Camera2D = null) -> void:
 	active_camera = camera if (camera != null and is_instance_valid(camera)) else null
 
 
+func set_active_slot(slot_id: String) -> void:
+	if _is_valid_slot_id(slot_id) or slot_id == LEGACY_AUTO_SLOT or slot_id.is_empty():
+		active_slot_id = slot_id
+
+
+func get_active_slot() -> String:
+	return active_slot_id
+
+
 func _is_valid_slot_id(slot_id: String) -> bool:
 	return REALM_SLOTS.has(slot_id)
 
 
+func _is_loadable_slot_id(slot_id: String) -> bool:
+	return _is_valid_slot_id(slot_id) or slot_id == LEGACY_AUTO_SLOT
+
+
 func has_realm_slot(slot_id: String) -> bool:
-	if not _is_valid_slot_id(slot_id):
+	if not _is_loadable_slot_id(slot_id):
 		return false
 	var path: String = get_slot_path(slot_id)
 	return _get_file_size(path) >= 16 or _get_file_size(path + ".bak") >= 16
+
+
+func has_any_realm_slot() -> bool:
+	for sid: String in REALM_SLOTS:
+		if has_realm_slot(sid):
+			return true
+	return has_realm_slot(LEGACY_AUTO_SLOT)
+
+
+func get_first_empty_slot_id() -> String:
+	for sid: String in REALM_SLOTS:
+		if not has_realm_slot(sid):
+			return sid
+	return ""
+
+
+func get_latest_slot_id() -> String:
+	var best_sid: String = ""
+	var best_ts: int = -1
+	for sid: String in REALM_SLOTS:
+		if not has_realm_slot(sid):
+			continue
+		var info: Dictionary = get_slot_info(sid)
+		var ts: int = int(info.get("last_saved", info.get("saved_at_unix", 0)))
+		if best_sid.is_empty() or ts >= best_ts:
+			best_ts = ts
+			best_sid = sid
+	if best_sid.is_empty() and has_realm_slot(LEGACY_AUTO_SLOT):
+		return LEGACY_AUTO_SLOT
+	return best_sid
+
+
+func get_all_slot_summaries() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for sid: String in REALM_SLOTS:
+		out.append(get_slot_info(sid))
+	return out
+
+
+func _derive_realm_and_sovereign(sim_data: Dictionary) -> Dictionary:
+	var rname: String = str(sim_data.get("realm_name", "")).strip_edges()
+	var sname: String = str(sim_data.get("sovereign_name", "")).strip_edges()
+	var kingdoms_v: Variant = sim_data.get("kingdoms", [])
+	var top_k: Dictionary = {}
+	if kingdoms_v is Array:
+		var best_score: int = -1
+		for kv in (kingdoms_v as Array):
+			if not (kv is Dictionary):
+				continue
+			var kd: Dictionary = kv as Dictionary
+			if not bool(kd.get("alive", true)):
+				continue
+			var sc: int = int(kd.get("cities_count", kd.get("kills", 0))) + 1
+			if sc > best_score:
+				best_score = sc
+				top_k = kd
+	if rname.is_empty():
+		var seed_v: int = absi(int(sim_data.get("world_seed", 0)))
+		var adj: String = REALM_ADJECTIVES[seed_v % REALM_ADJECTIVES.size()]
+		var noun: String = REALM_NOUNS[(seed_v / 17 + 3) % REALM_NOUNS.size()]
+		if seed_v == 0 and not top_k.is_empty():
+			rname = "%s Realm" % str(top_k.get("name", "Eldermark"))
+		else:
+			rname = "%s %s" % [adj, noun]
+	if sname.is_empty():
+		if not top_k.is_empty():
+			var leader: String = str(top_k.get("leader_name", top_k.get("king_name", ""))).strip_edges()
+			sname = leader if not leader.is_empty() else ("%s Crown" % str(top_k.get("name", "Elder")))
+		else:
+			sname = "The Chronicler"
+	return {"realm_name": rname, "sovereign_name": sname}
+
+
+func _write_meta_atomic(slot_id: String, meta: Dictionary) -> bool:
+	var mpath: String = get_meta_path(slot_id)
+	var mtmp: String = mpath + ".tmp"
+	var mf: FileAccess = FileAccess.open(mtmp, FileAccess.WRITE)
+	if mf == null:
+		return false
+	mf.store_string(JSON.stringify(meta))
+	mf.flush()
+	mf.close()
+	if _read_and_validate_json(mtmp).is_empty():
+		_remove_if_exists(mtmp)
+		return false
+	var abs_tmp: String = ProjectSettings.globalize_path(mtmp)
+	var abs_dst: String = ProjectSettings.globalize_path(mpath)
+	var rerr: Error = DirAccess.rename_absolute(abs_tmp, abs_dst)
+	if rerr != OK:
+		if FileAccess.file_exists(mpath):
+			DirAccess.remove_absolute(abs_dst)
+		rerr = DirAccess.rename_absolute(abs_tmp, abs_dst)
+		if rerr != OK:
+			_remove_if_exists(mtmp)
+			return false
+	return true
+
+
+func migrate_legacy_auto_if_needed() -> String:
+	var auto_path: String = get_slot_path(LEGACY_AUTO_SLOT)
+	var auto_bak: String = auto_path + ".bak"
+	var src_path: String = ""
+	if _get_file_size(auto_path) >= 16:
+		src_path = auto_path
+	elif _get_file_size(auto_bak) >= 16:
+		src_path = auto_bak
+	else:
+		return ""
+	var target_slot: String = get_first_empty_slot_id()
+	if target_slot.is_empty():
+		append_boot_trace("legacy_auto preserved (all 5 slots full)")
+		return ""
+	if _verify_compressed_slot(src_path) <= 0:
+		return ""
+	var dst_path: String = get_slot_path(target_slot)
+	var tmp_path: String = dst_path + ".tmp"
+	var abs_src: String = ProjectSettings.globalize_path(src_path)
+	var abs_tmp: String = ProjectSettings.globalize_path(tmp_path)
+	var abs_dst: String = ProjectSettings.globalize_path(dst_path)
+	var cerr: Error = DirAccess.copy_absolute(abs_src, abs_tmp)
+	if cerr != OK or _verify_compressed_slot(tmp_path) <= 0:
+		_remove_if_exists(tmp_path)
+		return ""
+	var rerr: Error = DirAccess.rename_absolute(abs_tmp, abs_dst)
+	if rerr != OK:
+		if FileAccess.file_exists(dst_path):
+			DirAccess.remove_absolute(abs_dst)
+		rerr = DirAccess.rename_absolute(abs_tmp, abs_dst)
+		if rerr != OK:
+			_remove_if_exists(tmp_path)
+			return ""
+	var meta: Dictionary = _read_and_validate_json(get_meta_path(LEGACY_AUTO_SLOT))
+	if meta.is_empty():
+		var env: Dictionary = _read_compressed_slot(dst_path)
+		var sd: Dictionary = env.get("data", {}) as Dictionary
+		var names: Dictionary = _derive_realm_and_sovereign(sd)
+		meta = {
+			"schema_version": int(env.get("schema_version", SAVE_SCHEMA_VERSION)),
+			"app_version": str(env.get("app_version", GameConstants.APP_VERSION)),
+			"saved_at_unix": int(env.get("saved_at_unix", Time.get_unix_time_from_system())),
+			"year": int(sd.get("year", 1)),
+			"era": str(sd.get("era_name", "Age of Dawn")),
+			"empires": int(sd.get("meta_alive_empires", 0)),
+			"cities": int(sd.get("meta_cities", 0)),
+			"pop": int(sd.get("meta_pop", 0)),
+			"seed": int(sd.get("world_seed", 0)),
+			"world_size": str(sd.get("world_size", "standard")),
+			"map_size": int(sd.get("map_size", sd.get("map_w", 512))),
+			"realm_name": names["realm_name"],
+			"sovereign_name": names["sovereign_name"],
+		}
+	if str(meta.get("realm_name", "")).strip_edges().is_empty():
+		var env2: Dictionary = _read_compressed_slot(dst_path)
+		var names2: Dictionary = _derive_realm_and_sovereign(env2.get("data", {}) as Dictionary)
+		meta["realm_name"] = names2["realm_name"]
+		meta["sovereign_name"] = names2["sovereign_name"]
+	meta["slot"] = target_slot
+	meta["last_saved"] = int(meta.get("last_saved", meta.get("saved_at_unix", Time.get_unix_time_from_system())))
+	meta["saved_at_unix"] = int(meta["last_saved"])
+	meta["size_bytes"] = _get_file_size(dst_path)
+	meta["migrated_from"] = LEGACY_AUTO_SLOT
+	_write_meta_atomic(target_slot, meta)
+	# Archive legacy auto slot safely instead of deleting blindly.
+	var abs_auto: String = ProjectSettings.globalize_path(auto_path)
+	var abs_mig: String = ProjectSettings.globalize_path(auto_path + ".migrated")
+	if FileAccess.file_exists(auto_path):
+		if FileAccess.file_exists(auto_path + ".migrated"):
+			DirAccess.remove_absolute(abs_mig)
+		DirAccess.rename_absolute(abs_auto, abs_mig)
+	_remove_if_exists(auto_bak)
+	_remove_if_exists(get_meta_path(LEGACY_AUTO_SLOT))
+	append_boot_trace("migrated legacy auto -> %s" % target_slot)
+	return target_slot
 
 
 func get_slot_meta(slot_id: String) -> Dictionary:
@@ -217,12 +412,17 @@ func save_realm_slot(slot_id: String, sim_override: RefCounted = null) -> Dictio
 			save_completed.emit(false, path)
 			return {"ok": false, "msg": "Could not commit save file.", "size_kb": 0.0}
 
-	# Step 5: write tiny JSON metadata sidecar for instant UI display
+	# Step 5: write tiny JSON metadata sidecar atomically for instant UI display
+	var names: Dictionary = _derive_realm_and_sovereign(sim_data)
+	var saved_ts: int = int(envelope["saved_at_unix"])
 	var meta: Dictionary = {
 		"slot": slot_id,
+		"realm_name": str(names["realm_name"]),
+		"sovereign_name": str(names["sovereign_name"]),
 		"schema_version": SAVE_SCHEMA_VERSION,
 		"app_version": GameConstants.APP_VERSION,
-		"saved_at_unix": int(envelope["saved_at_unix"]),
+		"saved_at_unix": saved_ts,
+		"last_saved": saved_ts,
 		"year": int(sim_data.get("year", 1)),
 		"era": str(sim_data.get("era_name", "Age of Dawn")),
 		"empires": int(sim_data.get("meta_alive_empires", 0)),
@@ -238,15 +438,13 @@ func save_realm_slot(slot_id: String, sim_override: RefCounted = null) -> Dictio
 		"chunks_per_side": int(sim_data.get("chunks_per_side", sim_data.get("chunks_x", 8))),
 		"size_bytes": _get_file_size(path),
 	}
-	var mf: FileAccess = FileAccess.open(get_meta_path(slot_id), FileAccess.WRITE)
-	if mf != null:
-		mf.store_string(JSON.stringify(meta))
-		mf.close()
+	_write_meta_atomic(slot_id, meta)
+	active_slot_id = slot_id
 
 	_saving_in_progress = false
 	var kb: float = float(meta["size_bytes"]) / 1024.0
 	save_completed.emit(true, path)
-	return {"ok": true, "msg": "Saved (%s · %.0f KB)" % [slot_id.capitalize(), kb], "size_kb": kb, "meta": meta}
+	return {"ok": true, "msg": "Saved %s (%s · %.0f KB)" % [str(meta["realm_name"]), slot_id.capitalize(), kb], "size_kb": kb, "meta": meta}
 
 
 func _quarantine_corrupt_slot(slot_id: String) -> void:
@@ -353,7 +551,7 @@ func _has_valid_world_grids(sim_data: Dictionary) -> bool:
 
 
 func load_realm_slot_async(slot_id: String, sim_override: RefCounted = null, progress: Callable = Callable()) -> Dictionary:
-	if not _is_valid_slot_id(slot_id):
+	if not _is_loadable_slot_id(slot_id):
 		load_completed.emit(false, {})
 		return {"ok": false, "msg": "Invalid save slot.", "data": {}}
 	if _loading_in_progress or _saving_in_progress:
@@ -427,6 +625,7 @@ func load_realm_slot_async(slot_id: String, sim_override: RefCounted = null, pro
 				return {"ok": false, "msg": "World failed to restore.", "data": {}}
 
 	_loading_in_progress = false
+	active_slot_id = slot_id
 	append_boot_trace("load_slot_async applied ok: " + slot_id)
 	load_completed.emit(true, sim_data)
 	var suffix: String = " (recovered backup)" if used_bak else ""
@@ -504,14 +703,17 @@ func get_slot_info(slot_id: String) -> Dictionary:
 
 
 func delete_realm_slot(slot_id: String) -> void:
-	if not _is_valid_slot_id(slot_id):
+	if not _is_loadable_slot_id(slot_id):
 		return
+	if active_slot_id == slot_id:
+		active_slot_id = ""
 	var p: String = get_slot_path(slot_id)
 	_remove_if_exists(p)
 	_remove_if_exists(p + ".tmp")
 	_remove_if_exists(p + ".bak")
 	_remove_if_exists(p + ".corrupt")
 	_remove_if_exists(get_meta_path(slot_id))
+	_remove_if_exists(get_meta_path(slot_id) + ".tmp")
 
 
 func get_total_storage_bytes() -> int:
@@ -519,6 +721,8 @@ func get_total_storage_bytes() -> int:
 	for s: String in REALM_SLOTS:
 		var p: String = get_slot_path(s)
 		total += _get_file_size(p) + _get_file_size(p + ".tmp") + _get_file_size(p + ".bak") + _get_file_size(get_meta_path(s))
+	var ap: String = get_slot_path(LEGACY_AUTO_SLOT)
+	total += _get_file_size(ap) + _get_file_size(ap + ".bak") + _get_file_size(get_meta_path(LEGACY_AUTO_SLOT))
 	total += _get_file_size(SAVE_PATH) + _get_file_size(SAVE_BAK_PATH) + _get_file_size(SAVE_TMP_PATH)
 	return total
 
@@ -526,6 +730,8 @@ func get_total_storage_bytes() -> int:
 func cleanup_temp_files() -> void:
 	for s: String in REALM_SLOTS:
 		_remove_if_exists(get_slot_path(s) + ".tmp")
+		_remove_if_exists(get_meta_path(s) + ".tmp")
+	_remove_if_exists(get_slot_path(LEGACY_AUTO_SLOT) + ".tmp")
 	_remove_if_exists(SAVE_TMP_PATH)
 
 
@@ -659,12 +865,15 @@ func has_save() -> bool:
 	for s: String in REALM_SLOTS:
 		if FileAccess.file_exists(get_slot_path(s)) or FileAccess.file_exists(get_slot_path(s) + ".bak"):
 			return true
+	if FileAccess.file_exists(get_slot_path(LEGACY_AUTO_SLOT)) or FileAccess.file_exists(get_slot_path(LEGACY_AUTO_SLOT) + ".bak"):
+		return true
 	return FileAccess.file_exists(SAVE_PATH) or FileAccess.file_exists(SAVE_BAK_PATH)
 
 
 func delete_save() -> void:
 	for s: String in REALM_SLOTS:
 		delete_realm_slot(s)
+	delete_realm_slot(LEGACY_AUTO_SLOT)
 	_remove_if_exists(SAVE_PATH)
 	_remove_if_exists(SAVE_TMP_PATH)
 	_remove_if_exists(SAVE_BAK_PATH)

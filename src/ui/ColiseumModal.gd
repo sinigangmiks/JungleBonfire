@@ -64,6 +64,7 @@ var _lobby_tab_setup_btn: Button = null
 var _lobby_tab_bracket_btn: Button = null
 var _lobby_setup_section: VBoxContainer = null
 var _lobby_tab_mode: String = "setup"
+var _tow_panel: PanelContainer = null
 var _tow_wrap: VBoxContainer = null
 var _tow_bar_a: ColorRect = null
 var _tow_bar_b: ColorRect = null
@@ -127,12 +128,12 @@ var _speed_btn: Button = null
 var _target_btn: Button = null
 var _bolt_btn: Button = null
 var _lava_btn: Button = null
+var _ticker_panel: PanelContainer = null
 var _ticker_lbl: Label = null
 
 # Fallout widgets
 var _fallout_title: Label = null
 var _fallout_port: TextureRect = null
-var _fallout_bar: ColorRect = null
 var _fallout_winner_lbl: Label = null
 var _fallout_tag_lbl: Label = null
 var _fallout_details_lbl: Label = null
@@ -512,6 +513,7 @@ func _finish_curtain_to_arena() -> void:
 	_in_arena = true
 	if _arena_node != null and is_instance_valid(_arena_node):
 		_arena_node.set_live_tick_enabled(true)
+	_apply_safe_margins()
 	var dh: Node = _dbg_hud()
 	if dh != null:
 		dh.call("set_arena_ref", _arena_node)
@@ -681,8 +683,11 @@ func _apply_safe_margins() -> void:
 		var wb_half_w: float = minf(310.0, maxf(180.0, (arena_usable_w - 24.0) * 0.5))
 		_walkout_bar.offset_left = -wb_half_w
 		_walkout_bar.offset_right = wb_half_w
-		_walkout_bar.offset_top = -68.0
-		_walkout_bar.offset_bottom = 68.0
+		_walkout_bar.offset_top = -88.0
+		_walkout_bar.offset_bottom = 88.0
+	var dh_m: Node = _dbg_hud()
+	if dh_m != null and dh_m.has_method("set_arena_strip_top"):
+		dh_m.call("set_arena_strip_top", float(a_t) + 196.0)
 
 
 func _cancel_view_tween(node: Control) -> void:
@@ -785,7 +790,10 @@ func _show_view(which: String) -> void:
 func _make_heading_label(text: String, font_sz: int, col: Color = PixelTheme.COL_GOLD_TEXT, bold: bool = true) -> Label:
 	var lbl := Label.new()
 	lbl.text = text
-	lbl.add_theme_font_override("font", PixelTheme.get_display_font_bold() if bold else PixelTheme.get_display_font())
+	if font_sz >= 22:
+		lbl.add_theme_font_override("font", UITheme.get_display_font_bold() if bold else UITheme.get_display_font())
+	else:
+		lbl.add_theme_font_override("font", UITheme.get_ui_font_bold() if bold else UITheme.get_ui_font())
 	lbl.add_theme_font_size_override("font_size", maxi(font_sz, UITheme.FONT_BADGE))
 	lbl.add_theme_color_override("font_color", col)
 	lbl.clip_text = true
@@ -800,7 +808,6 @@ func _make_btn(text: String, min_w: float = 84.0, min_h: float = UITheme.BTN_MIN
 	btn.focus_mode = Control.FOCUS_NONE
 	btn.mouse_filter = Control.MOUSE_FILTER_STOP
 	UITheme.style_button(btn, "primary" if gold else "secondary", maxi(font_sz, UITheme.MIN_BUTTON_FONT), maxf(min_h, UITheme.BTN_MIN_H))
-	btn.add_theme_font_override("font", PixelTheme.get_body_font_semi())
 	return btn
 
 
@@ -882,7 +889,7 @@ func _build_arena_view() -> void:
 	_timer_lbl = Label.new()
 	_timer_lbl.text = "00:00"
 	_timer_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_timer_lbl.add_theme_font_override("font", PixelTheme.get_combat_font())
+	_timer_lbl.add_theme_font_override("font", UITheme.get_ui_font_bold())
 	_timer_lbl.add_theme_font_size_override("font_size", 16)
 	_timer_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
 	_timer_lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.01, 0.005, 1.0))
@@ -911,13 +918,20 @@ func _build_arena_view() -> void:
 	tow_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	strips_row.add_child(tow_center)
 
+	_tow_panel = PanelContainer.new()
+	_tow_panel.name = "TugOfWarPanel"
+	_tow_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tow_panel.add_theme_stylebox_override("panel", UITheme.make_compact_panel(10.0, 4.0))
+	_tow_panel.visible = false
+	tow_center.add_child(_tow_panel)
+
 	_tow_wrap = VBoxContainer.new()
 	_tow_wrap.name = "TugOfWarWrap"
 	_tow_wrap.custom_minimum_size = Vector2(210.0, 0.0)
 	_tow_wrap.add_theme_constant_override("separation", 2)
 	_tow_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_tow_wrap.visible = false
-	tow_center.add_child(_tow_wrap)
+	_tow_wrap.visible = true
+	_tow_panel.add_child(_tow_wrap)
 
 	var tow_pips_row := HBoxContainer.new()
 	tow_pips_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -974,21 +988,23 @@ func _build_arena_view() -> void:
 	ticker_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.add_child(ticker_center)
 
-	var ticker_panel := PanelContainer.new()
-	ticker_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ticker_panel.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(6, Color(0.06, 0.04, 0.028, 0.72), PixelTheme.COL_BORDER_SUBTLE, 0, 10.0, 2.0))
-	ticker_center.add_child(ticker_panel)
+	_ticker_panel = PanelContainer.new()
+	_ticker_panel.name = "TickerPanel"
+	_ticker_panel.custom_minimum_size = Vector2(360.0, 26.0)
+	_ticker_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ticker_panel.add_theme_stylebox_override("panel", UITheme.make_hud_strip(12.0, 3.0))
+	ticker_center.add_child(_ticker_panel)
 
 	_ticker_lbl = Label.new()
 	_ticker_lbl.text = "Tap the sand pit to strike · Choose hazard below"
 	_ticker_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_ticker_lbl.add_theme_font_override("font", PixelTheme.get_body_font_semi())
+	_ticker_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ticker_lbl.add_theme_font_override("font", UITheme.get_ui_font_bold())
 	_ticker_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
 	_ticker_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT)
-	_ticker_lbl.clip_text = true
-	_ticker_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_ticker_lbl.clip_text = false
 	_ticker_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ticker_panel.add_child(_ticker_lbl)
+	_ticker_panel.add_child(_ticker_lbl)
 
 	# Floating Bottom Intervention Dock (centered readable bar, >= 48px touch targets)
 	var dock_center := CenterContainer.new()
@@ -1118,7 +1134,7 @@ func _build_fighter_hud(parent: HBoxContainer, is_left: bool) -> Dictionary:
 	hp_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hp_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hp_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	hp_lbl.add_theme_font_override("font", PixelTheme.get_combat_font())
+	hp_lbl.add_theme_font_override("font", UITheme.get_ui_font_bold())
 	hp_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
 	hp_lbl.add_theme_color_override("font_color", Color.WHITE)
 	hp_lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.01, 0.005, 1.0))
@@ -1273,7 +1289,7 @@ func _build_lobby_view() -> void:
 
 	var vs_lbl := Label.new()
 	vs_lbl.text = "VS"
-	vs_lbl.add_theme_font_override("font", PixelTheme.get_combat_font())
+	vs_lbl.add_theme_font_override("font", UITheme.get_ui_font_bold())
 	vs_lbl.add_theme_font_size_override("font_size", 28)
 	vs_lbl.add_theme_color_override("font_color", PixelTheme.COL_AMBER)
 	vs_lbl.add_theme_color_override("font_outline_color", Color(0.03, 0.015, 0.008, 1.0))
@@ -1353,8 +1369,7 @@ func _build_lobby_view() -> void:
 	)
 	cta_row.add_child(_quick_start_btn)
 
-	var enter_btn: Button = _make_btn("ENTER ARENA", 180.0, 44.0, true, 14)
-	enter_btn.add_theme_font_override("font", PixelTheme.get_display_font_bold())
+	var enter_btn: Button = _make_btn("ENTER ARENA", 180.0, 44.0, true, 15)
 	enter_btn.pressed.connect(_on_enter_arena_pressed)
 	cta_row.add_child(enter_btn)
 
@@ -1613,8 +1628,15 @@ func _populate_ladder_widget(pool: Dictionary, bracket: Dictionary) -> void:
 					)
 				)
 			else:
-				la.text = "Winner S%d" % (si * 2 + 1)
-				lb.text = "Winner S%d" % (si * 2 + 2)
+				if tot_rounds >= 3 and ci == 1:
+					la.text = "Winner Q%d" % (si * 2 + 1)
+					lb.text = "Winner Q%d" % (si * 2 + 2)
+				elif ci == tot_rounds - 1:
+					la.text = "Winner SF%d" % (si * 2 + 1)
+					lb.text = "Winner SF%d" % (si * 2 + 2)
+				else:
+					la.text = "Winner R%d-%d" % [ci, si * 2 + 1]
+					lb.text = "Winner R%d-%d" % [ci, si * 2 + 2]
 				la.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 				lb.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 				box.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(4, Color(0.06, 0.045, 0.032, 0.72), PixelTheme.COL_BORDER_SUBTLE, 0, 6.0, 2.0))
@@ -1657,11 +1679,20 @@ func _build_fallout_view() -> void:
 	fv.add_theme_constant_override("separation", 12)
 	_fallout_panel.add_child(fv)
 
+	var f_title_center := CenterContainer.new()
+	fv.add_child(f_title_center)
+	var f_title_ribbon := PanelContainer.new()
+	f_title_ribbon.add_theme_stylebox_override("panel", UITheme.make_ribbon_header(20.0, 6.0))
+	f_title_center.add_child(f_title_ribbon)
 	_fallout_title = _make_heading_label("BOUT CONCLUDED", 23, PixelTheme.COL_GOLD, true)
 	_fallout_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_fallout_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_fallout_title.clip_text = false
-	fv.add_child(_fallout_title)
+	f_title_ribbon.add_child(_fallout_title)
+
+	var f_div_center := CenterContainer.new()
+	fv.add_child(f_div_center)
+	f_div_center.add_child(UITheme.make_divider(240.0))
 
 	var card := PanelContainer.new()
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1671,11 +1702,6 @@ func _build_fallout_view() -> void:
 	var cv := VBoxContainer.new()
 	cv.add_theme_constant_override("separation", 10)
 	card.add_child(cv)
-
-	_fallout_bar = ColorRect.new()
-	_fallout_bar.custom_minimum_size = Vector2(0, 5)
-	_fallout_bar.color = PixelTheme.COL_GOLD
-	cv.add_child(_fallout_bar)
 
 	var win_row := HBoxContainer.new()
 	win_row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -1701,7 +1727,7 @@ func _build_fallout_view() -> void:
 	w_info.add_child(_fallout_winner_lbl)
 
 	_fallout_tag_lbl = Label.new()
-	_fallout_tag_lbl.add_theme_font_override("font", PixelTheme.get_combat_font())
+	_fallout_tag_lbl.add_theme_font_override("font", UITheme.get_ui_font_bold())
 	_fallout_tag_lbl.add_theme_font_size_override("font_size", 15)
 	_fallout_tag_lbl.add_theme_color_override("font_color", PixelTheme.COL_AMBER)
 	_fallout_tag_lbl.add_theme_color_override("font_outline_color", Color(0.03, 0.015, 0.008, 1.0))
@@ -1829,14 +1855,14 @@ func _build_curtain_view() -> void:
 	var sub := Label.new()
 	sub.text = "Raising the iron gates & warming the crowd..."
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sub.add_theme_font_size_override("font_size", 13)
+	sub.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
 	sub.add_theme_color_override("font_color", PixelTheme.COL_AMBER)
 	vb.add_child(sub)
 
 	_curtain_tip_lbl = Label.new()
 	_curtain_tip_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_curtain_tip_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_curtain_tip_lbl.add_theme_font_size_override("font_size", 13)
+	_curtain_tip_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
 	_curtain_tip_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
 	vb.add_child(_curtain_tip_lbl)
 
@@ -1856,8 +1882,8 @@ func _build_curtain_view() -> void:
 		_walkout_bar.anchor_bottom = 0.5
 		_walkout_bar.offset_left = -310.0
 		_walkout_bar.offset_right = 310.0
-		_walkout_bar.offset_top = -68.0
-		_walkout_bar.offset_bottom = 68.0
+		_walkout_bar.offset_top = -88.0
+		_walkout_bar.offset_bottom = 88.0
 		_walkout_bar.visible = false
 		_walkout_bar.mouse_filter = Control.MOUSE_FILTER_STOP
 		_walkout_bar.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(8, Color(0.06, 0.036, 0.022, 0.90), PixelTheme.COL_GOLD, 2, 18.0, 14.0))
@@ -1877,6 +1903,8 @@ func _build_curtain_view() -> void:
 		wv.add_child(_walkout_round_lbl)
 		_walkout_vs_lbl = _make_heading_label("A VS B", 20, PixelTheme.COL_GOLD_TEXT, false)
 		_walkout_vs_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_walkout_vs_lbl.clip_text = false
+		_walkout_vs_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		wv.add_child(_walkout_vs_lbl)
 		_walkout_flavor_lbl = Label.new()
 		_walkout_flavor_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1905,10 +1933,10 @@ func _populate_walkout_card(is_gf: bool, cur_r: int, tot_r: int) -> void:
 		var tn_a: String = str(_active_match.get("team_name_a", fa.get("kingdom_name", "A")))
 		var tn_b: String = str(_active_match.get("team_name_b", fb.get("kingdom_name", "B")))
 		_walkout_round_lbl.text = rlbl
-		_walkout_vs_lbl.text = "%s (%s)  VS  %s (%s)" % [tn_a, syn_a, tn_b, syn_b]
+		_walkout_vs_lbl.text = "%s (%s)\nVS\n%s (%s)" % [tn_a, syn_a, tn_b, syn_b]
 	else:
 		_walkout_round_lbl.text = rlbl
-		_walkout_vs_lbl.text = "%s (%s)  VS  %s (%s)" % [str(fa.get("name", "A")), arch_a, str(fb.get("name", "B")), arch_b]
+		_walkout_vs_lbl.text = "%s (%s)\nVS\n%s (%s)" % [str(fa.get("name", "A")), arch_a, str(fb.get("name", "B")), arch_b]
 	_walkout_flavor_lbl.text = ColiseumSystem.build_walkout_flavor(str(_active_match.get("stake_id", _selected_stake)), fa, fb, rlbl)
 
 
@@ -2107,14 +2135,22 @@ func _refresh_arena_hud() -> void:
 	var a_max: float = maxf(1.0, float(st.get("a_max_hp", 1.0)))
 	var b_hp: float = float(st.get("b_hp", 0.0))
 	var b_max: float = maxf(1.0, float(st.get("b_max_hp", 1.0)))
-	_hud_a_hp.max_value = a_max
-	_hud_a_hp.value = a_hp
-	_hud_a_hp_lbl.text = "%d / %d" % [int(ceilf(a_hp)), int(roundf(a_max))]
-	_hud_b_hp.max_value = b_max
-	_hud_b_hp.value = b_hp
-	_hud_b_hp_lbl.text = "%d / %d" % [int(ceilf(b_hp)), int(roundf(b_max))]
-	_hud_a_hp.add_theme_stylebox_override("fill", PixelTheme.make_bar_fill(_hp_color(a_hp / a_max)))
-	_hud_b_hp.add_theme_stylebox_override("fill", PixelTheme.make_bar_fill(_hp_color(b_hp / b_max)))
+	var a_max_i: int = maxi(1, int(roundf(a_max)))
+	var a_hp_i: int = clampi(int(roundf(a_hp)), 0, a_max_i)
+	if a_hp > 0.0 and a_hp_i == 0:
+		a_hp_i = 1
+	var b_max_i: int = maxi(1, int(roundf(b_max)))
+	var b_hp_i: int = clampi(int(roundf(b_hp)), 0, b_max_i)
+	if b_hp > 0.0 and b_hp_i == 0:
+		b_hp_i = 1
+	_hud_a_hp.max_value = float(a_max_i)
+	_hud_a_hp.value = float(a_hp_i)
+	_hud_a_hp_lbl.text = "%d / %d" % [a_hp_i, a_max_i]
+	_hud_b_hp.max_value = float(b_max_i)
+	_hud_b_hp.value = float(b_hp_i)
+	_hud_b_hp_lbl.text = "%d / %d" % [b_hp_i, b_max_i]
+	_hud_a_hp.add_theme_stylebox_override("fill", PixelTheme.make_bar_fill(_hp_color(float(a_hp_i) / float(a_max_i))))
+	_hud_b_hp.add_theme_stylebox_override("fill", PixelTheme.make_bar_fill(_hp_color(float(b_hp_i) / float(b_max_i))))
 	if _hud_a_fury != null:
 		_hud_a_fury.value = float(st.get("a_fury", 0.0))
 	if _hud_b_fury != null:
@@ -2127,10 +2163,16 @@ func _refresh_arena_hud() -> void:
 		var a_tot: int = int(tow.get("team_a_total", 0))
 		var b_tot: int = int(tow.get("team_b_total", 0))
 		var show_tow: bool = (a_tot > 1 or b_tot > 1)
+		if _tow_panel != null:
+			_tow_panel.visible = show_tow
 		_tow_wrap.visible = show_tow
 		if show_tow:
 			var ta_hp: float = maxf(0.0, float(tow.get("team_a_hp", 0.0)))
 			var tb_hp: float = maxf(0.0, float(tow.get("team_b_hp", 0.0)))
+			var ta_max_i: int = maxi(1, int(roundf(float(tow.get("team_a_max", ta_hp)))))
+			var tb_max_i: int = maxi(1, int(roundf(float(tow.get("team_b_max", tb_hp)))))
+			var ta_hp_i: int = clampi(int(roundf(ta_hp)), 0, ta_max_i)
+			var tb_hp_i: int = clampi(int(roundf(tb_hp)), 0, tb_max_i)
 			var ta_col: Color = tow.get("team_a_color", PixelTheme.COL_GOLD) as Color
 			var tb_col: Color = tow.get("team_b_color", PixelTheme.COL_SKY) as Color
 			if _tow_bar_a != null:
@@ -2142,9 +2184,9 @@ func _refresh_arena_hud() -> void:
 			var a_alive: int = int(tow.get("team_a_alive", 0))
 			var b_alive: int = int(tow.get("team_b_alive", 0))
 			if _tow_pips_a != null:
-				_tow_pips_a.text = "%s%s  %d" % ["●".repeat(a_alive), "○".repeat(maxi(0, a_tot - a_alive)), int(round(ta_hp))]
+				_tow_pips_a.text = "%s%s  %d" % ["●".repeat(a_alive), "○".repeat(maxi(0, a_tot - a_alive)), ta_hp_i]
 			if _tow_pips_b != null:
-				_tow_pips_b.text = "%d  %s%s" % [int(round(tb_hp)), "○".repeat(maxi(0, b_tot - b_alive)), "●".repeat(b_alive)]
+				_tow_pips_b.text = "%d  %s%s" % [tb_hp_i, "○".repeat(maxi(0, b_tot - b_alive)), "●".repeat(b_alive)]
 
 	var secs: int = maxi(0, int(floor(float(st.get("timer", 0.0)))))
 	_timer_lbl.text = "%02d:%02d" % [secs / 60, secs % 60]
@@ -2218,7 +2260,9 @@ func _update_team_strips(list: Array, wrap: VBoxContainer, pool: Array[Dictionar
 		var nm: Label = slot["name"] as Label
 		var bar: ProgressBar = slot["bar"] as ProgressBar
 		var dead: bool = bool(td.get("dead", false))
-		nm.text = ("KO " if dead else "") + str(td.get("name", "Unit"))
+		var raw_nm: String = str(td.get("name", "Unit")).strip_edges()
+		var short_nm: String = raw_nm.split(" ", false)[0] if not raw_nm.is_empty() else "Unit"
+		nm.text = ("KO " if dead else "") + short_nm
 		nm.modulate = Color(0.6, 0.55, 0.5, 0.65) if dead else Color.WHITE
 		var mx: float = maxf(1.0, float(td.get("max_hp", 1.0)))
 		var hp: float = maxf(0.0, float(td.get("hp", 0.0)))
@@ -2412,6 +2456,8 @@ func _on_arena_log_event(text: String, color: Color) -> void:
 	if _ticker_lbl != null:
 		_ticker_lbl.text = text
 		_ticker_lbl.add_theme_color_override("font_color", color)
+	if _ticker_panel != null:
+		_ticker_panel.visible = not text.strip_edges().is_empty()
 
 
 func _on_arena_sfx_event(sfx_key: String, world_x: float, vol_db: float) -> void:
@@ -2464,8 +2510,6 @@ func _populate_fallout_view(summary: Dictionary, payload: Dictionary, result: Di
 	var loser: Dictionary = summary.get("loser", {}) as Dictionary
 	if _atlas != null:
 		_fallout_port.texture = _atlas.get_arena_portrait_tex(str(winner.get("fighter_id", "hero_knight_1")))
-	var w_col: Color = winner.get("color", PixelTheme.COL_GOLD) as Color
-	_fallout_bar.color = w_col
 	_fallout_winner_lbl.text = "VICTOR: %s (%s)" % [str(winner.get("name", "Champion")), str(winner.get("kingdom_name", "Empire"))]
 
 	var ko_tag: String = "LETHAL K.O." if bool(payload.get("lethal", false)) else "PIT VICTORY"

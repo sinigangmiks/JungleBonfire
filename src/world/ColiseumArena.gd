@@ -223,7 +223,7 @@ class TeamSignifiersNode extends Node2D:
 			var is_cap: bool = (si == 0 or si == 1) and (not is_sum)
 			var ux: float = float(u.get("x", 0.0))
 			var uy: float = float(u.get("y", 0.0)) + 2.0
-			var rx: float = maxf(10.0, float(u.get("body_r", 14.0)) * (0.85 if is_sum else (1.28 if is_cap else 1.08)))
+			var rx: float = maxf(9.0, float(u.get("ground_ring_r", u.get("body_r", 14.0))) * (0.82 if is_sum else (1.16 if is_cap else 1.0)))
 			var ry: float = rx * 0.40
 			var col: Color = u.get("color", Color.GOLD) as Color
 			var alpha: float = 0.28 if is_sum else (0.76 if is_cap else 0.54)
@@ -891,10 +891,13 @@ func _build_oval_pit_floor() -> void:
 	_pit_layer.add_child(inner_ring)
 
 	var fg_wall := Line2D.new()
-	fg_wall.points = _make_ellipse_pts(OVAL_RX + 20.0, OVAL_RY + 20.0, 28, 0.14, PI - 0.14)
+	fg_wall.points = _make_ellipse_pts(OVAL_RX + 20.0, OVAL_RY + 20.0, 32, 0.14, PI - 0.14)
 	fg_wall.position = Vector2(OVAL_CX, OVAL_CY + 14.0)
-	fg_wall.width = 7.0
-	fg_wall.default_color = Color(0.18, 0.12, 0.08, 0.85)
+	fg_wall.width = 5.0
+	fg_wall.joint_mode = Line2D.LINE_JOINT_ROUND
+	fg_wall.begin_cap_mode = Line2D.LINE_CAP_ROUND
+	fg_wall.end_cap_mode = Line2D.LINE_CAP_ROUND
+	fg_wall.default_color = Color(0.18, 0.13, 0.09, 0.72)
 	_pit_layer.add_child(fg_wall)
 
 
@@ -1534,7 +1537,7 @@ func _setup_unit(side: int, data: Dictionary, start_x: float, start_y: float, fa
 		"speed_mult": clampf(1.16 - (float(pspec["ratio"]) - 0.65) * 0.28, 0.80, 1.18),
 	}
 	var tier_hp_mult: float = 1.28 if str(sz_prof["tier"]) == "large" else (0.82 if str(sz_prof["tier"]) == "small" else 1.0)
-	var norm_hp: float = 48.0 if is_sum else (clampf((160.0 + max_hp_raw * 0.95) * tier_hp_mult, 165.0, 390.0) if side != 2 else 140.0)
+	var norm_hp: float = 48.0 if is_sum else (roundf(clampf((160.0 + max_hp_raw * 0.95) * tier_hp_mult, 165.0, 390.0)) if side != 2 else 140.0)
 	var norm_dmg: float = 7.5 if is_sum else (clampf(12.0 + s_str * 0.58, 13.0, 26.0) if side != 2 else 13.0)
 	var col_raw: Variant = data.get("color", Color(0.86, 0.62, 0.24) if team_id == 0 else Color(0.32, 0.64, 0.92))
 	var col: Color = (col_raw as Color) if (col_raw is Color) else Color.GOLD
@@ -1554,6 +1557,7 @@ func _setup_unit(side: int, data: Dictionary, start_x: float, start_y: float, fa
 	u["size_tier"] = str(sz_prof["tier"])
 	u["hurtbox_r"] = float(sz_prof["hurtbox_r"])
 	u["body_r"] = float(sz_prof["body_r"])
+	u["ground_ring_r"] = float(pspec.get("ground_ring_r", sz_prof["body_r"]))
 	u["mass"] = float(sz_prof["mass"])
 	u["poise"] = float(sz_prof["poise"])
 	u["reach_mult"] = float(sz_prof["reach_mult"])
@@ -1689,7 +1693,8 @@ func _play_clip(side: int, clip_name: String, force: bool = false) -> void:
 		sp.frame = 0
 		var sc: float = float(u["scale_s"])
 		sp.scale = Vector2(sc, sc)
-		sp.position = Vector2(-float(u["cx"]) * sc, -float(u["foot_y"]) * sc - float(u["hover_y"]))
+		var clip_foot_off: float = GameProportions.get_clip_foot_offset(fid, rname)
+		sp.position = Vector2(-float(u["cx"]) * sc, -(float(u["foot_y"]) + clip_foot_off) * sc - float(u["hover_y"]))
 		sp.visible = true
 		fb.visible = false
 	else:
@@ -2720,7 +2725,7 @@ func _apply_damage(target_side: int, attacker_side: int, amount: float, label_te
 	if attacker_side >= 0 and attacker_side < _units.size():
 		_units[attacker_side]["stat_dmg"] = float(_units[attacker_side]["stat_dmg"]) + eff_amt
 	var knock_resist: float = 1.0 - clampf(float(tgt["poise"]) * 0.72, 0.0, 0.65)
-	tgt["flash_t"] = 0.14
+	tgt["flash_t"] = 0.07
 	tgt["vx"] = knock_dir.x * (165.0 if is_heavy else 125.0) * knock_resist
 	tgt["vy"] = knock_dir.y * (100.0 if is_heavy else 58.0) * knock_resist
 	tgt["vz"] = (96.0 if is_heavy else 42.0) * knock_resist
@@ -2903,7 +2908,7 @@ func _sync_unit_visual(side: int) -> void:
 		sp.frame = clampi(int(u["clip_frame"]), 0, maxi(0, sp.hframes - 1))
 	var tint: Color = u["arch_tint"] as Color
 	if float(u["flash_t"]) > 0.0:
-		tint = Color(2.1, 1.9, 1.7, 1.0)
+		tint = Color(1.42, 1.30, 1.18, 1.0)
 	elif float(u["stealth_t"]) > 0.0:
 		tint = Color(0.55, 0.42, 0.80, 0.24)
 	elif float(u["telegraph_t"]) > 0.0:
@@ -3068,18 +3073,35 @@ func _step_projectiles(dt: float) -> void:
 func _spawn_popup(x: float, y: float, text: String, col: Color) -> void:
 	if _popups.is_empty():
 		return
+	var px: float = clampf(x - 75.0, 4.0, STAGE_W - 154.0)
+	var py: float = maxf(18.0, y)
+	# Stagger simultaneous nearby popups so CRIT!/DODGE!/damage numbers never overlap unreadably
+	var nudge_dir: float = 1.0
+	for _pass in range(4):
+		var hit_overlap: bool = false
+		for other: Dictionary in _popups:
+			if not bool(other["active"]):
+				continue
+			if absf(px - float(other["x"])) < 54.0 and absf(py - float(other["y"])) < 18.0:
+				py = maxf(18.0, py - 16.0)
+				px = clampf(px + nudge_dir * 14.0, 4.0, STAGE_W - 154.0)
+				nudge_dir = -nudge_dir
+				hit_overlap = true
+				break
+		if not hit_overlap:
+			break
 	var pd: Dictionary = _popups[_popup_cursor]
 	_popup_cursor = (_popup_cursor + 1) % _popups.size()
 	var lbl: Label = pd["label"] as Label
 	lbl.text = text
 	lbl.add_theme_color_override("font_color", col)
 	lbl.size = Vector2(150.0, 24.0)
-	lbl.position = Vector2(clampf(x - 75.0, 4.0, STAGE_W - 154.0), maxf(18.0, y))
+	lbl.position = Vector2(px, py)
 	lbl.modulate = Color.WHITE
 	lbl.visible = true
 	pd["active"] = true
-	pd["x"] = lbl.position.x
-	pd["y"] = lbl.position.y
+	pd["x"] = px
+	pd["y"] = py
 	pd["vy"] = -34.0
 	pd["life"] = 0.85
 	pd["max_life"] = 0.85

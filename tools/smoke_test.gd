@@ -1,6 +1,6 @@
 extends SceneTree
 
-## Living Realms v15.7.0 — Headless Smoke Test.
+## Living Realms v15.8.0 — Headless Smoke Test.
 ## Validates version constants, export_presets.cfg & project.godot guardrails, curated
 ## assets/fonts & assets/audio manifests, AudioSystem lifecycle/cooldowns/throttling,
 ## rectangular 2:1 WorldGen Compact/Standard/Grand presets, RealmWorldSim step_budgeted()
@@ -152,15 +152,29 @@ func _verify_hud_and_grasp_live() -> void:
 	var main: Node = packed.instantiate()
 	root.add_child(main)
 
-	# Let WorldLoader finish initial boot cleanly (also ensures boot.lock is cleared cleanly)
-	var wait_frames: int = 0
+	# v15.8.0: Title boot no longer auto-loads a world. Launch an ephemeral realm
+	# (target_slot="") so live HUD/Grasp/Shader/Atlas checks exercise a real world
+	# without touching user:// save slots.
+	await process_frame
 	var loader_node: Node = main.get("_loader") as Node
+	if not bool(main.get("_has_loaded_world")) and loader_node != null:
+		main.set("_enter_after_load", true)
+		main.set("_boot_loading", true)
+		var wc_node: CanvasItem = main.get("_world_canvas") as CanvasItem
+		if wc_node != null:
+			wc_node.visible = true
+		var splash_n: SplashLoadingOverlay = main.get("_splash") as SplashLoadingOverlay
+		if splash_n != null:
+			splash_n.snap_visible("Forging smoke-test realm...")
+		loader_node.call("start_new_world_in_slot", "")
+
+	var wait_frames: int = 0
 	while wait_frames < 900:
 		await process_frame
 		wait_frames += 1
 		var is_boot_loading: bool = bool(main.get("_boot_loading"))
 		var is_loader_busy: bool = loader_node != null and bool(loader_node.get("busy"))
-		if not is_boot_loading and not is_loader_busy:
+		if not is_boot_loading and not is_loader_busy and bool(main.get("_has_loaded_world")):
 			break
 	_check(wait_frames < 900, "WorldSimMain finished initial boot cleanly", "frames=%d" % wait_frames)
 
@@ -922,14 +936,14 @@ func _verify_standalone_splash() -> void:
 
 
 func _run_all() -> void:
-	print("=== Living Realms v15.7.0 Headless Smoke Test ===")
+	print("=== Living Realms v15.8.0 Headless Smoke Test ===")
 
 	# 1. Version & save schema constants
 	var app_ver_var: Variant = _read_script_const("res://src/autoload/GameConstants.gd", "GameConstants", "APP_VERSION")
 	var schema_var: Variant = _read_script_const("res://src/autoload/SaveManager.gd", "SaveManager", "SAVE_SCHEMA_VERSION")
 	var app_ver: String = str(app_ver_var) if app_ver_var != null else ""
 	var save_schema: int = int(schema_var) if schema_var != null else -1
-	_check(app_ver == "15.7.0", "GameConstants.APP_VERSION == 15.7.0", "got '%s'" % app_ver)
+	_check(app_ver == "15.8.0", "GameConstants.APP_VERSION == 15.8.0", "got '%s'" % app_ver)
 	_check(save_schema == 7, "SaveManager.SAVE_SCHEMA_VERSION == 7", "got %d" % save_schema)
 
 	# 1b. v15.2.0 Fonts, Audio assets & AudioSystem lifecycle
@@ -1360,7 +1374,7 @@ func _run_all() -> void:
 	var pg_text: String = pg_file.get_as_text() if pg_file != null else ""
 	if pg_file != null:
 		pg_file.close()
-	_check(pg_text.contains('config/version="15.7.0"'), 'project.godot preserves config/version="15.7.0"')
+	_check(pg_text.contains('config/version="15.8.0"'), 'project.godot preserves config/version="15.8.0"')
 	_check(pg_text.contains("boot_splash/stretch_mode=4"), "project.godot preserves boot_splash/stretch_mode=4")
 	_check(not pg_text.contains("boot_splash/fullsize"), "project.godot omits boot_splash/fullsize")
 	_check(pg_text.contains("viewport/hdr_2d=false"), "project.godot preserves viewport/hdr_2d=false")
@@ -1373,7 +1387,7 @@ func _run_all() -> void:
 	var ep_text: String = ep_file.get_as_text() if ep_file != null else ""
 	if ep_file != null:
 		ep_file.close()
-	_check(ep_text.contains('version/name="15.7.0"'), 'export_presets.cfg has version/name="15.7.0"')
+	_check(ep_text.contains('version/name="15.8.0"'), 'export_presets.cfg has version/name="15.8.0"')
 	_check(ep_text.contains('exclude_filter="addons/*'), 'export_presets.cfg exclude_filter includes "addons/*"')
 	_check(ep_text.contains('include_filter="*.json"'), 'export_presets.cfg has include_filter="*.json"')
 
@@ -1720,6 +1734,7 @@ func _verify_v1533_polish(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	await _verify_v1550(sim_w, atlas)
 	await _verify_v1560(sim_w, atlas)
 	await _verify_v1570(sim_w, atlas)
+	await _verify_v1580(sim_w, atlas)
 
 
 func _verify_v1540_expansion(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
@@ -2183,4 +2198,251 @@ func _verify_v1570(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	m7.queue_free()
 	root.remove_child(wvp)
 	wvp.queue_free()
+	await process_frame
+
+
+func _backup_file_bytes(res_path: String) -> Dictionary:
+	var exists: bool = FileAccess.file_exists(res_path)
+	var bytes := PackedByteArray()
+	if exists:
+		var f: FileAccess = FileAccess.open(res_path, FileAccess.READ)
+		if f != null:
+			bytes = f.get_buffer(f.get_length())
+			f.close()
+	return {"path": res_path, "exists": exists, "bytes": bytes}
+
+
+func _restore_file_bytes(rec: Dictionary) -> void:
+	var p: String = str(rec["path"])
+	var abs_p: String = ProjectSettings.globalize_path(p)
+	if bool(rec["exists"]):
+		var f: FileAccess = FileAccess.open(p, FileAccess.WRITE)
+		if f != null:
+			f.store_buffer(rec["bytes"] as PackedByteArray)
+			f.flush()
+			f.close()
+	elif FileAccess.file_exists(p):
+		DirAccess.remove_absolute(abs_p)
+
+
+func _verify_v1580(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
+	# 1. Unified Theme, 9-slice atlas & Splash-aligned palette
+	var t_pix: Theme = PixelTheme.build_atlas_theme()
+	var t_ui: Theme = UITheme.build_shared_theme()
+	_check(t_pix != null and t_pix == t_ui, "v15.8.0 PixelTheme and UITheme return the single unified Theme")
+	_check(UITheme.has_slice("modal_frame") and UITheme.make_obsidian_panel() is StyleBoxTexture, "v15.8.0 v158_medieval_ui.png 9-slice modal_frame is StyleBoxTexture")
+	_check(
+		UITheme.COL_OBSIDIAN.to_html(false).to_upper() == "181C11"
+		and UITheme.COL_WARM_BRASS.to_html(false).to_upper() == "B08E62"
+		and UITheme.COL_LANTERN_GOLD.to_html(false).to_upper() == "C6A476",
+		"v15.8.0 UITheme palette matches splash_bg obsidian/brass/gold"
+	)
+	_check(
+		UITheme.get_display_font_bold() != null
+		and UITheme.get_ui_font() != null
+		and UITheme.get_ui_font_bold() != null
+		and UITheme.get_combat_font() != null
+		and PixelTheme.get_lore_font() != null,
+		"v15.8.0 all theme fonts load non-null (Cinzel/UI/Alagard/Lore)"
+	)
+
+	# 2. Fast Boot, Title Screen & DiploDrawer live population
+	var sm_node: Node = root.get_node_or_null("SaveManager")
+	var prev_active_slot: String = str(sm_node.call("get_active_slot")) if sm_node != null else ""
+	var prev_active_sim: Variant = sm_node.get("active_world_sim") if sm_node != null else null
+	var tvp := SubViewport.new()
+	tvp.size = Vector2i(1280, 720)
+	tvp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(tvp)
+	var wm_scene: PackedScene = load("res://src/world/WorldSimMain.tscn") as PackedScene
+	var wm: Node = wm_scene.instantiate() if wm_scene != null else null
+	_check(wm != null, "v15.8.0 WorldSimMain.tscn instantiates cleanly")
+	if wm != null:
+		tvp.add_child(wm)
+		await process_frame
+		await process_frame
+		_check(not bool(wm.get("_has_loaded_world")), "v15.8.0 Title boot does NOT auto-load a world")
+		var t_ov: Control = wm.get_node_or_null("HUDLayer/Root/TitleOverlay") as Control
+		var t_set: Control = wm.get_node_or_null("HUDLayer/Root/TitleOverlay/TopRightUtils/TitleSettingsBtn") as Control
+		var t_upd: Control = wm.get_node_or_null("HUDLayer/Root/TitleOverlay/TopRightUtils/TitleUpdBtn") as Control
+		var t_tap: Control = wm.get_node_or_null("HUDLayer/Root/TitleOverlay/CenterHero/TapPrompt") as Control
+		var w_btn: Node = wm.find_child("WatchBtn", true, false)
+		var fps_chip: Control = wm.get_node_or_null("HUDLayer/Root/FpsChip") as Control
+		var m_upd: Button = wm.get_node_or_null("HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow/UpdateBtn") as Button
+		var shake_b: Button = wm.get("_shake_btn") as Button
+		_check(t_ov != null and t_ov.visible, "v15.8.0 TitleOverlay visible immediately on boot")
+		_check(w_btn == null, "v15.8.0 duplicate WatchBtn (Enter Realm) removed")
+		_check(t_set != null and t_set.visible and t_upd != null and t_upd.visible, "v15.8.0 TitleSettingsBtn and TitleUpdBtn visible pre-load")
+		_check(t_tap != null, "v15.8.0 TapPrompt exists on TitleOverlay")
+		_check(fps_chip != null and not fps_chip.visible, "v15.8.0 FpsChip hidden on Title screen")
+		_check(
+			m_upd != null and m_upd.icon != null and m_upd.get_theme_constant("icon_max_width") <= 24,
+			"v15.8.0 UpdateBtn icon non-null and icon_max_width <= 24"
+		)
+		_check(
+			shake_b != null and shake_b.icon != null and shake_b.get_theme_constant("icon_max_width") <= 24,
+			"v15.8.0 ScreenShakeBtn icon non-null and icon_max_width <= 24"
+		)
+		# Verify DiploDrawer (Realms) populates live empire rows with SIZE_EXPAND_FILL buttons
+		var orig_sim: Variant = wm.get("sim")
+		wm.set("sim", sim_w)
+		wm.call("_refresh_diplo")
+		var emp_pool: Array = wm.get("_emp_pool") as Array
+		var vis_emp_ok: bool = false
+		for ed_v in emp_pool:
+			var ed: Dictionary = ed_v as Dictionary
+			var eb: Button = ed.get("btn", null) as Button
+			if eb != null and eb.visible and (eb.size_flags_horizontal & Control.SIZE_EXPAND_FILL) != 0:
+				vis_emp_ok = true
+				break
+		_check(vis_emp_ok, "v15.8.0 DiploDrawer (Realms) populates visible SIZE_EXPAND_FILL empire rows")
+		wm.set("sim", orig_sim)
+		tvp.remove_child(wm)
+		wm.queue_free()
+	root.remove_child(tvp)
+	tvp.queue_free()
+	await process_frame
+
+	# 3. 5-slot atomic saves + autosave binding + legacy auto migration (restoring user:// state)
+	if sm_node != null:
+		var slots_v: Variant = sm_node.get("REALM_SLOTS")
+		var slots_arr: Array = slots_v as Array if slots_v is Array else []
+		_check(slots_arr.size() == 5 and slots_arr[0] == "slot1" and slots_arr[4] == "slot5", "v15.8.0 SaveManager.REALM_SLOTS has slot1..slot5")
+		var backups: Array[Dictionary] = []
+		var paths_to_backup: Array[String] = []
+		for sid_b: String in ["slot1", "slot2", "slot3", "slot4", "slot5", "auto"]:
+			var sp_b: String = str(sm_node.call("get_slot_path", sid_b))
+			paths_to_backup.append(sp_b)
+			paths_to_backup.append(sp_b + ".bak")
+			paths_to_backup.append(str(sm_node.call("get_meta_path", sid_b)))
+			paths_to_backup.append(sp_b + ".migrated")
+		for pb: String in paths_to_backup:
+			backups.append(_backup_file_bytes(pb))
+		# Clear slots for isolated deterministic verification
+		for sid_c: String in ["slot1", "slot2", "slot3", "slot4", "slot5", "auto"]:
+			sm_node.call("delete_realm_slot", sid_c)
+		var orig_yr: int = sim_w.year
+		sim_w.year = 11
+		var res_s1: Dictionary = sm_node.call("save_realm_slot", "slot1", sim_w) as Dictionary
+		sim_w.year = 27
+		var res_s2: Dictionary = sm_node.call("save_realm_slot", "slot2", sim_w) as Dictionary
+		var inf1: Dictionary = sm_node.call("get_slot_info", "slot1") as Dictionary
+		var inf2: Dictionary = sm_node.call("get_slot_info", "slot2") as Dictionary
+		_check(bool(res_s1.get("ok", false)) and bool(res_s2.get("ok", false)) and int(inf1.get("year", -1)) == 11 and int(inf2.get("year", -1)) == 27, "v15.8.0 saving New Realm to slot2 leaves slot1 untouched")
+		# Autosave binds strictly to active_slot_id
+		sm_node.call("set_active_slot", "slot2")
+		sim_w.year = 33
+		sm_node.call("save_realm_slot", str(sm_node.call("get_active_slot")), sim_w)
+		var inf1_after: Dictionary = sm_node.call("get_slot_info", "slot1") as Dictionary
+		var inf2_after: Dictionary = sm_node.call("get_slot_info", "slot2") as Dictionary
+		_check(int(inf1_after.get("year", -1)) == 11 and int(inf2_after.get("year", -1)) == 33, "v15.8.0 active_slot_id autosave updates only slot2")
+		# Legacy lr_auto.lrs migration into first empty slot (slot3)
+		var auto_path_s: String = str(sm_node.call("get_slot_path", "auto"))
+		var s1_path_s: String = str(sm_node.call("get_slot_path", "slot1"))
+		DirAccess.copy_absolute(ProjectSettings.globalize_path(s1_path_s), ProjectSettings.globalize_path(auto_path_s))
+		var mig_slot: String = str(sm_node.call("migrate_legacy_auto_if_needed"))
+		_check(mig_slot == "slot3" and bool(sm_node.call("has_realm_slot", "slot3")), "v15.8.0 legacy lr_auto.lrs migrates into empty slot", "got '%s'" % mig_slot)
+		sim_w.year = orig_yr
+		for bk: Dictionary in backups:
+			_restore_file_bytes(bk)
+		sm_node.call("set_active_slot", prev_active_slot)
+		sm_node.set("active_world_sim", prev_active_sim)
+
+	# 4. Adaptive APK icons exist at exact sizes, FG stays inside safe circle, BG corners opaque
+	var img_512: Image = Image.load_from_file(ProjectSettings.globalize_path("res://icon.png"))
+	var img_192: Image = Image.load_from_file(ProjectSettings.globalize_path("res://assets/branding/icon_192.png"))
+	var img_fg: Image = Image.load_from_file(ProjectSettings.globalize_path("res://assets/branding/icon_adaptive_fg.png"))
+	var img_bg: Image = Image.load_from_file(ProjectSettings.globalize_path("res://assets/branding/icon_adaptive_bg.png"))
+	_check(
+		img_512 != null and img_512.get_width() == 512 and img_512.get_height() == 512
+		and img_192 != null and img_192.get_width() == 192 and img_192.get_height() == 192
+		and img_fg != null and img_fg.get_width() == 432 and img_fg.get_height() == 432
+		and img_bg != null and img_bg.get_width() == 432 and img_bg.get_height() == 432,
+		"v15.8.0 APK icons match exact dimensions (512/192/432/432)"
+	)
+	if img_fg != null:
+		var max_r: float = 0.0
+		for py in range(img_fg.get_height()):
+			for px in range(img_fg.get_width()):
+				if img_fg.get_pixel(px, py).a > 0.05:
+					var d: float = Vector2(float(px) - 215.5, float(py) - 215.5).length()
+					if d > max_r:
+						max_r = d
+		_check(max_r > 40.0 and max_r <= 132.0, "v15.8.0 icon_adaptive_fg fits strictly inside 264x264 safe circle", "max_r=%.1f" % max_r)
+	if img_bg != null:
+		var bg_ok: bool = (
+			img_bg.get_pixel(0, 0).a >= 0.98
+			and img_bg.get_pixel(431, 0).a >= 0.98
+			and img_bg.get_pixel(0, 431).a >= 0.98
+			and img_bg.get_pixel(431, 431).a >= 0.98
+		)
+		_check(bg_ok, "v15.8.0 icon_adaptive_bg corners opaque")
+
+	# 5. Phase 1 Bug Fixes: HP rounding, bracket placeholders, ticker width, DebugHUD clearance, ring & foot drift
+	var fk_spec: Dictionary = GameProportions.get_fighter_render_spec("fire_knight")
+	_check(float(fk_spec.get("ground_ring_r", 99.0)) <= 17.5, "v15.8.0 fire_knight ground_ring_r tightened <= 17.5", "got %.1f" % float(fk_spec.get("ground_ring_r", 99.0)))
+	_check(
+		GameProportions.get_clip_foot_offset("metal_bladekeeper", "attack2") != 0.0
+		and GameProportions.get_clip_foot_offset("fl_warrior_1", "attack1") != 0.0
+		and GameProportions.get_clip_foot_offset("evil_wizard_2", "attack1") != 0.0
+		and GameProportions.get_clip_foot_offset("bat", "attack1") != 0.0,
+		"v15.8.0 GameProportions.get_clip_foot_offset returns non-zero fixes for drift outliers"
+	)
+	var bvp := SubViewport.new()
+	bvp.size = Vector2i(1280, 720)
+	bvp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(bvp)
+	var m8 := ColiseumModal.new()
+	bvp.add_child(m8)
+	m8.setup(sim_w, atlas, null)
+	await process_frame
+	var t_panel: PanelContainer = m8.get("_ticker_panel") as PanelContainer
+	_check(t_panel != null and t_panel.custom_minimum_size.x >= 200.0, "v15.8.0 Coliseum _ticker_panel min width >= 200px (no oval dot)")
+	var kids8: Array[int] = [0, 1]
+	var br8: Dictionary = ColiseumSystem.build_team_bracket(sim_w, 4, 8, kids8, "relic_trophy")
+	var lp8: Dictionary = m8.get("_lobby_ladder_pool") as Dictionary
+	m8.call("_populate_ladder_widget", lp8, br8)
+	var cols8: Array = lp8.get("cols", []) as Array
+	var semis_lbl: String = ""
+	var final_lbl: String = ""
+	if cols8.size() >= 3:
+		var s_slots: Array = (cols8[1] as Dictionary).get("slots", []) as Array
+		var f_slots: Array = (cols8[2] as Dictionary).get("slots", []) as Array
+		if not s_slots.is_empty():
+			semis_lbl = ((s_slots[0] as Dictionary)["a"] as Label).text
+		if not f_slots.is_empty():
+			final_lbl = ((f_slots[0] as Dictionary)["a"] as Label).text
+	_check(semis_lbl == "Winner Q1" and final_lbl == "Winner SF1", "v15.8.0 8-team bracket placeholders use Winner Q1 / Winner SF1", "got '%s' / '%s'" % [semis_lbl, final_lbl])
+	m8.launch_bout("1v1", 0, 1, "relic_trophy")
+	m8.call("_finish_curtain_to_arena")
+	var an8: ColiseumArena = m8.get("_arena_node") as ColiseumArena
+	var units8: Array = an8.get("_units") as Array
+	if units8.size() >= 2:
+		(units8[0] as Dictionary)["max_hp"] = 215.2
+		(units8[0] as Dictionary)["hp"] = 215.2
+		(units8[1] as Dictionary)["max_hp"] = 260.4
+		(units8[1] as Dictionary)["hp"] = 260.4
+	m8.call("_refresh_arena_hud")
+	var ha_txt: String = (m8.get("_hud_a_hp_lbl") as Label).text
+	var hb_txt: String = (m8.get("_hud_b_hp_lbl") as Label).text
+	var ha_parts: PackedStringArray = ha_txt.split("/")
+	var hb_parts: PackedStringArray = hb_txt.split("/")
+	var hp_clamp_ok: bool = (
+		ha_parts.size() == 2 and int(ha_parts[0].strip_edges()) <= int(ha_parts[1].strip_edges())
+		and hb_parts.size() == 2 and int(hb_parts[0].strip_edges()) <= int(hb_parts[1].strip_edges())
+	)
+	_check(hp_clamp_ok, "v15.8.0 Coliseum HUD fractional HP never exceeds Max HP", "got '%s' and '%s'" % [ha_txt, hb_txt])
+	var dh_n: Node = root.get_node_or_null("DebugHUD")
+	if dh_n != null:
+		dh_n.call("set_arena_strip_top", 240.0)
+		dh_n.call("set_arena_mode", true)
+		var sp_panel: Control = dh_n.get("_strip_panel") as Control
+		_check(sp_panel != null and sp_panel.position.y >= 200.0, "v15.8.0 DebugHUD Arena strip clears Team A strips", "y=%.1f" % (sp_panel.position.y if sp_panel else -1.0))
+		dh_n.call("set_arena_mode", false)
+		dh_n.call("set_arena_strip_top", 0.0)
+	m8.close_coliseum()
+	bvp.remove_child(m8)
+	m8.queue_free()
+	root.remove_child(bvp)
+	bvp.queue_free()
 	await process_frame

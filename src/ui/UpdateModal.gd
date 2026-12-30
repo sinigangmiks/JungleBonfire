@@ -24,6 +24,7 @@ signal closed
 
 var _pending_apk_url: String = ""
 var _is_checking: bool = false
+var _fade_tw: Tween = null
 
 
 func _ready() -> void:
@@ -46,15 +47,37 @@ func _ready() -> void:
 
 
 func open_modal(trigger_check: bool = false) -> void:
+	if _fade_tw != null and is_instance_valid(_fade_tw):
+		_fade_tw.kill()
+		_fade_tw = null
+	mouse_filter = Control.MOUSE_FILTER_STOP
 	visible = true
+	modulate.a = 0.0
+	_fade_tw = create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	_fade_tw.tween_property(self, "modulate:a", 1.0, 0.18)
 	_current_version_label.text = "v%s" % GameConstants.APP_VERSION
 	if trigger_check and Updater != null and not _is_checking:
 		Updater.check_for_updates()
 
 
 func close_modal() -> void:
-	visible = false
-	closed.emit()
+	if _fade_tw != null and is_instance_valid(_fade_tw):
+		_fade_tw.kill()
+		_fade_tw = null
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if not is_inside_tree():
+		visible = false
+		modulate.a = 1.0
+		closed.emit()
+		return
+	_fade_tw = create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	_fade_tw.tween_property(self, "modulate:a", 0.0, 0.16)
+	_fade_tw.finished.connect(func() -> void:
+		_fade_tw = null
+		visible = false
+		modulate.a = 1.0
+		closed.emit()
+	)
 
 
 func _on_check_started() -> void:

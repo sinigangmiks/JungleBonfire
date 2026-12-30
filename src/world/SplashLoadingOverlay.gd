@@ -1,12 +1,10 @@
 class_name SplashLoadingOverlay
 extends CanvasLayer
 
-## Living Realms v15.2.1 — Static Opaque Hidden-Render Shader Warmup Splash.
-## Keeps splash artwork rock-steady (alpha=1.0, scale=1.0) with a slim gold hairline
-## progress bar and Cinzel boot captions while the live world renders behind it to
-## compile Android GLES3 shaders and upload chunk textures, then performs a silky
-## 0.65s TRANS_CUBIC EASE_OUT drift (1.00 -> 1.035) + alpha crossfade straight into
-## the pre-baked Illuminated Atlas title screen.
+## Living Realms v15.8.0 — Cinematic Animated Loading Overlay.
+## Slow drifting painted splash art, subtle rising golden embers (single Control._draw() batch),
+## gently breathing brass crest, beveled 9-slice progress bar, clean sans-serif chronicler lines,
+## and silky 0.22s cubic ease-out fade into the active world or Title screen.
 
 signal dismissed()
 
@@ -16,25 +14,62 @@ const SLOW_HINT_DELAY: float = 6.0
 const WARMUP_HIDDEN_FRAMES: int = 3
 const WARMUP_SMOOTH_FRAMES: int = 2
 const WARMUP_SMOOTH_MAX_DT: float = 0.035
-const WARMUP_MAX_WAIT_SEC: float = 0.60
-const REVEAL_DURATION_SEC: float = 0.65
-const REVEAL_END_SCALE: float = 1.035
+const WARMUP_MAX_WAIT_SEC: float = 0.55
+const REVEAL_DURATION_SEC: float = 0.24
+const REVEAL_END_SCALE: float = 1.032
+const EMBER_COUNT: int = 24
 
 const GAMEPLAY_TIPS: Array[String] = [
-	"Tip: Tap Action to jump straight into live sieges & battles.",
-	"Tip: Curved roads boost traveler & caravan speed by +35%.",
-	"Tip: Volcanic ash enriches nearby farms for 2 golden years.",
-	"Tip: Tap any city to throw a Feast, Recruit guards, or shift War.",
-	"Tip: Tap any hero or villager to inspect traits & Bless them.",
-	"Lore: Before the first kings quarreled, the ash-stone roads were already warm.",
-	"Lore: Every Coliseum sand grain has witnessed an empire's pride fall.",
-	"Dev Joke: We capped city growth because Year 30 looked like a housing crisis.",
-	"Dev Joke: No villagers were permanently stranded in oceans during testing. Mostly.",
-	"Dev Joke: The slime insists its Grand Final win was pure martial mastery.",
+	"The Chronicler sharpens the quill as new borders are inked...",
+	"Tap Action in the realm to leap straight into live sieges & battles.",
+	"Curved roads boost traveler & caravan speed across the continent.",
+	"Volcanic ash enriches nearby farmland for two golden years.",
+	"Before the first kings quarreled, the ash-stone roads were already warm.",
+	"Every grain of Coliseum sand remembers an empire's pride falling.",
+	"Tap any hero or villager to inspect traits, ambitions & relics.",
 ]
+
+class _EmberField extends Control:
+	var particles: Array[Dictionary] = []
+	var elapsed: float = 0.0
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		for i in range(EMBER_COUNT):
+			var seed_f: float = float(i) * 1.6180339
+			particles.append({
+				"x": fmod(seed_f * 0.73, 1.0),
+				"y": fmod(seed_f * 0.41, 1.0),
+				"spd": 0.032 + fmod(seed_f * 0.19, 0.048),
+				"sway": 0.008 + fmod(seed_f * 0.11, 0.014),
+				"r": 1.3 + fmod(seed_f * 0.9, 1.7),
+				"phase": seed_f * 3.1,
+			})
+
+	func step(dt: float) -> void:
+		elapsed += dt
+		for p: Dictionary in particles:
+			var ny: float = float(p["y"]) - float(p["spd"]) * dt
+			if ny < -0.04:
+				ny = 1.04
+			p["y"] = ny
+		queue_redraw()
+
+	func _draw() -> void:
+		var w: float = maxf(1.0, size.x)
+		var h: float = maxf(1.0, size.y)
+		for p: Dictionary in particles:
+			var y_f: float = float(p["y"])
+			var ph: float = float(p["phase"])
+			var x_f: float = clampf(float(p["x"]) + sin(elapsed * 0.8 + ph) * float(p["sway"]), 0.0, 1.0)
+			var fade: float = clampf(sin(clampf(y_f, 0.0, 1.0) * PI), 0.0, 1.0) * (0.45 + 0.30 * sin(elapsed * 2.1 + ph))
+			var col := Color(0.86, 0.69, 0.42, fade * 0.68)
+			var r: float = float(p["r"])
+			draw_circle(Vector2(x_f * w, y_f * h), r, col)
 
 var _root: Control = null
 var _bg_rect: TextureRect = null
+var _embers: _EmberField = null
 var _crest: TextureRect = null
 var _fill_bar: ColorRect = null
 var _bar_inner: Control = null
@@ -48,13 +83,14 @@ var _shown_pct: float = 0.0
 var _elapsed: float = 0.0
 var _tip_idx: int = 0
 var _tip_t: float = 0.0
-var _active: bool = true
+var _active: bool = false
 var _revealing: bool = false
 var _warmup_gen: int = 0
 
 
 func _init() -> void:
 	layer = 40
+	visible = false
 
 
 func _exit_tree() -> void:
@@ -81,32 +117,26 @@ func _ready() -> void:
 	)
 	add_child(_root)
 
-	# Dark espresso base matching project.godot boot_splash/bg_color
 	var base := ColorRect.new()
 	base.set_anchors_preset(Control.PRESET_FULL_RECT)
-	base.color = Color(0.05, 0.04, 0.04, 1.0)
+	base.color = UITheme.COL_OBSIDIAN
 	base.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(base)
 
-	# Full-bleed static painted splash art matching project.godot boot_splash/stretch_mode=4 (covered aspect)
 	_bg_rect = TextureRect.new()
 	_bg_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_bg_rect.offset_left = 0.0
-	_bg_rect.offset_top = 0.0
-	_bg_rect.offset_right = 0.0
-	_bg_rect.offset_bottom = 0.0
 	_bg_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_bg_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	_bg_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	_bg_rect.scale = Vector2.ONE
-	_bg_rect.position = Vector2.ZERO
-	_bg_rect.pivot_offset = Vector2.ZERO
 	_bg_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if ResourceLoader.exists(SPLASH_PATH):
 		_bg_rect.texture = load(SPLASH_PATH) as Texture2D
 	_root.add_child(_bg_rect)
 
-	# Atmospheric bottom gradient scrim for legible Cinzel captions
+	_embers = _EmberField.new()
+	_embers.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_root.add_child(_embers)
+
 	var scrim := TextureRect.new()
 	scrim.anchor_left = 0.0
 	scrim.anchor_right = 1.0
@@ -118,9 +148,9 @@ func _ready() -> void:
 	scrim.stretch_mode = TextureRect.STRETCH_SCALE
 	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var grad := Gradient.new()
-	grad.set_color(0, Color(0.030, 0.025, 0.020, 0.0))
-	grad.add_point(0.50, Color(0.030, 0.025, 0.020, 0.58))
-	grad.set_color(grad.get_point_count() - 1, Color(0.030, 0.025, 0.020, 0.92))
+	grad.set_color(0, Color(0.06, 0.07, 0.04, 0.0))
+	grad.add_point(0.50, Color(0.06, 0.07, 0.04, 0.62))
+	grad.set_color(grad.get_point_count() - 1, Color(0.06, 0.07, 0.04, 0.94))
 	var gtex := GradientTexture2D.new()
 	gtex.gradient = grad
 	gtex.fill_from = Vector2(0.5, 0.0)
@@ -128,26 +158,25 @@ func _ready() -> void:
 	scrim.texture = gtex
 	_root.add_child(scrim)
 
-	# Centered bottom hero stack
 	var stack := VBoxContainer.new()
 	stack.anchor_left = 0.5
 	stack.anchor_right = 0.5
 	stack.anchor_top = 1.0
 	stack.anchor_bottom = 1.0
-	stack.offset_left = -290.0
-	stack.offset_right = 290.0
-	stack.offset_top = -268.0
-	stack.offset_bottom = -24.0
+	stack.offset_left = -310.0
+	stack.offset_right = 310.0
+	stack.offset_top = -278.0
+	stack.offset_bottom = -28.0
 	stack.alignment = BoxContainer.ALIGNMENT_END
-	stack.add_theme_constant_override("separation", 8)
+	stack.add_theme_constant_override("separation", 10)
 	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(stack)
 
 	if ResourceLoader.exists(CREST_PATH):
 		_crest = TextureRect.new()
 		_crest.texture = load(CREST_PATH) as Texture2D
-		_crest.custom_minimum_size = Vector2(56, 56)
-		_crest.pivot_offset = Vector2(28, 28)
+		_crest.custom_minimum_size = Vector2(64, 64)
+		_crest.pivot_offset = Vector2(32, 32)
 		_crest.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		_crest.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		_crest.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
@@ -157,48 +186,44 @@ func _ready() -> void:
 	var title := Label.new()
 	title.text = "LIVING REALMS"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_override("font", PixelTheme.get_display_font_bold())
-	title.add_theme_font_size_override("font_size", 42)
-	title.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
-	title.add_theme_color_override("font_shadow_color", Color(0.02, 0.015, 0.01, 0.90))
+	title.add_theme_font_override("font", UITheme.get_display_font_bold())
+	title.add_theme_font_size_override("font_size", 40)
+	title.add_theme_color_override("font_color", UITheme.COL_LANTERN_GOLD)
+	title.add_theme_color_override("font_shadow_color", Color(0.03, 0.03, 0.02, 0.92))
 	title.add_theme_constant_override("shadow_offset_x", 0)
 	title.add_theme_constant_override("shadow_offset_y", 3)
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stack.add_child(title)
 
-	var rule := ColorRect.new()
-	rule.custom_minimum_size = Vector2(180, 1)
-	rule.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	rule.color = Color(0.910, 0.722, 0.290, 0.48)
-	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stack.add_child(rule)
+	var div: TextureRect = UITheme.make_divider(200.0)
+	div.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	stack.add_child(div)
 
-	# Slim gold hairline progress track
-	var bar_track := ColorRect.new()
-	bar_track.custom_minimum_size = Vector2(420, 3)
-	bar_track.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	bar_track.color = Color(0.96, 0.82, 0.46, 0.20)
-	bar_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stack.add_child(bar_track)
+	# Beveled 9-slice progress bar casing
+	var bar_case := PanelContainer.new()
+	bar_case.custom_minimum_size = Vector2(440, 14)
+	bar_case.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	bar_case.add_theme_stylebox_override("panel", UITheme.make_bar_casing())
+	bar_case.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(bar_case)
 
 	_bar_inner = Control.new()
 	_bar_inner.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_bar_inner.clip_contents = true
 	_bar_inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bar_track.add_child(_bar_inner)
+	bar_case.add_child(_bar_inner)
 
 	_fill_bar = ColorRect.new()
 	_fill_bar.anchor_left = 0.0
 	_fill_bar.anchor_top = 0.0
 	_fill_bar.anchor_bottom = 1.0
 	_fill_bar.anchor_right = 0.03
-	_fill_bar.color = PixelTheme.COL_GOLD
+	_fill_bar.color = UITheme.COL_LANTERN_GOLD
 	_fill_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_bar_inner.add_child(_fill_bar)
 
-	# Cinzel boot caption + percentage row
 	var info_row := HBoxContainer.new()
-	info_row.custom_minimum_size = Vector2(420, 22)
+	info_row.custom_minimum_size = Vector2(440, 24)
 	info_row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	info_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stack.add_child(info_row)
@@ -206,57 +231,55 @@ func _ready() -> void:
 	_status_lbl = Label.new()
 	_status_lbl.text = "Awakening the Realm..."
 	_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_status_lbl.add_theme_font_override("font", PixelTheme.get_display_font())
-	_status_lbl.add_theme_font_size_override("font_size", 12)
-	_status_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT)
+	_status_lbl.add_theme_font_override("font", UITheme.get_ui_font_bold())
+	_status_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+	_status_lbl.add_theme_color_override("font_color", UITheme.COL_PARCHMENT)
 	_status_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	info_row.add_child(_status_lbl)
 
 	_pct_lbl = Label.new()
 	_pct_lbl.text = "0%"
 	_pct_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_pct_lbl.add_theme_font_override("font", PixelTheme.get_display_font())
-	_pct_lbl.add_theme_font_size_override("font_size", 12)
-	_pct_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
+	_pct_lbl.add_theme_font_override("font", UITheme.get_ui_font_bold())
+	_pct_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+	_pct_lbl.add_theme_color_override("font_color", UITheme.COL_LANTERN_GOLD)
 	_pct_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	info_row.add_child(_pct_lbl)
 
-	# Rotating concise gameplay tip (Crimson Pro)
 	_tip_lbl = Label.new()
 	_tip_lbl.text = GAMEPLAY_TIPS[0]
 	_tip_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_tip_lbl.add_theme_font_override("font", PixelTheme.get_body_font())
-	_tip_lbl.add_theme_font_size_override("font_size", 12)
-	_tip_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
+	_tip_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_tip_lbl.add_theme_font_override("font", UITheme.get_ui_font())
+	_tip_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+	_tip_lbl.add_theme_color_override("font_color", UITheme.COL_MUTED_SAND)
 	_tip_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stack.add_child(_tip_lbl)
 
-	# Subtle slow-load patience hint (fades in after 6s)
 	_slow_hint_lbl = Label.new()
 	_slow_hint_lbl.text = "This can take a few seconds on first launch"
 	_slow_hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_slow_hint_lbl.add_theme_font_override("font", PixelTheme.get_body_font())
-	_slow_hint_lbl.add_theme_font_size_override("font_size", 11)
-	_slow_hint_lbl.add_theme_color_override("font_color", Color(0.75, 0.72, 0.66, 0.72))
+	_slow_hint_lbl.add_theme_font_override("font", UITheme.get_ui_font())
+	_slow_hint_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+	_slow_hint_lbl.add_theme_color_override("font_color", Color(0.73, 0.68, 0.57, 0.72))
 	_slow_hint_lbl.modulate.a = 0.0
 	_slow_hint_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stack.add_child(_slow_hint_lbl)
 
-	# Subtle version corner watermark
 	var ver := Label.new()
 	ver.text = "v" + GameConstants.APP_VERSION
 	ver.anchor_left = 1.0
 	ver.anchor_right = 1.0
 	ver.anchor_top = 1.0
 	ver.anchor_bottom = 1.0
-	ver.offset_left = -84.0
-	ver.offset_top = -26.0
+	ver.offset_left = -96.0
+	ver.offset_top = -30.0
 	ver.offset_right = -14.0
 	ver.offset_bottom = -8.0
 	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	ver.add_theme_font_override("font", PixelTheme.get_body_font())
-	ver.add_theme_font_size_override("font_size", 11)
-	ver.add_theme_color_override("font_color", Color(0.84, 0.80, 0.74, 0.56))
+	ver.add_theme_font_override("font", UITheme.get_ui_font())
+	ver.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+	ver.add_theme_color_override("font_color", Color(0.84, 0.79, 0.69, 0.60))
 	ver.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(ver)
 
@@ -276,7 +299,7 @@ func set_progress(pct: float, status: String) -> void:
 	_apply_bar()
 
 
-func snap_visible(status: String = "Forging a New World...") -> void:
+func snap_visible(status: String = "Forging a New Realm...") -> void:
 	_warmup_gen += 1
 	_revealing = false
 	_kill_fade_tween()
@@ -300,6 +323,8 @@ func snap_visible(status: String = "Forging a New World...") -> void:
 	if _bg_rect != null:
 		_bg_rect.scale = Vector2.ONE
 		_bg_rect.position = Vector2.ZERO
+	if _crest != null:
+		_crest.rotation = 0.0
 	_apply_bar()
 
 
@@ -321,13 +346,11 @@ func finish_with_warmup(tree: SceneTree = null) -> void:
 
 	var st: SceneTree = tree if tree != null else get_tree()
 	if st != null:
-		# 1. Render 3 full hidden frames so GLES3 compiles active shaders & uploads chunks behind opaque splash.
 		var start_usec: int = Time.get_ticks_usec()
 		for _i in range(WARMUP_HIDDEN_FRAMES):
 			await st.process_frame
 			if not is_inside_tree() or my_gen != _warmup_gen or not _active:
 				return
-		# 2. Wait for 2 consecutive smooth frames (delta <= 0.035s), capped at 0.6s max so slow/headless boots never hang.
 		var smooth_streak: int = 0
 		var last_usec: int = Time.get_ticks_usec()
 		while smooth_streak < WARMUP_SMOOTH_FRAMES:
@@ -374,8 +397,6 @@ func _start_reveal_tween() -> void:
 		var bg_sz: Vector2 = _root.size if (_root != null and _root.size.x > 1.0 and _root.size.y > 1.0) else _bg_rect.size
 		if bg_sz.x > 1.0 and bg_sz.y > 1.0:
 			_bg_rect.pivot_offset = bg_sz * 0.5
-		_bg_rect.scale = Vector2.ONE
-		_bg_rect.position = Vector2.ZERO
 	_fade_tw = create_tween().set_parallel(true).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
 	_fade_tw.tween_property(_root, "modulate:a", 0.0, REVEAL_DURATION_SEC)
 	if _bg_rect != null:
@@ -399,14 +420,20 @@ func _process(delta: float) -> void:
 		return
 	var dt: float = minf(delta, 0.05)
 	_elapsed += dt
-	# Keep artwork strictly static (alpha=1.0, scale=1.0) during boot; reveal tween handles the silky drift.
-	# Patience hint fade-in after 6s
+	# Subtle slow breathing drift on splash art & rotating brass crest
+	if _bg_rect != null and not _revealing and _root != null:
+		_bg_rect.pivot_offset = _root.size * 0.5
+		var s: float = 1.0 + 0.018 * (0.5 - 0.5 * cos(_elapsed * 0.35))
+		_bg_rect.scale = Vector2(s, s)
+	if _crest != null:
+		_crest.rotation = _elapsed * 0.14
+	if _embers != null:
+		_embers.step(dt)
 	if _slow_hint_lbl != null and _elapsed >= SLOW_HINT_DELAY:
 		_slow_hint_lbl.modulate.a = clampf((_elapsed - SLOW_HINT_DELAY) / 0.8, 0.0, 1.0)
-	# Rotate tips every 3.0s while loading
 	if not _revealing:
 		_tip_t += dt
-		if _tip_t >= 3.0:
+		if _tip_t >= 3.2:
 			_tip_t = 0.0
 			_tip_idx = posmod(_tip_idx + 1, GAMEPLAY_TIPS.size())
 			if _tip_lbl != null:

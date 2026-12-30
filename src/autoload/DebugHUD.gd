@@ -377,6 +377,14 @@ func _get_safe_insets(vp_size: Vector2) -> Dictionary:
 	return {"left": pad_l, "right": pad_r, "top": pad_t}
 
 
+var _arena_strip_top_override: float = -1.0
+
+
+func set_arena_strip_top(top_y: float) -> void:
+	_arena_strip_top_override = top_y
+	_apply_layout()
+
+
 func _apply_layout() -> void:
 	var vp: Viewport = get_viewport()
 	if vp == null:
@@ -403,7 +411,10 @@ func _apply_layout() -> void:
 
 	if _strip_panel != null:
 		var sx: float = pad_l if _arena_mode else _anchor_rect.position.x
-		var sy: float = (pad_t + 68.0) if _arena_mode else (_anchor_rect.position.y + _anchor_rect.size.y + 4.0)
+		# Keep Arena debug strip cleanly BELOW Team A HP bar & 4 stacked strips even on notched phones (pad_t >= 44px)!
+		var arena_safe_y: float = maxf(_arena_strip_top_override, pad_t + 206.0)
+		arena_safe_y = minf(arena_safe_y, maxf(pad_t + 8.0, vp_size.y - 104.0))
+		var sy: float = arena_safe_y if _arena_mode else (_anchor_rect.position.y + _anchor_rect.size.y + 4.0)
 		var sw: float = 304.0 if _arena_mode else maxf(284.0, _anchor_rect.size.x)
 		if _err_banner != null and _err_banner.visible and sy < _err_banner.position.y + _err_banner.size.y + 4.0:
 			sy = _err_banner.position.y + _err_banner.size.y + 4.0

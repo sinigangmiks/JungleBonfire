@@ -52,6 +52,31 @@ const TIER_SPECS: Dictionary = {
 	"colossus": {"min_h": 66.0, "target_h": 70.0, "max_h": 74.0, "ratio": 1.50, "crystal_r": 5.8},
 }
 
+# Bottom-25% stance ring radii clamped strictly per tier (prevents held swords inflating underglow rings!)
+const STANCE_RING_R: Dictionary = {
+	"bat": 13.0, "demon_axe_red": 14.8, "evil_wizard_1": 11.0, "evil_wizard_2": 11.0,
+	"fl_warrior_1": 11.0, "gh_archer_green": 10.0, "hero_knight_1": 16.5, "hero_knight_2": 14.1,
+	"huntress_1": 12.1, "huntress_2": 14.5, "imp_red": 9.0, "martial_hero_1": 16.2,
+	"martial_hero_2": 11.0, "martial_hero_3": 16.5, "medieval_king_1": 11.0, "medieval_king_2": 11.3,
+	"medieval_warrior_2": 11.8, "medieval_warrior_3": 13.2, "mimic": 13.0, "slime": 13.0,
+	"wizard": 11.1, "crystal_mauler": 21.0, "cthulu": 24.0, "fire_knight": 16.5,
+	"ground_monk": 11.0, "leaf_ranger": 14.5, "mecha_golem": 24.0, "metal_bladekeeper": 13.7,
+	"spirit_wisp": 9.0, "undead_exec": 14.0, "water_priestess": 14.1, "wind_hashashin": 14.9,
+}
+
+# Median per-clip vertical foot-anchor offsets (px relative to idle frame 0 foot_y) to prevent float/sink drift
+const CLIP_FOOT_OFFSETS: Dictionary = {
+	"bat": {"attack1": 3.0, "hit": 2.0},
+	"evil_wizard_1": {"hit": -3.0},
+	"evil_wizard_2": {"attack1": 2.0, "attack2": 2.0},
+	"fl_warrior_1": {"attack1": 17.0},
+	"hero_knight_1": {"run": -1.5},
+	"hero_knight_2": {"attack2": -6.0},
+	"medieval_king_1": {"run": -1.5},
+	"metal_bladekeeper": {"attack2": -11.0},
+	"undead_exec": {"run": 3.0, "attack1": 3.0, "attack2": 3.0},
+}
+
 const CRYSTAL_GAP_BASE: float = 7.0 # Uniform gap (px) above exact scaled top pixel (feet_y - rendered_h)
 
 # True measured trimmed idle frame-0 bounds for ALL 32 spawnable fighters:
@@ -171,6 +196,7 @@ static func get_fighter_render_spec(fid: String) -> Dictionary:
 		"ratio": ratio,
 		"hurtbox_r": maxf(10.0, rendered_h * 0.34),
 		"body_r": maxf(9.0, clampf(rendered_w * 0.36, 9.0, 28.0)),
+		"ground_ring_r": float(STANCE_RING_R.get(fid, clampf(rendered_w * 0.34, 10.0, 17.5))),
 		"weapon_reach": maxf(36.0, rendered_h * 1.15),
 		"shadow_rx": clampf(rendered_w * 0.42, 9.0, 30.0),
 		"shadow_ry": clampf(rendered_w * 0.16, 4.0, 11.0),
@@ -180,6 +206,13 @@ static func get_fighter_render_spec(fid: String) -> Dictionary:
 		"crystal_y_offset": rendered_h + hover_y + crystal_gap + crystal_r,
 		"crystal_r": crystal_r,
 	}
+
+
+static func get_clip_foot_offset(fid: String, clip_name: String) -> float:
+	if not CLIP_FOOT_OFFSETS.has(fid):
+		return 0.0
+	var cd: Dictionary = CLIP_FOOT_OFFSETS[fid] as Dictionary
+	return float(cd.get(clip_name, 0.0))
 
 
 static func get_all_fighter_ids() -> Array[String]:

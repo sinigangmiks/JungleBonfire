@@ -23,7 +23,7 @@ const CHRONICLE_SEARCH_POOL_MAX: int = 40
 const DIPLO_POOL_PREALLOC: int = 32
 const HUD_EDGE_PAD: float = 10.0
 const HUD_TOP_Y: float = 8.0
-const HUD_TOP_H: float = 44.0
+const HUD_TOP_H: float = 60.0
 const HUD_CUTOUT_PAD: float = 6.0
 const SCROLL_TAP_DELTA_MAX: float = 8.0
 const PREFS_PATH: String = "user://prefs.cfg"
@@ -69,10 +69,19 @@ var director: AutoDirector = AutoDirector.new()
 var audio: AudioSystem = null
 var _splash: SplashLoadingOverlay = null
 var _loader: WorldLoader = null
-var _boot_loading: bool = true
-var _is_initial_boot: bool = true
+var _boot_loading: bool = false
+var _has_loaded_world: bool = false
+var _is_initial_boot: bool = false
 var _enter_after_load: bool = false
 var _boot_loaded_save: bool = false
+var _title_revealed: bool = false
+var _title_ember_node: Control = null
+var _title_upd_badge: ColorRect = null
+var _saves_overwrite_mode: bool = false
+var _confirm_modal: PanelContainer = null
+var _confirm_lbl: Label = null
+var _confirm_ok_btn: Button = null
+var _confirm_cb: Callable = Callable()
 var _shown_crash_recovery: bool = false
 
 var _armed_power: String = ""
@@ -102,7 +111,7 @@ var _hud_edge_mode: String = "smart" # "smart" | "safe"
 var _cutout_override_active: bool = false
 var _cutout_override_rects: Array[Rect2] = []
 var _cutout_override_win_sz: Vector2i = Vector2i.ZERO
-var _top_bar_bottom: float = 52.0
+var _top_bar_bottom: float = 68.0
 
 var _coliseum_modal: ColiseumModal = null
 var _coliseum_open: bool = false
@@ -184,9 +193,11 @@ var _toast_pill: PanelContainer = null
 var _toast_lbl: Label = null
 var _toast_t: float = 0.0
 var _saves_panel: PanelContainer = null
+var _saves_title_lbl: Label = null
 var _saves_scroll: ScrollContainer = null
 var _saves_list: VBoxContainer = null
 var _saves_storage_lbl: Label = null
+var _saves_hint_lbl: Label = null
 var _powers_log_btn: Button = null
 
 var _perf_mode: int = 0 # 0=60 FPS, 1=30 Cool, 2=Max
@@ -329,28 +340,36 @@ var _ghost_btn_sb: StyleBox = null
 @onready var _saves_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox/SavesBtn
 @onready var _labels_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox/LabelsBtn
 @onready var _borders_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/WorldCol/VBox/BordersBtn
-@onready var _day_night_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/DayNightBtn
-@onready var _quality_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/QualityBtn
-@onready var _perf_mode_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/PerfModeBtn
-@onready var _perf_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/PerfBtn
-@onready var _hud_edge_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/HudEdgeBtn
+@onready var _day_night_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/Grid/DayNightBtn
+@onready var _quality_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/Grid/QualityBtn
+@onready var _perf_mode_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/Grid/PerfModeBtn
+@onready var _perf_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/Grid/PerfBtn
+@onready var _hud_edge_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/Grid/HudEdgeBtn
 @onready var _music_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/AudioRow/MusicBtn
 @onready var _sfx_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/ColsScroll/Cols/PerfCol/VBox/AudioRow/SfxBtn
 @onready var _menu_version_lbl: Label = $HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow/VersionLbl
+@onready var _return_title_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow/ReturnTitleBtn
 @onready var _update_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow/UpdateBtn
 @onready var _close_menu_btn: Button = $HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow/CloseMenuBtn
+@onready var _modal_scrim: ColorRect = $HUDLayer/Root/ModalScrim
 
 @onready var _title_overlay: Control = $HUDLayer/Root/TitleOverlay
+@onready var _title_bg_art: TextureRect = $HUDLayer/Root/TitleOverlay/BgArt
 @onready var _top_scrim: TextureRect = $HUDLayer/Root/TitleOverlay/TopScrim
 @onready var _bottom_scrim: TextureRect = $HUDLayer/Root/TitleOverlay/BottomScrim
+@onready var _title_settings_btn: Button = $HUDLayer/Root/TitleOverlay/TopRightUtils/TitleSettingsBtn
+@onready var _title_upd_btn: Button = $HUDLayer/Root/TitleOverlay/TopRightUtils/TitleUpdBtn
 @onready var _title_crest: TextureRect = $HUDLayer/Root/TitleOverlay/CenterHero/Crest
 @onready var _title_lbl: Label = $HUDLayer/Root/TitleOverlay/CenterHero/TitleLbl
 @onready var _title_divider: ColorRect = $HUDLayer/Root/TitleOverlay/CenterHero/Divider
 @onready var _sub_lbl: Label = $HUDLayer/Root/TitleOverlay/CenterHero/SubLbl
-@onready var _title_continue_btn: Button = $HUDLayer/Root/TitleOverlay/CenterHero/BtnRow/TitleContinueBtn
-@onready var _watch_btn: Button = $HUDLayer/Root/TitleOverlay/CenterHero/BtnRow/WatchBtn
-@onready var _title_new_btn: Button = $HUDLayer/Root/TitleOverlay/CenterHero/BtnRow/TitleNewBtn
-@onready var _title_upd_btn: Button = $HUDLayer/Root/TitleOverlay/CenterHero/BtnRow/TitleUpdBtn
+@onready var _tap_prompt_lbl: Label = $HUDLayer/Root/TitleOverlay/CenterHero/TapPrompt
+@onready var _title_action_box: VBoxContainer = $HUDLayer/Root/TitleOverlay/CenterHero/ActionBox
+@onready var _title_continue_btn: Button = $HUDLayer/Root/TitleOverlay/CenterHero/ActionBox/TitleContinueBtn
+@onready var _title_continue_sub_lbl: Label = $HUDLayer/Root/TitleOverlay/CenterHero/ActionBox/ContinueSubLbl
+@onready var _title_realms_btn: Button = $HUDLayer/Root/TitleOverlay/CenterHero/ActionBox/BtnRow/TitleRealmsBtn
+@onready var _title_new_btn: Button = $HUDLayer/Root/TitleOverlay/CenterHero/ActionBox/BtnRow/TitleNewBtn
+@onready var _title_descend_btn: Button = $HUDLayer/Root/TitleOverlay/CenterHero/ActionBox/TitleDescendBtn
 @onready var _version_mark: Label = $HUDLayer/Root/TitleOverlay/VersionMark
 @onready var _update_modal: UpdateModal = $HUDLayer/UpdateModal
 
@@ -369,9 +388,11 @@ func _ready() -> void:
 	_apply_safe_area()
 	get_viewport().size_changed.connect(_apply_safe_area)
 
-	# Keep live world node visible underneath the opaque splash layer so hidden shader warmup frames render cleanly.
+	# Fast boot: keep world canvas hidden until the player chooses Continue, Realms, or New Realm!
 	if _world_canvas != null:
-		_world_canvas.visible = true
+		_world_canvas.visible = false
+	if SaveManager != null and SaveManager.has_method("migrate_legacy_auto_if_needed"):
+		SaveManager.migrate_legacy_auto_if_needed()
 
 	_splash = SplashLoadingOverlay.new()
 	add_child(_splash)
@@ -407,13 +428,16 @@ func _ready() -> void:
 	if sim.has_signal("relic_event") and not sim.relic_event.is_connected(_on_relic_event):
 		sim.relic_event.connect(_on_relic_event)
 	sim.auto_save_requested.connect(func() -> void:
-		if _boot_loading or (_loader != null and _loader.busy) or sim.is_generating or _coliseum_open:
+		if not _has_loaded_world or _boot_loading or (_loader != null and _loader.busy) or sim.is_generating or _coliseum_open:
 			return
 		if SaveManager != null:
-			var sres: Dictionary = SaveManager.save_realm_slot("auto", sim)
+			var act_sid: String = str(SaveManager.get_active_slot()) if SaveManager.has_method("get_active_slot") else ""
+			if act_sid.is_empty() or act_sid == "auto":
+				return
+			var sres: Dictionary = SaveManager.save_realm_slot(act_sid, sim)
 			if bool(sres.get("ok", false)):
 				_play_sfx("save", -9.0)
-				_show_toast("Auto-Saved Y%d · %.0f KB" % [sim.year, float(sres.get("size_kb", 0.0))])
+				_show_toast("Auto-Saved %s Y%d · %.0f KB" % [act_sid.to_upper(), sim.year, float(sres.get("size_kb", 0.0))])
 	)
 	if SaveManager != null:
 		SaveManager.bind_realm(sim, _camera)
@@ -453,13 +477,10 @@ func _ready() -> void:
 	var dh: Node = _dbg_hud()
 	if dh != null:
 		dh.call("set_context", sim, audio)
-		dh.call("set_overlay_enabled", _show_perf_overlay)
+		dh.call("set_overlay_enabled", false)
 	_apply_perf_mode(_perf_mode, false)
 	_apply_graphics_quality(_graphics_quality, false)
 	_apply_shake_level(_shake_level, false)
-	var hud_root: Control = get_node_or_null("HUDLayer/Root") as Control
-	if hud_root != null:
-		hud_root.theme = UITheme.build_shared_theme()
 	_update_world_size_btns()
 	_update_audio_btns()
 	_update_hud_edge_btn()
@@ -489,9 +510,7 @@ func _ready() -> void:
 			return
 		_bounce_btn(_saves_btn)
 		_play_sfx("click", -11.0)
-		_close_all_drawers(_saves_panel)
-		_refresh_saves_panel()
-		_show_panel_animated(_saves_panel, Vector2(0.0, 16.0))
+		_open_saves_modal(false)
 	)
 	_borders_btn.text = "Borders: ON" if _renderer.user_borders_enabled else "Borders: OFF"
 	_borders_btn.pressed.connect(func() -> void:
@@ -525,16 +544,50 @@ func _ready() -> void:
 		_layout_fps_chip()
 	)
 
+	_build_title_atmosphere()
 	_refresh_continue_btn()
+	_title_overlay.gui_input.connect(func(ev: InputEvent) -> void:
+		if _title_revealed or _is_busy():
+			return
+		if (ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed) or (ev is InputEventScreenTouch and (ev as InputEventScreenTouch).pressed):
+			_reveal_title_actions()
+	)
 	_title_continue_btn.pressed.connect(func() -> void:
 		if _is_busy():
 			return
 		_bounce_btn(_title_continue_btn)
-		if _boot_loaded_save:
+		_play_sfx("click", -10.0)
+		var latest_sid: String = str(SaveManager.get_latest_slot_id()) if (SaveManager != null and SaveManager.has_method("get_latest_slot_id")) else ""
+		if _has_loaded_world and not latest_sid.is_empty() and str(SaveManager.get_active_slot()) == latest_sid:
 			_dismiss_title_overlay()
 			_play_sfx("era_chime", -8.0)
+		elif not latest_sid.is_empty():
+			_request_load_slot(latest_sid)
 		else:
-			_request_load_slot("auto")
+			_request_new_world()
+	)
+	_title_realms_btn.pressed.connect(func() -> void:
+		if _is_busy():
+			return
+		_bounce_btn(_title_realms_btn)
+		_play_sfx("click", -11.0)
+		_open_saves_modal(false)
+	)
+	_title_settings_btn.pressed.connect(func() -> void:
+		if _is_busy():
+			return
+		_bounce_btn(_title_settings_btn)
+		_play_sfx("click", -11.0)
+		_refresh_menu_context()
+		_close_all_drawers(_menu_panel)
+		_show_panel_animated(_menu_panel, Vector2(0.0, -14.0))
+	)
+	_title_descend_btn.pressed.connect(func() -> void:
+		if _is_busy():
+			return
+		_bounce_btn(_title_descend_btn)
+		_play_sfx("click", -10.0)
+		_request_new_world()
 	)
 	_armed_cancel_btn.pressed.connect(func() -> void:
 		_play_sfx("click", -12.0)
@@ -608,8 +661,8 @@ func _ready() -> void:
 		if _diplo_drawer.visible:
 			_hide_panel_animated(_diplo_drawer)
 		else:
-			_close_all_drawers(_diplo_drawer)
 			_refresh_diplo()
+			_close_all_drawers(_diplo_drawer)
 			_show_panel_animated(_diplo_drawer, Vector2(20.0, 0.0))
 	)
 	_diplo_close_btn.pressed.connect(func() -> void: _hide_panel_animated(_diplo_drawer))
@@ -631,10 +684,17 @@ func _ready() -> void:
 		if _menu_panel.visible:
 			_hide_panel_animated(_menu_panel)
 		else:
+			_refresh_menu_context()
 			_close_all_drawers(_menu_panel)
 			_show_panel_animated(_menu_panel, Vector2(0.0, -14.0))
 	)
 	_close_menu_btn.pressed.connect(func() -> void: _hide_panel_animated(_menu_panel))
+	_return_title_btn.pressed.connect(func() -> void:
+		if _is_busy():
+			return
+		_play_sfx("click", -11.0)
+		_return_to_title()
+	)
 	_new_btn.pressed.connect(func() -> void:
 		if _is_busy():
 			return
@@ -651,10 +711,11 @@ func _ready() -> void:
 	_perf_btn.pressed.connect(func() -> void:
 		_bounce_btn(_perf_btn)
 		_show_perf_overlay = not _show_perf_overlay
-		_fps_chip.visible = _show_perf_overlay
+		var show_now: bool = _show_perf_overlay and _has_loaded_world and (not _title_overlay.visible)
+		_fps_chip.visible = show_now
 		var dh_p: Node = _dbg_hud()
 		if dh_p != null:
-			dh_p.call("set_overlay_enabled", _show_perf_overlay)
+			dh_p.call("set_overlay_enabled", show_now)
 			_layout_fps_chip()
 		_perf_btn.text = "FPS Overlay: ON" if _show_perf_overlay else "FPS Overlay: OFF"
 		_play_sfx("click", -12.0)
@@ -711,14 +772,6 @@ func _ready() -> void:
 			_play_sfx("click", -12.0)
 	)
 
-	_watch_btn.pressed.connect(func() -> void:
-		if _is_busy():
-			return
-		_bounce_btn(_watch_btn)
-		_dismiss_title_overlay()
-		_renderer.glide_to(_world_center(), 0.72)
-		_play_sfx("era_chime", -8.0)
-	)
 	_title_new_btn.pressed.connect(func() -> void:
 		if _is_busy():
 			return
@@ -731,10 +784,22 @@ func _ready() -> void:
 		_play_sfx("click", -11.0)
 		_open_updates()
 	)
+	if Updater != null and Updater.has_signal("update_available") and not Updater.update_available.is_connected(_on_title_update_available):
+		Updater.update_available.connect(_on_title_update_available)
 
 	_set_hud_chrome_visible(false)
-	_set_speed(1.0)
-	_start_boot_load()
+	_set_speed(0.0)
+	_title_overlay.visible = true
+	_title_overlay.modulate.a = 1.0
+	_title_revealed = false
+	if _tap_prompt_lbl != null:
+		_tap_prompt_lbl.visible = true
+	if _title_action_box != null:
+		_title_action_box.visible = false
+	if _fps_chip != null:
+		_fps_chip.visible = false
+	_refresh_menu_context()
+	_sync_music_context()
 
 
 func _notification(what: int) -> void:
@@ -1194,13 +1259,14 @@ func _apply_safe_area() -> void:
 	var avail_right: float = vp_size.x - (safe_right if _hud_edge_mode == "safe" else HUD_EDGE_PAD)
 	var avail_cx: float = (avail_left + avail_right) * 0.5
 	var avail_h: float = vp_size.y - bot_pad - dr_top
-	var mp_w: float = minf(576.0, avail_right - avail_left)
-	var mp_h: float = minf(600.0, avail_h)
-	var mp_y: float = maxf(dr_top, roundf(dr_top + (avail_h - mp_h) * 0.5))
+	var mp_w: float = minf(672.0, avail_right - avail_left)
+	var mp_max_h: float = maxf(280.0, ba_y - dr_top - 14.0) if not _title_overlay.visible else avail_h
+	var mp_h: float = minf(476.0, minf(avail_h, mp_max_h))
+	var mp_y: float = maxf(dr_top, roundf(dr_top + (mp_max_h - mp_h) * 0.5))
 	_set_ctrl_rect(_menu_panel, roundf(avail_cx - mp_w * 0.5), mp_y, mp_w, mp_h)
 	if _saves_panel != null:
-		var sp_w: float = minf(512.0, avail_right - avail_left)
-		var sp_h: float = minf(396.0, avail_h)
+		var sp_w: float = minf(560.0, avail_right - avail_left)
+		var sp_h: float = minf(446.0, avail_h)
 		var sp_y: float = maxf(dr_top, roundf(dr_top + (avail_h - sp_h) * 0.5))
 		_set_ctrl_rect(_saves_panel, roundf(avail_cx - sp_w * 0.5), sp_y, sp_w, sp_h)
 
@@ -1265,8 +1331,16 @@ func _begin_staggered_boot() -> void:
 		_loader.start_boot(true)
 
 
-func _request_new_world() -> void:
+func _request_new_world(slot_override: String = "") -> void:
 	if _loader == null or _loader.busy:
+		return
+	var target_slot: String = slot_override
+	if target_slot.is_empty() and SaveManager != null and SaveManager.has_method("get_first_empty_slot_id"):
+		target_slot = str(SaveManager.get_first_empty_slot_id())
+	if target_slot.is_empty() and SaveManager != null and SaveManager.has_method("has_any_realm_slot"):
+		# All 5 realm slots are full -> ask user which slot to overwrite (explicit confirmation!).
+		_open_saves_modal(true)
+		_show_toast("All 5 slots full — choose a realm to replace", 3.5)
 		return
 	_is_initial_boot = false
 	_enter_after_load = true
@@ -1279,11 +1353,14 @@ func _request_new_world() -> void:
 	if sim != null and sim.has_method("set_world_size"):
 		sim.set_world_size(_world_size_preset)
 	if _splash != null:
-		_splash.snap_visible("Forging a New Continent...")
+		_splash.snap_visible("Forging a New Realm...")
 	var dh_n: Node = _dbg_hud()
 	if dh_n != null:
 		dh_n.call("record_action", "new_world")
-	_loader.start_new_world()
+	if _loader.has_method("start_new_world_in_slot"):
+		_loader.start_new_world_in_slot(target_slot)
+	else:
+		_loader.start_new_world()
 
 
 func _request_load_slot(slot_id: String) -> void:
@@ -1320,6 +1397,9 @@ func _prepare_for_world_swap() -> void:
 	_last_war_val = -1
 	if sim.atlas != null and sim.atlas.has_method("clear_banner_cache"):
 		sim.atlas.clear_banner_cache()
+	_diplo_query = ""
+	if _diplo_search != null:
+		_diplo_search.text = ""
 	_chronicle_ring_data.clear()
 	for slot: Dictionary in _chronicle_pool:
 		var c: Control = slot["card"] as Control
@@ -1339,6 +1419,8 @@ func _on_loader_progress(frac: float, label: String) -> void:
 
 func _on_loader_finished(ok: bool, msg: String, was_load: bool) -> void:
 	_boot_loading = false
+	if ok:
+		_has_loaded_world = true
 	if _is_initial_boot:
 		_boot_loaded_save = ok and was_load
 	_is_initial_boot = false
@@ -1348,10 +1430,11 @@ func _on_loader_finished(ok: bool, msg: String, was_load: bool) -> void:
 	if _minimap.has_method("invalidate"):
 		_minimap.invalidate()
 	if _world_canvas != null:
-		_world_canvas.visible = true
+		_world_canvas.visible = ok
 	if _renderer != null and _renderer.has_method("set_graphics_quality"):
 		_renderer.set_graphics_quality(_graphics_quality)
 	_refresh_continue_btn()
+	_refresh_menu_context()
 	_refresh_hud()
 	if sim != null:
 		sim.hud_dirty = false
@@ -1378,17 +1461,19 @@ func _on_loader_finished(ok: bool, msg: String, was_load: bool) -> void:
 	_enter_after_load = false
 	if ok and enter_now and _title_overlay.visible:
 		_dismiss_title_overlay()
+		if is_paused or speed_mult <= 0.0:
+			_set_speed(1.0)
 	elif _renderer != null and _renderer.has_method("set_title_mode"):
 		_renderer.set_title_mode(_title_overlay.visible)
 
 	# Keep live world visible underneath the opaque splash layer and warm up shaders for 3 hidden frames.
-	if _renderer != null and _renderer.has_method("render_frame"):
+	if ok and _renderer != null and _renderer.has_method("render_frame"):
 		_renderer.render_frame(0.016, 0.0)
 	if _splash != null:
 		_splash.finish_with_warmup(get_tree())
 
 	_sync_music_context()
-	if audio != null and _renderer != null:
+	if ok and audio != null and _renderer != null:
 		audio.update_world_ambience(_renderer.zoom_tier, _renderer.water_ratio, _renderer.city_proximity, _coliseum_open)
 	if ok and (was_load or enter_now or not _title_overlay.visible):
 		_play_sfx("era_chime", -8.0)
@@ -1406,16 +1491,204 @@ func _clear_inspector_selection() -> void:
 
 
 func _refresh_continue_btn() -> void:
-	if _title_continue_btn == null:
-		return
-	var has_auto: bool = false
+	var has_saves: bool = false
+	var latest_sid: String = ""
 	if SaveManager != null:
-		if SaveManager.has_method("has_realm_slot"):
-			has_auto = SaveManager.has_realm_slot("auto")
+		if SaveManager.has_method("has_any_realm_slot"):
+			has_saves = SaveManager.has_any_realm_slot()
+			latest_sid = str(SaveManager.get_latest_slot_id())
+		elif SaveManager.has_method("has_realm_slot"):
+			has_saves = SaveManager.has_realm_slot("slot1") or SaveManager.has_realm_slot("auto")
+			latest_sid = "slot1" if SaveManager.has_realm_slot("slot1") else "auto"
+	if _title_continue_btn != null:
+		_title_continue_btn.visible = has_saves
+	if _title_realms_btn != null:
+		_title_realms_btn.visible = has_saves
+	if _title_new_btn != null:
+		_title_new_btn.visible = has_saves
+	if _title_descend_btn != null:
+		_title_descend_btn.visible = not has_saves
+	if _title_continue_sub_lbl != null:
+		if has_saves and not latest_sid.is_empty() and SaveManager != null:
+			var info: Dictionary = SaveManager.get_slot_info(latest_sid)
+			var rname: String = str(info.get("realm_name", latest_sid.capitalize()))
+			var yr: int = int(info.get("year", 1))
+			var era_s: String = str(info.get("era", "Age of Dawn"))
+			_title_continue_sub_lbl.text = "%s  ·  Y%d  ·  %s" % [rname, yr, era_s]
+			_title_continue_sub_lbl.visible = true
 		else:
-			var info: Dictionary = SaveManager.get_slot_info("auto")
-			has_auto = bool(info.get("exists", false))
-	_title_continue_btn.visible = has_auto
+			_title_continue_sub_lbl.text = ""
+			_title_continue_sub_lbl.visible = false
+
+
+func _build_title_atmosphere() -> void:
+	if _title_bg_art != null and ResourceLoader.exists("res://assets/branding/splash_bg.png"):
+		_title_bg_art.texture = load("res://assets/branding/splash_bg.png") as Texture2D
+		_title_bg_art.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	if _title_overlay != null and _title_ember_node == null:
+		var ef := SplashLoadingOverlay._EmberField.new()
+		ef.name = "TitleEmbers"
+		ef.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_title_overlay.add_child(ef)
+		_title_overlay.move_child(ef, 1)
+		_title_ember_node = ef
+	if _title_upd_btn != null and _title_upd_badge == null:
+		_title_upd_badge = ColorRect.new()
+		_title_upd_badge.name = "UpdateDot"
+		_title_upd_badge.size = Vector2(9.0, 9.0)
+		_title_upd_badge.anchor_left = 1.0
+		_title_upd_badge.anchor_right = 1.0
+		_title_upd_badge.offset_left = -12.0
+		_title_upd_badge.offset_top = 4.0
+		_title_upd_badge.offset_right = -3.0
+		_title_upd_badge.offset_bottom = 13.0
+		_title_upd_badge.color = Color(0.45, 0.85, 0.52, 1.0)
+		_title_upd_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_title_upd_badge.visible = false
+		_title_upd_btn.add_child(_title_upd_badge)
+
+
+func _on_title_update_available(_info: Dictionary) -> void:
+	if _title_upd_badge != null:
+		_title_upd_badge.visible = true
+
+
+func _reveal_title_actions() -> void:
+	if _title_revealed:
+		return
+	_title_revealed = true
+	_refresh_continue_btn()
+	_play_sfx("click", -10.0)
+	if _tap_prompt_lbl != null:
+		_tap_prompt_lbl.visible = false
+	if _title_action_box != null:
+		_title_action_box.visible = true
+		_title_action_box.modulate.a = 0.0
+		var tw := create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+		tw.tween_property(_title_action_box, "modulate:a", 1.0, 0.22)
+
+
+func _refresh_menu_context() -> void:
+	var in_world: bool = _has_loaded_world and not _title_overlay.visible
+	if _world_col != null:
+		_world_col.visible = in_world
+	if _return_title_btn != null:
+		_return_title_btn.visible = in_world
+	if _close_menu_btn != null:
+		_close_menu_btn.text = "Resume" if in_world else "Done"
+	if _hud_edge_btn != null:
+		_hud_edge_btn.visible = in_world
+	if _perf_btn != null:
+		_perf_btn.visible = in_world
+
+
+func _return_to_title() -> void:
+	_close_all_drawers()
+	if _has_loaded_world and SaveManager != null:
+		var act_sid: String = str(SaveManager.get_active_slot()) if SaveManager.has_method("get_active_slot") else ""
+		if not act_sid.is_empty() and act_sid != "auto":
+			SaveManager.save_realm_slot(act_sid, sim)
+	_set_speed(0.0)
+	_set_hud_chrome_visible(false)
+	if _fps_chip != null:
+		_fps_chip.visible = false
+	var dh: Node = _dbg_hud()
+	if dh != null:
+		dh.call("set_overlay_enabled", false)
+	if _world_canvas != null:
+		_world_canvas.visible = false
+	_title_overlay.visible = true
+	_title_overlay.modulate.a = 0.0
+	_title_revealed = true
+	if _tap_prompt_lbl != null:
+		_tap_prompt_lbl.visible = false
+	if _title_action_box != null:
+		_title_action_box.visible = true
+	_refresh_continue_btn()
+	_refresh_menu_context()
+	if _title_fade_tw != null and is_instance_valid(_title_fade_tw):
+		_title_fade_tw.kill()
+	_title_fade_tw = create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	_title_fade_tw.tween_property(_title_overlay, "modulate:a", 1.0, 0.22)
+	_title_fade_tw.tween_callback(func() -> void: _title_fade_tw = null)
+	_sync_music_context()
+
+
+func _open_saves_modal(overwrite_mode: bool) -> void:
+	_saves_overwrite_mode = overwrite_mode
+	_close_all_drawers(_saves_panel)
+	_refresh_saves_panel()
+	_show_panel_animated(_saves_panel, Vector2(0.0, 14.0))
+
+
+func _sync_modal_scrim() -> void:
+	if _modal_scrim == null:
+		return
+	var show_scrim: bool = (
+		(_menu_panel != null and _menu_panel.visible)
+		or (_saves_panel != null and _saves_panel.visible)
+		or (_confirm_modal != null and _confirm_modal.visible)
+	)
+	_modal_scrim.visible = show_scrim
+
+
+func _show_confirm_dialog(msg: String, ok_label: String, on_ok: Callable) -> void:
+	if _confirm_modal == null:
+		_confirm_modal = PanelContainer.new()
+		_confirm_modal.name = "ConfirmModal"
+		_confirm_modal.anchor_left = 0.5
+		_confirm_modal.anchor_top = 0.5
+		_confirm_modal.anchor_right = 0.5
+		_confirm_modal.anchor_bottom = 0.5
+		_confirm_modal.offset_left = -220.0
+		_confirm_modal.offset_top = -96.0
+		_confirm_modal.offset_right = 220.0
+		_confirm_modal.offset_bottom = 96.0
+		_confirm_modal.add_theme_stylebox_override("panel", UITheme.make_obsidian_panel(18.0))
+		var vb := VBoxContainer.new()
+		vb.add_theme_constant_override("separation", 14)
+		vb.alignment = BoxContainer.ALIGNMENT_CENTER
+		_confirm_lbl = Label.new()
+		_confirm_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_confirm_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_confirm_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BODY)
+		_confirm_lbl.add_theme_color_override("font_color", UITheme.COL_PARCHMENT)
+		vb.add_child(_confirm_lbl)
+		var row := HBoxContainer.new()
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.add_theme_constant_override("separation", 12)
+		var cancel_b := Button.new()
+		cancel_b.text = "Cancel"
+		cancel_b.custom_minimum_size = Vector2(120, 46)
+		UITheme.style_button(cancel_b, "secondary", UITheme.FONT_BUTTON, 46.0)
+		cancel_b.pressed.connect(func() -> void:
+			_confirm_cb = Callable()
+			_confirm_modal.visible = false
+			_sync_modal_scrim()
+		)
+		row.add_child(cancel_b)
+		_confirm_ok_btn = Button.new()
+		_confirm_ok_btn.text = "Confirm"
+		_confirm_ok_btn.custom_minimum_size = Vector2(148, 46)
+		UITheme.style_button(_confirm_ok_btn, "destructive", UITheme.FONT_BUTTON, 46.0)
+		_confirm_ok_btn.pressed.connect(func() -> void:
+			var cb: Callable = _confirm_cb
+			_confirm_cb = Callable()
+			_confirm_modal.visible = false
+			_sync_modal_scrim()
+			if cb.is_valid():
+				cb.call()
+		)
+		row.add_child(_confirm_ok_btn)
+		vb.add_child(row)
+		_confirm_modal.add_child(vb)
+		_hud_root.add_child(_confirm_modal)
+	_confirm_lbl.text = msg
+	_confirm_ok_btn.text = ok_label
+	_confirm_cb = on_ok
+	_confirm_modal.visible = true
+	_confirm_modal.move_to_front()
+	_sync_modal_scrim()
 
 
 func _apply_v13_styling() -> void:
@@ -1461,14 +1734,15 @@ func _apply_v13_styling() -> void:
 	_era_toggle_btn.add_theme_stylebox_override("hover", empty_sb)
 	_era_toggle_btn.add_theme_stylebox_override("pressed", empty_sb)
 	_era_toggle_btn.add_theme_stylebox_override("focus", empty_sb)
-	_era_pop_title.add_theme_font_override("font", disp_f)
+	_era_pop_title.add_theme_font_override("font", UITheme.get_ui_font_bold())
 	_era_pop_title.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
 	_era_pop_close_btn.icon = PixelTheme.get_hud_icon("close")
 	_era_pop_close_btn.text = ""
 	PixelTheme.apply_responsive_label(_era_pop_body, 310.0, true)
 
-	# Typography hierarchy & semantic enamel tints
-	_era_lbl.add_theme_font_override("font", disp_f)
+	# Typography hierarchy & semantic enamel tints (Cinzel strictly >=22px titles; clean sans everywhere else)
+	_era_lbl.add_theme_font_override("font", UITheme.get_ui_font_bold())
+	_era_lbl.add_theme_font_size_override("font_size", 15)
 	_era_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
 	PixelTheme.apply_responsive_label(_era_lbl)
 	_season_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
@@ -1484,13 +1758,13 @@ func _apply_v13_styling() -> void:
 	_war_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 	_fps_lbl.add_theme_font_size_override("font_size", 14)
 	_fps_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
-	_insp_title.add_theme_font_override("font", disp_f)
+	_insp_title.add_theme_font_override("font", UITheme.get_ui_font_bold())
 	PixelTheme.apply_responsive_label(_insp_title)
 	PixelTheme.apply_responsive_label(_insp_body, 286.0, true)
 	_milestones_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
 	_milestones_lbl.add_theme_font_override("font", body_semi)
 	PixelTheme.apply_responsive_label(_milestones_lbl, 340.0, true)
-	_chronicle_title.add_theme_font_override("font", disp_f)
+	_chronicle_title.add_theme_font_override("font", UITheme.get_ui_font_bold())
 	_chronicle_title.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
 	_menu_title.add_theme_font_override("font", disp_f)
 	_menu_title.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
@@ -1554,38 +1828,37 @@ func _apply_v13_styling() -> void:
 	_armed_cancel_btn.icon = PixelTheme.get_hud_icon("close")
 	_armed_cancel_btn.text = ""
 
-	# Title screen scrims & hero
-	_top_scrim.texture = _make_vertical_scrim(Color(0.03, 0.036, 0.052, 0.56), Color(0.03, 0.036, 0.052, 0.0))
-	_bottom_scrim.texture = _make_vertical_scrim(Color(0.03, 0.036, 0.052, 0.0), Color(0.03, 0.036, 0.052, 0.88))
+	# Title screen scrims & hero (aligned to #181C11 Obsidian)
+	_top_scrim.texture = _make_vertical_scrim(Color(0.06, 0.07, 0.04, 0.62), Color(0.06, 0.07, 0.04, 0.0))
+	_bottom_scrim.texture = _make_vertical_scrim(Color(0.06, 0.07, 0.04, 0.0), Color(0.06, 0.07, 0.04, 0.92))
 	_title_crest.texture = PixelTheme.get_ui_frame_tex("emblem_crest.png")
 	_title_lbl.add_theme_font_override("font", disp_bold)
 	_title_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
 	_title_lbl.add_theme_color_override("font_shadow_color", Color(0.02, 0.02, 0.03, 0.88))
 	_title_lbl.add_theme_constant_override("shadow_offset_y", 3)
-	_title_divider.color = Color(0.910, 0.722, 0.290, 0.55)
-	_sub_lbl.add_theme_font_override("font", disp_f)
+	_title_divider.color = UITheme.COL_WARM_BRASS
+	_sub_lbl.add_theme_font_override("font", UITheme.get_ui_font_bold())
+	_tap_prompt_lbl.add_theme_font_override("font", UITheme.get_ui_font_bold())
+	_title_continue_sub_lbl.add_theme_font_override("font", UITheme.get_ui_font())
 
-	# Title CTAs
-	_watch_btn.add_theme_stylebox_override("normal", _solid_gold_btn_sb)
-	_watch_btn.add_theme_stylebox_override("hover", _solid_gold_btn_sb)
-	_watch_btn.add_theme_color_override("font_color", PixelTheme.COL_TEXT_DARK)
-	_watch_btn.add_theme_color_override("font_hover_color", PixelTheme.COL_TEXT_DARK)
-	_watch_btn.add_theme_font_override("font", body_semi)
-	_watch_btn.icon = PixelTheme.get_hud_icon("enter")
-	_watch_btn.add_theme_color_override("icon_normal_color", Color.WHITE)
-
-	_title_continue_btn.add_theme_stylebox_override("normal", _solid_gold_btn_sb)
-	_title_continue_btn.add_theme_stylebox_override("hover", _solid_gold_btn_sb)
-	_title_continue_btn.add_theme_color_override("font_color", PixelTheme.COL_TEXT_DARK)
-	_title_continue_btn.add_theme_color_override("font_hover_color", PixelTheme.COL_TEXT_DARK)
-	_title_continue_btn.add_theme_font_override("font", body_semi)
+	# Title CTAs (NO duplicate Enter Realm button!)
+	UITheme.style_button(_title_continue_btn, "primary", UITheme.FONT_BUTTON, 50.0)
 	_title_continue_btn.icon = PixelTheme.get_hud_icon("continue")
-	_title_continue_btn.add_theme_color_override("icon_normal_color", Color.WHITE)
-
-	_title_new_btn.add_theme_stylebox_override("normal", _ghost_btn_sb)
+	UITheme.style_button(_title_descend_btn, "primary", UITheme.FONT_BUTTON, 52.0)
+	_title_descend_btn.icon = PixelTheme.get_hud_icon("continue")
+	UITheme.style_button(_title_realms_btn, "secondary", UITheme.FONT_BUTTON, 46.0)
+	_title_realms_btn.icon = PixelTheme.get_hud_icon("save")
+	UITheme.style_button(_title_new_btn, "secondary", UITheme.FONT_BUTTON, 46.0)
 	_title_new_btn.icon = PixelTheme.get_hud_icon("world_new")
-	_title_upd_btn.add_theme_stylebox_override("normal", _ghost_btn_sb)
+	UITheme.style_button(_title_settings_btn, "secondary", UITheme.FONT_BUTTON, 44.0)
+	_title_settings_btn.icon = PixelTheme.get_hud_icon("menu")
+	UITheme.style_button(_title_upd_btn, "secondary", UITheme.FONT_BUTTON, 44.0)
 	_title_upd_btn.icon = PixelTheme.get_hud_icon("update")
+	UITheme.style_button(_return_title_btn, "secondary", 15, 46.0)
+	_update_btn.add_theme_constant_override("icon_max_width", UITheme.ICON_INLINE)
+	_title_upd_btn.add_theme_constant_override("icon_max_width", UITheme.ICON_INLINE)
+	_era_lbl.add_theme_font_override("font", UITheme.get_ui_font_bold())
+	_era_lbl.add_theme_font_size_override("font_size", 15)
 	if _version_mark != null:
 		_version_mark.text = "v" + GameConstants.APP_VERSION
 
@@ -1675,12 +1948,19 @@ func _dismiss_title_overlay() -> void:
 	if _title_fade_tw != null and is_instance_valid(_title_fade_tw):
 		_title_fade_tw.kill()
 	_title_fade_tw = create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-	_title_fade_tw.tween_property(_title_overlay, "modulate:a", 0.0, 0.32)
+	_title_fade_tw.tween_property(_title_overlay, "modulate:a", 0.0, 0.22)
 	_title_fade_tw.tween_callback(func() -> void:
 		_title_fade_tw = null
 		_title_overlay.visible = false
 		_title_overlay.modulate.a = 1.0
 		_set_hud_chrome_visible(true)
+		_refresh_menu_context()
+		var show_dbg: bool = _show_perf_overlay and _has_loaded_world
+		if _fps_chip != null:
+			_fps_chip.visible = show_dbg
+		var dh_t: Node = _dbg_hud()
+		if dh_t != null:
+			dh_t.call("set_overlay_enabled", show_dbg)
 		_sync_music_context()
 	)
 
@@ -1716,6 +1996,7 @@ func _show_panel_animated(panel: Control, slide_offset: Vector2) -> void:
 	_play_sfx("drawer_open", -10.0)
 	_sync_drawer_button_states()
 	_sync_chronicle_box_visibility()
+	_sync_modal_scrim()
 
 
 func _hide_panel_animated(panel: Control) -> void:
@@ -1765,6 +2046,7 @@ func _hide_panel_animated(panel: Control) -> void:
 	_panel_tweens[pid_k] = tw
 	_sync_drawer_button_states()
 	_sync_chronicle_box_visibility()
+	_sync_modal_scrim()
 
 
 func _sync_drawer_button_states() -> void:
@@ -2029,7 +2311,7 @@ func _build_studio_overlays() -> void:
 	_saves_panel.offset_top = -188.0
 	_saves_panel.offset_right = 256.0
 	_saves_panel.offset_bottom = 188.0
-	_saves_panel.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(16, PixelTheme.COL_BG_DARK, PixelTheme.COL_BORDER_GLASS, 16, 0.0, 0.0))
+	_saves_panel.add_theme_stylebox_override("panel", UITheme.make_obsidian_panel(0.0))
 
 	var sm := MarginContainer.new()
 	sm.add_theme_constant_override("margin_left", 18)
@@ -2039,12 +2321,21 @@ func _build_studio_overlays() -> void:
 	var sv := VBoxContainer.new()
 	sv.add_theme_constant_override("separation", 8)
 	var stitle := Label.new()
-	stitle.text = "SAVES & STORAGE"
+	stitle.text = "REALMS & SAVES"
 	stitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	stitle.add_theme_font_override("font", PixelTheme.get_display_font())
-	stitle.add_theme_font_size_override("font_size", 17)
-	stitle.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
+	stitle.add_theme_font_override("font", UITheme.get_display_font_bold())
+	stitle.add_theme_font_size_override("font_size", 22)
+	stitle.add_theme_color_override("font_color", UITheme.COL_LANTERN_GOLD)
 	sv.add_child(stitle)
+	_saves_title_lbl = stitle
+
+	_saves_hint_lbl = Label.new()
+	_saves_hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_saves_hint_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_saves_hint_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+	_saves_hint_lbl.add_theme_color_override("font_color", UITheme.COL_MUTED_SAND)
+	_saves_hint_lbl.visible = false
+	sv.add_child(_saves_hint_lbl)
 
 	_saves_scroll = ScrollContainer.new()
 	_saves_scroll.name = "SavesScroll"
@@ -2216,6 +2507,10 @@ func _setup_shake_setting_btn() -> void:
 	_shake_btn.size_flags_horizontal = _quality_btn.size_flags_horizontal
 	_shake_btn.focus_mode = Control.FOCUS_NONE
 	_shake_btn.text = _get_shake_label(_shake_level)
+	_shake_btn.icon = PixelTheme.get_hud_icon("shake")
+	_shake_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_shake_btn.add_theme_constant_override("icon_max_width", UITheme.ICON_INLINE)
+	_shake_btn.add_theme_font_size_override("font_size", 15)
 	_shake_btn.pressed.connect(func() -> void:
 		_bounce_btn(_shake_btn)
 		_apply_shake_level((_shake_level + 1) % 3, true)
@@ -2231,6 +2526,10 @@ func _apply_shake_level(lvl: int, persist: bool) -> void:
 	var mult: float = _get_shake_mult()
 	if _shake_btn != null:
 		_shake_btn.text = _get_shake_label(_shake_level)
+		_shake_btn.icon = PixelTheme.get_hud_icon("shake")
+		_shake_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		_shake_btn.add_theme_constant_override("icon_max_width", UITheme.ICON_INLINE)
+		_shake_btn.add_theme_font_size_override("font_size", 15)
 	if _renderer != null:
 		_renderer.shake_mult = mult
 	if _coliseum_modal != null and _coliseum_modal.has_method("set_shake_mult"):
@@ -2783,13 +3082,12 @@ func _build_saves_pool() -> void:
 		_saves_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		_saves_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 		_saves_scroll.scroll_deadzone = 12
-	var slot_labels := {"auto": "Auto-Save", "slot1": "Slot 1", "slot2": "Slot 2", "slot3": "Slot 3"}
+	var slot_labels := {"slot1": "Slot 1", "slot2": "Slot 2", "slot3": "Slot 3", "slot4": "Slot 4", "slot5": "Slot 5"}
 	for i in range(SaveManager.REALM_SLOTS.size()):
 		var sid: String = str(SaveManager.REALM_SLOTS[i])
 		var card := PanelContainer.new()
 		card.mouse_filter = Control.MOUSE_FILTER_PASS
-		var sb: StyleBox = PixelTheme.make_card_box(PixelTheme.COL_GOLD)
-		card.add_theme_stylebox_override("panel", sb)
+		card.add_theme_stylebox_override("panel", UITheme.make_card_box(10.0))
 		var row := HBoxContainer.new()
 		row.mouse_filter = Control.MOUSE_FILTER_PASS
 		row.add_theme_constant_override("separation", 8)
@@ -2797,13 +3095,13 @@ func _build_saves_pool() -> void:
 		info_box.mouse_filter = Control.MOUSE_FILTER_PASS
 		info_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var name_l := Label.new()
-		name_l.add_theme_font_override("font", PixelTheme.get_body_font_semi())
-		name_l.add_theme_font_size_override("font_size", 13)
+		name_l.add_theme_font_override("font", UITheme.get_ui_font_bold())
+		name_l.add_theme_font_size_override("font_size", UITheme.FONT_BODY)
 		name_l.text = str(slot_labels.get(sid, sid.capitalize()))
 		PixelTheme.apply_responsive_label(name_l)
 		info_box.add_child(name_l)
 		var sub_l := Label.new()
-		sub_l.add_theme_font_size_override("font_size", 14)
+		sub_l.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
 		PixelTheme.apply_responsive_label(sub_l)
 		info_box.add_child(sub_l)
 		row.add_child(info_box)
@@ -2812,15 +3110,29 @@ func _build_saves_pool() -> void:
 		var save_b := Button.new()
 		save_b.text = "Save"
 		save_b.icon = PixelTheme.get_hud_icon("save")
-		save_b.custom_minimum_size = Vector2(76, 48)
+		save_b.custom_minimum_size = Vector2(82, 46)
+		UITheme.style_button(save_b, "secondary", 15, 46.0)
 		_wire_scroll_safe_btn(save_b, _saves_scroll, func() -> void:
 			if _is_busy():
 				return
 			var cap_sid: String = str(_save_slot_pool[slot_idx]["sid"])
+			if _saves_overwrite_mode:
+				var oinfo: Dictionary = SaveManager.get_slot_info(cap_sid)
+				var oname: String = str(oinfo.get("realm_name", cap_sid.capitalize()))
+				var oyr: int = int(oinfo.get("year", 1))
+				_show_confirm_dialog("Replace %s (Y%d) in %s with a New Realm?" % [oname, oyr, cap_sid.capitalize()], "Replace", func() -> void:
+					_saves_overwrite_mode = false
+					_hide_panel_animated(_saves_panel)
+					_request_new_world(cap_sid)
+				)
+				return
+			if not _has_loaded_world:
+				return
 			var sr: Dictionary = SaveManager.save_realm_slot(cap_sid, sim)
 			if bool(sr.get("ok", false)):
 				_play_sfx("save", -8.0)
 			_show_toast(str(sr.get("msg", "Saved")))
+			_refresh_continue_btn()
 			_refresh_saves_panel()
 		)
 		row.add_child(save_b)
@@ -2828,11 +3140,13 @@ func _build_saves_pool() -> void:
 		var load_b := Button.new()
 		load_b.text = "Load"
 		load_b.icon = PixelTheme.get_hud_icon("load")
-		load_b.custom_minimum_size = Vector2(76, 48)
+		load_b.custom_minimum_size = Vector2(82, 46)
+		UITheme.style_button(load_b, "primary", 15, 46.0)
 		_wire_scroll_safe_btn(load_b, _saves_scroll, func() -> void:
 			if _is_busy():
 				return
 			var cap_sid: String = str(_save_slot_pool[slot_idx]["sid"])
+			_saves_overwrite_mode = false
 			_request_load_slot(cap_sid)
 		)
 		row.add_child(load_b)
@@ -2840,15 +3154,21 @@ func _build_saves_pool() -> void:
 		var del_b := Button.new()
 		del_b.text = ""
 		del_b.icon = PixelTheme.get_hud_icon("close")
-		del_b.custom_minimum_size = Vector2(48, 48)
+		del_b.custom_minimum_size = Vector2(46, 46)
+		UITheme.style_button(del_b, "destructive", 15, 46.0)
 		_wire_scroll_safe_btn(del_b, _saves_scroll, func() -> void:
 			if _is_busy():
 				return
 			var cap_sid: String = str(_save_slot_pool[slot_idx]["sid"])
-			SaveManager.delete_realm_slot(cap_sid)
-			_show_toast("Deleted %s" % str(slot_labels.get(cap_sid, cap_sid)))
-			_refresh_continue_btn()
-			_refresh_saves_panel()
+			var dinfo: Dictionary = SaveManager.get_slot_info(cap_sid)
+			var dname: String = str(dinfo.get("realm_name", cap_sid.capitalize()))
+			var dyr: int = int(dinfo.get("year", 1))
+			_show_confirm_dialog("Delete %s (Y%d) permanently?" % [dname, dyr], "Delete", func() -> void:
+				SaveManager.delete_realm_slot(cap_sid)
+				_show_toast("Deleted %s" % dname)
+				_refresh_continue_btn()
+				_refresh_saves_panel()
+			)
 		)
 		row.add_child(del_b)
 
@@ -2858,9 +3178,9 @@ func _build_saves_pool() -> void:
 			"sid": sid,
 			"label": str(slot_labels.get(sid, sid.capitalize())),
 			"card": card,
-			"sb": sb,
 			"name_l": name_l,
 			"sub_l": sub_l,
+			"save_b": save_b,
 			"load_b": load_b,
 			"del_b": del_b,
 		})
@@ -2871,17 +3191,26 @@ func _refresh_saves_panel() -> void:
 		return
 	if _save_slot_pool.is_empty():
 		_build_saves_pool()
+	if _saves_title_lbl != null:
+		_saves_title_lbl.text = "CHOOSE SLOT TO REPLACE" if _saves_overwrite_mode else "REALMS & SAVES"
+	if _saves_hint_lbl != null:
+		_saves_hint_lbl.visible = _saves_overwrite_mode
+		_saves_hint_lbl.text = "All 5 realm slots are full. Pick a realm to replace with your new world."
+	var act_sid: String = str(SaveManager.get_active_slot()) if SaveManager.has_method("get_active_slot") else ""
 	for slot: Dictionary in _save_slot_pool:
 		var sid: String = str(slot["sid"])
 		var info: Dictionary = SaveManager.get_slot_info(sid)
 		var exists: bool = bool(info.get("exists", false))
-		var sb: StyleBoxFlat = slot["sb"] as StyleBoxFlat
-		if sb != null:
-			sb.border_color = PixelTheme.COL_GOLD if exists else Color(1.0, 1.0, 1.0, 0.14)
+		var is_act: bool = (sid == act_sid and _has_loaded_world)
+		var card: PanelContainer = slot["card"] as PanelContainer
+		if card != null:
+			card.add_theme_stylebox_override("panel", UITheme.make_slice_box("panel_compact", 10.0, 8.0) if is_act else UITheme.make_card_box(10.0))
 		var name_l: Label = slot["name_l"] as Label
-		name_l.add_theme_color_override("font_color", PixelTheme.COL_GOLD if exists else PixelTheme.COL_MUTED)
+		var rname: String = str(info.get("realm_name", str(slot["label"]))) if exists else str(slot["label"])
+		name_l.text = ("%s (Active)" % rname) if is_act else rname
+		name_l.add_theme_color_override("font_color", UITheme.COL_LANTERN_GOLD if exists else UITheme.COL_MUTED_SAND)
 		var sub_l: Label = slot["sub_l"] as Label
-		sub_l.add_theme_color_override("font_color", PixelTheme.COL_TEXT if exists else PixelTheme.COL_MUTED)
+		sub_l.add_theme_color_override("font_color", UITheme.COL_PARCHMENT if exists else UITheme.COL_MUTED_SAND)
 		if exists:
 			var kb: float = float(info.get("size_bytes", 0)) / 1024.0
 			sub_l.text = "Y%d · %s · %d Emp · %s Pop · %.0f KB" % [
@@ -2889,11 +3218,15 @@ func _refresh_saves_panel() -> void:
 				int(info.get("empires", 0)), _fmt_compact(int(info.get("pop", 0))), kb,
 			]
 		else:
-			sub_l.text = "Empty slot"
+			sub_l.text = "Empty realm slot"
+		var save_b: Button = slot["save_b"] as Button
+		save_b.text = "Replace" if _saves_overwrite_mode else "Save"
+		save_b.visible = _saves_overwrite_mode or _has_loaded_world
 		(slot["load_b"] as Button).disabled = not exists
+		(slot["load_b"] as Button).visible = not _saves_overwrite_mode
 		(slot["del_b"] as Button).disabled = not exists
 	var tot_kb: float = float(SaveManager.get_total_storage_bytes()) / 1024.0
-	_saves_storage_lbl.text = "Storage Used: %.1f KB (compressed GZIP)" % tot_kb
+	_saves_storage_lbl.text = "Storage Used: %.1f KB (5 slots, atomic GZIP)" % tot_kb
 
 
 func _bounce_btn(btn: Control) -> void:
@@ -3422,13 +3755,22 @@ func _process(delta: float) -> void:
 				var cam_z: float = _camera.zoom.x if _camera != null else 1.0
 				audio.update_weather_mix(sim.get_weather_state(), cam_z, is_night_now)
 
-	if _title_overlay.visible and _camera != null:
-		_title_orbit_t += delta * 0.10
-		var center_v: Vector2 = _world_center()
-		var orbit_z: float = maxf(0.70, _renderer.get_min_zoom())
-		_camera.zoom = Vector2(orbit_z, orbit_z)
-		_camera.position = Vector2(center_v.x + cos(_title_orbit_t) * 420.0, center_v.y + sin(_title_orbit_t * 0.72) * 280.0)
-		_renderer.clamp_camera()
+	if _title_overlay.visible:
+		_title_orbit_t += delta
+		if _title_bg_art != null:
+			_title_bg_art.pivot_offset = _title_overlay.size * 0.5
+			var s_t: float = 1.0 + 0.022 * (0.5 - 0.5 * cos(_title_orbit_t * 0.28))
+			_title_bg_art.scale = Vector2(s_t, s_t)
+		if _title_crest != null:
+			_title_crest.pivot_offset = _title_crest.size * 0.5
+			_title_crest.rotation = _title_orbit_t * 0.10
+		if _tap_prompt_lbl != null and _tap_prompt_lbl.visible:
+			_tap_prompt_lbl.modulate.a = 0.62 + 0.38 * (0.5 + 0.5 * sin(_title_orbit_t * 2.4))
+		if _title_ember_node != null and _title_ember_node.has_method("step"):
+			_title_ember_node.call("step", minf(delta, 0.05))
+		return
+	elif not _has_loaded_world:
+		return
 	elif director.enabled:
 		director.update(delta, sim, _camera, _renderer.get_min_zoom())
 		_renderer.clamp_camera()
@@ -4219,6 +4561,8 @@ func _ensure_emp_slot(idx: int) -> Dictionary:
 		btn.visible = false
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		btn.custom_minimum_size = Vector2(0, 48)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.add_theme_constant_override("icon_max_width", UITheme.ICON_INLINE)
 		btn.clip_text = true
 		btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		_wire_scroll_safe_btn(btn, _emp_scroll, func() -> void:
@@ -4249,6 +4593,8 @@ func _ensure_war_slot(idx: int) -> Dictionary:
 		wb.visible = false
 		wb.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		wb.custom_minimum_size = Vector2(0, 48)
+		wb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		wb.add_theme_constant_override("icon_max_width", UITheme.ICON_INLINE)
 		wb.clip_text = true
 		wb.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		wb.icon = PixelTheme.get_hud_icon("war")
@@ -4273,10 +4619,12 @@ func _ensure_won_slot(idx: int) -> Dictionary:
 		var lbtn := Button.new()
 		lbtn.visible = false
 		lbtn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		lbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		lbtn.custom_minimum_size = Vector2(0, 48)
 		lbtn.clip_text = true
 		lbtn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		lbtn.icon = PixelTheme.get_hud_icon("milestone")
+		lbtn.add_theme_constant_override("icon_max_width", UITheme.ICON_INLINE)
 		lbtn.add_theme_color_override("icon_normal_color", Color.WHITE)
 		_wire_scroll_safe_btn(lbtn, _won_scroll, func() -> void:
 			var tp: Vector2 = _won_pool[slot_i]["target_pos"] as Vector2

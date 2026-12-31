@@ -5333,20 +5333,6 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int, gl_idx: int)
 					if state == "attack":
 						draw_pos = epos + facing.normalized() * 3.0
 
-			if tex == null and (role == "citizen" or role == "builder"):
-				var npc_skin: String = str(a.get("npc_skin", ""))
-				if not npc_skin.is_empty():
-					var npc_tex: Texture2D = _atlas.get_world_npc_frame(npc_skin, state == "walk", _anim_time, aid)
-					if npc_tex != null:
-						tex = npc_tex
-						var n_th: float = maxf(float(npc_tex.get_height()), 1.0)
-						var n_tgt_h: float = float(GameProportions.WORLD_BASE_RATIOS["npc_h_px"]) * sc_mult
-						if z < AGENT_SPRITE_ZOOM and is_sel:
-							n_tgt_h *= 1.18
-						sc_f = clampf(n_tgt_h / n_th, 0.35, 1.35)
-						off = Vector2(0.0, -n_th * 0.44)
-						flp = facing.x < -0.1
-
 			if tex == null:
 				tex = _resolve_agent_tex(sp_id, state, facing, aid, a)
 				if tex != null:

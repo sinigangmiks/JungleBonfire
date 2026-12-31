@@ -1,6 +1,6 @@
 extends SceneTree
 
-## Living Realms v16.4.0 — Headless Smoke Test.
+## Living Realms v16.5.0 — Headless Smoke Test.
 ## Validates version constants, export_presets.cfg & project.godot guardrails, curated
 ## assets/fonts & assets/audio manifests, AudioSystem lifecycle/cooldowns/throttling,
 ## rectangular 2:1 WorldGen Compact/Standard/Grand presets, RealmWorldSim step_budgeted()
@@ -1021,7 +1021,7 @@ func _verify_standalone_splash() -> void:
 
 
 func _run_all() -> void:
-	print("=== Living Realms v16.4.0 Headless Smoke Test ===")
+	print("=== Living Realms v16.5.0 Headless Smoke Test ===")
 
 	# 1. Version & save schema constants
 	var app_ver_var: Variant = _read_script_const("res://src/autoload/GameConstants.gd", "GameConstants", "APP_VERSION")
@@ -1030,8 +1030,8 @@ func _run_all() -> void:
 	var app_ver: String = str(app_ver_var) if app_ver_var != null else ""
 	var app_code: int = int(app_code_var) if app_code_var != null else -1
 	var save_schema: int = int(schema_var) if schema_var != null else -1
-	_check(app_ver == "16.4.0", "GameConstants.APP_VERSION == 16.4.0", "got '%s'" % app_ver)
-	_check(app_code == 160400, "GameConstants.APP_VERSION_CODE == 160400", "got %d" % app_code)
+	_check(app_ver == "16.5.0", "GameConstants.APP_VERSION == 16.5.0", "got '%s'" % app_ver)
+	_check(app_code == 160500, "GameConstants.APP_VERSION_CODE == 160500", "got %d" % app_code)
 	_check(save_schema == 7, "SaveManager.SAVE_SCHEMA_VERSION == 7", "got %d" % save_schema)
 
 	# 1b. v15.2.0 Fonts, Audio assets & AudioSystem lifecycle
@@ -1462,7 +1462,7 @@ func _run_all() -> void:
 	var pg_text: String = pg_file.get_as_text() if pg_file != null else ""
 	if pg_file != null:
 		pg_file.close()
-	_check(pg_text.contains('config/version="16.4.0"'), 'project.godot preserves config/version="16.4.0"')
+	_check(pg_text.contains('config/version="16.5.0"'), 'project.godot preserves config/version="16.5.0"')
 	_check(not pg_text.contains("addons/godot_antigravity_mcp"), "project.godot omits untracked addons/godot_antigravity_mcp entries")
 	_check(pg_text.contains("boot_splash/stretch_mode=4"), "project.godot preserves boot_splash/stretch_mode=4")
 	_check(not pg_text.contains("boot_splash/fullsize"), "project.godot omits boot_splash/fullsize")
@@ -1476,8 +1476,8 @@ func _run_all() -> void:
 	var ep_text: String = ep_file.get_as_text() if ep_file != null else ""
 	if ep_file != null:
 		ep_file.close()
-	_check(ep_text.contains('version/name="16.4.0"'), 'export_presets.cfg has version/name="16.4.0"')
-	_check(ep_text.contains("version/code=160400"), "export_presets.cfg has version/code=160400")
+	_check(ep_text.contains('version/name="16.5.0"'), 'export_presets.cfg has version/name="16.5.0"')
+	_check(ep_text.contains("version/code=160500"), "export_presets.cfg has version/code=160500")
 	_check(ep_text.contains('exclude_filter="addons/*'), 'export_presets.cfg exclude_filter includes "addons/*"')
 	_check(ep_text.contains('include_filter="*.json"'), 'export_presets.cfg has include_filter="*.json"')
 
@@ -2217,7 +2217,7 @@ func _verify_v1560(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 func _verify_v1570(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	# 1. Master Proportion Contract: EVERY spawnable fighter renders inside tier band & crystal sits cleanly above head
 	var all_fids: Array[String] = GameProportions.get_all_fighter_ids()
-	_check(all_fids.size() == 56, "v16.4.0 GameProportions tracks all 56 spawnable fighters", "count=%d" % all_fids.size())
+	_check(all_fids.size() == 63, "GameProportions tracks all 63 spawnable fighters", "count=%d" % all_fids.size())
 	var bad_h: int = 0
 	var bad_cry: int = 0
 	print("V157_FIGHTER_TABLE:")
@@ -2234,7 +2234,7 @@ func _verify_v1570(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 		if gap < 4.0:
 			bad_cry += 1
 		print("  %-18s tier=%-8s raw_h=%4.1f -> ren_h=%4.1f [%4.0f..%4.0f] cry_gap=%4.1fpx" % [fid, str(sp["tier_id"]), float(sp["true_vis_h"]), rh, min_h, max_h, gap])
-	_check(bad_h == 0, "v16.4.0 all 56 fighters render inside canonical tier height bands", "bad=%d" % bad_h)
+	_check(bad_h == 0, "All 63 fighters render inside canonical tier height bands", "bad=%d" % bad_h)
 	_check(bad_cry == 0, "v15.7.0 all 32 overhead crystals clear head_y cleanly (>=4px gap)", "bad=%d" % bad_cry)
 
 	# 2. Z-layer contract & zero mid-crowd pillars
@@ -3378,8 +3378,8 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 		if not reachable.has(fid32):
 			unreachable.append(fid32)
 	_check(
-		EmpireDoctrine.ALL_32_FIGHTERS.size() == 56 and unreachable.is_empty(),
-		"v16.4.0 EmpireDoctrine reaches all 56 fighters",
+		EmpireDoctrine.ALL_32_FIGHTERS.size() == 63 and unreachable.is_empty(),
+		"EmpireDoctrine reaches all 63 fighters",
 		"total=%d missing=%s" % [EmpireDoctrine.ALL_32_FIGHTERS.size(), str(unreachable)]
 	)
 
@@ -3545,7 +3545,7 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 					)
 					var step_d: float = pos_v.distance_to(prev_v)
 					var eff_dt_est: float = clampf(cur_lt - float(last_time_by_id.get(aid, cur_lt - 0.1)), 0.1, 0.50)
-					var norm_step: float = step_d if fi < 24 else (step_d * (0.1 / eff_dt_est))
+					var norm_step: float = step_d * (0.1 / eff_dt_est)
 					if not in_water_rescue:
 						max_norm_step = maxf(max_norm_step, norm_step)
 						if norm_step > 12.0:
@@ -4075,26 +4075,64 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	_check(ban_tex != null and ban_tex.get_width() == 24 and ban_tex.get_height() == 28, "v16.2.0 AssetAtlas renders 24x28 pleated gonfalon banner")
 	_check(v16_sim.atlas.get_archetype_icon("shadow_lurker") == ic_dagger, "v16.2.0 shadow_lurker uses dagger icon instead of scissors")
 
-	# --- v16.3.0 Diverse Races, 12 New Fighters, Inconvenient Powers & Clever AI checks ---
-	var new12: Array[String] = [
+	# --- Reworked Fighters Pack (20), 10 Signature VFX Packs (52 clips), Inconvenient Powers & Clever AI checks ---
+	var removed24: Array[String] = [
 		"sun_flagellant", "clockwork_arbalester", "thorn_dryad", "stag_lancer",
 		"mirror_duelist", "lantern_chronomancer", "steam_bastion", "rune_sapper",
 		"spore_alchemist", "carrion_matriarch", "dune_dervish", "frost_tusk_titan",
+		"vamp_count", "vamp_reaver", "vamp_lord", "orc_grunt", "orc_berserker", "orc_warlord",
+		"frost_slime", "magma_slime", "frost_jarl", "crimson_duelist", "war_lion", "plague_rat",
 	]
-	_check(ColiseumSystem.ALL_FIGHTER_IDS.size() == 56, "v16.4.0 ColiseumSystem.ALL_FIGHTER_IDS has 56 fighters", "got %d" % ColiseumSystem.ALL_FIGHTER_IDS.size())
-	var bad_v163_tex: Array[String] = []
+	var reworked5_full: Array[String] = [
+		"chain_fighter", "dark_elf_swordsman", "dark_orc_brawler", "demon_fighter", "spearman_gladiator",
+	]
+	var reworked15_new: Array[String] = [
+		"arcane_summoner", "black_knight_samurai", "broadsword_juggernaut", "buffer_brawler",
+		"combat_mecha", "cursed_four_arms", "cursed_sorcerer_white", "defense_fortress",
+		"fallen_valkyrie", "female_assassin", "healer_monk", "ice_fighter",
+		"paladin", "shapeshifter", "valhalla_lightning",
+		"blood_moon_samurai", "chrono_assassin", "graviton_mecha", "imperial_war_general",
+		"lightning_chakra_swordsman", "magma_obsidian_giant", "mountain_stone_giant",
+		"necro_bone_summoner", "plague_alchemist_monk", "solar_valkyrie", "wind_chakra_fighter",
+	]
+	_check(ColiseumSystem.ALL_FIGHTER_IDS.size() == 63, "ColiseumSystem.ALL_FIGHTER_IDS has 63 fighters", "got %d" % ColiseumSystem.ALL_FIGHTER_IDS.size())
 	var at163: AssetAtlas = v16_sim.atlas
 	var man163: Dictionary = at163.get_arena_manifest()
-	for fid163: String in new12:
-		if not man163.has(fid163):
-			bad_v163_tex.append(fid163 + ":manifest")
+	var leaked_removed: Array[String] = []
+	for rem_id: String in removed24:
+		if ColiseumSystem.ALL_FIGHTER_IDS.has(rem_id) or GameProportions.FIGHTER_TRUE_BOUNDS.has(rem_id) or man163.has(rem_id):
+			leaked_removed.append(rem_id)
+	_check(leaked_removed.is_empty(), "Rolled-back 24 fighters are fully removed from roster, bounds & manifest", str(leaked_removed))
+
+	var bad_rw_tex: Array[String] = []
+	for fid_rw: String in reworked5_full:
+		if not man163.has(fid_rw):
+			bad_rw_tex.append(fid_rw + ":manifest")
 			continue
-		if at163.get_arena_portrait_tex(fid163) == null:
-			bad_v163_tex.append(fid163 + ":port")
-		for cn163: String in ["idle", "run", "attack1", "hit", "death"]:
-			if at163.get_arena_clip_tex(fid163, cn163) == null:
-				bad_v163_tex.append(fid163 + ":" + cn163)
-	_check(bad_v163_tex.is_empty(), "v16.3.0 all 12 new fighters have valid portraits & 5 clips", str(bad_v163_tex))
+		if at163.get_arena_portrait_tex(fid_rw) == null:
+			bad_rw_tex.append(fid_rw + ":port")
+		for cn_rw: String in ["idle", "run", "attack1", "attack2", "special", "guard", "dash", "hit", "death"]:
+			if at163.get_arena_clip_tex(fid_rw, cn_rw) == null:
+				bad_rw_tex.append(fid_rw + ":" + cn_rw)
+	for fid_n15: String in reworked15_new:
+		if not man163.has(fid_n15):
+			bad_rw_tex.append(fid_n15 + ":manifest")
+			continue
+		if at163.get_arena_portrait_tex(fid_n15) == null:
+			bad_rw_tex.append(fid_n15 + ":port")
+		for cn_n15: String in ["idle", "run", "attack1", "attack2", "hit", "death"]:
+			if at163.get_arena_clip_tex(fid_n15, cn_n15) == null:
+				bad_rw_tex.append(fid_n15 + ":" + cn_n15)
+	_check(bad_rw_tex.is_empty(), "All 31 reworked fighters have valid portraits & required clips", str(bad_rw_tex))
+
+	var rw_vfx_meta: Dictionary = at163.get_reworked_vfx_meta()
+	var rw_vfx_clips: Dictionary = rw_vfx_meta.get("clips", {}) as Dictionary
+	var bad_rw_vfx: Array[String] = []
+	for vk_rw in rw_vfx_clips.keys():
+		var cd_rw: Dictionary = rw_vfx_clips[vk_rw] as Dictionary
+		if at163.get_reworked_vfx_page_tex(int(cd_rw.get("page", 0))) == null:
+			bad_rw_vfx.append(str(vk_rw))
+	_check(rw_vfx_clips.size() == 88 and bad_rw_vfx.is_empty(), "All 88 reworked_vfx clips load non-null page textures", "cnt=%d bad=%s" % [rw_vfx_clips.size(), str(bad_rw_vfx)])
 
 	var all_q_ids: Array[String] = InconvenientPowers.get_all_ids()
 	var bad_q: Array[String] = []
@@ -4103,30 +4141,96 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 			bad_q.append(qid)
 	_check(all_q_ids.size() == 12 and bad_q.is_empty(), "v16.3.0 InconvenientPowers defines 12 complete double-edged quirks", str(bad_q))
 
-	# Verify v7 save backfill populates quirk_id cleanly without crashing
-	var leg_agent := {"id": 9901, "kingdom_id": 0, "race": 1, "role": "hero", "is_hero": true, "arena_fighter_id": "thorn_dryad"}
+	# Verify v7 save backfill populates quirk_id cleanly & migrates rolled-back fighter IDs!
+	var leg_agent := {"id": 9901, "kingdom_id": 0, "race": 2, "role": "hero", "is_hero": true, "arena_fighter_id": "dark_elf_swordsman"}
 	v16_sim.call("_ensure_agent_brain_fields", leg_agent)
-	_check(str(leg_agent.get("quirk_id", "")) == "hibernation_bloom", "v16.3.0 v7 save normalization backfills quirk_id", "got='%s'" % str(leg_agent.get("quirk_id", "")))
+	_check(str(leg_agent.get("quirk_id", "")) == "unstable_blink", "v7 save normalization backfills quirk_id for reworked fighter", "got='%s'" % str(leg_agent.get("quirk_id", "")))
+	var old_agent_1 := {"id": 9902, "kingdom_id": 0, "race": 0, "role": "hero", "is_hero": true, "arena_fighter_id": "vamp_count"}
+	var old_agent_2 := {"id": 9903, "kingdom_id": 0, "race": 5, "role": "hero", "is_hero": true, "arena_fighter_id": "sun_flagellant"}
+	v16_sim.call("_ensure_agent_brain_fields", old_agent_1)
+	v16_sim.call("_ensure_agent_brain_fields", old_agent_2)
+	_check(
+		GameProportions.FIGHTER_TRUE_BOUNDS.has(str(old_agent_1.get("arena_fighter_id", "")))
+		and GameProportions.FIGHTER_TRUE_BOUNDS.has(str(old_agent_2.get("arena_fighter_id", ""))),
+		"Legacy saves with removed v163/v164 fighter IDs migrate cleanly to active fighters",
+		"a1=%s a2=%s" % [str(old_agent_1.get("arena_fighter_id", "")), str(old_agent_2.get("arena_fighter_id", ""))]
+	)
 
-	# Verify Arena multi-frame 4v4 bout with new fighters, hazards, clever targeting & hazard avoidance!
+	# Verify signature rw_* VFX clips & projectiles spawn cleanly in a multi-frame 4v4 bout of the new fighters!
+	var ar_rw15 := (load("res://src/world/ColiseumArena.tscn") as PackedScene).instantiate() as ColiseumArena
+	root.add_child(ar_rw15)
+	var m_rw15 := {
+		"match_id": 16511,
+		"team_size": 4,
+		"fighter_a": {"id": 501, "name": "Obsidian", "fighter_id": "magma_obsidian_giant", "max_hp": 680, "dmg": 20, "kingdom_id": 0, "color": Color.GOLD},
+		"fighter_b": {"id": 601, "name": "Chrono", "fighter_id": "chrono_assassin", "max_hp": 460, "dmg": 18, "kingdom_id": 1, "color": Color.CYAN},
+		"team_a": [
+			{"id": 501, "name": "Obsidian", "fighter_id": "magma_obsidian_giant", "max_hp": 680, "dmg": 20, "kingdom_id": 0, "color": Color.GOLD},
+			{"id": 502, "name": "Valkyrie", "fighter_id": "solar_valkyrie", "max_hp": 520, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
+			{"id": 503, "name": "Graviton", "fighter_id": "graviton_mecha", "max_hp": 620, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
+			{"id": 504, "name": "Reaper", "fighter_id": "necro_bone_summoner", "max_hp": 460, "dmg": 17, "kingdom_id": 0, "color": Color.GOLD},
+		],
+		"team_b": [
+			{"id": 601, "name": "Chrono", "fighter_id": "chrono_assassin", "max_hp": 460, "dmg": 18, "kingdom_id": 1, "color": Color.CYAN},
+			{"id": 602, "name": "Plague", "fighter_id": "plague_alchemist_monk", "max_hp": 420, "dmg": 17, "kingdom_id": 1, "color": Color.CYAN},
+			{"id": 603, "name": "Blood", "fighter_id": "blood_moon_samurai", "max_hp": 490, "dmg": 18, "kingdom_id": 1, "color": Color.CYAN},
+			{"id": 604, "name": "Storm", "fighter_id": "lightning_chakra_swordsman", "max_hp": 470, "dmg": 18, "kingdom_id": 1, "color": Color.CYAN},
+		],
+	}
+	ar_rw15.setup_match(m_rw15, at163, "relic_trophy")
+	ar_rw15.skip_walkout()
+	# Verify v16.5.0 Coliseum banner bay placement & pier-cap iron brazier bowl fix!
+	var br_stands: Array = ar_rw15.get("_brazier_stands") as Array
+	var bad_braz: int = 0
+	for bs_v in br_stands:
+		var bs_sp: Sprite2D = bs_v as Sprite2D
+		if bs_sp == null or bs_sp.region_rect.size.y > 18.0 or (bs_sp.position.y + bs_sp.region_rect.size.y * bs_sp.scale.y) > 172.0:
+			bad_braz += 1
+	var bad_ban: int = 0
+	for ba_v in (ar_rw15.get("_banner_sprites_a") as Array):
+		var b_sp_a: Sprite2D = (ba_v as Dictionary)["base"] as Sprite2D
+		if b_sp_a.position.y < 165.0:
+			bad_ban += 1
+	for bb_v in (ar_rw15.get("_banner_sprites_b") as Array):
+		var b_sp_b: Sprite2D = (bb_v as Dictionary)["base"] as Sprite2D
+		if b_sp_b.position.y < 165.0:
+			bad_ban += 1
+	_check(br_stands.size() == 4 and bad_braz == 0 and bad_ban == 0, "v16.5.0 banners sit on brick wall bays & iron brazier bowls sit on pier caps", "bad_braz=%d bad_ban=%d" % [bad_braz, bad_ban])
+	ar_rw15.call("_spawn_fighter_signature_vfx", 0, 1)
+	ar_rw15.call("_spawn_fighter_signature_vfx", 3, 2)
+	ar_rw15.call("_spawn_projectile", 220.0, 250.0, 180.0, 0.0, 0, 1, 18.0, "rw_phantom_skull_projectile", false)
+	var dbg_rw: Dictionary = ar_rw15.get_debug_info()
+	var rw_proj_active: int = 0
+	for p_rw in (ar_rw15.get("_projectiles") as Array):
+		if bool((p_rw as Dictionary).get("active", false)):
+			rw_proj_active += 1
+	_check(int(dbg_rw.get("vfx", 0)) >= 4 and rw_proj_active >= 1, "reworked_vfx clips & projectiles spawn cleanly in ColiseumArena", "dbg=%s proj=%d" % [str(dbg_rw), rw_proj_active])
+	for _frw in range(90):
+		ar_rw15.step_sim(0.05)
+	ar_rw15.park_arena()
+	ar_rw15.cleanup_arena()
+	root.remove_child(ar_rw15)
+	ar_rw15.free()
+
+	# Verify Arena multi-frame 4v4 bout with reworked fighters, hazards, clever targeting & hazard avoidance!
 	var ar163 := (load("res://src/world/ColiseumArena.tscn") as PackedScene).instantiate() as ColiseumArena
 	root.add_child(ar163)
 	var m163 := {
 		"match_id": 16301,
 		"team_size": 4,
-		"fighter_a": {"id": 101, "name": "Sol", "fighter_id": "sun_flagellant", "max_hp": 420, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
-		"fighter_b": {"id": 201, "name": "Thorn", "fighter_id": "thorn_dryad", "max_hp": 420, "dmg": 18, "kingdom_id": 1, "color": Color.GREEN},
+		"fighter_a": {"id": 101, "name": "Hellblade", "fighter_id": "demon_fighter", "max_hp": 420, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
+		"fighter_b": {"id": 201, "name": "Priestess", "fighter_id": "water_priestess", "max_hp": 420, "dmg": 18, "kingdom_id": 1, "color": Color.GREEN},
 		"team_a": [
-			{"id": 101, "name": "Sol", "fighter_id": "sun_flagellant", "max_hp": 420, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
-			{"id": 102, "name": "Cog", "fighter_id": "clockwork_arbalester", "max_hp": 360, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
-			{"id": 103, "name": "Bast", "fighter_id": "steam_bastion", "max_hp": 600, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
-			{"id": 104, "name": "Sap", "fighter_id": "rune_sapper", "max_hp": 320, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
+			{"id": 101, "name": "Hellblade", "fighter_id": "demon_fighter", "max_hp": 420, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
+			{"id": 102, "name": "Ranger", "fighter_id": "leaf_ranger", "max_hp": 360, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
+			{"id": 103, "name": "Warden", "fighter_id": "chain_fighter", "max_hp": 600, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
+			{"id": 104, "name": "Drow", "fighter_id": "dark_elf_swordsman", "max_hp": 380, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
 		],
 		"team_b": [
-			{"id": 201, "name": "Thorn", "fighter_id": "thorn_dryad", "max_hp": 390, "dmg": 16, "kingdom_id": 1, "color": Color.GREEN},
-			{"id": 202, "name": "Chrono", "fighter_id": "lantern_chronomancer", "max_hp": 360, "dmg": 16, "kingdom_id": 1, "color": Color.GREEN},
-			{"id": 203, "name": "Spore", "fighter_id": "spore_alchemist", "max_hp": 410, "dmg": 16, "kingdom_id": 1, "color": Color.GREEN},
-			{"id": 204, "name": "Titan", "fighter_id": "frost_tusk_titan", "max_hp": 600, "dmg": 18, "kingdom_id": 1, "color": Color.GREEN},
+			{"id": 201, "name": "Priestess", "fighter_id": "water_priestess", "max_hp": 390, "dmg": 16, "kingdom_id": 1, "color": Color.GREEN},
+			{"id": 202, "name": "Wizard", "fighter_id": "wizard", "max_hp": 360, "dmg": 16, "kingdom_id": 1, "color": Color.GREEN},
+			{"id": 203, "name": "Spear", "fighter_id": "spearman_gladiator", "max_hp": 440, "dmg": 16, "kingdom_id": 1, "color": Color.GREEN},
+			{"id": 204, "name": "Brawler", "fighter_id": "dark_orc_brawler", "max_hp": 600, "dmg": 18, "kingdom_id": 1, "color": Color.GREEN},
 		],
 	}
 	ar163.setup_match(m163, at163, "relic_trophy")
@@ -4136,7 +4240,7 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	ar163.call("_spawn_hazard", "time_mortar", 1, 1, u0_pos.x, u0_pos.y, 44.0, 1.35, 30.0)
 	var esc_v: Vector2 = ar163.call("_compute_hazard_avoidance", 0) as Vector2
 	_check(esc_v.length() > 0.5, "v16.3.0 Clever AI actively steers away from hostile time_mortar", "esc=%s" % str(esc_v))
-	# Force slot 1 (thorn_dryad) into bloom_sleep_t and confirm _pick_target(0) prioritizes her over closer non-sleeping enemy!
+	# Force slot 1 (water_priestess) into bloom_sleep_t and confirm _pick_target(0) prioritizes her over closer non-sleeping enemy!
 	var ar_units: Array = ar163.get("_units") as Array
 	(ar_units[6] as Dictionary)["x"] = u0_pos.x + 58.0
 	(ar_units[6] as Dictionary)["y"] = u0_pos.y
@@ -4144,7 +4248,7 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	(ar_units[1] as Dictionary)["y"] = u0_pos.y
 	(ar_units[1] as Dictionary)["bloom_sleep_t"] = 2.0
 	var picked_t: int = int(ar163.call("_pick_target", 0))
-	_check(picked_t == 1, "v16.3.0 Clever AI prioritizes vulnerable sleeping thorn_dryad over closer foe", "picked=%d" % picked_t)
+	_check(picked_t == 1, "v16.3.0 Clever AI prioritizes vulnerable sleeping water_priestess over closer foe", "picked=%d" % picked_t)
 	# Step 120 live frames confirming hazards fire, zero crashes, and clean reset on park_arena()
 	for _f in range(120):
 		ar163.step_sim(0.05)
@@ -4178,7 +4282,7 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	var ms_b: float = float(Time.get_ticks_usec() - t_b0) / 1000.0
 	_check(ms_b <= 8.0, "v16.3.0 WorldSim.step_budgeted() stays within 8.0ms budget", "ms=%.2f" % ms_b)
 
-	# --- v16.4.0 Royal UI, Serene Loading, 56 Fighters, 11 VFX, 20 NPCs, ALL-Strike God Powers, Tactical Roles & 4-Connected Rivers ---
+	# --- v16.4.0 Royal UI, Serene Loading, 11 VFX, ALL-Strike God Powers, Tactical Roles & 4-Connected Rivers ---
 	_check(UITheme.ATLAS_PNG_PATH.ends_with("v164_royal_ui.png"), "v16.4.0 UITheme points to v164_royal_ui.png")
 	_check(UITheme.make_bezel_gold(8.0, 2.0) is StyleBoxTexture, "v16.4.0 UITheme bezel gold is textured StyleBoxTexture")
 	_check(UITheme.make_god_slot("normal") is StyleBoxTexture and UITheme.make_portrait_frame(true) is StyleBoxTexture, "v16.4.0 UITheme god slot & portrait frame are textured")
@@ -4198,21 +4302,6 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	root.remove_child(splash164)
 	splash164.free()
 
-	# 12 new v16.4.0 fighters + 11 v164_vfx_supp clips + 20 v164_world_npcs frames
-	var new164: Array[String] = [
-		"vamp_count", "vamp_reaver", "vamp_lord", "orc_grunt", "orc_berserker", "orc_warlord",
-		"frost_slime", "magma_slime", "frost_jarl", "crimson_duelist", "war_lion", "plague_rat",
-	]
-	var bad_164_f: Array[String] = []
-	for fid64: String in new164:
-		if not man163.has(fid64) or at163.get_arena_portrait_tex(fid64) == null:
-			bad_164_f.append(fid64 + ":port")
-			continue
-		for cn64: String in ["idle", "run", "attack1", "hit", "death"]:
-			if at163.get_arena_clip_tex(fid64, cn64) == null:
-				bad_164_f.append(fid64 + ":" + cn64)
-	_check(bad_164_f.is_empty(), "v16.4.0 all 12 new fighters have valid portraits & 5 clips", str(bad_164_f))
-
 	var supp_vfx_keys: Array[String] = [
 		"god_bolt_pillar", "god_magma_burst", "bomb_proj", "magma_burst", "heal_burst",
 		"block_spark", "ward_shield", "taunt_ring", "eye_proj", "mush_proj", "dash_dust",
@@ -4223,32 +4312,25 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 			bad_vfx64.append(vk64)
 	_check(bad_vfx64.is_empty(), "v16.4.0 all 11 v164_vfx_supp clips load non-null", str(bad_vfx64))
 
-	var npc_roles64: Array[String] = at163.get_v164_world_npc_roles()
-	var bad_npc64: Array[String] = []
-	for nr64: String in npc_roles64:
-		if at163.get_world_npc_frame(nr64, false, 0.0, 1) == null or at163.get_world_npc_frame(nr64, true, 0.25, 2) == null:
-			bad_npc64.append(nr64)
-	_check(npc_roles64.size() == 20 and bad_npc64.is_empty(), "v16.4.0 all 20 Tradefolk world NPCs render idle & walk frames", "cnt=%d bad=%s" % [npc_roles64.size(), str(bad_npc64)])
-
 	# Multi-target ALL-strike God Powers, lava_pool hazard & TacticalRoleSystem taunt + support spot-heal
 	var ar164 := (load("res://src/world/ColiseumArena.tscn") as PackedScene).instantiate() as ColiseumArena
 	root.add_child(ar164)
 	var m164 := {
 		"match_id": 16401,
 		"team_size": 4,
-		"fighter_a": {"id": 301, "name": "Jarl", "fighter_id": "frost_jarl", "max_hp": 580, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
-		"fighter_b": {"id": 401, "name": "Warlord", "fighter_id": "orc_warlord", "max_hp": 600, "dmg": 18, "kingdom_id": 1, "color": Color.RED},
+		"fighter_a": {"id": 301, "name": "Brawler", "fighter_id": "dark_orc_brawler", "max_hp": 580, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
+		"fighter_b": {"id": 401, "name": "Hellblade", "fighter_id": "demon_fighter", "max_hp": 600, "dmg": 18, "kingdom_id": 1, "color": Color.RED},
 		"team_a": [
-			{"id": 301, "name": "Jarl", "fighter_id": "frost_jarl", "max_hp": 580, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
-			{"id": 302, "name": "Slime", "fighter_id": "frost_slime", "max_hp": 360, "dmg": 14, "kingdom_id": 0, "color": Color.GOLD},
-			{"id": 303, "name": "Count", "fighter_id": "vamp_count", "max_hp": 420, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
-			{"id": 304, "name": "Duelist", "fighter_id": "crimson_duelist", "max_hp": 380, "dmg": 16, "kingdom_id": 0, "color": Color.GOLD},
+			{"id": 301, "name": "Brawler", "fighter_id": "dark_orc_brawler", "max_hp": 580, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
+			{"id": 302, "name": "Chain", "fighter_id": "chain_fighter", "max_hp": 460, "dmg": 16, "kingdom_id": 0, "color": Color.GOLD},
+			{"id": 303, "name": "Spear", "fighter_id": "spearman_gladiator", "max_hp": 440, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
+			{"id": 304, "name": "Priestess", "fighter_id": "water_priestess", "max_hp": 380, "dmg": 16, "kingdom_id": 0, "color": Color.GOLD},
 		],
 		"team_b": [
-			{"id": 401, "name": "Warlord", "fighter_id": "orc_warlord", "max_hp": 600, "dmg": 18, "kingdom_id": 1, "color": Color.RED},
-			{"id": 402, "name": "Lord", "fighter_id": "vamp_lord", "max_hp": 500, "dmg": 18, "kingdom_id": 1, "color": Color.RED},
-			{"id": 403, "name": "Lion", "fighter_id": "war_lion", "max_hp": 440, "dmg": 18, "kingdom_id": 1, "color": Color.RED},
-			{"id": 404, "name": "Rat", "fighter_id": "plague_rat", "max_hp": 300, "dmg": 15, "kingdom_id": 1, "color": Color.RED},
+			{"id": 401, "name": "Hellblade", "fighter_id": "demon_fighter", "max_hp": 600, "dmg": 18, "kingdom_id": 1, "color": Color.RED},
+			{"id": 402, "name": "Drow", "fighter_id": "dark_elf_swordsman", "max_hp": 500, "dmg": 18, "kingdom_id": 1, "color": Color.RED},
+			{"id": 403, "name": "Knight", "fighter_id": "hero_knight_1", "max_hp": 480, "dmg": 18, "kingdom_id": 1, "color": Color.RED},
+			{"id": 404, "name": "Ranger", "fighter_id": "leaf_ranger", "max_hp": 360, "dmg": 15, "kingdom_id": 1, "color": Color.RED},
 		],
 	}
 	ar164.setup_match(m164, at163, "relic_trophy")

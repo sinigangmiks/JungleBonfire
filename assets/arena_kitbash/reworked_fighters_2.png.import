@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cy7ugkl47s3hd"
-path="res://.godot/imported/v164_fighters_0.png-24c583f87fffa12e6ae26a8bf4015af3.ctex"
+uid="uid://u124c6gvfboj"
+path="res://.godot/imported/reworked_fighters_2.png-693390d263252ffda767c3227f3bb6ea.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/arena_kitbash/v164_fighters_0.png"
-dest_files=["res://.godot/imported/v164_fighters_0.png-24c583f87fffa12e6ae26a8bf4015af3.ctex"]
+source_file="res://assets/arena_kitbash/reworked_fighters_2.png"
+dest_files=["res://.godot/imported/reworked_fighters_2.png-693390d263252ffda767c3227f3bb6ea.ctex"]
 
 [params]
 

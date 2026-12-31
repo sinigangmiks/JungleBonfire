@@ -6,7 +6,7 @@ extends RefCounted
 
 const EMPIRE_DOCTRINE_PATH: String = "res://src/world/EmpireDoctrine.gd"
 
-## Full 56-fighter Coliseum roster: 21 v15_arena + 11 v154_fighters_0 + 12 v163_fighters_0 + 12 v164_fighters_0.
+## Full 63-fighter Coliseum roster: 21 v15_arena + 11 v154_fighters_0 + 31 reworked_fighters.
 const ALL_FIGHTER_IDS: Array[String] = [
 	# v15_arena (21)
 	"hero_knight_1",
@@ -42,32 +42,38 @@ const ALL_FIGHTER_IDS: Array[String] = [
 	"undead_exec",
 	"cthulu",
 	"spirit_wisp",
-	# v163_fighters_0 (12 diverse race fighters)
-	"sun_flagellant",
-	"clockwork_arbalester",
-	"thorn_dryad",
-	"stag_lancer",
-	"mirror_duelist",
-	"lantern_chronomancer",
-	"steam_bastion",
-	"rune_sapper",
-	"spore_alchemist",
-	"carrion_matriarch",
-	"dune_dervish",
-	"frost_tusk_titan",
-	# v164_fighters_0 (12 expanded animated fighters)
-	"vamp_count",
-	"vamp_reaver",
-	"vamp_lord",
-	"orc_grunt",
-	"orc_berserker",
-	"orc_warlord",
-	"frost_slime",
-	"magma_slime",
-	"frost_jarl",
-	"crimson_duelist",
-	"war_lion",
-	"plague_rat",
+	# reworked_fighters (31)
+	"chain_fighter",
+	"dark_elf_swordsman",
+	"dark_orc_brawler",
+	"demon_fighter",
+	"spearman_gladiator",
+	"arcane_summoner",
+	"black_knight_samurai",
+	"broadsword_juggernaut",
+	"buffer_brawler",
+	"combat_mecha",
+	"cursed_four_arms",
+	"cursed_sorcerer_white",
+	"defense_fortress",
+	"fallen_valkyrie",
+	"female_assassin",
+	"healer_monk",
+	"ice_fighter",
+	"paladin",
+	"shapeshifter",
+	"valhalla_lightning",
+	"blood_moon_samurai",
+	"chrono_assassin",
+	"graviton_mecha",
+	"imperial_war_general",
+	"lightning_chakra_swordsman",
+	"magma_obsidian_giant",
+	"mountain_stone_giant",
+	"necro_bone_summoner",
+	"plague_alchemist_monk",
+	"solar_valkyrie",
+	"wind_chakra_fighter",
 ]
 
 const SUMMON_FIGHTER_ID: String = "spirit_wisp"
@@ -114,7 +120,7 @@ const SIZE_TIERS: Dictionary = {
 	},
 }
 
-## Canonical 5-tier assignment for ALL 32 fighters (consistent with GameProportions.FIGHTER_TRUE_BOUNDS).
+## Canonical 5-tier assignment for ALL 63 fighters (consistent with GameProportions.FIGHTER_TRUE_BOUNDS).
 const FIGHTER_SIZE_TIER: Dictionary = {
 	# Tiny (26..30px — GameProportions "swarm")
 	"slime": "tiny",
@@ -153,35 +159,41 @@ const FIGHTER_SIZE_TIER: Dictionary = {
 	# Colossus (66..74px)
 	"mecha_golem": "colossus",
 	"cthulu": "colossus",
-	# v16.3.0 Diverse Race Fighters (12)
-	"rune_sapper": "tiny",
-	"clockwork_arbalester": "small",
-	"lantern_chronomancer": "small",
-	"sun_flagellant": "medium",
-	"thorn_dryad": "medium",
-	"mirror_duelist": "medium",
-	"spore_alchemist": "medium",
-	"dune_dervish": "medium",
-	"stag_lancer": "large",
-	"carrion_matriarch": "large",
-	"steam_bastion": "colossus",
-	"frost_tusk_titan": "colossus",
-	# v16.4.0 Expanded Animated Fighters (12)
-	"plague_rat": "tiny",
-	"frost_slime": "tiny",
-	"magma_slime": "tiny",
-	"crimson_duelist": "small",
-	"vamp_count": "medium",
-	"vamp_reaver": "medium",
-	"orc_grunt": "medium",
-	"war_lion": "medium",
-	"vamp_lord": "large",
-	"orc_berserker": "large",
-	"frost_jarl": "large",
-	"orc_warlord": "colossus",
+	# Reworked Fighters (31)
+	"chain_fighter": "medium",
+	"dark_elf_swordsman": "medium",
+	"demon_fighter": "medium",
+	"spearman_gladiator": "medium",
+	"dark_orc_brawler": "large",
+	"arcane_summoner": "medium",
+	"black_knight_samurai": "medium",
+	"broadsword_juggernaut": "large",
+	"buffer_brawler": "medium",
+	"combat_mecha": "large",
+	"cursed_four_arms": "medium",
+	"cursed_sorcerer_white": "medium",
+	"defense_fortress": "large",
+	"fallen_valkyrie": "medium",
+	"female_assassin": "medium",
+	"healer_monk": "medium",
+	"ice_fighter": "medium",
+	"paladin": "medium",
+	"shapeshifter": "medium",
+	"valhalla_lightning": "large",
+	"blood_moon_samurai": "medium",
+	"chrono_assassin": "medium",
+	"graviton_mecha": "large",
+	"imperial_war_general": "medium",
+	"lightning_chakra_swordsman": "medium",
+	"magma_obsidian_giant": "colossus",
+	"mountain_stone_giant": "colossus",
+	"necro_bone_summoner": "medium",
+	"plague_alchemist_monk": "medium",
+	"solar_valkyrie": "medium",
+	"wind_chakra_fighter": "medium",
 }
 
-## Canonical combat role for ALL 56 fighters (tank / bruiser / assassin / ranged / caster / support / summoner).
+## Canonical combat role for ALL 63 fighters (tank / bruiser / assassin / ranged / caster / support / summoner).
 const FIGHTER_ROLES: Dictionary = {
 	# Tank
 	"mecha_golem": "tank",
@@ -222,32 +234,38 @@ const FIGHTER_ROLES: Dictionary = {
 	# Summoner
 	"undead_exec": "summoner",
 	"cthulu": "summoner",
-	# v16.3.0 Diverse Race Fighters (12)
-	"sun_flagellant": "bruiser",
-	"clockwork_arbalester": "ranged",
-	"thorn_dryad": "support",
-	"stag_lancer": "bruiser",
-	"mirror_duelist": "assassin",
-	"lantern_chronomancer": "caster",
-	"steam_bastion": "tank",
-	"rune_sapper": "assassin",
-	"spore_alchemist": "caster",
-	"carrion_matriarch": "tank",
-	"dune_dervish": "assassin",
-	"frost_tusk_titan": "bruiser",
-	# v16.4.0 Expanded Animated Fighters (12)
-	"vamp_count": "assassin",
-	"vamp_reaver": "bruiser",
-	"vamp_lord": "summoner",
-	"orc_grunt": "tank",
-	"orc_berserker": "bruiser",
-	"orc_warlord": "tank",
-	"frost_slime": "support",
-	"magma_slime": "caster",
-	"frost_jarl": "tank",
-	"crimson_duelist": "assassin",
-	"war_lion": "bruiser",
-	"plague_rat": "assassin",
+	# Reworked Fighters (31)
+	"chain_fighter": "tank",
+	"dark_orc_brawler": "tank",
+	"dark_elf_swordsman": "assassin",
+	"demon_fighter": "bruiser",
+	"spearman_gladiator": "bruiser",
+	"combat_mecha": "tank",
+	"defense_fortress": "tank",
+	"paladin": "tank",
+	"broadsword_juggernaut": "bruiser",
+	"cursed_four_arms": "bruiser",
+	"fallen_valkyrie": "bruiser",
+	"ice_fighter": "bruiser",
+	"valhalla_lightning": "bruiser",
+	"black_knight_samurai": "assassin",
+	"female_assassin": "assassin",
+	"shapeshifter": "assassin",
+	"cursed_sorcerer_white": "caster",
+	"healer_monk": "support",
+	"buffer_brawler": "support",
+	"arcane_summoner": "summoner",
+	"graviton_mecha": "tank",
+	"imperial_war_general": "tank",
+	"mountain_stone_giant": "tank",
+	"magma_obsidian_giant": "bruiser",
+	"wind_chakra_fighter": "bruiser",
+	"blood_moon_samurai": "assassin",
+	"chrono_assassin": "assassin",
+	"lightning_chakra_swordsman": "assassin",
+	"plague_alchemist_monk": "caster",
+	"solar_valkyrie": "support",
+	"necro_bone_summoner": "summoner",
 }
 
 ## Cached handle to res://src/world/EmpireDoctrine.gd (loaded lazily via ResourceLoader so parsing never depends on it).
@@ -257,19 +275,19 @@ static var _doctrine_script_cache: Script = null
 const MARTIAL_TRADITIONS: Dictionary = {
 	"arcane_conclave": {
 		"id": "arcane_conclave", "label": "Arcane Conclave",
-		"fighters": ["sun_flagellant", "lantern_chronomancer", "spore_alchemist", "fire_knight", "water_priestess", "wizard", "evil_wizard_2", "crystal_mauler", "vamp_count", "vamp_lord", "frost_slime", "magma_slime"],
+		"fighters": ["solar_valkyrie", "necro_bone_summoner", "plague_alchemist_monk", "arcane_summoner", "cursed_sorcerer_white", "healer_monk", "ice_fighter", "paladin", "demon_fighter", "dark_elf_swordsman", "fire_knight", "water_priestess", "wizard", "evil_wizard_2", "crystal_mauler"],
 	},
 	"iron_bastion": {
 		"id": "iron_bastion", "label": "Iron Bastion",
-		"fighters": ["steam_bastion", "clockwork_arbalester", "rune_sapper", "mecha_golem", "crystal_mauler", "undead_exec", "hero_knight_1", "ground_monk", "medieval_king_1", "frost_jarl", "orc_grunt", "orc_warlord"],
+		"fighters": ["imperial_war_general", "mountain_stone_giant", "graviton_mecha", "paladin", "defense_fortress", "combat_mecha", "broadsword_juggernaut", "buffer_brawler", "chain_fighter", "spearman_gladiator", "dark_orc_brawler", "mecha_golem", "crystal_mauler", "undead_exec", "hero_knight_1", "ground_monk", "medieval_king_1"],
 	},
 	"verdant_nomad": {
 		"id": "verdant_nomad", "label": "Verdant Nomad",
-		"fighters": ["thorn_dryad", "stag_lancer", "mirror_duelist", "wind_hashashin", "metal_bladekeeper", "leaf_ranger", "huntress_2", "gh_archer_green", "crimson_duelist", "war_lion", "plague_rat"],
+		"fighters": ["chrono_assassin", "blood_moon_samurai", "wind_chakra_fighter", "lightning_chakra_swordsman", "female_assassin", "black_knight_samurai", "shapeshifter", "healer_monk", "ice_fighter", "dark_elf_swordsman", "spearman_gladiator", "wind_hashashin", "metal_bladekeeper", "leaf_ranger", "huntress_2", "gh_archer_green"],
 	},
 	"ashen_warband": {
 		"id": "ashen_warband", "label": "Ashen Warband",
-		"fighters": ["dune_dervish", "frost_tusk_titan", "carrion_matriarch", "fire_knight", "demon_axe_red", "cthulu", "imp_red", "martial_hero_3", "fl_warrior_1", "vamp_reaver", "orc_berserker", "orc_warlord", "magma_slime"],
+		"fighters": ["magma_obsidian_giant", "blood_moon_samurai", "wind_chakra_fighter", "lightning_chakra_swordsman", "valhalla_lightning", "broadsword_juggernaut", "cursed_four_arms", "fallen_valkyrie", "buffer_brawler", "demon_fighter", "dark_orc_brawler", "chain_fighter", "fire_knight", "demon_axe_red", "cthulu", "imp_red", "martial_hero_3", "fl_warrior_1"],
 	},
 }
 
@@ -351,12 +369,12 @@ const SYNTHETIC_RIVALS: Array[Dictionary] = [
 	{"name": "Thrain Iron-Oath", "kingdom": "Basalt Hold", "race": 3, "color": Color(0.38, 0.68, 0.96), "weapon": "halberd", "fighter": "crystal_mauler", "doctrine_id": "iron_bulwark", "tradition_id": "iron_bastion"},
 	{"name": "Gloom-Cap Devourer", "kingdom": "Deep Mycelium", "race": 4, "color": Color(0.48, 0.94, 0.24), "weapon": "claws", "fighter": "undead_exec", "doctrine_id": "blight_dominion", "tradition_id": "ashen_warband"},
 	{"name": "Krag Blood-Axe", "kingdom": "Cinder Horde", "race": 5, "color": Color(0.90, 0.28, 0.22), "weapon": "axe", "fighter": "demon_axe_red", "doctrine_id": "ashen_horde", "tradition_id": "ashen_warband"},
-	{"name": "Alden Crown-Guard", "kingdom": "High Citadel", "race": 0, "color": Color(0.88, 0.56, 0.26), "weapon": "sword", "fighter": "sun_flagellant", "doctrine_id": "pyre_covenant", "tradition_id": "arcane_conclave"},
-	{"name": "Vespera Night-Fang", "kingdom": "Dusk Spire", "race": 2, "color": Color(0.92, 0.36, 0.72), "weapon": "dagger", "fighter": "mirror_duelist", "doctrine_id": "shadow_guild", "tradition_id": "verdant_nomad"},
-	{"name": "Brog Steam-Wall", "kingdom": "Furnace Hold", "race": 3, "color": Color(0.76, 0.60, 0.30), "weapon": "hammer", "fighter": "steam_bastion", "doctrine_id": "iron_bulwark", "tradition_id": "iron_bastion"},
-	{"name": "Oaken Stag-Lord", "kingdom": "Antler March", "race": 1, "color": Color(0.24, 0.78, 0.56), "weapon": "halberd", "fighter": "stag_lancer", "doctrine_id": "tide_wardens", "tradition_id": "verdant_nomad"},
-	{"name": "Bolete Brewmaster", "kingdom": "Spore Hollow", "race": 4, "color": Color(0.62, 0.94, 0.24), "weapon": "staff", "fighter": "spore_alchemist", "doctrine_id": "blight_dominion", "tradition_id": "arcane_conclave"},
-	{"name": "Korg Frost-Tusk", "kingdom": "Glacier Fang", "race": 5, "color": Color(0.48, 0.78, 0.98), "weapon": "hammer", "fighter": "frost_tusk_titan", "doctrine_id": "ashen_horde", "tradition_id": "ashen_warband"},
+	{"name": "Alden Crown-Guard", "kingdom": "High Citadel", "race": 0, "color": Color(0.88, 0.56, 0.26), "weapon": "sword", "fighter": "demon_fighter", "doctrine_id": "pyre_covenant", "tradition_id": "arcane_conclave"},
+	{"name": "Vespera Night-Fang", "kingdom": "Dusk Spire", "race": 2, "color": Color(0.92, 0.36, 0.72), "weapon": "dagger", "fighter": "dark_elf_swordsman", "doctrine_id": "shadow_guild", "tradition_id": "verdant_nomad"},
+	{"name": "Brog Chain-Warden", "kingdom": "Furnace Hold", "race": 3, "color": Color(0.76, 0.60, 0.30), "weapon": "hammer", "fighter": "chain_fighter", "doctrine_id": "iron_bulwark", "tradition_id": "iron_bastion"},
+	{"name": "Cassian Pit-Spear", "kingdom": "Bronze March", "race": 1, "color": Color(0.24, 0.78, 0.56), "weapon": "halberd", "fighter": "spearman_gladiator", "doctrine_id": "tide_wardens", "tradition_id": "verdant_nomad"},
+	{"name": "Naia Tide-Caller", "kingdom": "Pearl Sanctuary", "race": 4, "color": Color(0.62, 0.94, 0.24), "weapon": "staff", "fighter": "water_priestess", "doctrine_id": "tide_wardens", "tradition_id": "arcane_conclave"},
+	{"name": "Korg Iron-Knuckle", "kingdom": "Glacier Fang", "race": 5, "color": Color(0.48, 0.78, 0.98), "weapon": "hammer", "fighter": "dark_orc_brawler", "doctrine_id": "ashen_horde", "tradition_id": "ashen_warband"},
 ]
 
 
@@ -702,7 +720,7 @@ static func _pick_from_archetype(race: int, role: String, title_lc: String, weap
 			0:
 				var h0: int = posmod(aid, 4)
 				if h0 == 0:
-					return "sun_flagellant"
+					return "spearman_gladiator"
 				elif h0 == 1:
 					return "medieval_king_1"
 				elif h0 == 2:
@@ -711,39 +729,39 @@ static func _pick_from_archetype(race: int, role: String, title_lc: String, weap
 			3:
 				var h3: int = posmod(aid, 3)
 				if h3 == 0:
-					return "steam_bastion"
+					return "chain_fighter"
 				elif h3 == 1:
 					return "medieval_king_2"
 				return "mecha_golem"
 			1:
 				var h1: int = posmod(aid, 4)
 				if h1 == 0:
-					return "stag_lancer"
+					return "spearman_gladiator"
 				elif h1 == 1:
-					return "thorn_dryad"
+					return "water_priestess"
 				elif h1 == 2:
 					return "leaf_ranger"
-				return "water_priestess"
+				return "wind_hashashin"
 			2:
 				var h2: int = posmod(aid, 3)
 				if h2 == 0:
-					return "mirror_duelist"
+					return "dark_elf_swordsman"
 				elif h2 == 1:
 					return "evil_wizard_2"
-				return "lantern_chronomancer"
+				return "demon_fighter"
 			4:
 				var h4: int = posmod(aid, 3)
 				if h4 == 0:
-					return "carrion_matriarch"
+					return "dark_elf_swordsman"
 				elif h4 == 1:
 					return "undead_exec"
 				return "cthulu"
 			5:
 				var h5: int = posmod(aid, 3)
 				if h5 == 0:
-					return "frost_tusk_titan"
+					return "dark_orc_brawler"
 				elif h5 == 1:
-					return "dune_dervish"
+					return "demon_fighter"
 				return "demon_axe_red"
 	if role == "mage" or weapon == "staff":
 		if race == 1:
@@ -887,200 +905,254 @@ static func pick_archetype(data: Dictionary) -> Dictionary:
 	var aid: int = abs(int(data.get("id", 1)))
 	var traits: Array = data.get("traits", []) as Array
 
-	# v16.4.0 Expanded Animated Fighters (12)
-	if fid == "vamp_count":
+	# Reworked Fighters (31)
+	if fid == "blood_moon_samurai":
 		return {
-			"id": "shadow_lurker", "label": "BLOOD COUNT", "lane": "flank", "chaos": 0.44,
-			"tint": Color(0.96, 0.86, 0.90), "aura": Color(0.76, 0.16, 0.28, 0.36),
-			"ranged": false, "pref_range": 60.0, "min_range": 20.0,
-			"dodge_bonus": 0.14, "parry_bonus": 0.06, "crit_bonus": 0.16,
-			"special_name": "CRIMSON SIPHON", "vfx_slash": "dark_slash", "vfx_proj": "dark_curse",
+			"id": "shadow_lurker", "label": "BLOOD SAMURAI", "lane": "flank", "chaos": 0.44,
+			"tint": Color(1.0, 0.88, 0.90), "aura": Color(0.88, 0.16, 0.24, 0.40),
+			"ranged": false, "pref_range": 68.0, "min_range": 22.0,
+			"dodge_bonus": 0.16, "parry_bonus": 0.12, "crit_bonus": 0.20,
+			"special_name": "BLOOD MOON CUT", "vfx_slash": "rw_blood_moon_slash", "vfx_proj": "rw_cross_cut_flash",
 		}
-	if fid == "vamp_reaver":
+	if fid == "chrono_assassin":
 		return {
-			"id": "melee_mage", "label": "VAMP REAVER", "lane": "flank", "chaos": 0.50,
-			"tint": Color(0.98, 0.86, 0.88), "aura": Color(0.86, 0.20, 0.26, 0.34),
+			"id": "shadow_lurker", "label": "CHRONO BLADE", "lane": "flank", "chaos": 0.34,
+			"tint": Color(0.92, 0.96, 1.0), "aura": Color(0.36, 0.84, 0.98, 0.38),
+			"ranged": false, "pref_range": 64.0, "min_range": 20.0,
+			"dodge_bonus": 0.20, "parry_bonus": 0.10, "crit_bonus": 0.18,
+			"special_name": "TIME FRACTURE", "vfx_slash": "rw_temporal_slash", "vfx_proj": "rw_chrono_blink_streak",
+		}
+	if fid == "graviton_mecha":
+		return {
+			"id": "tank_mage", "label": "GRAVITON MECHA", "lane": "center", "chaos": 0.20,
+			"tint": Color(0.94, 0.90, 1.0), "aura": Color(0.76, 0.30, 0.98, 0.40),
+			"ranged": false, "pref_range": 82.0, "min_range": 28.0,
+			"dodge_bonus": 0.02, "parry_bonus": 0.18, "crit_bonus": 0.10,
+			"special_name": "SINGULARITY PULSE", "vfx_slash": "rw_gravity_distortion_burst", "vfx_proj": "rw_singularity_orb",
+		}
+	if fid == "imperial_war_general":
+		return {
+			"id": "warden", "label": "WAR GENERAL", "lane": "center", "chaos": 0.20,
+			"tint": Color(1.0, 0.94, 0.86), "aura": Color(0.96, 0.72, 0.24, 0.38),
+			"ranged": false, "pref_range": 74.0, "min_range": 26.0,
+			"dodge_bonus": 0.04, "parry_bonus": 0.20, "crit_bonus": 0.10,
+			"special_name": "IMPERIAL PHALANX", "vfx_slash": "katana_draw", "vfx_proj": "arrow_trail",
+		}
+	if fid == "lightning_chakra_swordsman":
+		return {
+			"id": "melee_mage", "label": "STORM BLADE", "lane": "flank", "chaos": 0.46,
+			"tint": Color(0.90, 0.94, 1.0), "aura": Color(0.42, 0.76, 1.0, 0.40),
+			"ranged": false, "pref_range": 72.0, "min_range": 22.0,
+			"dodge_bonus": 0.14, "parry_bonus": 0.10, "crit_bonus": 0.18,
+			"special_name": "CHIDORI LANCE", "vfx_slash": "rw_electric_sword_slash", "vfx_proj": "rw_lightning_thrust_lance",
+		}
+	if fid == "magma_obsidian_giant":
+		return {
+			"id": "berserker", "label": "OBSIDIAN TITAN", "lane": "center", "chaos": 0.46,
+			"tint": Color(1.0, 0.88, 0.82), "aura": Color(1.0, 0.40, 0.12, 0.42),
+			"ranged": false, "pref_range": 80.0, "min_range": 30.0,
+			"dodge_bonus": 0.0, "parry_bonus": 0.10, "crit_bonus": 0.16,
+			"special_name": "VOLCANIC ERUPTION", "vfx_slash": "rw_molten_cleave_arc", "vfx_proj": "rw_volcanic_ember_pillar",
+		}
+	if fid == "mountain_stone_giant":
+		return {
+			"id": "warden", "label": "STONE COLOSSUS", "lane": "center", "chaos": 0.16,
+			"tint": Color(0.92, 0.94, 0.88), "aura": Color(0.58, 0.72, 0.48, 0.36),
+			"ranged": false, "pref_range": 80.0, "min_range": 30.0,
+			"dodge_bonus": 0.0, "parry_bonus": 0.22, "crit_bonus": 0.08,
+			"special_name": "TECTONIC SLAM", "vfx_slash": "fire_slash", "vfx_proj": "energy_bolt",
+		}
+	if fid == "necro_bone_summoner":
+		return {
+			"id": "necro_summoner", "label": "BONE REAPER", "lane": "back", "chaos": 0.34,
+			"tint": Color(0.88, 0.98, 0.96), "aura": Color(0.28, 0.86, 0.78, 0.40),
+			"ranged": false, "pref_range": 94.0, "min_range": 36.0,
+			"dodge_bonus": 0.08, "parry_bonus": 0.06, "crit_bonus": 0.12,
+			"special_name": "OSSUARY SUMMON", "vfx_slash": "rw_soul_scythe_slash", "vfx_proj": "rw_phantom_skull_projectile",
+		}
+	if fid == "plague_alchemist_monk":
+		return {
+			"id": "arcanist", "label": "PLAGUE MONK", "lane": "back", "chaos": 0.42,
+			"tint": Color(0.90, 1.0, 0.86), "aura": Color(0.42, 0.96, 0.24, 0.38),
+			"ranged": true, "pref_range": 140.0, "min_range": 78.0,
+			"dodge_bonus": 0.10, "parry_bonus": 0.04, "crit_bonus": 0.10,
+			"special_name": "VENOM CONCOCTION", "vfx_slash": "rw_venom_chi_burst", "vfx_proj": "rw_alchemy_flask_shatter",
+		}
+	if fid == "solar_valkyrie":
+		return {
+			"id": "cleric_knight", "label": "SOLAR VALKYRIE", "lane": "center", "chaos": 0.22,
+			"tint": Color(1.0, 0.96, 0.86), "aura": Color(1.0, 0.82, 0.28, 0.42),
+			"ranged": false, "pref_range": 74.0, "min_range": 24.0,
+			"dodge_bonus": 0.10, "parry_bonus": 0.16, "crit_bonus": 0.12,
+			"special_name": "SUNBEAM JUDGMENT", "vfx_slash": "rw_solar_flame_slash", "vfx_proj": "rw_solar_lance_projectile",
+		}
+	if fid == "wind_chakra_fighter":
+		return {
+			"id": "melee_mage", "label": "GALE BRAWLER", "lane": "flank", "chaos": 0.50,
+			"tint": Color(1.0, 0.94, 0.88), "aura": Color(0.42, 0.88, 1.0, 0.38),
 			"ranged": false, "pref_range": 66.0, "min_range": 22.0,
-			"dodge_bonus": 0.10, "parry_bonus": 0.08, "crit_bonus": 0.14,
-			"special_name": "BLOOD LANCE", "vfx_slash": "fire_slash", "vfx_proj": "dark_curse",
+			"dodge_bonus": 0.14, "parry_bonus": 0.08, "crit_bonus": 0.16,
+			"special_name": "RASEN GALE", "vfx_slash": "rw_wind_blade_crescent", "vfx_proj": "rw_wind_chakra_sphere",
 		}
-	if fid == "vamp_lord":
+	if fid == "arcane_summoner":
 		return {
-			"id": "necro_summoner", "label": "NIGHT LORD", "lane": "center", "chaos": 0.38,
-			"tint": Color(0.94, 0.84, 0.96), "aura": Color(0.68, 0.18, 0.56, 0.40),
-			"ranged": false, "pref_range": 78.0, "min_range": 26.0,
-			"dodge_bonus": 0.08, "parry_bonus": 0.10, "crit_bonus": 0.12,
-			"special_name": "COVEN SUMMON", "vfx_slash": "dark_slash", "vfx_proj": "dark_curse",
+			"id": "necro_summoner", "label": "ARCANE SUMMONER", "lane": "back", "chaos": 0.30,
+			"tint": Color(0.94, 0.90, 1.0), "aura": Color(0.62, 0.38, 0.98, 0.38),
+			"ranged": false, "pref_range": 96.0, "min_range": 38.0,
+			"dodge_bonus": 0.08, "parry_bonus": 0.06, "crit_bonus": 0.10,
+			"special_name": "PHANTOM PACK", "vfx_slash": "rw_staff_arc", "vfx_proj": "rw_spirit_wisps",
 		}
-	if fid == "orc_grunt":
+	if fid == "black_knight_samurai":
 		return {
-			"id": "warden", "label": "ORC SHIELD", "lane": "center", "chaos": 0.24,
-			"tint": Color(0.90, 0.98, 0.86), "aura": Color(0.46, 0.72, 0.32, 0.32),
-			"ranged": false, "pref_range": 62.0, "min_range": 24.0,
-			"dodge_bonus": 0.02, "parry_bonus": 0.16, "crit_bonus": 0.06,
-			"special_name": "IRON TAUNT", "vfx_slash": "fire_slash", "vfx_proj": "energy_bolt",
+			"id": "shadow_lurker", "label": "BLACK SAMURAI", "lane": "flank", "chaos": 0.36,
+			"tint": Color(0.92, 0.92, 0.98), "aura": Color(0.46, 0.32, 0.72, 0.36),
+			"ranged": false, "pref_range": 72.0, "min_range": 22.0,
+			"dodge_bonus": 0.16, "parry_bonus": 0.14, "crit_bonus": 0.18,
+			"special_name": "ECLIPSE IAIJUTSU", "vfx_slash": "katana_draw", "vfx_proj": "dark_curse",
 		}
-	if fid == "orc_berserker":
+	if fid == "broadsword_juggernaut":
 		return {
-			"id": "berserker", "label": "ORC BERSERKER", "lane": "center", "chaos": 0.62,
-			"tint": Color(1.0, 0.86, 0.80), "aura": Color(0.92, 0.30, 0.18, 0.38),
-			"ranged": false, "pref_range": 68.0, "min_range": 24.0,
-			"dodge_bonus": 0.04, "parry_bonus": 0.04, "crit_bonus": 0.16,
-			"special_name": "BLOOD WHIRLWIND", "vfx_slash": "fire_slash", "vfx_proj": "energy_bolt",
+			"id": "berserker", "label": "JUGGERNAUT", "lane": "center", "chaos": 0.44,
+			"tint": Color(0.98, 0.92, 0.88), "aura": Color(0.84, 0.28, 0.24, 0.38),
+			"ranged": false, "pref_range": 74.0, "min_range": 26.0,
+			"dodge_bonus": 0.02, "parry_bonus": 0.10, "crit_bonus": 0.16,
+			"special_name": "TITAN CLEAVE", "vfx_slash": "fire_slash", "vfx_proj": "energy_bolt",
 		}
-	if fid == "orc_warlord":
+	if fid == "buffer_brawler":
 		return {
-			"id": "tank_mage", "label": "ORC WARLORD", "lane": "center", "chaos": 0.28,
-			"tint": Color(0.98, 0.92, 0.84), "aura": Color(0.88, 0.42, 0.18, 0.40),
+			"id": "cleric_knight", "label": "WARCRY BRAWLER", "lane": "center", "chaos": 0.34,
+			"tint": Color(1.0, 0.94, 0.84), "aura": Color(0.98, 0.66, 0.22, 0.36),
+			"ranged": false, "pref_range": 62.0, "min_range": 22.0,
+			"dodge_bonus": 0.08, "parry_bonus": 0.12, "crit_bonus": 0.10,
+			"special_name": "WARCRY RALLY", "vfx_slash": "rw_empowered_impact", "vfx_proj": "rw_warcry_shockwave",
+		}
+	if fid == "combat_mecha":
+		return {
+			"id": "tank_mage", "label": "COMBAT MECHA", "lane": "center", "chaos": 0.22,
+			"tint": Color(0.92, 0.96, 1.0), "aura": Color(0.28, 0.82, 1.0, 0.38),
 			"ranged": false, "pref_range": 78.0, "min_range": 28.0,
 			"dodge_bonus": 0.02, "parry_bonus": 0.18, "crit_bonus": 0.10,
-			"special_name": "WARHORN RALLY", "vfx_slash": "fire_slash", "vfx_proj": "energy_bolt",
+			"special_name": "PLASMA BARRAGE", "vfx_slash": "rw_plasma_blade_slash", "vfx_proj": "rw_rocket_barrage",
 		}
-	if fid == "frost_slime":
+	if fid == "cursed_four_arms":
 		return {
-			"id": "support_mage", "label": "FROST SLIME", "lane": "back", "chaos": 0.30,
-			"tint": Color(0.84, 0.96, 1.0), "aura": Color(0.38, 0.86, 1.0, 0.34),
-			"ranged": true, "pref_range": 124.0, "min_range": 68.0,
-			"dodge_bonus": 0.10, "parry_bonus": 0.02, "crit_bonus": 0.04,
-			"special_name": "RIME MEND", "vfx_slash": "dark_slash", "vfx_proj": "magic_missile",
+			"id": "berserker", "label": "CURSED SHURA", "lane": "center", "chaos": 0.56,
+			"tint": Color(1.0, 0.88, 0.88), "aura": Color(0.90, 0.22, 0.36, 0.40),
+			"ranged": false, "pref_range": 68.0, "min_range": 22.0,
+			"dodge_bonus": 0.08, "parry_bonus": 0.08, "crit_bonus": 0.18,
+			"special_name": "MALEVOLENT LATTICE", "vfx_slash": "rw_cursed_cleave_wave", "vfx_proj": "rw_cursed_flames",
 		}
-	if fid == "magma_slime":
+	if fid == "cursed_sorcerer_white":
 		return {
-			"id": "arcanist", "label": "MAGMA SLIME", "lane": "back", "chaos": 0.56,
-			"tint": Color(1.0, 0.88, 0.78), "aura": Color(1.0, 0.42, 0.14, 0.36),
-			"ranged": true, "pref_range": 122.0, "min_range": 66.0,
-			"dodge_bonus": 0.06, "parry_bonus": 0.0, "crit_bonus": 0.10,
-			"special_name": "MAGMA GLOB", "vfx_slash": "fire_slash", "vfx_proj": "energy_bolt",
+			"id": "arcanist", "label": "VOID SORCERER", "lane": "back", "chaos": 0.28,
+			"tint": Color(0.94, 0.96, 1.0), "aura": Color(0.54, 0.78, 1.0, 0.40),
+			"ranged": true, "pref_range": 146.0, "min_range": 84.0,
+			"dodge_bonus": 0.14, "parry_bonus": 0.06, "crit_bonus": 0.14,
+			"special_name": "HOLLOW VOID", "vfx_slash": "rw_shadow_claw", "vfx_proj": "rw_void_orb",
 		}
-	if fid == "frost_jarl":
+	if fid == "defense_fortress":
 		return {
-			"id": "warden", "label": "FROST JARL", "lane": "center", "chaos": 0.18,
-			"tint": Color(0.88, 0.96, 1.0), "aura": Color(0.46, 0.82, 0.98, 0.38),
-			"ranged": false, "pref_range": 74.0, "min_range": 26.0,
-			"dodge_bonus": 0.04, "parry_bonus": 0.20, "crit_bonus": 0.08,
-			"special_name": "GLACIER AEGIS", "vfx_slash": "katana_draw", "vfx_proj": "energy_bolt",
+			"id": "warden", "label": "IRON FORTRESS", "lane": "center", "chaos": 0.16,
+			"tint": Color(0.94, 0.96, 0.94), "aura": Color(0.68, 0.76, 0.82, 0.36),
+			"ranged": false, "pref_range": 66.0, "min_range": 24.0,
+			"dodge_bonus": 0.0, "parry_bonus": 0.22, "crit_bonus": 0.06,
+			"special_name": "BASTION AEGIS", "vfx_slash": "katana_draw", "vfx_proj": "energy_bolt",
 		}
-	if fid == "crimson_duelist":
+	if fid == "fallen_valkyrie":
 		return {
-			"id": "shadow_lurker", "label": "CRIMSON DUELIST", "lane": "flank", "chaos": 0.36,
-			"tint": Color(1.0, 0.88, 0.88), "aura": Color(0.90, 0.22, 0.30, 0.34),
+			"id": "melee_mage", "label": "FALLEN VALKYRIE", "lane": "flank", "chaos": 0.40,
+			"tint": Color(0.94, 0.90, 1.0), "aura": Color(0.62, 0.34, 0.86, 0.38),
+			"ranged": false, "pref_range": 72.0, "min_range": 24.0,
+			"dodge_bonus": 0.12, "parry_bonus": 0.08, "crit_bonus": 0.14,
+			"special_name": "DESPAIR LANCE", "vfx_slash": "rw_despair_slash", "vfx_proj": "rw_runic_lance",
+		}
+	if fid == "female_assassin":
+		return {
+			"id": "shadow_lurker", "label": "SHADOW BLADE", "lane": "flank", "chaos": 0.44,
+			"tint": Color(0.94, 0.96, 1.0), "aura": Color(0.28, 0.78, 0.72, 0.36),
 			"ranged": false, "pref_range": 58.0, "min_range": 20.0,
-			"dodge_bonus": 0.18, "parry_bonus": 0.10, "crit_bonus": 0.18,
-			"special_name": "SCARLET LUNGE", "vfx_slash": "katana_draw", "vfx_proj": "magick_arrow",
+			"dodge_bonus": 0.18, "parry_bonus": 0.08, "crit_bonus": 0.20,
+			"special_name": "TWIN FANG", "vfx_slash": "katana_draw", "vfx_proj": "magick_arrow",
 		}
-	if fid == "war_lion":
+	if fid == "healer_monk":
 		return {
-			"id": "berserker", "label": "WAR LION", "lane": "flank", "chaos": 0.58,
-			"tint": Color(1.0, 0.94, 0.82), "aura": Color(0.96, 0.68, 0.22, 0.34),
-			"ranged": false, "pref_range": 66.0, "min_range": 22.0,
-			"dodge_bonus": 0.10, "parry_bonus": 0.04, "crit_bonus": 0.16,
-			"special_name": "SAVAGE POUNCE", "vfx_slash": "fire_slash", "vfx_proj": "arrow_trail",
+			"id": "support_mage", "label": "LOTUS MONK", "lane": "back", "chaos": 0.14,
+			"tint": Color(0.96, 1.0, 0.94), "aura": Color(0.46, 0.92, 0.68, 0.36),
+			"ranged": true, "pref_range": 138.0, "min_range": 76.0,
+			"dodge_bonus": 0.10, "parry_bonus": 0.06, "crit_bonus": 0.06,
+			"special_name": "SANCTUARY LOTUS", "vfx_slash": "rw_palm_chi_wave", "vfx_proj": "rw_palm_chi_wave",
 		}
-	if fid == "plague_rat":
+	if fid == "ice_fighter":
 		return {
-			"id": "tiny_swarman", "label": "PLAGUE RAT", "lane": "flank", "chaos": 0.78,
-			"tint": Color(0.92, 0.94, 0.82), "aura": Color(0.60, 0.78, 0.22, 0.32),
-			"ranged": false, "pref_range": 44.0, "min_range": 14.0,
-			"dodge_bonus": 0.20, "parry_bonus": 0.0, "crit_bonus": 0.14,
-			"special_name": "BLIGHT BITE", "vfx_slash": "dark_slash", "vfx_proj": "dark_curse",
+			"id": "melee_mage", "label": "GLACIAL KNIGHT", "lane": "center", "chaos": 0.30,
+			"tint": Color(0.88, 0.96, 1.0), "aura": Color(0.42, 0.84, 1.0, 0.38),
+			"ranged": false, "pref_range": 72.0, "min_range": 24.0,
+			"dodge_bonus": 0.08, "parry_bonus": 0.12, "crit_bonus": 0.12,
+			"special_name": "FROST SHATTER", "vfx_slash": "rw_frost_slash", "vfx_proj": "rw_ice_lance",
 		}
-
-	# v16.3.0 Diverse Race Signature Archetypes (12)
-	if fid == "sun_flagellant":
+	if fid == "paladin":
 		return {
-			"id": "berserker", "label": "ZEALOT FLAGELLANT", "lane": "center", "chaos": 0.58,
-			"tint": Color(1.0, 0.94, 0.84), "aura": Color(1.0, 0.62, 0.22, 0.38),
-			"ranged": false, "pref_range": 62.0, "min_range": 22.0,
-			"dodge_bonus": 0.04, "parry_bonus": 0.04, "crit_bonus": 0.14,
-			"special_name": "BLOOD PACT", "vfx_slash": "fire_slash", "vfx_proj": "energy_bolt",
-		}
-	if fid == "clockwork_arbalester":
-		return {
-			"id": "marksman", "label": "ARBALESTER", "lane": "back", "chaos": 0.24,
-			"tint": Color(1.0, 0.95, 0.86), "aura": Color(0.98, 0.68, 0.24, 0.30),
-			"ranged": true, "pref_range": 152.0, "min_range": 88.0,
-			"dodge_bonus": 0.09, "parry_bonus": 0.02, "crit_bonus": 0.12,
-			"special_name": "TWIN SALVO", "vfx_slash": "katana_draw", "vfx_proj": "arrow_trail",
-		}
-	if fid == "thorn_dryad":
-		return {
-			"id": "support_mage", "label": "THORN DRYAD", "lane": "back", "chaos": 0.12,
-			"tint": Color(0.88, 1.0, 0.86), "aura": Color(0.46, 0.90, 0.42, 0.34),
-			"ranged": true, "pref_range": 138.0, "min_range": 80.0,
-			"dodge_bonus": 0.08, "parry_bonus": 0.04, "crit_bonus": 0.05,
-			"special_name": "BLOOM SLUMBER", "vfx_slash": "katana_draw", "vfx_proj": "energy_bolt",
-		}
-	if fid == "stag_lancer":
-		return {
-			"id": "melee_mage", "label": "STAG LANCER", "lane": "flank", "chaos": 0.32,
-			"tint": Color(0.92, 1.0, 0.90), "aura": Color(0.32, 0.88, 0.60, 0.34),
-			"ranged": false, "pref_range": 84.0, "min_range": 30.0,
-			"dodge_bonus": 0.08, "parry_bonus": 0.10, "crit_bonus": 0.12,
-			"special_name": "ANTLER CHARGE", "vfx_slash": "katana_draw", "vfx_proj": "arrow_trail",
-		}
-	if fid == "mirror_duelist":
-		return {
-			"id": "shadow_lurker", "label": "MIRROR DUELIST", "lane": "flank", "chaos": 0.38,
-			"tint": Color(0.96, 0.90, 1.0), "aura": Color(0.76, 0.48, 0.96, 0.36),
-			"ranged": false, "pref_range": 58.0, "min_range": 20.0,
-			"dodge_bonus": 0.16, "parry_bonus": 0.10, "crit_bonus": 0.18,
-			"special_name": "MIRROR PHASE", "vfx_slash": "katana_draw", "vfx_proj": "magick_arrow",
-		}
-	if fid == "lantern_chronomancer":
-		return {
-			"id": "arcanist", "label": "CHRONOMANCER", "lane": "back", "chaos": 0.18,
-			"tint": Color(0.94, 0.92, 1.0), "aura": Color(0.94, 0.76, 0.34, 0.36),
-			"ranged": true, "pref_range": 148.0, "min_range": 86.0,
-			"dodge_bonus": 0.12, "parry_bonus": 0.02, "crit_bonus": 0.08,
-			"special_name": "CHRONO MORTAR", "vfx_slash": "dark_slash", "vfx_proj": "magic_missile",
-		}
-	if fid == "steam_bastion":
-		return {
-			"id": "tank_mage", "label": "STEAM BASTION", "lane": "center", "chaos": 0.16,
-			"tint": Color(1.0, 0.96, 0.88), "aura": Color(0.96, 0.72, 0.30, 0.34),
-			"ranged": false, "pref_range": 72.0, "min_range": 26.0,
-			"dodge_bonus": 0.01, "parry_bonus": 0.18, "crit_bonus": 0.06,
-			"special_name": "MAGNET PULSE", "vfx_slash": "fire_slash", "vfx_proj": "energy_bolt",
-		}
-	if fid == "rune_sapper":
-		return {
-			"id": "trap_controller", "label": "RUNE SAPPER", "lane": "flank", "chaos": 0.78,
-			"tint": Color(1.0, 0.92, 0.82), "aura": Color(1.0, 0.54, 0.18, 0.34),
-			"ranged": false, "pref_range": 56.0, "min_range": 18.0,
-			"dodge_bonus": 0.14, "parry_bonus": 0.02, "crit_bonus": 0.14,
-			"special_name": "RUNE KEG", "vfx_slash": "fire_slash", "vfx_proj": "energy_bolt",
-		}
-	if fid == "spore_alchemist":
-		return {
-			"id": "arcanist", "label": "SPORE ALCHEMIST", "lane": "back", "chaos": 0.52,
-			"tint": Color(0.92, 1.0, 0.80), "aura": Color(0.64, 0.96, 0.24, 0.36),
-			"ranged": true, "pref_range": 134.0, "min_range": 74.0,
-			"dodge_bonus": 0.06, "parry_bonus": 0.02, "crit_bonus": 0.08,
-			"special_name": "SPORE MIASMA", "vfx_slash": "dark_slash", "vfx_proj": "dark_curse",
-		}
-	if fid == "carrion_matriarch":
-		return {
-			"id": "warden", "label": "BROOD MATRIARCH", "lane": "center", "chaos": 0.42,
-			"tint": Color(0.92, 0.96, 0.84), "aura": Color(0.74, 0.86, 0.42, 0.36),
+			"id": "cleric_knight", "label": "SOLAR PALADIN", "lane": "center", "chaos": 0.18,
+			"tint": Color(1.0, 0.97, 0.88), "aura": Color(1.0, 0.84, 0.34, 0.38),
 			"ranged": false, "pref_range": 68.0, "min_range": 24.0,
-			"dodge_bonus": 0.02, "parry_bonus": 0.14, "crit_bonus": 0.10,
-			"special_name": "CHITIN SHATTER", "vfx_slash": "dark_slash", "vfx_proj": "dark_curse",
+			"dodge_bonus": 0.04, "parry_bonus": 0.20, "crit_bonus": 0.08,
+			"special_name": "DIVINE AEGIS", "vfx_slash": "katana_draw", "vfx_proj": "energy_bolt",
 		}
-	if fid == "dune_dervish":
+	if fid == "shapeshifter":
 		return {
-			"id": "berserker", "label": "DUNE DERVISH", "lane": "flank", "chaos": 0.58,
-			"tint": Color(1.0, 0.90, 0.82), "aura": Color(0.98, 0.40, 0.26, 0.36),
-			"ranged": false, "pref_range": 58.0, "min_range": 20.0,
-			"dodge_bonus": 0.14, "parry_bonus": 0.06, "crit_bonus": 0.16,
-			"special_name": "CYCLONE TRANCE", "vfx_slash": "fire_slash", "vfx_proj": "arrow_trail",
+			"id": "shadow_lurker", "label": "FERAL SHIFTER", "lane": "flank", "chaos": 0.52,
+			"tint": Color(0.90, 0.96, 0.94), "aura": Color(0.32, 0.72, 0.58, 0.38),
+			"ranged": false, "pref_range": 64.0, "min_range": 20.0,
+			"dodge_bonus": 0.16, "parry_bonus": 0.06, "crit_bonus": 0.16,
+			"special_name": "APEX PREDATOR", "vfx_slash": "rw_shadow_claw_swipe", "vfx_proj": "rw_wolf_bite_snap",
 		}
-	if fid == "frost_tusk_titan":
+	if fid == "valhalla_lightning":
 		return {
-			"id": "berserker", "label": "FROST TITAN", "lane": "center", "chaos": 0.50,
-			"tint": Color(0.88, 0.96, 1.0), "aura": Color(0.52, 0.86, 1.0, 0.38),
-			"ranged": false, "pref_range": 78.0, "min_range": 28.0,
-			"dodge_bonus": 0.01, "parry_bonus": 0.08, "crit_bonus": 0.12,
-			"special_name": "GLACIAL SLAM", "vfx_slash": "dark_slash", "vfx_proj": "energy_bolt",
+			"id": "berserker", "label": "THUNDER JARL", "lane": "center", "chaos": 0.50,
+			"tint": Color(0.96, 0.96, 1.0), "aura": Color(0.46, 0.80, 1.0, 0.40),
+			"ranged": false, "pref_range": 74.0, "min_range": 24.0,
+			"dodge_bonus": 0.06, "parry_bonus": 0.10, "crit_bonus": 0.16,
+			"special_name": "VALHALLA SMITE", "vfx_slash": "rw_thunder_cleave_arc", "vfx_proj": "rw_lightning_bolt",
+		}
+	if fid == "demon_fighter":
+		return {
+			"id": "berserker", "label": "HELLBLADE", "lane": "center", "chaos": 0.58,
+			"tint": Color(1.0, 0.90, 0.84), "aura": Color(0.94, 0.32, 0.18, 0.38),
+			"ranged": false, "pref_range": 68.0, "min_range": 24.0,
+			"dodge_bonus": 0.06, "parry_bonus": 0.06, "crit_bonus": 0.16,
+			"special_name": "INFERNAL CLEAVE", "vfx_slash": "fire_slash", "vfx_proj": "energy_bolt",
+		}
+	if fid == "chain_fighter":
+		return {
+			"id": "trap_controller", "label": "CHAIN WARDEN", "lane": "center", "chaos": 0.32,
+			"tint": Color(0.94, 0.96, 1.0), "aura": Color(0.56, 0.78, 0.98, 0.36),
+			"ranged": false, "pref_range": 68.0, "min_range": 22.0,
+			"dodge_bonus": 0.06, "parry_bonus": 0.14, "crit_bonus": 0.08,
+			"special_name": "IRON SNARE", "vfx_slash": "katana_draw", "vfx_proj": "energy_bolt",
+		}
+	if fid == "dark_orc_brawler":
+		return {
+			"id": "tank_mage", "label": "ORC BRAWLER", "lane": "center", "chaos": 0.28,
+			"tint": Color(0.92, 0.98, 0.88), "aura": Color(0.48, 0.82, 0.36, 0.38),
+			"ranged": false, "pref_range": 64.0, "min_range": 24.0,
+			"dodge_bonus": 0.02, "parry_bonus": 0.18, "crit_bonus": 0.10,
+			"special_name": "IRON HAYMAKER", "vfx_slash": "fire_slash", "vfx_proj": "energy_bolt",
+		}
+	if fid == "dark_elf_swordsman":
+		return {
+			"id": "shadow_lurker", "label": "DROW BLADE", "lane": "flank", "chaos": 0.42,
+			"tint": Color(0.94, 0.88, 1.0), "aura": Color(0.72, 0.40, 0.98, 0.38),
+			"ranged": false, "pref_range": 72.0, "min_range": 22.0,
+			"dodge_bonus": 0.16, "parry_bonus": 0.10, "crit_bonus": 0.18,
+			"special_name": "VOID LUNGE", "vfx_slash": "dark_slash", "vfx_proj": "dark_curse",
+		}
+	if fid == "spearman_gladiator":
+		return {
+			"id": "warden", "label": "PIT SPEARMAN", "lane": "center", "chaos": 0.24,
+			"tint": Color(1.0, 0.95, 0.88), "aura": Color(0.92, 0.68, 0.28, 0.36),
+			"ranged": false, "pref_range": 74.0, "min_range": 26.0,
+			"dodge_bonus": 0.06, "parry_bonus": 0.18, "crit_bonus": 0.10,
+			"special_name": "IMPALING THRUST", "vfx_slash": "katana_draw", "vfx_proj": "arrow_trail",
 		}
 
 	# v15.4.0 Unconventional Combat Doctrines

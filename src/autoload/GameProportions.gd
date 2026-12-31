@@ -62,14 +62,18 @@ const STANCE_RING_R: Dictionary = {
 	"wizard": 11.1, "crystal_mauler": 21.0, "cthulu": 24.0, "fire_knight": 16.5,
 	"ground_monk": 11.0, "leaf_ranger": 14.5, "mecha_golem": 24.0, "metal_bladekeeper": 13.7,
 	"spirit_wisp": 9.0, "undead_exec": 14.0, "water_priestess": 14.1, "wind_hashashin": 14.9,
-	# v16.3.0 Diverse Race Fighters (12)
-	"sun_flagellant": 16.0, "clockwork_arbalester": 9.0, "thorn_dryad": 11.8, "stag_lancer": 16.8,
-	"mirror_duelist": 15.1, "lantern_chronomancer": 14.5, "steam_bastion": 23.5, "rune_sapper": 9.0,
-	"spore_alchemist": 15.2, "carrion_matriarch": 18.5, "dune_dervish": 11.8, "frost_tusk_titan": 18.5,
-	# v16.4.0 Genuine Multi-Frame Fighters (12)
-	"vamp_count": 11.0, "vamp_reaver": 13.0, "vamp_lord": 19.5, "orc_grunt": 15.0,
-	"orc_berserker": 16.0, "orc_warlord": 21.0, "frost_slime": 13.5, "magma_slime": 14.0,
-	"frost_jarl": 20.5, "crimson_duelist": 9.5, "war_lion": 22.0, "plague_rat": 14.0,
+	# Reworked Fighters (31 — exact measured bounds from tools/pack_reworked_fighters.py)
+	"chain_fighter": 16.6, "dark_elf_swordsman": 15.1, "dark_orc_brawler": 17.5,
+	"demon_fighter": 15.1, "spearman_gladiator": 12.8,
+	"arcane_summoner": 14.2, "black_knight_samurai": 13.7, "broadsword_juggernaut": 17.6,
+	"buffer_brawler": 14.9, "combat_mecha": 20.0, "cursed_four_arms": 16.5,
+	"cursed_sorcerer_white": 11.0, "defense_fortress": 21.0, "fallen_valkyrie": 15.0,
+	"female_assassin": 13.1, "healer_monk": 11.0, "ice_fighter": 12.2,
+	"paladin": 14.3, "shapeshifter": 16.1, "valhalla_lightning": 20.4,
+	"blood_moon_samurai": 13.7, "chrono_assassin": 15.5, "graviton_mecha": 21.0,
+	"imperial_war_general": 11.0, "lightning_chakra_swordsman": 11.1, "magma_obsidian_giant": 21.0,
+	"mountain_stone_giant": 21.0, "necro_bone_summoner": 12.0, "plague_alchemist_monk": 16.4,
+	"solar_valkyrie": 16.3, "wind_chakra_fighter": 13.4,
 }
 
 # Median per-clip vertical foot-anchor offsets (px relative to idle frame 0 foot_y) to prevent float/sink drift
@@ -87,7 +91,7 @@ const CLIP_FOOT_OFFSETS: Dictionary = {
 
 const CRYSTAL_GAP_BASE: float = 7.0 # Uniform gap (px) above exact scaled top pixel (feet_y - rendered_h)
 
-# True measured trimmed idle frame-0 bounds for ALL 32 spawnable fighters:
+# True measured trimmed idle frame-0 bounds for ALL 63 spawnable fighters:
 # [cx, foot_y, true_vis_w, true_vis_h, hover_y, is_ranged, tier_id]
 const FIGHTER_TRUE_BOUNDS: Dictionary = {
 	# Swarm / Tiny (26..30px target)
@@ -127,32 +131,38 @@ const FIGHTER_TRUE_BOUNDS: Dictionary = {
 	# Colossus / Boss (66..74px target)
 	"mecha_golem":       [41.0, 52.0, 48.0, 46.0, 0.0, false, "colossus"],
 	"cthulu":            [74.0, 72.0, 60.0, 63.0, 0.0, false, "colossus"],
-	# v16.3.0 Diverse Race Fighters (12 — exact measured bounds from tools/pack_v163_fighters.py)
-	"sun_flagellant":       [48.0, 74.0, 40.0, 55.0, 0.0, false, "medium"],
-	"clockwork_arbalester": [43.0, 66.0, 40.0, 46.0, 0.0, true,  "small"],
-	"thorn_dryad":          [49.0, 74.0, 36.0, 55.0, 0.0, true,  "medium"],
-	"stag_lancer":          [57.0, 86.0, 76.0, 70.0, 0.0, false, "large"],
-	"mirror_duelist":       [49.0, 74.0, 51.0, 56.0, 0.0, false, "medium"],
-	"lantern_chronomancer": [37.0, 66.0, 40.0, 46.0, 6.0, true,  "small"],
-	"steam_bastion":        [52.0, 94.0, 94.0, 80.0, 0.0, false, "colossus"],
-	"rune_sapper":          [31.0, 54.0, 30.0, 36.0, 0.0, false, "swarm"],
-	"spore_alchemist":      [48.0, 74.0, 57.0, 56.0, 0.0, true,  "medium"],
-	"carrion_matriarch":    [59.0, 85.0, 66.0, 69.0, 0.0, false, "large"],
-	"dune_dervish":         [48.0, 74.0, 47.8, 56.0, 0.0, false, "medium"],
-	"frost_tusk_titan":     [66.5, 94.0, 80.4, 80.0, 0.0, false, "colossus"],
-	# v16.4.0 Genuine Multi-Frame Fighters (12 — exact measured idle bounds from v164_fighters_0.png)
-	"vamp_count":           [39.0, 66.0, 32.0, 48.0, 0.0, false, "medium"],
-	"vamp_reaver":          [40.5, 66.0, 35.0, 52.0, 0.0, false, "medium"],
-	"vamp_lord":            [43.5, 70.0, 55.0, 53.0, 0.0, true,  "large"],
-	"orc_grunt":            [48.0, 70.0, 36.0, 53.0, 0.0, false, "medium"],
-	"orc_berserker":        [49.0, 74.0, 42.0, 60.0, 0.0, false, "large"],
-	"orc_warlord":          [48.0, 74.0, 52.0, 70.0, 0.0, false, "colossus"],
-	"frost_slime":          [29.5, 54.0, 33.0, 35.0, 0.0, true,  "swarm"],
-	"magma_slime":          [29.5, 54.0, 33.0, 41.0, 0.0, true,  "swarm"],
-	"frost_jarl":           [56.0, 90.0, 62.0, 75.0, 0.0, false, "colossus"],
-	"crimson_duelist":      [42.5, 70.0, 25.0, 51.0, 0.0, false, "medium"],
-	"war_lion":             [47.5, 66.0, 63.0, 40.0, 0.0, false, "medium"],
-	"plague_rat":           [41.5, 50.0, 53.0, 27.0, 0.0, false, "swarm"],
+	# Reworked Fighters (31 — exact measured bounds from tools/pack_reworked_fighters.py)
+	"chain_fighter":              [62.0, 73.0, 40.0, 56.0, 0.0, false, "medium"],
+	"dark_elf_swordsman":         [102.0, 77.0, 31.0, 58.0, 0.0, false, "medium"],
+	"dark_orc_brawler":           [70.0, 85.0, 32.0, 64.0, 0.0, false, "large"],
+	"demon_fighter":              [66.0, 90.0, 36.0, 66.0, 0.0, false, "medium"],
+	"spearman_gladiator":         [63.0, 82.0, 28.0, 59.0, 0.0, false, "medium"],
+	"arcane_summoner":            [61.0, 59.0, 28.0, 47.0, 0.0, false, "medium"],
+	"black_knight_samurai":       [51.0, 59.0, 20.0, 46.0, 0.0, false, "medium"],
+	"broadsword_juggernaut":      [53.0, 60.0, 26.0, 50.0, 0.0, false, "large"],
+	"buffer_brawler":             [38.0, 60.0, 24.0, 44.0, 0.0, false, "medium"],
+	"combat_mecha":               [57.0, 58.0, 32.0, 50.0, 0.0, false, "large"],
+	"cursed_four_arms":           [52.0, 58.0, 29.0, 47.0, 0.0, false, "medium"],
+	"cursed_sorcerer_white":      [69.0, 56.0, 14.0, 50.0, 0.0, true,  "medium"],
+	"defense_fortress":           [47.0, 57.0, 38.0, 45.0, 0.0, false, "large"],
+	"fallen_valkyrie":            [47.0, 48.0, 21.0, 39.0, 0.0, false, "medium"],
+	"female_assassin":            [38.0, 53.0, 21.0, 46.0, 0.0, false, "medium"],
+	"healer_monk":                [54.0, 64.0, 16.0, 48.0, 0.0, true,  "medium"],
+	"ice_fighter":                [61.0, 58.0, 20.0, 44.0, 0.0, false, "medium"],
+	"paladin":                    [49.0, 60.0, 26.0, 46.0, 0.0, false, "medium"],
+	"shapeshifter":               [62.0, 55.0, 28.0, 47.0, 0.0, false, "medium"],
+	"valhalla_lightning":         [48.0, 62.0, 35.0, 42.0, 0.0, false, "large"],
+	"blood_moon_samurai":         [49.0, 58.0, 22.0, 48.0, 0.0, false, "medium"],
+	"chrono_assassin":            [53.0, 54.0, 27.0, 51.0, 0.0, false, "medium"],
+	"graviton_mecha":             [69.0, 61.0, 30.0, 46.0, 0.0, false, "large"],
+	"imperial_war_general":       [51.0, 62.0, 28.0, 58.0, 0.0, false, "medium"],
+	"lightning_chakra_swordsman": [76.0, 58.0, 18.0, 52.0, 0.0, false, "medium"],
+	"magma_obsidian_giant":       [56.0, 57.0, 38.0, 48.0, 0.0, false, "colossus"],
+	"mountain_stone_giant":       [50.0, 55.0, 38.0, 46.0, 0.0, false, "colossus"],
+	"necro_bone_summoner":        [60.0, 61.0, 23.0, 49.0, 0.0, false, "medium"],
+	"plague_alchemist_monk":      [64.0, 57.0, 29.0, 50.0, 0.0, true,  "medium"],
+	"solar_valkyrie":             [54.0, 62.0, 40.0, 58.0, 0.0, false, "medium"],
+	"wind_chakra_fighter":        [48.0, 52.0, 20.0, 48.0, 0.0, false, "medium"],
 }
 
 # ------------------------------------------------------------------------------
@@ -255,7 +265,7 @@ static func get_clip_foot_offset(fid: String, clip_name: String) -> float:
 	return float(cd.get(clip_name, 0.0))
 
 
-# Source sprite frame heights for ALL 32 Arena fighters (exact match to manifest.json & v154_fighters.json)
+# Source sprite frame heights for ALL 63 Arena fighters (exact match to manifest.json, v154_fighters.json & reworked_fighters.json)
 const FIGHTER_FRAME_H: Dictionary = {
 	"hero_knight_1": 85.0, "hero_knight_2": 63.0, "medieval_king_1": 84.0, "medieval_king_2": 72.0,
 	"medieval_warrior_2": 78.0, "medieval_warrior_3": 54.0, "martial_hero_1": 73.0, "martial_hero_2": 89.0,
@@ -265,14 +275,18 @@ const FIGHTER_FRAME_H: Dictionary = {
 	"fire_knight": 80.0, "ground_monk": 46.0, "water_priestess": 53.0, "wind_hashashin": 60.0,
 	"metal_bladekeeper": 80.0, "crystal_mauler": 80.0, "leaf_ranger": 65.0, "mecha_golem": 54.0,
 	"undead_exec": 80.0, "cthulu": 74.0, "spirit_wisp": 28.0,
-	# v16.3.0 Diverse Race Fighters (12)
-	"sun_flagellant": 76.0, "clockwork_arbalester": 68.0, "thorn_dryad": 76.0, "stag_lancer": 88.0,
-	"mirror_duelist": 76.0, "lantern_chronomancer": 68.0, "steam_bastion": 96.0, "rune_sapper": 56.0,
-	"spore_alchemist": 76.0, "carrion_matriarch": 88.0, "dune_dervish": 76.0, "frost_tusk_titan": 96.0,
-	# v16.4.0 Genuine Multi-Frame Fighters (12)
-	"vamp_count": 68.0, "vamp_reaver": 68.0, "vamp_lord": 72.0, "orc_grunt": 72.0,
-	"orc_berserker": 76.0, "orc_warlord": 76.0, "frost_slime": 56.0, "magma_slime": 56.0,
-	"frost_jarl": 92.0, "crimson_duelist": 72.0, "war_lion": 68.0, "plague_rat": 52.0,
+	# Reworked Fighters (31)
+	"chain_fighter": 82.0, "dark_elf_swordsman": 82.0, "dark_orc_brawler": 96.0,
+	"demon_fighter": 98.0, "spearman_gladiator": 88.0,
+	"arcane_summoner": 64.0, "black_knight_samurai": 62.0, "broadsword_juggernaut": 64.0,
+	"buffer_brawler": 62.0, "combat_mecha": 62.0, "cursed_four_arms": 60.0,
+	"cursed_sorcerer_white": 58.0, "defense_fortress": 60.0, "fallen_valkyrie": 50.0,
+	"female_assassin": 56.0, "healer_monk": 66.0, "ice_fighter": 62.0,
+	"paladin": 64.0, "shapeshifter": 58.0, "valhalla_lightning": 66.0,
+	"blood_moon_samurai": 60.0, "chrono_assassin": 58.0, "graviton_mecha": 64.0,
+	"imperial_war_general": 66.0, "lightning_chakra_swordsman": 60.0, "magma_obsidian_giant": 62.0,
+	"mountain_stone_giant": 60.0, "necro_bone_summoner": 68.0, "plague_alchemist_monk": 60.0,
+	"solar_valkyrie": 68.0, "wind_chakra_fighter": 54.0,
 }
 
 const WORLD_ARENA_TIER_H: Dictionary = {

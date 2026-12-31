@@ -14,7 +14,7 @@ const POWERS: Dictionary = {
 		"downside": "Burns 2.2% max HP/s while engaged",
 		"badge": "BLOOD PACT",
 		"color": Color(0.95, 0.36, 0.24),
-		"default_fighter": "sun_flagellant",
+		"default_fighter": "demon_fighter",
 		"vulnerable_state": "",
 	},
 	"overheat_recoil": {
@@ -25,7 +25,7 @@ const POWERS: Dictionary = {
 		"downside": "Overheats every 3rd shot (+25% dmg taken)",
 		"badge": "OVERHEAT",
 		"color": Color(0.98, 0.62, 0.22),
-		"default_fighter": "clockwork_arbalester",
+		"default_fighter": "leaf_ranger",
 		"vulnerable_state": "overheat_t",
 	},
 	"hibernation_bloom": {
@@ -36,7 +36,7 @@ const POWERS: Dictionary = {
 		"downside": "Immobile while sleeping (+30% melee dmg taken)",
 		"badge": "BLOOM SLEEP",
 		"color": Color(0.46, 0.90, 0.52),
-		"default_fighter": "thorn_dryad",
+		"default_fighter": "water_priestess",
 		"vulnerable_state": "bloom_sleep_t",
 	},
 	"momentum_curse": {
@@ -47,7 +47,7 @@ const POWERS: Dictionary = {
 		"downside": "Overshoots & stumbles 0.75s if dodged",
 		"badge": "OVERCHARGE",
 		"color": Color(0.32, 0.86, 0.64),
-		"default_fighter": "stag_lancer",
+		"default_fighter": "spearman_gladiator",
 		"vulnerable_state": "dizzy_t",
 	},
 	"unstable_blink": {
@@ -58,7 +58,7 @@ const POWERS: Dictionary = {
 		"downside": "0.75s phase-vertigo (+25% dmg taken)",
 		"badge": "PHASE BLINK",
 		"color": Color(0.80, 0.46, 0.96),
-		"default_fighter": "mirror_duelist",
+		"default_fighter": "dark_elf_swordsman",
 		"vulnerable_state": "vertigo_t",
 	},
 	"delayed_mortar": {
@@ -69,7 +69,7 @@ const POWERS: Dictionary = {
 		"downside": "1.35s visible telegraph; zero instant burst",
 		"badge": "CHRONO RIFT",
 		"color": Color(0.92, 0.74, 0.36),
-		"default_fighter": "lantern_chronomancer",
+		"default_fighter": "wizard",
 		"vulnerable_state": "",
 	},
 	"gravity_magnet": {
@@ -80,7 +80,7 @@ const POWERS: Dictionary = {
 		"downside": "Can pull melee foes onto fragile allies",
 		"badge": "MAGNETIC",
 		"color": Color(0.46, 0.74, 0.98),
-		"default_fighter": "steam_bastion",
+		"default_fighter": "chain_fighter",
 		"vulnerable_state": "",
 	},
 	"volatile_keg": {
@@ -91,7 +91,7 @@ const POWERS: Dictionary = {
 		"downside": "Heavy/crit hits explode pack & self-knockback",
 		"badge": "POWDER KEG",
 		"color": Color(1.0, 0.56, 0.18),
-		"default_fighter": "rune_sapper",
+		"default_fighter": "metal_bladekeeper",
 		"vulnerable_state": "",
 	},
 	"toxic_trail": {
@@ -102,7 +102,7 @@ const POWERS: Dictionary = {
 		"downside": "Slightly slows allied melee stepping inside",
 		"badge": "SPORE TRAIL",
 		"color": Color(0.66, 0.96, 0.24),
-		"default_fighter": "spore_alchemist",
+		"default_fighter": "evil_wizard_2",
 		"vulnerable_state": "",
 	},
 	"glass_aegis": {
@@ -113,7 +113,7 @@ const POWERS: Dictionary = {
 		"downside": "Shatters on break (4s brittle +25% dmg taken)",
 		"badge": "CHITIN SHELL",
 		"color": Color(0.76, 0.88, 0.52),
-		"default_fighter": "carrion_matriarch",
+		"default_fighter": "crystal_mauler",
 		"vulnerable_state": "brittle_t",
 	},
 	"whirlwind_dizzy": {
@@ -124,7 +124,7 @@ const POWERS: Dictionary = {
 		"downside": "1.1s dizzy vertigo stumble after cyclone",
 		"badge": "CYCLONE",
 		"color": Color(0.96, 0.42, 0.28),
-		"default_fighter": "dune_dervish",
+		"default_fighter": "wind_hashashin",
 		"vulnerable_state": "dizzy_t",
 	},
 	"frozen_rage": {
@@ -135,24 +135,24 @@ const POWERS: Dictionary = {
 		"downside": "Spawns ice slick causing self-slide recoil",
 		"badge": "FROST SLICK",
 		"color": Color(0.56, 0.88, 1.0),
-		"default_fighter": "frost_tusk_titan",
+		"default_fighter": "dark_orc_brawler",
 		"vulnerable_state": "",
 	},
 }
 
 const FIGHTER_QUIRKS: Dictionary = {
-	"sun_flagellant": "blood_covenant",
-	"clockwork_arbalester": "overheat_recoil",
-	"thorn_dryad": "hibernation_bloom",
-	"stag_lancer": "momentum_curse",
-	"mirror_duelist": "unstable_blink",
-	"lantern_chronomancer": "delayed_mortar",
-	"steam_bastion": "gravity_magnet",
-	"rune_sapper": "volatile_keg",
-	"spore_alchemist": "toxic_trail",
-	"carrion_matriarch": "glass_aegis",
-	"dune_dervish": "whirlwind_dizzy",
-	"frost_tusk_titan": "frozen_rage",
+	"demon_fighter": "blood_covenant",
+	"leaf_ranger": "overheat_recoil",
+	"water_priestess": "hibernation_bloom",
+	"spearman_gladiator": "momentum_curse",
+	"dark_elf_swordsman": "unstable_blink",
+	"wizard": "delayed_mortar",
+	"chain_fighter": "gravity_magnet",
+	"metal_bladekeeper": "volatile_keg",
+	"evil_wizard_2": "toxic_trail",
+	"crystal_mauler": "glass_aegis",
+	"wind_hashashin": "whirlwind_dizzy",
+	"dark_orc_brawler": "frozen_rage",
 }
 
 const POWER_ORDER: Array[String] = [

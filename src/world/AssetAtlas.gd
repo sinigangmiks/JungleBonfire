@@ -53,17 +53,13 @@ var _v1531_icons_tex: Texture2D = null
 var _v1531_icons_cache: Dictionary = {}
 var _v154_fighter_pages: Array[Texture2D] = []
 var _v154_fighter_meta: Dictionary = {}
-var _v163_fighter_pages: Array[Texture2D] = []
-var _v163_fighter_meta: Dictionary = {}
-var _v164_fighter_pages: Array[Texture2D] = []
-var _v164_fighter_meta: Dictionary = {}
+var _reworked_fighter_pages: Array[Texture2D] = []
+var _reworked_fighter_meta: Dictionary = {}
+var _reworked_vfx_pages: Array[Texture2D] = []
+var _reworked_vfx_meta: Dictionary = {}
 var _v164_vfx_tex: Texture2D = null
 var _v164_vfx_meta: Dictionary = {}
 var _v164_vfx_clips_cache: Dictionary = {}
-var _v164_world_npc_tex: Texture2D = null
-var _v164_world_npc_meta: Dictionary = {}
-var _v164_world_npc_roles: Array[String] = []
-var _v164_world_npc_frame_cache: Dictionary = {}
 var _v154_banners_tex: Texture2D = null
 var _v154_banners_meta: Dictionary = {}
 var _v154_crest_cache: Dictionary = {}
@@ -1294,73 +1290,40 @@ func get_arena_manifest() -> Dictionary:
 			"portrait_key": str(fd.get("portrait_key", "")),
 			"clips": out_clips,
 		}
-	# Merge v16.3.0 diverse race fighter atlas entries seamlessly into _arena_manifest
-	if _v163_fighter_meta.is_empty():
-		_load_v163_atlases()
-	var f163_rects: Dictionary = _v163_fighter_meta.get("rects", {}) as Dictionary
-	var f163_entries: Dictionary = _v163_fighter_meta.get("fighters", {}) as Dictionary
-	for fk163_var in f163_entries.keys():
-		var fid163: String = str(fk163_var)
-		var fd163: Dictionary = f163_entries[fk163_var] as Dictionary
-		var src_clips163: Dictionary = fd163.get("clips", {}) as Dictionary
-		var out_clips163: Dictionary = {}
-		for ck163_var in src_clips163.keys():
-			var cname163: String = str(ck163_var)
-			var cd163: Dictionary = src_clips163[ck163_var] as Dictionary
-			var skey163: String = str(cd163.get("key", ""))
-			var r_d163: Dictionary = f163_rects.get(skey163, {}) as Dictionary
-			out_clips163[cname163] = {
-				"packed_key": skey163,
-				"page": int(r_d163.get("page", 0)),
-				"x": float(r_d163.get("x", 0)),
-				"y": float(r_d163.get("y", 0)),
-				"w": float(r_d163.get("w", 0)),
-				"h": float(r_d163.get("h", 0)),
-				"frames": int(cd163.get("frames", 1)),
-				"fps": float(cd163.get("fps", 10.0)),
+	# Merge reworked fighter atlas entries seamlessly into _arena_manifest
+	if _reworked_fighter_meta.is_empty():
+		_load_reworked_atlases()
+	var rw_rects: Dictionary = _reworked_fighter_meta.get("rects", {}) as Dictionary
+	var rw_entries: Dictionary = _reworked_fighter_meta.get("fighters", {}) as Dictionary
+	for rwk_var in rw_entries.keys():
+		var rwfid: String = str(rwk_var)
+		var rwfd: Dictionary = rw_entries[rwk_var] as Dictionary
+		var rw_src_clips: Dictionary = rwfd.get("clips", {}) as Dictionary
+		var rw_out_clips: Dictionary = {}
+		for rwc_var in rw_src_clips.keys():
+			var rw_cname: String = str(rwc_var)
+			var rw_cd: Dictionary = rw_src_clips[rwc_var] as Dictionary
+			var rw_skey: String = str(rw_cd.get("key", ""))
+			var rw_rd: Dictionary = rw_rects.get(rw_skey, {}) as Dictionary
+			rw_out_clips[rw_cname] = {
+				"packed_key": rw_skey,
+				"page": int(rw_rd.get("page", 0)),
+				"x": float(rw_rd.get("x", 0)),
+				"y": float(rw_rd.get("y", 0)),
+				"w": float(rw_rd.get("w", 0)),
+				"h": float(rw_rd.get("h", 0)),
+				"frames": int(rw_cd.get("frames", 1)),
+				"fps": float(rw_cd.get("fps", 10.0)),
+				"loop": bool(rw_cd.get("loop", rw_cname == "idle" or rw_cname == "run")),
 			}
-		_arena_manifest[fid163] = {
-			"packed_v163": true,
-			"cell_w": int(fd163.get("cell_w", 96)),
-			"cell_h": int(fd163.get("cell_h", 76)),
-			"foot_x": int(fd163.get("foot_x", 48)),
-			"foot_y": int(fd163.get("foot_y", 74)),
-			"portrait_key": str(fd163.get("portrait_key", "")),
-			"clips": out_clips163,
-		}
-	# Merge v16.4.0 expanded animated fighter atlas entries seamlessly into _arena_manifest
-	if _v164_fighter_meta.is_empty():
-		_load_v164_atlases()
-	var f164_rects: Dictionary = _v164_fighter_meta.get("rects", {}) as Dictionary
-	var f164_entries: Dictionary = _v164_fighter_meta.get("fighters", {}) as Dictionary
-	for fk164_var in f164_entries.keys():
-		var fid164: String = str(fk164_var)
-		var fd164: Dictionary = f164_entries[fk164_var] as Dictionary
-		var src_clips164: Dictionary = fd164.get("clips", {}) as Dictionary
-		var out_clips164: Dictionary = {}
-		for ck164_var in src_clips164.keys():
-			var cname164: String = str(ck164_var)
-			var cd164: Dictionary = src_clips164[ck164_var] as Dictionary
-			var skey164: String = str(cd164.get("key", ""))
-			var r_d164: Dictionary = f164_rects.get(skey164, {}) as Dictionary
-			out_clips164[cname164] = {
-				"packed_key": skey164,
-				"page": int(r_d164.get("page", 0)),
-				"x": float(r_d164.get("x", 0)),
-				"y": float(r_d164.get("y", 0)),
-				"w": float(r_d164.get("w", 0)),
-				"h": float(r_d164.get("h", 0)),
-				"frames": int(cd164.get("frames", 1)),
-				"fps": float(cd164.get("fps", 10.0)),
-			}
-		_arena_manifest[fid164] = {
-			"packed_v164": true,
-			"cell_w": int(fd164.get("cell_w", 80)),
-			"cell_h": int(fd164.get("cell_h", 72)),
-			"foot_x": int(fd164.get("foot_x", 40)),
-			"foot_y": int(fd164.get("foot_y", 70)),
-			"portrait_key": str(fd164.get("portrait_key", "")),
-			"clips": out_clips164,
+		_arena_manifest[rwfid] = {
+			"packed_reworked": true,
+			"cell_w": int(rwfd.get("cell_w", 96)),
+			"cell_h": int(rwfd.get("cell_h", 88)),
+			"foot_x": int(rwfd.get("foot_x", 48)),
+			"foot_y": int(rwfd.get("foot_y", 86)),
+			"portrait_key": str(rwfd.get("portrait_key", "")),
+			"clips": rw_out_clips,
 		}
 	return _arena_manifest
 
@@ -1377,16 +1340,15 @@ func get_arena_portrait_tex(fighter_id: String) -> Texture2D:
 	if not (entry_var is Dictionary):
 		return null
 	var entry: Dictionary = entry_var as Dictionary
-	if bool(entry.get("packed_v154", false)) or bool(entry.get("packed_v163", false)) or bool(entry.get("packed_v164", false)):
-		var is_164: bool = bool(entry.get("packed_v164", false))
-		var is_163: bool = bool(entry.get("packed_v163", false))
+	if bool(entry.get("packed_v154", false)) or bool(entry.get("packed_reworked", false)):
+		var is_rw: bool = bool(entry.get("packed_reworked", false))
 		var pkey: String = str(entry.get("portrait_key", ""))
-		var f_meta: Dictionary = _v164_fighter_meta if is_164 else (_v163_fighter_meta if is_163 else _v154_fighter_meta)
+		var f_meta: Dictionary = _reworked_fighter_meta if is_rw else _v154_fighter_meta
 		var f_rects: Dictionary = f_meta.get("rects", {}) as Dictionary
 		if f_rects.has(pkey):
 			var rd: Dictionary = f_rects[pkey] as Dictionary
 			var p_idx: int = int(rd.get("page", 0))
-			var pg_tex: Texture2D = get_v164_fighter_page_tex(p_idx) if is_164 else (get_v163_fighter_page_tex(p_idx) if is_163 else get_v154_fighter_page_tex(p_idx))
+			var pg_tex: Texture2D = get_reworked_fighter_page_tex(p_idx) if is_rw else get_v154_fighter_page_tex(p_idx)
 			if pg_tex != null:
 				var at := AtlasTexture.new()
 				at.atlas = pg_tex
@@ -1430,11 +1392,10 @@ func get_arena_clip_tex(fighter_id: String, clip_name: String) -> Texture2D:
 	if not (clip_var is Dictionary):
 		return null
 	var clip_d: Dictionary = clip_var as Dictionary
-	if bool(entry.get("packed_v154", false)) or bool(entry.get("packed_v163", false)) or bool(entry.get("packed_v164", false)):
-		var is_164_c: bool = bool(entry.get("packed_v164", false))
-		var is_163_c: bool = bool(entry.get("packed_v163", false))
+	if bool(entry.get("packed_v154", false)) or bool(entry.get("packed_reworked", false)):
+		var is_rw_c: bool = bool(entry.get("packed_reworked", false))
 		var c_pidx: int = int(clip_d.get("page", 0))
-		var pg_tex: Texture2D = get_v164_fighter_page_tex(c_pidx) if is_164_c else (get_v163_fighter_page_tex(c_pidx) if is_163_c else get_v154_fighter_page_tex(c_pidx))
+		var pg_tex: Texture2D = get_reworked_fighter_page_tex(c_pidx) if is_rw_c else get_v154_fighter_page_tex(c_pidx)
 		if pg_tex != null and float(clip_d.get("w", 0)) > 0.0:
 			var at := AtlasTexture.new()
 			at.atlas = pg_tex
@@ -1498,12 +1459,11 @@ func get_arena_anim_frame(fighter_id: String, clip_name: String, time_s: float, 
 	if _arena_frame_cache.has(fkey):
 		return _arena_frame_cache[fkey] as Texture2D
 
-	# Slice single frame cleanly from v154/v163 packed sheet or v15_arena horizontal strip
-	if bool(entry.get("packed_v154", false)) or bool(entry.get("packed_v163", false)) or bool(entry.get("packed_v164", false)):
-		var is_164_f: bool = bool(entry.get("packed_v164", false))
-		var is_163_f: bool = bool(entry.get("packed_v163", false))
+	# Slice single frame cleanly from v154/reworked packed sheet or v15_arena horizontal strip
+	if bool(entry.get("packed_v154", false)) or bool(entry.get("packed_reworked", false)):
+		var is_rw_f: bool = bool(entry.get("packed_reworked", false))
 		var f_pidx: int = int(clip_d.get("page", 0))
-		var pg_tex: Texture2D = get_v164_fighter_page_tex(f_pidx) if is_164_f else (get_v163_fighter_page_tex(f_pidx) if is_163_f else get_v154_fighter_page_tex(f_pidx))
+		var pg_tex: Texture2D = get_reworked_fighter_page_tex(f_pidx) if is_rw_f else get_v154_fighter_page_tex(f_pidx)
 		var cw_p: float = float(entry.get("cell_w", 64))
 		var ch_p: float = float(entry.get("cell_h", 64))
 		var clip_w: float = float(clip_d.get("w", 0.0))
@@ -1730,37 +1690,49 @@ func _load_v154_atlases() -> void:
 				vat.region = Rect2(float(cd["x"]), float(cd["y"]), float(cd["w"]), float(cd["h"]))
 				vat.filter_clip = true
 				_v157_vfx_clips_cache[str(vk)] = vat
-	_load_v163_atlases()
+	_load_reworked_atlases()
 	_load_v164_atlases()
 	_load_v159_effekseer_vfx()
 
 
-func _load_v163_atlases() -> void:
-	if _v163_fighter_pages.is_empty() and FileAccess.file_exists("res://assets/arena_kitbash/v163_fighters.json"):
-		var fd: Dictionary = _read_json_dict("res://assets/arena_kitbash/v163_fighters.json")
-		_v163_fighter_meta = fd
+func _load_reworked_atlases() -> void:
+	if _reworked_fighter_pages.is_empty() and FileAccess.file_exists("res://assets/arena_kitbash/reworked_fighters.json"):
+		var fd: Dictionary = _read_json_dict("res://assets/arena_kitbash/reworked_fighters.json")
+		_reworked_fighter_meta = fd
 		var pages_arr: Array = fd.get("pages", []) as Array
 		for pg_v in pages_arr:
-			var pg_name: String = str(pg_v)
-			var pg_tex: Texture2D = _load_tex("arena_kitbash/" + pg_name)
-			_v163_fighter_pages.append(pg_tex)
+			_reworked_fighter_pages.append(_load_tex("arena_kitbash/" + str(pg_v)))
+	if _reworked_vfx_pages.is_empty() and FileAccess.file_exists("res://assets/arena_kitbash/reworked_vfx.json"):
+		var vd: Dictionary = _read_json_dict("res://assets/arena_kitbash/reworked_vfx.json")
+		_reworked_vfx_meta = vd
+		var vpages_arr: Array = vd.get("pages", []) as Array
+		for vpg_v in vpages_arr:
+			_reworked_vfx_pages.append(_load_tex("arena_kitbash/" + str(vpg_v)))
 
 
-func get_v163_fighter_page_tex(page_idx: int) -> Texture2D:
-	if _v163_fighter_pages.is_empty():
-		_load_v163_atlases()
-	if page_idx >= 0 and page_idx < _v163_fighter_pages.size():
-		return _v163_fighter_pages[page_idx]
+func get_reworked_fighter_page_tex(page_idx: int) -> Texture2D:
+	if _reworked_fighter_pages.is_empty():
+		_load_reworked_atlases()
+	if page_idx >= 0 and page_idx < _reworked_fighter_pages.size():
+		return _reworked_fighter_pages[page_idx]
 	return null
 
 
+func get_reworked_vfx_page_tex(page_idx: int) -> Texture2D:
+	if _reworked_vfx_pages.is_empty():
+		_load_reworked_atlases()
+	if page_idx >= 0 and page_idx < _reworked_vfx_pages.size():
+		return _reworked_vfx_pages[page_idx]
+	return null
+
+
+func get_reworked_vfx_meta() -> Dictionary:
+	if _reworked_vfx_meta.is_empty():
+		_load_reworked_atlases()
+	return _reworked_vfx_meta
+
+
 func _load_v164_atlases() -> void:
-	if _v164_fighter_pages.is_empty() and FileAccess.file_exists("res://assets/arena_kitbash/v164_fighters.json"):
-		var fd: Dictionary = _read_json_dict("res://assets/arena_kitbash/v164_fighters.json")
-		_v164_fighter_meta = fd
-		var pages_arr: Array = fd.get("pages", []) as Array
-		for pg_v in pages_arr:
-			_v164_fighter_pages.append(_load_tex("arena_kitbash/" + str(pg_v)))
 	if _v164_vfx_tex == null and FileAccess.file_exists("res://assets/arena_kitbash/v164_vfx_supp.json"):
 		_v164_vfx_tex = _load_tex("arena_kitbash/v164_vfx_supp.png")
 		_v164_vfx_meta = _read_json_dict("res://assets/arena_kitbash/v164_vfx_supp.json")
@@ -1774,23 +1746,6 @@ func _load_v164_atlases() -> void:
 				vat.region = Rect2(float(cd["x"]), float(cd["y"]), float(cd["w"]), float(cd["h"]))
 				vat.filter_clip = true
 				_v164_vfx_clips_cache[str(vk)] = vat
-	if _v164_world_npc_tex == null and FileAccess.file_exists("res://assets/world/v164_world_npcs.json"):
-		_v164_world_npc_tex = _load_tex("world/v164_world_npcs.png")
-		_v164_world_npc_meta = _read_json_dict("res://assets/world/v164_world_npcs.json")
-		_v164_world_npc_roles.clear()
-		var rlist: Variant = _v164_world_npc_meta.get("roles", [])
-		if rlist is Array:
-			for rv in (rlist as Array):
-				_v164_world_npc_roles.append(str(rv))
-		_v164_world_npc_frame_cache.clear()
-
-
-func get_v164_fighter_page_tex(page_idx: int) -> Texture2D:
-	if _v164_fighter_pages.is_empty():
-		_load_v164_atlases()
-	if page_idx >= 0 and page_idx < _v164_fighter_pages.size():
-		return _v164_fighter_pages[page_idx]
-	return null
 
 
 func get_v164_vfx_tex() -> Texture2D:
@@ -1814,39 +1769,6 @@ func get_v164_vfx_clip_tex(clip_key: String) -> Texture2D:
 func get_v164_vfx_clip_info(clip_key: String) -> Dictionary:
 	var clips: Dictionary = get_v164_vfx_meta().get("clips", {}) as Dictionary
 	return clips.get(clip_key, {}) as Dictionary
-
-
-func get_v164_world_npc_roles() -> Array[String]:
-	if _v164_world_npc_roles.is_empty():
-		_load_v164_atlases()
-	return _v164_world_npc_roles
-
-
-func get_world_npc_frame(role_name: String, is_walking: bool, time_s: float, seed_id: int = 0) -> Texture2D:
-	if _v164_world_npc_tex == null:
-		_load_v164_atlases()
-	if _v164_world_npc_tex == null or _v164_world_npc_meta.is_empty():
-		return null
-	var skins: Dictionary = _v164_world_npc_meta.get("skins", {}) as Dictionary
-	if not skins.has(role_name):
-		return null
-	var sd: Dictionary = skins[role_name] as Dictionary
-	var cw: float = float(sd.get("cw", 32.0))
-	var ch: float = float(sd.get("ch", 32.0))
-	var fcount: int = maxi(1, int(sd.get("walk_frames", 6) if is_walking else sd.get("idle_frames", 4)))
-	var foff: int = int(sd.get("walk_offset", 4)) if is_walking else 0
-	var fps: float = 8.5 if is_walking else 4.2
-	var phase_off: float = float(posmod(seed_id * 31, 100)) * 0.023
-	var f_idx: int = posmod(int(floor((time_s + phase_off) * fps)), fcount)
-	var ckey: String = "%s:%d:%d" % [role_name, 1 if is_walking else 0, f_idx]
-	if _v164_world_npc_frame_cache.has(ckey):
-		return _v164_world_npc_frame_cache[ckey] as Texture2D
-	var at := AtlasTexture.new()
-	at.atlas = _v164_world_npc_tex
-	at.region = Rect2(float(sd.get("x", 0)) + float(foff + f_idx) * cw, float(sd.get("y", 0)), cw, ch)
-	at.filter_clip = true
-	_v164_world_npc_frame_cache[ckey] = at
-	return at
 
 
 func _load_v159_effekseer_vfx() -> void:

@@ -500,6 +500,7 @@ var _v157_vfx_tex: Texture2D = null
 var _v157_vfx_clips: Dictionary = {}
 var _v164_vfx_tex: Texture2D = null
 var _v164_vfx_clips: Dictionary = {}
+var _rw_vfx_clips: Dictionary = {}
 var _banners_tex: Texture2D = null
 var _banners_meta: Dictionary = {}
 var _banner_crests_a: Array[Sprite2D] = []
@@ -1118,7 +1119,7 @@ func _build_amphitheater_backdrop() -> void:
 	_portal_sprite.visible = false
 	_backdrop_layer.add_child(_portal_sprite)
 
-	# 4 pixel-art pleated hanging banners anchored squarely to the 4 carved masonry piers in v161_arena_parapet.png!
+	# 4 pixel-art pleated hanging banners centered cleanly on the smooth curved brick retaining wall bays below the coping lip
 	_banner_polys_a.clear()
 	_banner_polys_b.clear()
 	_banner_sprites_a.clear()
@@ -1126,17 +1127,17 @@ func _build_amphitheater_backdrop() -> void:
 	_banner_crests_a.clear()
 	_banner_crests_b.clear()
 	var pier_coords: Array[Vector2] = [
-		Vector2(105.0, 169.0),
-		Vector2(242.0, 158.0),
-		Vector2(398.0, 158.0),
-		Vector2(535.0, 169.0),
+		Vector2(172.0, 172.0),
+		Vector2(289.0, 165.0),
+		Vector2(351.0, 165.0),
+		Vector2(468.0, 172.0),
 	]
 	for bx_i in range(4):
 		var bx: float = pier_coords[bx_i].x
 		var by: float = pier_coords[bx_i].y
 
-		# Animated pleated cloth base + dye-mask sprites scaled cleanly to GameProportions.BANNER_H_RATIO (0.81)
-		var ban_sc: float = (GameProportions.MEDIUM_REF_H * GameProportions.BANNER_H_RATIO) / 48.0
+		# Animated pleated cloth base + dye-mask sprites scaled flush onto the curved wall bays
+		var ban_sc: float = 0.64
 		var base_sp := Sprite2D.new()
 		base_sp.centered = false
 		base_sp.position = Vector2(bx - 16.0 * ban_sc, by)
@@ -1175,8 +1176,8 @@ func _build_amphitheater_backdrop() -> void:
 
 		# Centered empire crest overlaid cleanly IN FRONT of the pleated cloth
 		var crest_sp := Sprite2D.new()
-		crest_sp.position = Vector2(bx, by + 17.0 * ban_sc)
-		crest_sp.scale = Vector2(0.60, 0.60)
+		crest_sp.position = Vector2(bx, by + 20.0 * ban_sc)
+		crest_sp.scale = Vector2(0.36, 0.36)
 		crest_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		crest_sp.z_index = GameProportions.Z_PARAPET + 2
 		crest_sp.z_as_relative = false
@@ -1193,26 +1194,26 @@ func _build_amphitheater_backdrop() -> void:
 			_banner_sprites_b.append(b_entry)
 			_banner_crests_b.append(crest_sp)
 
-	# 4 wrought-iron pedestal braziers flanking the recessed portcullis gates + additive torchlight glow pools!
+	# 4 wrought-iron fire bowls seated squarely on top of the 4 carved stone pier caps + additive torchlight glow pools!
 	_brazier_sprites.clear()
 	_brazier_stands.clear()
 	var brazier_coords: Array[Vector2] = [
-		Vector2(22.0, 224.0),
-		Vector2(78.0, 228.0),
-		Vector2(562.0, 228.0),
-		Vector2(618.0, 224.0),
+		Vector2(105.0, 168.0),
+		Vector2(240.0, 154.0),
+		Vector2(400.0, 154.0),
+		Vector2(535.0, 168.0),
 	]
 	for bi in range(4):
 		var br_x: float = brazier_coords[bi].x
 		var br_y: float = brazier_coords[bi].y
-		var br_sc: float = 0.62
+		var br_sc: float = 0.78
 		var stand_sp := Sprite2D.new()
 		stand_sp.centered = false
-		stand_sp.position = Vector2(br_x - 16.0 * br_sc, br_y - 44.0 * br_sc)
+		stand_sp.position = Vector2(br_x - 16.0 * br_sc, br_y - 16.0 * br_sc)
 		stand_sp.scale = Vector2(br_sc, br_sc)
 		stand_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		stand_sp.region_enabled = true
-		stand_sp.region_rect = Rect2(128, 0, 32, 48)
+		stand_sp.region_rect = Rect2(128, 2, 32, 16)
 		stand_sp.z_index = GameProportions.Z_PARAPET + 1
 		stand_sp.z_as_relative = false
 		stand_sp.visible = false
@@ -1222,16 +1223,16 @@ func _build_amphitheater_backdrop() -> void:
 		var halo_sp := Sprite2D.new()
 		halo_sp.texture = _glow_tex
 		halo_sp.material = add_mat
-		halo_sp.position = Vector2(br_x, br_y - 24.0)
-		halo_sp.scale = Vector2(1.18, 0.72)
+		halo_sp.position = Vector2(br_x, br_y - 11.0)
+		halo_sp.scale = Vector2(1.05, 0.62)
 		halo_sp.modulate = Color(1.0, 0.62, 0.18, 0.34)
 		halo_sp.z_index = GameProportions.Z_PARAPET + 1
 		halo_sp.z_as_relative = false
 		_backdrop_layer.add_child(halo_sp)
 
 		var fsp := Sprite2D.new()
-		fsp.position = Vector2(br_x, br_y - 27.5)
-		fsp.scale = Vector2(0.95, 0.95)
+		fsp.position = Vector2(br_x, br_y - 12.5)
+		fsp.scale = Vector2(0.84, 0.84)
 		fsp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		fsp.region_enabled = true
 		fsp.z_index = GameProportions.Z_PARAPET + 2
@@ -2326,9 +2327,19 @@ func _hide_unit(side: int) -> void:
 
 
 func _resolve_clip_name(fighter_id: String, desired: String) -> String:
-	if desired == "attack2" and _manifest.has(fighter_id):
+	if _manifest.has(fighter_id):
 		var clips: Dictionary = (_manifest[fighter_id] as Dictionary).get("clips", {}) as Dictionary
-		if not clips.has("attack2"):
+		if desired == "special":
+			if clips.has("special"):
+				return "special"
+			if clips.has("attack2"):
+				return "attack2"
+			return "attack1"
+		if desired == "guard":
+			return "guard" if clips.has("guard") else "idle"
+		if desired == "dash":
+			return "dash" if clips.has("dash") else "run"
+		if desired == "attack2" and not clips.has("attack2"):
 			return "attack1"
 	return desired
 
@@ -2700,6 +2711,32 @@ func _spawn_vfx(clip: String, wx: float, wy: float, sc: float = 1.0, col: Color 
 			vfx_alias = "smoke_dash"
 		"dark_curse":
 			vfx_alias = "summon_portal"
+	if _rw_vfx_clips.is_empty() and _atlas != null:
+		_rw_vfx_clips = _atlas.get_reworked_vfx_meta().get("clips", {}) as Dictionary
+	var use_rw: bool = _rw_vfx_clips.has(clip)
+	if use_rw and _atlas != null:
+		var crw: Dictionary = _rw_vfx_clips[clip] as Dictionary
+		var rw_tex: Texture2D = _atlas.get_reworked_vfx_page_tex(int(crw.get("page", 0)))
+		if rw_tex != null and not _vfx_pool.is_empty():
+			var vd_rw: Dictionary = _vfx_pool[_vfx_cursor]
+			_vfx_cursor = (_vfx_cursor + 1) % _vfx_pool.size()
+			var sp_rw: Sprite2D = vd_rw["sprite"] as Sprite2D
+			sp_rw.texture = rw_tex
+			sp_rw.position = Vector2(roundf(wx), roundf(wy))
+			sp_rw.scale = Vector2(-sc if flip_x else sc, sc)
+			sp_rw.modulate = col
+			sp_rw.region_rect = Rect2(float(crw["x"]), float(crw["y"]), float(crw["cw"]), float(crw["ch"]))
+			sp_rw.visible = true
+			vd_rw["active"] = true
+			vd_rw["clip"] = clip
+			vd_rw["t"] = 0.0
+			vd_rw["fps"] = float(crw.get("fps", 12.0))
+			vd_rw["frames"] = maxi(1, int(crw.get("frames", 1)))
+			vd_rw["cw"] = float(crw["cw"])
+			vd_rw["ch"] = float(crw["ch"])
+			vd_rw["ex"] = float(crw["x"])
+			vd_rw["ey"] = float(crw["y"])
+			return
 	if _v164_vfx_tex == null and _atlas != null:
 		_v164_vfx_tex = _atlas.get_v164_vfx_tex()
 		_v164_vfx_clips = _atlas.get_v164_vfx_meta().get("clips", {}) as Dictionary
@@ -3075,7 +3112,7 @@ func _step_combat_ai(side: int, dt: float) -> void:
 	var cur_clip: String = str(u["clip"])
 	# v16.4.0 Dedicated Tactical Role AI (run proactive Support triage & Tank taunt BEFORE hazard-dodge early return!)
 	var tac_role: String = str(u.get("tac_role", TacticalRoleSystem.ROLE_BRUISER))
-	if not bool(u["is_summon"]) and int(u["team"]) < 2 and float(u["telegraph_t"]) <= 0.0 and float(u["stagger_t"]) <= 0.0 and cur_clip != "attack1" and cur_clip != "attack2" and cur_clip != "hit":
+	if not bool(u["is_summon"]) and int(u["team"]) < 2 and float(u["telegraph_t"]) <= 0.0 and float(u["stagger_t"]) <= 0.0 and cur_clip != "attack1" and cur_clip != "attack2" and cur_clip != "special" and cur_clip != "hit":
 		if tac_role == TacticalRoleSystem.ROLE_SUPPORT and float(u["support_cd"]) <= 0.0:
 			var sup_g: Dictionary = TacticalRoleSystem.compute_arena_support_goal(side, _units)
 			var h_idx: int = int(sup_g["heal_idx"])
@@ -3111,7 +3148,7 @@ func _step_combat_ai(side: int, dt: float) -> void:
 
 	# v16.3.0 Clever AI: Urgent Hazard & Telegraph Evasion (sidestep time_mortar/rune_keg/toxic_cloud!)
 	var haz_avoid: Vector2 = _compute_hazard_avoidance(side)
-	if haz_avoid.length_squared() > 0.01 and float(u["telegraph_t"]) <= 0.0 and cur_clip != "attack1" and cur_clip != "attack2":
+	if haz_avoid.length_squared() > 0.01 and float(u["telegraph_t"]) <= 0.0 and cur_clip != "attack1" and cur_clip != "attack2" and cur_clip != "special":
 		var av_spd: float = float(u["move_speed"]) * 1.18
 		var av_p: Vector2 = _clamp_to_oval(float(u["x"]) + haz_avoid.x * av_spd * dt, float(u["y"]) + haz_avoid.y * av_spd * 0.72 * dt)
 		u["x"] = av_p.x
@@ -3209,10 +3246,11 @@ func _step_combat_ai(side: int, dt: float) -> void:
 			u["stamina"] = maxf(0.0, float(u["stamina"]) - 16.0)
 			u["stat_specials"] = int(u["stat_specials"]) + 1
 			var my_team: int = int(u["team"])
+			_spawn_fighter_signature_vfx(side, tgt_side)
 			# Fixed Utility Specials: every archetype delivers genuine healing, shielding, or AoE/beam damage!
 			if arch_id == "cleric_knight":
 				u["pending_special"] = false
-				_play_clip(side, "attack1", true)
+				_play_clip(side, "special", true)
 				var ally_idx: int = _pick_lowest_hp_ally(my_team)
 				var al_wounded: bool = (ally_idx >= 0 and (float(_units[ally_idx]["hp"]) / maxf(1.0, float(_units[ally_idx]["max_hp"]))) < 0.96)
 				if al_wounded:
@@ -3248,7 +3286,7 @@ func _step_combat_ai(side: int, dt: float) -> void:
 							_apply_damage(ei, side, sdmg, "RADIANT! -%d" % int(sdmg), Color(1.0, 0.90, 0.42), kdir * 1.2, 0.05, true)
 			elif arch_id == "support_mage":
 				u["pending_special"] = false
-				_play_clip(side, "attack1", true)
+				_play_clip(side, "special", true)
 				var ally_s: int = _pick_lowest_hp_ally(my_team)
 				var s_wounded: bool = (ally_s >= 0 and (float(_units[ally_s]["hp"]) / maxf(1.0, float(_units[ally_s]["max_hp"]))) < 0.94)
 				if s_wounded:
@@ -3283,7 +3321,7 @@ func _step_combat_ai(side: int, dt: float) -> void:
 			elif arch_id == "melee_mage":
 				# Blink Flare: blink-in gap closer + brief mana shield + REAL AoE fire damage & knockback!
 				u["pending_special"] = false
-				_play_clip(side, "attack1", true)
+				_play_clip(side, "special", true)
 				_spawn_vfx("smoke_dash", float(u["x"]), _unit_hit_y(u), 1.1, Color(1.0, 0.54, 0.20))
 				var bx_g: Vector2 = _clamp_to_oval(float(tgt["x"]) - float(u["facing"]) * 32.0, float(tgt["y"]))
 				u["x"] = bx_g.x
@@ -3305,10 +3343,10 @@ func _step_combat_ai(side: int, dt: float) -> void:
 				_try_friendly_friction(side, float(u["x"]), float(u["y"]), 38.0, 6.0)
 			elif arch_id == "tank_mage":
 				u["pending_special"] = false
-				_play_clip(side, "attack1", true)
+				_play_clip(side, "special", true)
 				u["ward_t"] = 3.5
 				var face_s: float = float(u["facing"])
-				if str(u["fighter_id"]) == "steam_bastion":
+				if str(u.get("quirk_id", "")) == "gravity_magnet":
 					# Smart Magnetic Overdrive: step slightly forward away from fragile allies before pulling!
 					var step_sb: Vector2 = _clamp_to_oval(float(u["x"]) + face_s * 24.0, float(u["y"]))
 					u["x"] = step_sb.x
@@ -3358,14 +3396,14 @@ func _step_combat_ai(side: int, dt: float) -> void:
 							_apply_damage(ei, side, gdmg, "VORTEX! -%d" % int(gdmg), Color(0.52, 0.84, 1.0), -edv.normalized() * 0.7, 0.06, true)
 			elif arch_id == "trap_controller":
 				u["pending_special"] = false
-				_play_clip(side, "attack1", true)
+				_play_clip(side, "special", true)
 				_spawn_vfx("blade_impact", float(tgt["x"]), _unit_hit_y(tgt), 1.2, Color(0.84, 0.92, 1.0))
 				_spawn_snare(my_team, float(tgt["x"]), float(tgt["y"]))
 				var tdmg: float = roundf(float(u["dmg"]) * 1.15)
 				_apply_damage(tgt_side, side, tdmg, "SNARE! -%d" % int(tdmg), Color(0.82, 0.90, 1.0), Vector2(float(u["facing"]) * 0.6, 0.0), 0.05, false)
 			elif arch_id == "necro_summoner":
 				u["pending_special"] = false
-				_play_clip(side, "attack1", true)
+				_play_clip(side, "special", true)
 				if _count_active_summons(my_team) < MAX_SUMMONS_PER_TEAM:
 					_spawn_summon(my_team, float(u["x"]) + float(u["facing"]) * 26.0, float(u["y"]) + _rand_range(-16.0, 16.0))
 				else:
@@ -3386,7 +3424,7 @@ func _step_combat_ai(side: int, dt: float) -> void:
 			elif arch_id == "warden":
 				# Signature Aegis Taunt: shields self, pulses taunt_ring, locks nearby foes onto the Tank!
 				u["pending_special"] = false
-				_play_clip(side, "attack1", true)
+				_play_clip(side, "special", true)
 				u["ward_t"] = 3.6
 				u["guardian_aura_t"] = 4.5
 				u["taunt_cd"] = TacticalRoleSystem.TANK_TAUNT_COOLDOWN
@@ -3408,7 +3446,7 @@ func _step_combat_ai(side: int, dt: float) -> void:
 						_apply_damage(ei, side, wdmg_t, "TAUNT! -%d" % int(wdmg_t), Color(1.0, 0.86, 0.36), kdir * 1.25, 0.05, true)
 			else:
 				u["pending_special"] = true
-				_play_clip(side, "attack2", true)
+				_play_clip(side, "special", true)
 				if arch_id == "arcanist":
 					_spawn_vfx("arcane_nova", float(u["x"]), _unit_hit_y(u), 1.25, Color(0.56, 0.82, 1.0))
 				elif not is_ranged:
@@ -3419,7 +3457,7 @@ func _step_combat_ai(side: int, dt: float) -> void:
 		tele_ring.visible = false
 
 	# Active attack animation
-	if cur_clip == "attack1" or cur_clip == "attack2":
+	if cur_clip == "attack1" or cur_clip == "attack2" or cur_clip == "special":
 		_step_unit_anim(side, dt)
 		var progress: float = float(u["clip_frame"]) / maxf(1.0, float(u["clip_frames"]) - 1.0)
 		if not bool(u["did_hit"]) and progress >= 0.44:
@@ -3427,6 +3465,12 @@ func _step_combat_ai(side: int, dt: float) -> void:
 			var was_sp: bool = bool(u["pending_special"])
 			u["pending_special"] = false
 			_execute_strike(side, tgt_side, was_sp)
+		if float(u["clip_t"]) >= float(u["clip_frames"]) / maxf(4.0, float(u["clip_fps"])):
+			_play_clip(side, "idle")
+		return
+
+	if cur_clip == "dash" or cur_clip == "guard":
+		_step_unit_anim(side, dt)
 		if float(u["clip_t"]) >= float(u["clip_frames"]) / maxf(4.0, float(u["clip_fps"])):
 			_play_clip(side, "idle")
 		return
@@ -3597,6 +3641,7 @@ func _perform_dodge(side: int, back_dir: float = 0.0) -> void:
 	u["fury"] = minf(100.0, float(u["fury"]) + 10.0)
 	u["stat_dodges"] = int(u["stat_dodges"]) + 1
 	_spawn_afterimage(side)
+	_play_clip(side, "dash", true)
 	_spawn_vfx("sand_burst", float(u["x"]), float(u["y"]), 0.9, Color(0.95, 0.85, 0.68, 0.78))
 	_spawn_popup(float(u["x"]), _unit_popup_y(u), "DODGE!", Color(0.66, 0.96, 1.0))
 	_emit_sfx("dodge_whoosh", float(u["x"]), -3.5)
@@ -4158,7 +4203,7 @@ func _execute_strike(attacker_side: int, target_side: int, is_special: bool = fa
 	# Melee Weapon Clash: if both non-summon melee fighters swing simultaneously face-to-face!
 	var tgt_clip: String = str(tgt["clip"])
 	if (not is_special) and (not bool(att["is_summon"])) and (not bool(tgt["is_summon"])) and (not bool(tgt["is_ranged"])):
-		if (tgt_clip == "attack1" or tgt_clip == "attack2") and not bool(tgt["did_hit"]) and float(att["riposte_t"]) <= 0.0:
+		if (tgt_clip == "attack1" or tgt_clip == "attack2" or tgt_clip == "special") and not bool(tgt["did_hit"]) and float(att["riposte_t"]) <= 0.0:
 			var mid_x: float = (float(att["x"]) + float(tgt["x"])) * 0.5
 			var mid_y: float = (_unit_hit_y(att) + _unit_hit_y(tgt)) * 0.5
 			var push_dir: float = signf(float(tgt["x"]) - float(att["x"]))
@@ -4179,7 +4224,8 @@ func _execute_strike(attacker_side: int, target_side: int, is_special: bool = fa
 			return
 
 	var slash_clip: String = str(att["vfx_slash"])
-	_spawn_vfx(slash_clip, float(att["x"]) + facing * 22.0, _unit_hit_y(tgt), 1.45 if is_special else 1.05, Color(1.0, 0.90, 0.56) if is_special else Color.WHITE, facing < 0.0)
+	var sl_sc: float = (1.08 if is_special else 0.88) if slash_clip.begins_with("rw_") else (1.45 if is_special else 1.05)
+	_spawn_vfx(slash_clip, float(att["x"]) + facing * 22.0, _unit_hit_y(tgt), sl_sc, Color(1.0, 0.90, 0.56) if (is_special and not slash_clip.begins_with("rw_")) else Color.WHITE, facing < 0.0)
 	var me_q: String = str(att.get("quirk_id", ""))
 	var me_dmg: float = float(att["dmg"])
 	if me_q == "blood_covenant" and not bool(att.get("blood_paused", false)):
@@ -4292,6 +4338,7 @@ func _resolve_hit(attacker_side: int, target_side: int, base_dmg: float, is_spec
 				att["stagger_t"] = maxf(float(att["stagger_t"]), 0.24)
 			_hitstop_t = maxf(_hitstop_t, 0.065)
 			_spawn_vfx("parry_flash", tx, hy, 1.28, Color(0.65, 0.96, 1.0))
+			_play_clip(target_side, "guard", true)
 			_spawn_spark_burst(tx, hy, 12, Color(0.84, 0.98, 1.0), -110.0, 230.0)
 			_spawn_popup(tx, _unit_popup_y(tgt), "PARRY!", Color(0.46, 0.96, 1.0))
 			_emit_sfx("parry_clang", tx, -3.0)
@@ -4305,6 +4352,8 @@ func _resolve_hit(attacker_side: int, target_side: int, base_dmg: float, is_spec
 			_spawn_vfx("parry_flash", tx, hy, 0.95, Color(0.76, 0.88, 1.0))
 			_spawn_spark_burst(tx, hy, 8, Color(0.88, 0.92, 1.0), -80.0, 220.0)
 			_apply_damage(target_side, attacker_side, g_dmg, "GUARD! -%d" % int(g_dmg), Color(0.74, 0.88, 1.0), knock_vec * 0.55, 0.04, false)
+			if not bool(tgt["dead"]):
+				_play_clip(target_side, "guard", true)
 			_emit_sfx("parry_clang", tx, -4.5)
 	elif roll > (1.0 - crit_ch):
 		var c_dmg: float = roundf(dmg * 1.55)
@@ -4807,18 +4856,150 @@ func _spawn_spark_burst(x: float, y: float, count: int, col: Color, base_vy: flo
 		sd["grav"] = grav
 
 
+func _spawn_fighter_signature_vfx(side: int, tgt_side: int) -> void:
+	if _fast_forward or side < 0 or side >= _units.size():
+		return
+	var u: Dictionary = _units[side]
+	var fid: String = str(u.get("fighter_id", ""))
+	var ux: float = float(u["x"])
+	var uy: float = float(u["y"])
+	var uhy: float = _unit_hit_y(u)
+	var face_neg: bool = float(u["facing"]) < 0.0
+	var tx: float = ux + float(u["facing"]) * 48.0
+	var ty: float = uy
+	var thy: float = uhy
+	if tgt_side >= 0 and tgt_side < _units.size() and bool(_units[tgt_side]["active"]):
+		var tgt_u: Dictionary = _units[tgt_side]
+		tx = float(tgt_u["x"])
+		ty = float(tgt_u["y"])
+		thy = _unit_hit_y(tgt_u)
+	match fid:
+		"fallen_valkyrie":
+			_spawn_vfx("rw_despair_halo", ux, uhy - 6.0, 0.82, Color.WHITE, face_neg)
+			_spawn_vfx("rw_raven_feathers", ux, uhy, 0.80, Color.WHITE, face_neg)
+			_spawn_vfx("rw_runic_lance", (ux + tx) * 0.5, (uhy + thy) * 0.5, 0.86, Color.WHITE, face_neg)
+		"cursed_four_arms":
+			_spawn_vfx("rw_cursed_lattice", tx, thy, 0.95, Color.WHITE, face_neg)
+			_spawn_vfx("rw_cursed_burst", tx, thy, 0.88, Color.WHITE, face_neg)
+			_spawn_vfx("rw_cursed_flames", ux, uhy, 0.80, Color.WHITE, face_neg)
+		"healer_monk":
+			var a_idx: int = _pick_lowest_hp_ally(int(u["team"]))
+			var hx: float = ux
+			var hy_f: float = uy
+			var hhy: float = uhy
+			if a_idx >= 0 and a_idx < _units.size():
+				var ha: Dictionary = _units[a_idx]
+				hx = float(ha["x"])
+				hy_f = float(ha["y"])
+				hhy = _unit_hit_y(ha)
+			_spawn_vfx("rw_sanctuary_pillar", hx, hhy - 10.0, 0.86, Color.WHITE)
+			_spawn_vfx("rw_lotus_heal_circle", hx, hy_f - 2.0, 0.84, Color.WHITE)
+			_spawn_vfx("rw_ward_barrier", hx, hhy, 0.80, Color.WHITE)
+		"buffer_brawler":
+			_spawn_vfx("rw_warcry_shockwave", ux, uhy, 0.92, Color.WHITE)
+			_spawn_vfx("rw_rally_buff_ring", ux, uy - 2.0, 0.90, Color.WHITE)
+			_spawn_vfx("rw_battle_aura", ux, uhy, 0.82, Color.WHITE)
+		"arcane_summoner":
+			_spawn_vfx("rw_summoning_circle", ux, uy - 2.0, 0.92, Color.WHITE)
+			_spawn_vfx("rw_grimoire_cast", ux, uhy - 4.0, 0.82, Color.WHITE, face_neg)
+			_spawn_vfx("rw_phantom_wolf_summon", (ux + tx) * 0.5, ty - 4.0, 0.90, Color.WHITE, face_neg)
+			_spawn_vfx("rw_arcane_burst", tx, thy, 0.86, Color.WHITE)
+		"ice_fighter":
+			_spawn_vfx("rw_frost_ring", ux, uy - 2.0, 0.90, Color.WHITE)
+			_spawn_vfx("rw_frost_aura", ux, uhy, 0.80, Color.WHITE)
+			_spawn_vfx("rw_ice_spikes", tx, ty - 6.0, 0.92, Color.WHITE, face_neg)
+			_spawn_vfx("rw_ice_shatter", tx, thy, 0.86, Color.WHITE)
+		"valhalla_lightning":
+			_spawn_vfx("rw_sky_lightning_strike", tx, thy - 16.0, 0.96, Color.WHITE)
+			_spawn_vfx("rw_storm_ground_ring", ux, uy - 2.0, 0.90, Color.WHITE)
+			_spawn_vfx("rw_electric_burst", tx, thy, 0.88, Color.WHITE)
+			_spawn_vfx("rw_storm_aura", ux, uhy, 0.82, Color.WHITE)
+		"cursed_sorcerer_white":
+			_spawn_vfx("rw_cursed_ring", ux, uy - 2.0, 0.88, Color.WHITE)
+			_spawn_vfx("rw_cursed_aura", ux, uhy, 0.80, Color.WHITE)
+			_spawn_vfx("rw_void_explosion", tx, thy, 0.96, Color.WHITE)
+			_spawn_vfx("rw_spirit_vortex", tx, thy, 0.90, Color.WHITE)
+		"shapeshifter":
+			_spawn_vfx("rw_beast_morph_smoke", ux, uhy, 0.84, Color.WHITE, face_neg)
+			_spawn_vfx("rw_feral_dash_trail", (ux + tx) * 0.5, (uhy + thy) * 0.5, 0.88, Color.WHITE, face_neg)
+			_spawn_vfx("rw_tendril_eruption", tx, ty - 4.0, 0.90, Color.WHITE)
+			_spawn_vfx("rw_shadow_impact_ring", tx, ty - 2.0, 0.86, Color.WHITE)
+		"combat_mecha":
+			_spawn_vfx("rw_thruster_jet", ux - float(u["facing"]) * 18.0, uhy + 4.0, 0.84, Color.WHITE, face_neg)
+			_spawn_vfx("rw_plasma_cannon_blast", (ux + tx) * 0.5, (uhy + thy) * 0.5, 0.92, Color.WHITE, face_neg)
+			_spawn_vfx("rw_explosion_crater", tx, ty - 2.0, 0.90, Color.WHITE)
+			_spawn_vfx("rw_spark_impact", tx, thy, 0.82, Color.WHITE)
+		"chrono_assassin":
+			_spawn_vfx("rw_clockwork_seal", ux, uy - 2.0, 0.90, Color.WHITE)
+			_spawn_vfx("rw_chrono_blink_streak", (ux + tx) * 0.5, (uhy + thy) * 0.5, 0.88, Color.WHITE, face_neg)
+			_spawn_vfx("rw_time_fracture_burst", tx, thy, 0.92, Color.WHITE)
+		"solar_valkyrie":
+			var sv_idx: int = _pick_lowest_hp_ally(int(u["team"]))
+			var svx: float = ux
+			var svy: float = uhy
+			if sv_idx >= 0 and sv_idx < _units.size():
+				var sva: Dictionary = _units[sv_idx]
+				svx = float(sva["x"])
+				svy = _unit_hit_y(sva)
+			_spawn_vfx("rw_sunbeam_pillar", svx, svy - 12.0, 0.90, Color.WHITE)
+			_spawn_vfx("rw_golden_feather_flare", svx, svy, 0.86, Color.WHITE)
+			_spawn_vfx("rw_solar_lance_projectile", (ux + tx) * 0.5, (uhy + thy) * 0.5, 0.88, Color.WHITE, face_neg)
+		"blood_moon_samurai":
+			_spawn_vfx("rw_crimson_petal_vortex", ux, uhy, 0.88, Color.WHITE)
+			_spawn_vfx("rw_cross_cut_flash", tx, thy, 0.92, Color.WHITE, face_neg)
+			_spawn_vfx("rw_blood_mist_geyser", tx, ty - 4.0, 0.90, Color.WHITE)
+		"graviton_mecha":
+			_spawn_vfx("rw_graviton_pulse_beam", (ux + tx) * 0.5, (uhy + thy) * 0.5, 0.94, Color.WHITE, face_neg)
+			_spawn_vfx("rw_gravity_slam_crater", tx, ty - 2.0, 0.92, Color.WHITE)
+			_spawn_vfx("rw_gravity_distortion_burst", tx, thy, 0.90, Color.WHITE)
+		"plague_alchemist_monk":
+			_spawn_vfx("rw_corrosive_acid_wave", (ux + tx) * 0.5, (uhy + thy) * 0.5, 0.90, Color.WHITE, face_neg)
+			_spawn_vfx("rw_toxic_poison_puddle", tx, ty - 2.0, 0.92, Color.WHITE)
+			_spawn_vfx("rw_venom_chi_burst", tx, thy, 0.88, Color.WHITE)
+		"magma_obsidian_giant":
+			_spawn_vfx("rw_lava_spires", tx, ty - 6.0, 0.96, Color.WHITE, face_neg)
+			_spawn_vfx("rw_magma_shockwave_ring", ux, uy - 2.0, 0.96, Color.WHITE)
+			_spawn_vfx("rw_volcanic_ember_pillar", tx, thy - 8.0, 0.94, Color.WHITE)
+		"necro_bone_summoner":
+			_spawn_vfx("rw_bone_spike_sigil", tx, ty - 4.0, 0.92, Color.WHITE)
+			_spawn_vfx("rw_skeletal_claws", tx, thy, 0.88, Color.WHITE, face_neg)
+			_spawn_vfx("rw_phantom_skull_projectile", (ux + tx) * 0.5, (uhy + thy) * 0.5, 0.86, Color.WHITE, face_neg)
+		"wind_chakra_fighter":
+			_spawn_vfx("rw_chakra_vortex_aura", ux, uhy, 0.88, Color.WHITE)
+			_spawn_vfx("rw_swirling_gale_wave", (ux + tx) * 0.5, (uhy + thy) * 0.5, 0.92, Color.WHITE, face_neg)
+			_spawn_vfx("rw_wind_chakra_sphere", tx, thy, 0.90, Color.WHITE)
+		"lightning_chakra_swordsman":
+			_spawn_vfx("rw_dark_spirit_flame_wave", (ux + tx) * 0.5, (uhy + thy) * 0.5, 0.90, Color.WHITE, face_neg)
+			_spawn_vfx("rw_thunder_spirit_burst", tx, thy, 0.92, Color.WHITE)
+			_spawn_vfx("rw_lightning_thrust_lance", (ux + tx) * 0.5, (uhy + thy) * 0.5, 0.92, Color.WHITE, face_neg)
+
+
 func _spawn_projectile(x: float, y: float, vx: float, vy: float, attacker_side: int, target_side: int, dmg: float, clip: String, is_special: bool) -> void:
 	if _projectiles.is_empty():
 		return
 	var pd: Dictionary = _projectiles[_proj_cursor]
 	_proj_cursor = (_proj_cursor + 1) % _projectiles.size()
 	var psp: Sprite2D = pd["sprite"] as Sprite2D
+	if _rw_vfx_clips.is_empty() and _atlas != null:
+		_rw_vfx_clips = _atlas.get_reworked_vfx_meta().get("clips", {}) as Dictionary
+	var use_rw: bool = _rw_vfx_clips.has(clip)
 	if _v157_vfx_tex == null and _atlas != null:
 		_v157_vfx_tex = _atlas.get_v157_vfx_tex()
 		_v157_vfx_clips = _atlas.get_v157_vfx_meta().get("clips", {}) as Dictionary
-	var use_v157: bool = (_v157_vfx_tex != null and _v157_vfx_clips.has(clip))
+	var use_v157: bool = (not use_rw) and (_v157_vfx_tex != null and _v157_vfx_clips.has(clip))
 	if not _fast_forward:
-		if use_v157:
+		if use_rw and _atlas != null:
+			var crw: Dictionary = _rw_vfx_clips[clip] as Dictionary
+			var rw_ptex: Texture2D = _atlas.get_reworked_vfx_page_tex(int(crw.get("page", 0)))
+			if rw_ptex != null:
+				psp.texture = rw_ptex
+				psp.region_rect = Rect2(float(crw["x"]), float(crw["y"]), float(crw["cw"]), float(crw["ch"]))
+				psp.rotation = atan2(vy, vx)
+				psp.scale = Vector2(0.85, -0.85 if vx < 0.0 else 0.85)
+				psp.visible = true
+			else:
+				psp.visible = false
+		elif use_v157:
 			var c157: Dictionary = _v157_vfx_clips[clip] as Dictionary
 			psp.texture = _v157_vfx_tex
 			psp.region_rect = Rect2(float(c157["x"]), float(c157["y"]), float(c157["cw"]), float(c157["ch"]))
@@ -4838,6 +5019,7 @@ func _spawn_projectile(x: float, y: float, vx: float, vy: float, attacker_side: 
 	psp.position = Vector2(x, y)
 	pd["active"] = true
 	pd["clip"] = clip
+	pd["use_rw"] = use_rw
 	pd["use_v157"] = use_v157
 	pd["x"] = x
 	pd["y"] = y
@@ -4868,7 +5050,11 @@ func _step_projectiles(dt: float) -> void:
 		if not _fast_forward:
 			psp.position = Vector2(roundf(px), roundf(py))
 			var clip: String = str(pd["clip"])
-			if bool(pd["use_v157"]) and _v157_vfx_clips.has(clip):
+			if bool(pd.get("use_rw", false)) and _rw_vfx_clips.has(clip):
+				var crw: Dictionary = _rw_vfx_clips[clip] as Dictionary
+				var fi_rw: int = posmod(int(floor(float(pd["t"]) * float(crw.get("fps", 12.0)))), maxi(1, int(crw.get("frames", 1))))
+				psp.region_rect = Rect2(float(crw["x"]) + float(fi_rw) * float(crw["cw"]), float(crw["y"]), float(crw["cw"]), float(crw["ch"]))
+			elif bool(pd["use_v157"]) and _v157_vfx_clips.has(clip):
 				var c157: Dictionary = _v157_vfx_clips[clip] as Dictionary
 				var fi157: int = posmod(int(floor(float(pd["t"]) * float(c157.get("fps", 14.0)))), maxi(1, int(c157.get("frames", 1))))
 				psp.region_rect = Rect2(float(c157["x"]) + float(fi157) * float(c157["cw"]), float(c157["y"]), float(c157["cw"]), float(c157["ch"]))
@@ -5381,6 +5567,7 @@ func cleanup_arena() -> void:
 	_vfx_tex = null
 	_v157_vfx_tex = null
 	_v157_vfx_clips = {}
+	_rw_vfx_clips = {}
 	_manifest = {}
 	_match_data = {}
 	_summary = {}

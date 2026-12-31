@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://byq7wbg36tvo"
-path="res://.godot/imported/v164_world_npcs.png-7f1d3d086c75e4f3a8d0009962203134.ctex"
+uid="uid://bp7pcbbqhm4jr"
+path="res://.godot/imported/reworked_vfx_0.png-9eab4480e53af4e7b89a47190f387f78.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/world/v164_world_npcs.png"
-dest_files=["res://.godot/imported/v164_world_npcs.png-7f1d3d086c75e4f3a8d0009962203134.ctex"]
+source_file="res://assets/arena_kitbash/reworked_vfx_0.png"
+dest_files=["res://.godot/imported/reworked_vfx_0.png-9eab4480e53af4e7b89a47190f387f78.ctex"]
 
 [params]
 

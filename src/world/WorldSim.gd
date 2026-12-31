@@ -1643,7 +1643,6 @@ func _spawn_agent(kingdom_id: int, city_id: int, race: int, role: String, wpos: 
 		"flash": 0.0,
 	}
 	_init_agent_rpg_brain(a, traits, role, race, is_hero or is_king, is_captain, sp_id, aid)
-	a["npc_skin"] = _pick_npc_skin(role, voc, aid)
 	a["tactical_role"] = TacticalRoleSystem.resolve_world_role(a)
 	if not cult_stat_mods.is_empty():
 		var st_d: Dictionary = a["stats"] as Dictionary
@@ -1655,75 +1654,22 @@ func _spawn_agent(kingdom_id: int, city_id: int, race: int, role: String, wpos: 
 	return a
 
 
-func _pick_npc_skin(role: String, voc: String, aid: int) -> String:
-	if role == "wildlife" or role == "farm":
-		return ""
-	if role == "soldier" or role == "captain":
-		return "guard"
-	if role == "builder":
-		return "carpenter" if ((aid & 1) == 0) else "miner"
-	var vl: String = voc.to_lower()
-	if vl.contains("farm") or vl.contains("crop") or vl.contains("shepherd"):
-		return "farmer"
-	if vl.contains("fish") or vl.contains("sailor") or vl.contains("angler"):
-		return "fisher"
-	if vl.contains("smith") or vl.contains("forge") or vl.contains("armorer"):
-		return "blacksmith"
-	if vl.contains("bake"):
-		return "baker"
-	if vl.contains("cook") or vl.contains("chef") or vl.contains("butcher"):
-		return "cook"
-	if vl.contains("merch") or vl.contains("trad") or vl.contains("peddler"):
-		return "merchant"
-	if vl.contains("priest") or vl.contains("cleric") or vl.contains("monk"):
-		return "priest"
-	if vl.contains("herb") or vl.contains("apothec") or vl.contains("heal"):
-		return "herbalist"
-	if vl.contains("wood") or vl.contains("lumber") or vl.contains("logger"):
-		return "woodcutter"
-	if vl.contains("mill"):
-		return "miller"
-	if vl.contains("mine") or vl.contains("quarry"):
-		return "miner"
-	if vl.contains("inn") or vl.contains("tavern") or vl.contains("brew"):
-		return "innkeeper"
-	if vl.contains("bard") or vl.contains("mus"):
-		return "bard"
-	if vl.contains("scribe") or vl.contains("schol") or vl.contains("clerk"):
-		return "scribe"
-	if vl.contains("tailor") or vl.contains("weav") or vl.contains("cloth"):
-		return "tailor"
-	if vl.contains("bee"):
-		return "beekeeper"
-	if vl.contains("lamp"):
-		return "lamplighter"
-	if vl.contains("courier") or vl.contains("scout") or vl.contains("runner"):
-		return "courier"
-	const ROLES_20: Array[String] = [
-		"baker", "bard", "beekeeper", "blacksmith", "carpenter",
-		"cook", "courier", "farmer", "fisher", "guard",
-		"herbalist", "innkeeper", "lamplighter", "merchant", "miller",
-		"miner", "priest", "scribe", "tailor", "woodcutter",
-	]
-	return ROLES_20[posmod(aid * 13, ROLES_20.size())]
-
-
 func _assign_arena_fighter_id(doc_id: String, role: String, is_hero: bool, is_captain: bool, sp_id: String, aid: int, race: int) -> String:
 	var is_boss_sp: bool = (sp_id == "apex_alpha" or sp_id == "armored_ape")
 	var sig_pool: Array[String] = []
 	match posmod(race, 6):
 		Race.HUMANS:
-			sig_pool = ["sun_flagellant", "clockwork_arbalester", "crimson_duelist", "hero_knight_1", "fire_knight"]
+			sig_pool = ["imperial_war_general", "solar_valkyrie", "paladin", "defense_fortress", "buffer_brawler", "spearman_gladiator"]
 		Race.SYLVAN:
-			sig_pool = ["thorn_dryad", "stag_lancer", "leaf_ranger", "war_lion", "wind_hashashin"]
+			sig_pool = ["wind_chakra_fighter", "chrono_assassin", "healer_monk", "ice_fighter", "female_assassin", "shapeshifter"]
 		Race.ASHVEIL:
-			sig_pool = ["mirror_duelist", "lantern_chronomancer", "vamp_count", "vamp_reaver", "vamp_lord"]
+			sig_pool = ["blood_moon_samurai", "lightning_chakra_swordsman", "black_knight_samurai", "cursed_sorcerer_white", "fallen_valkyrie", "dark_elf_swordsman"]
 		Race.IRONKIN:
-			sig_pool = ["steam_bastion", "rune_sapper", "frost_jarl", "mecha_golem", "crystal_mauler"]
+			sig_pool = ["graviton_mecha", "mountain_stone_giant", "combat_mecha", "defense_fortress", "broadsword_juggernaut", "chain_fighter"]
 		Race.BLIGHT:
-			sig_pool = ["spore_alchemist", "carrion_matriarch", "plague_rat", "frost_slime", "magma_slime"]
+			sig_pool = ["necro_bone_summoner", "plague_alchemist_monk", "cursed_four_arms", "cursed_sorcerer_white", "fallen_valkyrie", "arcane_summoner"]
 		Race.ORCS:
-			sig_pool = ["dune_dervish", "frost_tusk_titan", "orc_grunt", "orc_berserker", "orc_warlord"]
+			sig_pool = ["magma_obsidian_giant", "valhalla_lightning", "broadsword_juggernaut", "dark_orc_brawler", "buffer_brawler", "demon_fighter"]
 	var r_bucket: int = posmod(aid * 17 + race * 7, 100)
 	if role == "king":
 		if r_bucket < 50 and not sig_pool.is_empty():
@@ -1952,10 +1898,9 @@ func _ensure_agent_brain_fields(ad: Dictionary) -> void:
 			ad["cultural_trait"] = {"id": str(ct_b["id"]), "label": str(ct_b["label"])}
 		else:
 			ad["cultural_trait"] = {}
-	if not ad.has("arena_fighter_id") or str(ad.get("arena_fighter_id", "")).is_empty():
+	var cur_afid: String = str(ad.get("arena_fighter_id", ""))
+	if cur_afid.is_empty() or not GameProportions.FIGHTER_TRUE_BOUNDS.has(cur_afid):
 		ad["arena_fighter_id"] = _assign_arena_fighter_id(doc_b, role, is_hero, is_cap, sp_id, aid, race)
-	if not ad.has("npc_skin") or str(ad.get("npc_skin", "")).is_empty():
-		ad["npc_skin"] = _pick_npc_skin(role, str(ad.get("vocation", "")), aid)
 	if not ad.has("tactical_role") or str(ad.get("tactical_role", "")).is_empty():
 		ad["tactical_role"] = TacticalRoleSystem.resolve_world_role(ad)
 	if not ad.has("quirk_id"):
@@ -5471,7 +5416,7 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 					if int(lo_d["kingdom_id"]) == my_kid:
 						local_allies += 1
 						var lo_tr: Array = lo_d.get("traits", []) as Array
-						if (lo_tr.has("HEALER") or str(lo_d.get("arena_fighter_id", "")) == "thorn_dryad") and near_healer_pos.x < 0.0:
+						if (lo_tr.has("HEALER") or str(lo_d.get("quirk_id", "")) == "hibernation_bloom") and near_healer_pos.x < 0.0:
 							near_healer_pos = lo_d["pos"] as Vector2
 					elif _are_agents_hostile(my_kid, my_race, my_species, lo_d):
 						local_hostiles += 1
@@ -5521,7 +5466,7 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 					aggro_r2 = 150.0 * 150.0
 				var my_doc_id: String = str(a.get("doctrine_id", ""))
 				var is_assassin_like: bool = (my_doc_id == "shadow_guild" or wpn_id == "dagger" or wpn_range > 55.0)
-				var is_protector_like: bool = (my_doc_id == "iron_bulwark" or role == "captain" or str(a.get("arena_fighter_id", "")) == "steam_bastion")
+				var is_protector_like: bool = (my_doc_id == "iron_bulwark" or role == "captain" or str(a.get("quirk_id", "")) == "gravity_magnet")
 				var my_cap_p: Vector2 = capital_pos_map.get(my_kid, pos) as Vector2 if my_kid >= 0 else pos
 				var best_score: float = -1000000.0
 				var cx: int = clampi(int(pos.x / HASH_CELL_PX), 0, HASH_W - 1)
@@ -5550,7 +5495,7 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 									var o_hp_r: float = float(other["hp"]) / maxf(float(other["max_hp"]), 1.0)
 									if is_assassin_like and o_hp_r < 0.45:
 										score += 2400.0
-									if is_assassin_like and ((other.get("traits", []) as Array).has("HEALER") or str(other.get("arena_fighter_id", "")) == "thorn_dryad"):
+									if is_assassin_like and ((other.get("traits", []) as Array).has("HEALER") or str(other.get("quirk_id", "")) == "hibernation_bloom"):
 										score += 2000.0
 									if is_protector_like and my_kid >= 0 and o_pos.distance_squared_to(my_cap_p) <= 140.0 * 140.0:
 										score += 2600.0

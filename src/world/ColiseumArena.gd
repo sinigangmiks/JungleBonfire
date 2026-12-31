@@ -1022,6 +1022,7 @@ func _build_amphitheater_backdrop() -> void:
 		pole.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		pole.z_index = GameProportions.Z_PARAPET + 1
 		pole.z_as_relative = false
+		pole.visible = false
 		_backdrop_layer.add_child(pole)
 
 		var finial := Polygon2D.new()
@@ -1030,6 +1031,7 @@ func _build_amphitheater_backdrop() -> void:
 		finial.color = Color(0.95, 0.82, 0.42)
 		finial.z_index = GameProportions.Z_PARAPET + 2
 		finial.z_as_relative = false
+		finial.visible = false
 		_backdrop_layer.add_child(finial)
 
 		var gflag := Sprite2D.new()
@@ -1170,15 +1172,15 @@ func _build_amphitheater_backdrop() -> void:
 		_backdrop_layer.add_child(halo_sp)
 
 		var fsp := Sprite2D.new()
-		fsp.position = Vector2(br_x, br_y - 33.0)
-		fsp.scale = Vector2(1.08, 1.08)
+		fsp.position = Vector2(br_x, br_y - 38.5)
+		fsp.scale = Vector2(1.32, 1.35)
 		fsp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		fsp.region_enabled = true
 		fsp.z_index = GameProportions.Z_PARAPET + 2
 		fsp.z_as_relative = false
 		fsp.visible = false
 		_backdrop_layer.add_child(fsp)
-		_brazier_sprites.append({"sprite": fsp, "halo_sp": halo_sp, "phase": float(bi) * 1.4, "clip": "brazier_fire_1" if (bi % 2 == 0) else "brazier_fire_2"})
+		_brazier_sprites.append({"sprite": fsp, "halo_sp": halo_sp, "phase": float(bi) * 1.4, "clip": "brazier_fire_2"})
 
 
 func _build_oval_pit_floor() -> void:
@@ -1408,7 +1410,7 @@ func _apply_stage_atlas() -> void:
 			var gk: String = str(gf["clip"])
 			if bp_rects.has(gk) and bp_clips.has(gk):
 				gsp.texture = _banners_tex
-				gsp.visible = true
+				gsp.visible = false
 	_stage_atlas_bound = (v160_bg != null or v161_bowl != null or _vfx_tex != null)
 
 

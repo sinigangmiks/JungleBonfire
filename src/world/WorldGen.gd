@@ -2976,7 +2976,7 @@ func _cache_biome_swatch_bytes() -> void:
 		"sand_fine", "sand_dune", "sand_terra", "dirt_loam", "dirt_peat",
 		"stone_granite", "ground_grass_tex",
 		"v9_tundra", "v9_savanna", "v9_badlands", "v9_blossom",
-		"v9_oasis_grass", "v9_volcanic_ash", "v9_lava",
+		"v9_oasis_grass", "v9_volcanic_ash", "v9_lava", "v162_snow_rock",
 		"v11_farm_soil", "v11_farm_wheat", "v11_farm_greens",
 	]:
 		var im: Image = _atlas.get_biome_tex_image(key)
@@ -3201,17 +3201,19 @@ func _get_biome_tex_spec(b: int, cd: int, h: int) -> Array:
 func _pick_biome_tex_key(b: int, cd: int, h: int) -> String:
 	match b:
 		Biome.GRASSLAND:
-			return "grass_a" if (h & 3) == 0 else ("grass_b" if (h & 3) == 1 else "ground_grass_tex")
+			return "grass_a" if (h == 0) else ("grass_b" if (h == 1) else "ground_grass_tex")
 		Biome.RAINFOREST:
 			return "forest"
 		Biome.SAND_BEACH:
 			return "sand_fine" if cd <= 10 else "sand_dune"
 		Biome.DESERT:
-			return "desert" if (h & 1) == 0 else "sand_terra"
+			return "desert" if (h == 0) else "sand_terra"
 		Biome.HIGHLAND, Biome.MOUNTAIN:
 			return "stone_granite"
+		Biome.SNOW_PEAK:
+			return "v162_snow_rock"
 		Biome.ASH_SWAMP:
-			return "dirt_peat" if (h & 1) == 0 else "dirt_loam"
+			return "dirt_peat" if (h == 0) else "dirt_loam"
 		Biome.BLIGHT:
 			return "dirt_peat"
 		Biome.VOLCANO_LAVA:
@@ -3244,6 +3246,8 @@ func _pick_biome_tex_blend(b: int) -> float:
 			return 0.28
 		Biome.HIGHLAND:
 			return 0.24
+		Biome.SNOW_PEAK:
+			return 0.38
 		Biome.MOUNTAIN, Biome.ASH_SWAMP:
 			return 0.32
 		Biome.VOLCANO_LAVA:
@@ -3333,9 +3337,11 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 	var b_n_is_land: bool = (ty > 0 and b_n > Biome.RIVER and b_n != Biome.VOLCANO_LAVA)
 
 	var cd: int = coast_dist[idx]
-	var h: int = absi(tx * 374761393 + ty * 668265263 + world_seed)
-
-	var tkey: String = _pick_biome_tex_key(b, cd, h)
+	# Anti-checkerboard smooth low-frequency macro noise swatch selector (eliminates 1x1 & 2x2 tile blocks)
+	var sw_n: float = _n_macro.get_noise_2d(float(tx) * 0.14 + 41.0, float(ty) * 0.14 - 23.0) if _n_macro != null else 0.0
+	var h_sw: int = 0 if sw_n < 0.0 else (1 if sw_n < 0.26 else 2)
+	var h: int = absi(((tx >> 1) * 374761393) ^ ((ty >> 1) * 668265263) ^ world_seed)
+	var tkey: String = _pick_biome_tex_key(b, cd, h_sw)
 	var tblend: float = _pick_biome_tex_blend(b)
 	var has_btex: bool = (not tkey.is_empty()) and _btex_bytes.has(tkey)
 	var tbytes: PackedByteArray = _btex_bytes[tkey] if has_btex else PackedByteArray()
@@ -3736,7 +3742,8 @@ func _compute_shaded_tile_color(b: int, e: float, x: int, y: int, idx: int) -> C
 	col.g = clampf(col.g + shade, 0.0, 1.0)
 	col.b = clampf(col.b + shade, 0.0, 1.0)
 	if b == Biome.SNOW_PEAK and e_nw > e + 0.004:
-		col = col.lerp(Color(0.561, 0.663, 0.784), 0.50)
+		var snow_sh: float = clampf((e_nw - e) * 42.0, 0.0, 0.40)
+		col = col.lerp(Color(0.561, 0.663, 0.784), snow_sh)
 	var near_riv: bool = (x > 0 and biomes[idx - 1] == Biome.RIVER) or (x < map_w - 1 and biomes[idx + 1] == Biome.RIVER) or (y > 0 and biomes[idx - map_w] == Biome.RIVER) or (y < map_h - 1 and biomes[idx + map_w] == Biome.RIVER)
 	if near_riv:
 		col = col.lerp(Color(0.18, 0.22, 0.14), 0.26)

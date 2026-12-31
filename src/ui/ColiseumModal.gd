@@ -1423,7 +1423,7 @@ func _build_arena_view() -> void:
 	pwr_row.add_child(_bless_btn)
 
 	_bolt_btn = _make_btn("Bolt", 92.0, 46.0, false, UITheme.MIN_BUTTON_FONT)
-	_bolt_btn.icon = PixelTheme.get_hud_icon("sky")
+	_bolt_btn.icon = PixelTheme.get_hud_icon("action")
 	_bolt_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_bolt_btn.pressed.connect(_on_intervention_pressed.bind("lightning"))
 	pwr_row.add_child(_bolt_btn)
@@ -1435,7 +1435,7 @@ func _build_arena_view() -> void:
 	pwr_row.add_child(_lava_btn)
 
 	_beast_btn = _make_btn("Beast", 104.0, 46.0, false, UITheme.MIN_BUTTON_FONT)
-	_beast_btn.icon = PixelTheme.get_hud_icon("chaos")
+	_beast_btn.icon = PixelTheme.get_hud_icon("beast")
 	_beast_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_beast_btn.pressed.connect(_on_intervention_pressed.bind("unleash_beast"))
 	pwr_row.add_child(_beast_btn)

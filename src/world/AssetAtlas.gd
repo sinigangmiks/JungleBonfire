@@ -338,6 +338,7 @@ const BIOME_TEX_FILES := {
 	"v9_oasis_grass": "tiles/biomes/v9_oasis_grass.png",
 	"v9_volcanic_ash": "tiles/biomes/v9_volcanic_ash.png",
 	"v9_lava": "tiles/biomes/v9_lava.png",
+	"v162_snow_rock": "tiles/biomes/v162_snow_rock.png",
 	"v11_farm_soil": "tiles/biomes/v11_farm_soil.png",
 	"v11_farm_wheat": "tiles/biomes/v11_farm_wheat.png",
 	"v11_farm_greens": "tiles/biomes/v11_farm_greens.png",
@@ -1153,26 +1154,60 @@ func get_banner_tex(kid: int, col: Color) -> ImageTexture:
 	if _banner_cache.size() >= 128:
 		var oldest_k: Variant = _banner_cache.keys()[0]
 		_banner_cache.erase(oldest_k)
-	var im := Image.create(10, 16, false, Image.FORMAT_RGBA8)
+	# Crisp 24x28 medieval pleated gonfalon banner with burnished-gold crossbar & umber outline
+	var im := Image.create(24, 28, false, Image.FORMAT_RGBA8)
 	im.fill(Color(0, 0, 0, 0))
-	for y in range(2, 15):
-		im.set_pixel(1, y, Color(0.54, 0.36, 0.18))
-	im.set_pixel(1, 1, Color(1.0, 0.86, 0.30))
-	var pat: int = posmod(kid, 3)
-	var accent: Color = col.lightened(0.45)
-	for y in range(2, 8):
-		for x in range(2, 9):
-			if x == 8 and (y == 4 or y == 5):
+	var umber := Color(0.141, 0.102, 0.075, 1.0)
+	var gold := Color(0.902, 0.745, 0.416, 1.0)
+	var bronze := Color(0.553, 0.427, 0.247, 1.0)
+	var iron := Color(0.28, 0.26, 0.25, 1.0)
+	# Wrought-iron crossbar + gold end finials
+	for x in range(3, 21):
+		im.set_pixel(x, 3, iron.lightened(0.15))
+		im.set_pixel(x, 4, iron)
+	im.set_pixel(2, 3, gold); im.set_pixel(2, 4, bronze)
+	im.set_pixel(21, 3, gold); im.set_pixel(21, 4, bronze)
+	# Gold hanging ring straps
+	for sx in [6, 17]:
+		im.set_pixel(sx, 2, bronze)
+		im.set_pixel(sx, 5, gold)
+	# Pleated swallowtail cloth body
+	var pat: int = posmod(kid, 4)
+	var accent: Color = col.lerp(gold, 0.65)
+	var dark_c: Color = col.darkened(0.32)
+	var hi_c: Color = col.lightened(0.18)
+	for y in range(5, 25):
+		var notch_cut: int = maxi(0, (y - 18) * 1) if y >= 19 else 0
+		for x in range(5, 19):
+			if absf(float(x) - 11.5) < float(notch_cut):
 				continue
-			var c: Color = col
-			if pat == 0 and y == 4:
-				c = accent
-			elif pat == 1 and x == 5:
-				c = accent
-			elif pat == 2 and ((x + y) % 3 == 0):
-				c = col.darkened(0.25)
+			# Vertical pleat shading
+			var pleat: float = sin(float(x - 5) * 1.05)
+			var c: Color = hi_c if pleat > 0.45 else (dark_c if pleat < -0.45 else col)
+			# Burnished gold border along edges & swallowtail notch
+			var is_border: bool = (x == 5 or x == 18 or y == 5)
+			if y >= 18 and absf(absf(float(x) - 11.5) - float(maxi(0, y - 18))) <= 1.1:
+				is_border = true
+			if is_border:
+				c = gold if pleat >= 0.0 else bronze
+			else:
+				# Crisp heraldic device centered cleanly inside the gonfalon
+				var dx: float = absf(float(x) - 11.5)
+				var dy: float = absf(float(y) - 12.5)
+				if pat == 0 and dx + dy <= 2.8:
+					c = accent
+				elif pat == 1 and (dx <= 1.0 and dy <= 3.6 or dy <= 1.0 and dx <= 3.2):
+					c = accent
+				elif pat == 2 and dy <= 1.1:
+					c = accent
+				elif pat == 3 and dx <= 1.3 and y >= 7 and y <= 17:
+					c = accent
 			im.set_pixel(x, y, c)
-	var tex: ImageTexture = ImageTexture.create_from_image(_outline_img(im, Color(0.06, 0.05, 0.08, 1.0)))
+	# Tiny burnished-gold bottom tassels
+	for tx in [5, 18]:
+		im.set_pixel(tx, 25, bronze)
+		im.set_pixel(tx, 26, gold)
+	var tex: ImageTexture = ImageTexture.create_from_image(_outline_img(im, umber))
 	_banner_cache[kid] = {"col": col, "tex": tex}
 	return tex
 
@@ -1733,10 +1768,14 @@ func get_v1531_stage_rect(key: String) -> Rect2:
 
 
 func get_v1531_crowd_tex() -> Texture2D:
+	if _v1531_crowd_tex == null:
+		_load_v1531_atlases()
 	return _v1531_crowd_tex
 
 
 func get_v1531_crowd_meta() -> Dictionary:
+	if _v1531_crowd_meta.is_empty():
+		_load_v1531_atlases()
 	return _v1531_crowd_meta
 
 
@@ -1789,7 +1828,7 @@ func get_archetype_icon(arch_id: String) -> Texture2D:
 		"cleric_knight", "support_mage":
 			icon_key = "large_full_flask"
 		"shadow_lurker", "tiny_swarman":
-			icon_key = "scissors"
+			return PixelTheme.get_hud_icon("dagger")
 		"warden":
 			icon_key = "wooden_shield"
 		"tank_mage":

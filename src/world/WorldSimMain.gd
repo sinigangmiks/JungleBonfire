@@ -1230,6 +1230,7 @@ func _set_ctrl_rect(ctrl: Control, x: float, y: float, w: float, h: float) -> vo
 	ctrl.position = Vector2(x, y)
 	ctrl.size = Vector2(w, h)
 	var pid_k: int = ctrl.get_instance_id()
+	_panel_rest_pos[pid_k] = Vector2(x, y)
 	if _panel_tweens.has(pid_k):
 		var old_tw: Tween = _panel_tweens[pid_k] as Tween
 		if old_tw != null and is_instance_valid(old_tw):
@@ -1409,9 +1410,10 @@ func _apply_safe_area() -> void:
 	_set_ctrl_rect(_menu_panel, roundf(avail_cx - mp_w * 0.5), mp_y, mp_w, mp_h)
 	if _saves_panel != null:
 		var sp_w: float = minf(560.0, avail_right - avail_left)
-		var sp_h: float = minf(446.0, avail_h)
-		var sp_y: float = maxf(dr_top, roundf(dr_top + (avail_h - sp_h) * 0.5))
+		var sp_h: float = minf(478.0, minf(avail_h, mp_max_h))
+		var sp_y: float = maxf(dr_top, roundf(dr_top + (mp_max_h - sp_h) * 0.5))
 		_set_ctrl_rect(_saves_panel, roundf(avail_cx - sp_w * 0.5), sp_y, sp_w, sp_h)
+		_saves_panel.set_deferred("size", Vector2(sp_w, sp_h))
 	if _confirm_modal != null:
 		var cm_w: float = minf(440.0, maxf(280.0, avail_right - avail_left - 24.0))
 		var cm_h: float = minf(196.0, maxf(160.0, avail_h - 16.0))
@@ -1801,6 +1803,7 @@ func _open_saves_modal(overwrite_mode: bool) -> void:
 	_saves_overwrite_mode = overwrite_mode
 	_close_all_drawers(_saves_panel)
 	_refresh_saves_panel()
+	_apply_safe_area()
 	_show_panel_animated(_saves_panel, Vector2(0.0, 14.0))
 
 
@@ -2755,6 +2758,7 @@ func _build_studio_overlays() -> void:
 	_saves_panel = PanelContainer.new()
 	_saves_panel.name = "SavesPanel"
 	_saves_panel.visible = false
+	_saves_panel.clip_contents = true
 	_saves_panel.anchor_left = 0.5
 	_saves_panel.anchor_top = 0.5
 	_saves_panel.anchor_right = 0.5
@@ -2766,12 +2770,16 @@ func _build_studio_overlays() -> void:
 	_saves_panel.add_theme_stylebox_override("panel", UITheme.make_obsidian_panel(0.0))
 
 	var sm := MarginContainer.new()
-	sm.add_theme_constant_override("margin_left", 18)
-	sm.add_theme_constant_override("margin_top", 14)
-	sm.add_theme_constant_override("margin_right", 18)
-	sm.add_theme_constant_override("margin_bottom", 14)
+	sm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sm.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sm.add_theme_constant_override("margin_left", 16)
+	sm.add_theme_constant_override("margin_top", 10)
+	sm.add_theme_constant_override("margin_right", 16)
+	sm.add_theme_constant_override("margin_bottom", 10)
 	var sv := VBoxContainer.new()
-	sv.add_theme_constant_override("separation", 8)
+	sv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sv.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sv.add_theme_constant_override("separation", 6)
 	var stitle := Label.new()
 	stitle.text = "REALMS & SAVES"
 	stitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -2782,6 +2790,7 @@ func _build_studio_overlays() -> void:
 	_saves_title_lbl = stitle
 
 	_saves_hint_lbl = Label.new()
+	_saves_hint_lbl.custom_minimum_size = Vector2(380.0, 0.0)
 	_saves_hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_saves_hint_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_saves_hint_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
@@ -2791,6 +2800,8 @@ func _build_studio_overlays() -> void:
 
 	_saves_scroll = ScrollContainer.new()
 	_saves_scroll.name = "SavesScroll"
+	_saves_scroll.custom_minimum_size = Vector2(0.0, 120.0)
+	_saves_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_saves_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_saves_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_saves_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
@@ -3464,6 +3475,8 @@ func _open_coliseum_for(kid: int, agent_id: int = -1) -> void:
 
 func _on_coliseum_opened() -> void:
 	_coliseum_open = true
+	if _splash != null and _splash.visible:
+		_splash.visible = false
 	_pending_coliseum_toast = ""
 	_disarm_power()
 	_cancel_divine_grasp()
@@ -3864,7 +3877,7 @@ func _refresh_saves_panel() -> void:
 		var is_act: bool = (sid == act_sid and _has_loaded_world)
 		var card: PanelContainer = slot["card"] as PanelContainer
 		if card != null:
-			card.add_theme_stylebox_override("panel", UITheme.make_slice_box("panel_compact", 10.0, 8.0) if is_act else UITheme.make_card_box(10.0))
+			card.add_theme_stylebox_override("panel", UITheme.make_slice_box("panel_compact", 10.0, 6.0) if is_act else UITheme.make_card_box(6.0))
 		var name_l: Label = slot["name_l"] as Label
 		var rname: String = str(info.get("realm_name", str(slot["label"]))) if exists else str(slot["label"])
 		name_l.text = ("%s (Active)" % rname) if is_act else rname

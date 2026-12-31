@@ -113,6 +113,8 @@ const V14_ICON_MAP: Dictionary = {
 	"weather_cloudy": "ic_sky.png",
 	"weather_overcast": "ic_sky.png",
 	"weather_drought": "ic_flame.png",
+	"beast": "ic_beast.png",
+	"dagger": "ic_dagger.png",
 }
 
 const FALLBACK_ICON_MAP: Dictionary = {

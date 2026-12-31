@@ -1,6 +1,6 @@
 extends SceneTree
 
-## Living Realms v16.1.0 — Headless Smoke Test.
+## Living Realms v16.2.0 — Headless Smoke Test.
 ## Validates version constants, export_presets.cfg & project.godot guardrails, curated
 ## assets/fonts & assets/audio manifests, AudioSystem lifecycle/cooldowns/throttling,
 ## rectangular 2:1 WorldGen Compact/Standard/Grand presets, RealmWorldSim step_budgeted()
@@ -1021,7 +1021,7 @@ func _verify_standalone_splash() -> void:
 
 
 func _run_all() -> void:
-	print("=== Living Realms v16.1.0 Headless Smoke Test ===")
+	print("=== Living Realms v16.2.0 Headless Smoke Test ===")
 
 	# 1. Version & save schema constants
 	var app_ver_var: Variant = _read_script_const("res://src/autoload/GameConstants.gd", "GameConstants", "APP_VERSION")
@@ -1030,8 +1030,8 @@ func _run_all() -> void:
 	var app_ver: String = str(app_ver_var) if app_ver_var != null else ""
 	var app_code: int = int(app_code_var) if app_code_var != null else -1
 	var save_schema: int = int(schema_var) if schema_var != null else -1
-	_check(app_ver == "16.1.0", "GameConstants.APP_VERSION == 16.1.0", "got '%s'" % app_ver)
-	_check(app_code == 160100, "GameConstants.APP_VERSION_CODE == 160100", "got %d" % app_code)
+	_check(app_ver == "16.2.0", "GameConstants.APP_VERSION == 16.2.0", "got '%s'" % app_ver)
+	_check(app_code == 160200, "GameConstants.APP_VERSION_CODE == 160200", "got %d" % app_code)
 	_check(save_schema == 7, "SaveManager.SAVE_SCHEMA_VERSION == 7", "got %d" % save_schema)
 
 	# 1b. v15.2.0 Fonts, Audio assets & AudioSystem lifecycle
@@ -1462,7 +1462,7 @@ func _run_all() -> void:
 	var pg_text: String = pg_file.get_as_text() if pg_file != null else ""
 	if pg_file != null:
 		pg_file.close()
-	_check(pg_text.contains('config/version="16.1.0"'), 'project.godot preserves config/version="16.1.0"')
+	_check(pg_text.contains('config/version="16.2.0"'), 'project.godot preserves config/version="16.2.0"')
 	_check(not pg_text.contains("addons/godot_antigravity_mcp"), "project.godot omits untracked addons/godot_antigravity_mcp entries")
 	_check(pg_text.contains("boot_splash/stretch_mode=4"), "project.godot preserves boot_splash/stretch_mode=4")
 	_check(not pg_text.contains("boot_splash/fullsize"), "project.godot omits boot_splash/fullsize")
@@ -1476,8 +1476,8 @@ func _run_all() -> void:
 	var ep_text: String = ep_file.get_as_text() if ep_file != null else ""
 	if ep_file != null:
 		ep_file.close()
-	_check(ep_text.contains('version/name="16.1.0"'), 'export_presets.cfg has version/name="16.1.0"')
-	_check(ep_text.contains("version/code=160100"), "export_presets.cfg has version/code=160100")
+	_check(ep_text.contains('version/name="16.2.0"'), 'export_presets.cfg has version/name="16.2.0"')
+	_check(ep_text.contains("version/code=160200"), "export_presets.cfg has version/code=160200")
 	_check(ep_text.contains('exclude_filter="addons/*'), 'export_presets.cfg exclude_filter includes "addons/*"')
 	_check(ep_text.contains('include_filter="*.json"'), 'export_presets.cfg has include_filter="*.json"')
 
@@ -4058,6 +4058,22 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 		var top_center_approx := Rect2(508.0, 8.0, 264.0, 44.0)
 		var ub_rect := Rect2(ub161.position, ub161.size) if ub161 != null else Rect2()
 		_check(ub161 != null and not ub_rect.intersects(top_center_approx), "v16.1.0 DebugHUD unclean banner never overlaps TopCenterPill", "ub=%s" % str(ub_rect))
+
+	# --- v16.2.0 Anchor-Driven Nano Banana Visual Overhaul checks ---
+	var ic_beast: Texture2D = PixelTheme.get_hud_icon("beast")
+	var ic_dagger: Texture2D = PixelTheme.get_hud_icon("dagger")
+	var ic_action: Texture2D = PixelTheme.get_hud_icon("action")
+	var ic_flame: Texture2D = PixelTheme.get_hud_icon("flame")
+	_check(ic_beast != null and ic_dagger != null and ic_action != null and ic_flame != null, "v16.2.0 PixelTheme loads forged-gold beast/dagger/action/flame icons")
+	_check(ic_beast != ic_flame and ic_action != PixelTheme.get_hud_icon("sky"), "v16.2.0 Bolt/Lava/Beast icons are visually distinct assets")
+	var sr_im: Image = v16_sim.atlas.get_biome_tex_image("v162_snow_rock")
+	_check(sr_im != null and not sr_im.is_empty(), "v16.2.0 AssetAtlas loads seamless v162_snow_rock biome swatch")
+	var lazy_at := AssetAtlas.new()
+	var lazy_crowd: Texture2D = lazy_at.get_v1531_crowd_tex()
+	_check(lazy_crowd != null and not lazy_at.get_v1531_crowd_meta().is_empty(), "v16.2.0 AssetAtlas lazy-loads crowd atlas without bake_all()")
+	var ban_tex: Texture2D = lazy_at.get_banner_tex(1, Color(0.75, 0.25, 0.22))
+	_check(ban_tex != null and ban_tex.get_width() == 24 and ban_tex.get_height() == 28, "v16.2.0 AssetAtlas renders 24x28 pleated gonfalon banner")
+	_check(v16_sim.atlas.get_archetype_icon("shadow_lurker") == ic_dagger, "v16.2.0 shadow_lurker uses dagger icon instead of scissors")
 
 	v16_sim.release_world_memory()
 	await process_frame

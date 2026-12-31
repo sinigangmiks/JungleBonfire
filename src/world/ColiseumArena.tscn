@@ -32,8 +32,8 @@ texture_filter = 1
 [node name="ArenaCamera" type="Camera2D" parent="."]
 position = Vector2(320, 180)
 position_smoothing_enabled = false
-limit_left = -120
-limit_top = -80
-limit_right = 760
-limit_bottom = 440
+limit_left = -60
+limit_top = -30
+limit_right = 700
+limit_bottom = 376
 limit_smoothed = false

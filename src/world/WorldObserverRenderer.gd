@@ -455,22 +455,22 @@ func _init_label_styles() -> void:
 	_body_font = PixelTheme.get_body_font()
 
 	_cap_ribbon_sb = StyleBoxFlat.new()
-	_cap_ribbon_sb.bg_color = Color(0.06, 0.06, 0.10, 0.84)
-	_cap_ribbon_sb.border_color = Color(0.84, 0.66, 0.28, 0.90)
+	_cap_ribbon_sb.bg_color = Color(0.082, 0.068, 0.058, 0.88)
+	_cap_ribbon_sb.border_color = Color(0.84, 0.66, 0.30, 0.94)
 	_cap_ribbon_sb.set_border_width_all(1)
 	_cap_ribbon_sb.set_corner_radius_all(4)
-	_cap_ribbon_sb.content_margin_left = 7.0
-	_cap_ribbon_sb.content_margin_right = 7.0
+	_cap_ribbon_sb.content_margin_left = 8.0
+	_cap_ribbon_sb.content_margin_right = 8.0
 	_cap_ribbon_sb.content_margin_top = 2.0
 	_cap_ribbon_sb.content_margin_bottom = 2.0
 
 	_town_ribbon_sb = StyleBoxFlat.new()
-	_town_ribbon_sb.bg_color = Color(0.05, 0.06, 0.09, 0.72)
-	_town_ribbon_sb.border_color = Color(0.56, 0.46, 0.28, 0.68)
+	_town_ribbon_sb.bg_color = Color(0.082, 0.068, 0.058, 0.78)
+	_town_ribbon_sb.border_color = Color(0.72, 0.56, 0.30, 0.74)
 	_town_ribbon_sb.set_border_width_all(1)
 	_town_ribbon_sb.set_corner_radius_all(3)
-	_town_ribbon_sb.content_margin_left = 5.0
-	_town_ribbon_sb.content_margin_right = 5.0
+	_town_ribbon_sb.content_margin_left = 6.0
+	_town_ribbon_sb.content_margin_right = 6.0
 	_town_ribbon_sb.content_margin_top = 1.0
 	_town_ribbon_sb.content_margin_bottom = 1.0
 
@@ -3262,25 +3262,34 @@ func _rebuild_atlas_metadata(w: RealmWorldGen) -> void:
 func _update_atlas_labels(z: float, wa: float) -> void:
 	if _atlas_lbl_pool.is_empty():
 		return
+	# Smoothly fade regional empire titles out as close-up city nameplates take priority
+	var zoom_fade: float = clampf((1.22 - z) / 0.34, 0.0, 1.0)
+	var eff_wa: float = wa * zoom_fade
+	if eff_wa <= 0.04:
+		for hj in range(_atlas_lbl_pool.size()):
+			if _atlas_lbl_pool[hj].visible:
+				_atlas_lbl_pool[hj].visible = false
+		return
 	var eff_z: float = maxf(z, 0.08)
 	var inv_z: float = 1.0 / eff_z
 	var txt_sc: float = clampf(inv_z * 0.56, 0.62, 4.6)
 	var font_b: Font = _display_font_bold if _display_font_bold != null else _display_font
 	var placed: Array[Rect2] = []
-	var cr_pad: float = 10.0 * inv_z
+	var cr_pad: float = 12.0 * inv_z
 	for emp_c: Dictionary in _atlas_empires:
 		var cp: Vector2 = emp_c["cap_pos"] as Vector2
 		placed.append(Rect2(cp.x - cr_pad, cp.y - cr_pad, cr_pad * 2.0, cr_pad * 2.0))
-	# Exclude wonder diamonds and visible city nameplates so empire titles never collide
-	var w_pad: float = 12.0 * inv_z
+	# Exclude wonder diamonds and visible city nameplates (with generous margin) so empire titles never collide
+	var w_pad: float = 14.0 * inv_z
 	for wwp: Vector2 in _atlas_wonders:
 		placed.append(Rect2(wwp.x - w_pad, wwp.y - w_pad, w_pad * 2.0, w_pad * 2.0))
+	var city_pad: float = 8.0 * inv_z
 	for cl: Label in _city_label_pool:
 		if cl.visible:
 			var csz: Vector2 = cl.size * cl.scale
 			if csz.x < 1.0:
-				csz = Vector2(72.0 * cl.scale.x, 20.0 * cl.scale.y)
-			placed.append(Rect2(cl.position, csz))
+				csz = Vector2(78.0 * cl.scale.x, 22.0 * cl.scale.y)
+			placed.append(Rect2(cl.position, csz).grow(city_pad))
 
 	var lbl_idx: int = 0
 	var pad_h: float = 6.0 * inv_z
@@ -3318,7 +3327,7 @@ func _update_atlas_labels(z: float, wa: float) -> void:
 		if l.text != e_name:
 			l.text = e_name
 		var fg_c: Color = e_col.lightened(0.45)
-		fg_c.a = 0.94 * wa
+		fg_c.a = 0.94 * eff_wa
 		if _last_atlas_lbl_col.size() < _atlas_lbl_pool.size():
 			_last_atlas_lbl_col.resize(_atlas_lbl_pool.size())
 			for ci_a in range(_last_atlas_lbl_col.size()):
@@ -4637,6 +4646,7 @@ func _rebuild_landmark_spec_cache() -> void:
 			"sway_mode": sway_mode,
 			"sway_phase": sway_phase,
 			"use_diorama_fade": is_wonder or not anim_key.is_empty(),
+			"tint": Color(0.88, 0.85, 0.78) if kind == "mermaid_house" else Color(0.97, 0.94, 0.88),
 			"seed": i,
 		})
 
@@ -4694,7 +4704,8 @@ func _update_landmarks(vp: Rect2, _z: float, sh_idx: int, gl_idx: int) -> Vector
 		elif sway_m == 2:
 			lm_rot = sin(_anim_time * 3.8 + float(spec["sway_phase"])) * 0.055
 		var lm_alpha: float = _w_diorama if bool(spec["use_diorama_fade"]) else _w_trees
-		_apply_sp(_landmark_pool[idx], tex, lm_pos, Vector2(sc_f, sc_f), off, Color(1.0, 1.0, 1.0, lm_alpha), false, lm_rot)
+		var lm_tint: Color = spec.get("tint", Color.WHITE) as Color
+		_apply_sp(_landmark_pool[idx], tex, lm_pos, Vector2(sc_f, sc_f), off, Color(lm_tint.r, lm_tint.g, lm_tint.b, lm_alpha), false, lm_rot)
 		idx += 1
 		if sh_mm != null and sh_idx < _shadow_cap and bool(spec["has_shadow"]):
 			var sw: float = float(spec["sw"])
@@ -4905,8 +4916,8 @@ func _update_props(vp: Rect2, z: float) -> void:
 		var y0: int = clampi(t_min_raw.y - 1, 0, max_ty)
 		var x1: int = clampi(t_max_raw.x + 1, 0, max_tx)
 		var y1: int = clampi(t_max_raw.y + 1, 0, max_ty)
-		var tree_mod := Color(1.0, 1.0, 1.0, _w_trees)
-		var clutter_mod := Color(1.0, 1.0, 1.0, _w_critters)
+		var tree_mod := Color(0.96, 0.93, 0.86, _w_trees)
+		var clutter_mod := Color(0.97, 0.94, 0.88, _w_critters)
 		var pgrid: PackedByteArray = w_ref.prop_grid
 		var w_spd: float = 2.6 if _weather_state_cur == 2 else (2.1 if _weather_state_cur == 1 else (1.6 if _weather_state_cur == 4 else (0.85 if _weather_state_cur == 5 else 1.25)))
 		var w_amp: float = 0.072 if _weather_state_cur == 2 else (0.056 if _weather_state_cur == 1 else (0.036 if _weather_state_cur == 4 else (0.014 if _weather_state_cur == 5 else 0.026)))
@@ -5435,14 +5446,35 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int, gl_idx: int)
 			mm.set_instance_color(dot_idx, Color(dc.r, dc.g, dc.b, dc.a * _w_diorama))
 			dot_idx += 1
 
-	# Populate floating character nameplates pool
+	# Populate floating character nameplates pool with AABB collision rejection against city & sibling labels
+	var occupied_lbls: Array[Rect2] = []
+	for cl_occ: Label in _city_label_pool:
+		if cl_occ.visible:
+			var c_sz: Vector2 = cl_occ.size * cl_occ.scale
+			if c_sz.x < 1.0:
+				c_sz = Vector2(72.0 * cl_occ.scale.x, 18.0 * cl_occ.scale.y)
+			occupied_lbls.append(Rect2(cl_occ.position, c_sz).grow(3.0))
+	var al_sc: float = clampf(1.0 / maxf(_cur_zoom, 0.70), 0.46, 1.05)
 	if sel_drawn and lbl_idx < _agent_lbl_pool.size():
 		_apply_agent_lbl(lbl_idx, sel_lbl_txt, sel_lbl_col, sel_lbl_pos)
+		var sl: Label = _agent_lbl_pool[lbl_idx]
+		occupied_lbls.append(Rect2(sl.position, Vector2(maxf(48.0, _last_agent_lbl_w[lbl_idx]) * al_sc, 16.0 * al_sc)).grow(2.0))
 		lbl_idx += 1
 	for ci in range(_cand_txt.size()):
 		if lbl_idx >= _agent_lbl_pool.size():
 			break
+		var cand_w: float = maxf(40.0, float(_cand_txt[ci].length()) * 5.8 + 12.0) * al_sc
+		var cand_h: float = 16.0 * al_sc
+		var cand_r := Rect2(_cand_pos[ci].x - cand_w * 0.5, _cand_pos[ci].y, cand_w, cand_h)
+		var blocked: bool = false
+		for occ_r: Rect2 in occupied_lbls:
+			if cand_r.intersects(occ_r):
+				blocked = true
+				break
+		if blocked:
+			continue
 		_apply_agent_lbl(lbl_idx, _cand_txt[ci], _cand_col[ci], _cand_pos[ci])
+		occupied_lbls.append(cand_r.grow(2.0))
 		lbl_idx += 1
 	for li in range(lbl_idx, _agent_lbl_pool.size()):
 		if _agent_lbl_pool[li].visible:

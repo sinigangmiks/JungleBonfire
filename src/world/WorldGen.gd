@@ -2369,8 +2369,13 @@ func _place_landmarks(rng: RandomNumberGenerator) -> void:
 				landmarks.append({"kind": "shipwreck", "name": "Sunken Galleon", "tile": Vector2i(x, y), "owner": -1, "bonus": "Gold"})
 				placed_wrecks += 1
 			elif placed_mermaid < max_mermaid:
-				landmarks.append({"kind": "mermaid_house", "name": "Mermaid Shell Shrine", "tile": Vector2i(x, y), "owner": -1, "bonus": "Trade"})
-				placed_mermaid += 1
+				var m_water_clear: bool = (
+					is_water(x - 1, y) and is_water(x + 1, y)
+					and is_water(x, y - 1) and is_water(x, y + 1)
+				)
+				if m_water_clear:
+					landmarks.append({"kind": "mermaid_house", "name": "Mermaid Shell Shrine", "tile": Vector2i(x, y), "owner": -1, "bonus": "Trade"})
+					placed_mermaid += 1
 			elif placed_boats < max_boats:
 				var water_clear: bool = (
 					is_water(x - 1, y) and is_water(x + 1, y)
@@ -3370,12 +3375,14 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 		if b == Biome.SNOW_PEAK and b_s != Biome.SNOW_PEAK and b_s != Biome.VOLCANO_LAVA:
 			cliff_skirt_h = 3
 		elif b == Biome.MOUNTAIN and b_s != Biome.MOUNTAIN and b_s != Biome.SNOW_PEAK and b_s != Biome.VOLCANO_LAVA:
-			cliff_skirt_h = 5 if elev_drop_s > 0.032 else 4
+			cliff_skirt_h = 4 if elev_drop_s > 0.042 else 3
 		elif (b == Biome.HIGHLAND or b == Biome.BADLANDS or b == Biome.VOLCANIC_ASH) and (b_s != Biome.MOUNTAIN and b_s != Biome.SNOW_PEAK and b_s != Biome.HIGHLAND and b_s != Biome.BADLANDS and b_s != Biome.VOLCANIC_ASH and b_s != Biome.VOLCANO_LAVA):
-			cliff_skirt_h = 4 if (s_is_water or elev_drop_s > 0.028) else 3
-		if elev_drop_s > 0.024:
-			var e_sk: int = clampi(int(round(2.0 + (elev_drop_s - 0.024) * 58.0)), 2, 6)
-			if b == Biome.SAND_BEACH and s_is_water and elev_drop_s < 0.045:
+			cliff_skirt_h = 3 if (s_is_water or elev_drop_s > 0.036) else 2
+		# Quantized terrace escarpments only (eliminates raw zebra horizontal scanlines on continuous mountain slopes!)
+		var q_drop_s: bool = (elev_drop_s > 0.062) or (elev_drop_s > 0.042 and int(floor(e_cur * 10.0)) > int(floor(elevation[idx_s] * 10.0)))
+		if q_drop_s:
+			var e_sk: int = clampi(int(round(2.0 + (elev_drop_s - 0.038) * 48.0)), 2, 5)
+			if b == Biome.SAND_BEACH and s_is_water and elev_drop_s < 0.055:
 				e_sk = mini(e_sk, 2)
 			if e_sk > cliff_skirt_h:
 				cliff_skirt_h = e_sk
@@ -3392,12 +3399,13 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 		if b_n == Biome.SNOW_PEAK and b != Biome.SNOW_PEAK and b != Biome.VOLCANO_LAVA:
 			n_skirt_h = 3
 		elif b_n == Biome.MOUNTAIN and b != Biome.MOUNTAIN and b != Biome.SNOW_PEAK and b != Biome.VOLCANO_LAVA:
-			n_skirt_h = 5 if n_elev_drop > 0.032 else 4
+			n_skirt_h = 4 if n_elev_drop > 0.042 else 3
 		elif (b_n == Biome.HIGHLAND or b_n == Biome.BADLANDS or b_n == Biome.VOLCANIC_ASH) and (b != Biome.MOUNTAIN and b != Biome.SNOW_PEAK and b != Biome.HIGHLAND and b != Biome.BADLANDS and b != Biome.VOLCANIC_ASH and b != Biome.VOLCANO_LAVA):
-			n_skirt_h = 4 if (is_w or n_elev_drop > 0.028) else 3
-		if n_elev_drop > 0.024:
-			var ne_sk: int = clampi(int(round(2.0 + (n_elev_drop - 0.024) * 58.0)), 2, 6)
-			if b_n == Biome.SAND_BEACH and is_w and n_elev_drop < 0.045:
+			n_skirt_h = 3 if (is_w or n_elev_drop > 0.036) else 2
+		var q_drop_n: bool = (n_elev_drop > 0.062) or (n_elev_drop > 0.042 and int(floor(elevation[idx_n] * 10.0)) > int(floor(e_cur * 10.0)))
+		if q_drop_n:
+			var ne_sk: int = clampi(int(round(2.0 + (n_elev_drop - 0.038) * 48.0)), 2, 5)
+			if b_n == Biome.SAND_BEACH and is_w and n_elev_drop < 0.055:
 				ne_sk = mini(ne_sk, 2)
 			if ne_sk > n_skirt_h:
 				n_skirt_h = ne_sk
@@ -3539,32 +3547,54 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 			pg += grain * g_amp
 			pb += grain * g_amp
 
-			# Upper plateau NW sunlit rim highlights & east/west lateral cliff bevels
+			# Softened upper plateau NW sunlit rim highlights & east/west lateral bevels (zero harsh stripes)
 			if not is_w and b != Biome.VOLCANO_LAVA:
-				if elev_drop_n > 0.024 and py == 0:
-					pr = minf(1.0, pr * 1.11 + 0.025)
-					pg = minf(1.0, pg * 1.10 + 0.022)
-					pb = minf(1.0, pb * 1.07 + 0.015)
-				if elev_drop_w > 0.024 and px == 0:
-					pr = minf(1.0, pr * 1.08 + 0.018)
-					pg = minf(1.0, pg * 1.07 + 0.015)
-					pb = minf(1.0, pb * 1.05 + 0.010)
-				if elev_drop_e > 0.024 and px == TEX_SCALE - 1:
-					pr *= 0.74
-					pg *= 0.75
-					pb *= 0.81
-				elif w_elev_drop > 0.028 and px == 0:
-					pr *= 0.78
-					pg *= 0.79
-					pb *= 0.85
+				if elev_drop_n > 0.042 and py == 0:
+					pr = minf(1.0, pr * 1.05 + 0.012)
+					pg = minf(1.0, pg * 1.04 + 0.010)
+					pb = minf(1.0, pb * 1.02 + 0.006)
+				if elev_drop_w > 0.042 and px == 0:
+					pr = minf(1.0, pr * 1.04 + 0.010)
+					pg = minf(1.0, pg * 1.03 + 0.008)
+					pb = minf(1.0, pb * 1.02 + 0.004)
+				if elev_drop_e > 0.042 and px == TEX_SCALE - 1:
+					pr *= 0.82
+					pg *= 0.83
+					pb *= 0.87
+				elif w_elev_drop > 0.046 and px == 0:
+					pr *= 0.84
+					pg *= 0.85
+					pb *= 0.89
 
-			# Multi-pixel south-facing cliff face skirt + crisp upper plateau ledge lip
+			# Smooth 2-edge convex land-to-water corner rounding (softens raw 8px coastal staircases)
+			if not is_w and b != Biome.VOLCANO_LAVA:
+				var w_n: bool = (b_n == Biome.DEEP_OCEAN or b_n == Biome.SHALLOW_WATER or b_n == Biome.RIVER)
+				var w_w: bool = (b_w == Biome.DEEP_OCEAN or b_w == Biome.SHALLOW_WATER or b_w == Biome.RIVER)
+				var w_e: bool = (b_e == Biome.DEEP_OCEAN or b_e == Biome.SHALLOW_WATER or b_e == Biome.RIVER)
+				if px == 0 and py == 0 and w_n and w_w:
+					pr = pr * 0.45 + wr * 0.55
+					pg = pg * 0.45 + wg * 0.55
+					pb = pb * 0.45 + wb * 0.55
+				elif px == TEX_SCALE - 1 and py == 0 and w_n and w_e:
+					pr = pr * 0.45 + er * 0.55
+					pg = pg * 0.45 + eg * 0.55
+					pb = pb * 0.45 + eb_c * 0.55
+				elif px == 0 and py == TEX_SCALE - 1 and s_is_water and w_w:
+					pr = pr * 0.45 + wr * 0.55
+					pg = pg * 0.45 + wg * 0.55
+					pb = pb * 0.45 + wb * 0.55
+				elif px == TEX_SCALE - 1 and py == TEX_SCALE - 1 and s_is_water and w_e:
+					pr = pr * 0.45 + er * 0.55
+					pg = pg * 0.45 + eg * 0.55
+					pb = pb * 0.45 + eb_c * 0.55
+
+			# Multi-pixel south-facing cliff face skirt + soft upper plateau ledge lip
 			if cliff_skirt_h > 0:
 				if skirt_start_y > 0 and py == skirt_start_y - 1:
-					# Sunlit upper plateau ledge lip immediately above cliff drop
-					pr = minf(1.0, pr * 1.10 + 0.028)
-					pg = minf(1.0, pg * 1.09 + 0.024)
-					pb = minf(1.0, pb * 1.06 + 0.014)
+					# Gentle warm sunlit upper plateau ledge lip above cliff drop
+					pr = minf(1.0, pr * 1.04 + 0.010)
+					pg = minf(1.0, pg * 1.04 + 0.008)
+					pb = minf(1.0, pb * 1.02 + 0.004)
 				elif py >= skirt_start_y:
 					var face_row: int = py - skirt_start_y
 					var fissure: int = (wx_i * 3 + (py >> 1) + (h & 3)) & 3
@@ -3731,22 +3761,22 @@ func _biome_color(b: int, e: float, x: int, y: int, cd: int) -> Color:
 			return Color(0.155, 0.525, 0.655).lerp(Color(0.315, 0.765, 0.775), t)
 		Biome.SAND_BEACH:
 			if cd <= 1:
-				return Color(0.705, 0.590, 0.398).lerp(Color(0.785, 0.668, 0.455), t)
+				return Color(0.665, 0.565, 0.395).lerp(Color(0.755, 0.650, 0.460), t)
 			else:
-				return Color(0.845, 0.735, 0.505).lerp(Color(0.928, 0.848, 0.642), t)
+				return Color(0.795, 0.700, 0.495).lerp(Color(0.875, 0.798, 0.610), t)
 		Biome.GRASSLAND:
-			var g_base: Color = Color(0.242, 0.492, 0.212).lerp(Color(0.448, 0.668, 0.272), t)
-			if nm > 0.46 and n > 0.04:
-				g_base = g_base.lerp(Color(0.710, 0.722, 0.312), clampf((nm - 0.46) * 1.15, 0.0, 0.38))
+			var g_base: Color = Color(0.255, 0.445, 0.210).lerp(Color(0.415, 0.585, 0.268), t)
+			if nm > 0.44 and n > 0.02:
+				g_base = g_base.lerp(Color(0.648, 0.635, 0.312), clampf((nm - 0.44) * 1.05, 0.0, 0.34))
 			return g_base
 		Biome.RAINFOREST:
-			return Color(0.105, 0.325, 0.188).lerp(Color(0.195, 0.468, 0.228), t)
+			return Color(0.125, 0.295, 0.175).lerp(Color(0.210, 0.418, 0.220), t)
 		Biome.DESERT:
-			return Color(0.835, 0.642, 0.362).lerp(Color(0.922, 0.788, 0.502), t)
+			return Color(0.785, 0.618, 0.372).lerp(Color(0.865, 0.742, 0.495), t)
 		Biome.HIGHLAND:
-			return Color(0.335, 0.455, 0.285).lerp(Color(0.515, 0.522, 0.405), clampf((e - 0.63) * 8.5, 0.0, 1.0))
+			return Color(0.325, 0.405, 0.275).lerp(Color(0.495, 0.488, 0.398), clampf((e - 0.63) * 8.5, 0.0, 1.0))
 		Biome.MOUNTAIN:
-			return Color(0.355, 0.382, 0.448).lerp(Color(0.618, 0.648, 0.710), clampf((e - 0.74) * 9.5, 0.0, 1.0))
+			return Color(0.348, 0.365, 0.418).lerp(Color(0.578, 0.592, 0.638), clampf((e - 0.74) * 9.5, 0.0, 1.0))
 		Biome.SNOW_PEAK:
 			return Color(0.865, 0.912, 0.972).lerp(Color(0.978, 0.990, 1.000), t)
 		Biome.ASH_SWAMP:

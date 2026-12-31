@@ -83,7 +83,7 @@ void fragment() {
 	}
 
 	// Convex rounded corners
-	float corner_r = 0.44;
+	float corner_r = 0.48;
 	if (b_n > 0.5 && b_w > 0.5 && f.x < corner_r && f.y < corner_r) {
 		d = corner_r - length(vec2(corner_r - f.x, corner_r - f.y));
 	} else if (b_n > 0.5 && b_e > 0.5 && (1.0 - f.x) < corner_r && f.y < corner_r) {

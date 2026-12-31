@@ -1,13 +1,13 @@
 class_name UITheme
 extends RefCounted
 
-## Living Realms v15.8.0 — Unified Medieval 9-Slice Theme & Splash-Aligned Palette.
+## Living Realms v16.1.0 — Unified Royal Obsidian & Burnished Gold Theme.
 ## Single cached Theme shared by UITheme.build_shared_theme() and PixelTheme.build_atlas_theme()
-## so WorldSimMain, ColiseumModal, UpdateModal, and DebugHUD share identical 9-slice frames,
-## colors, icon sizing, and typography with zero per-frame allocations.
+## so WorldSimMain, ColiseumModal, UpdateModal, and DebugHUD share identical specular 9-slice/3-slice
+## frames, colors, icon sizing, and typography with zero per-frame allocations.
 
-const ATLAS_PNG_PATH: String = "res://assets/ui/v158_medieval_ui.png"
-const ATLAS_JSON_PATH: String = "res://assets/ui/v158_medieval_ui.json"
+const ATLAS_PNG_PATH: String = "res://assets/ui/v161_cinematic_ui.png"
+const ATLAS_JSON_PATH: String = "res://assets/ui/v161_cinematic_ui.json"
 const PATH_FONT_DISPLAY: String = "res://assets/fonts/display_bold.ttf"
 const PATH_FONT_COMBAT: String = "res://assets/fonts/pixel_combat.ttf"
 
@@ -40,35 +40,35 @@ const PORTRAIT_SM: float = 48.0
 const PORTRAIT_LG: float = 64.0
 
 # ------------------------------------------------------------------------------
-# Splash-Aligned Obsidian & Warm-Brass Palette (extracted from splash_bg.png)
+# Royal Obsidian & Burnished Gold Palette (harmonized with splash_bg & coliseum)
 # ------------------------------------------------------------------------------
-const COL_OBSIDIAN := Color("#181C11")
-const COL_DARK_STONE := Color("#3F3B27")
-const COL_WARM_STONE := Color("#716D53")
-const COL_WARM_BRASS := Color("#B08E62")
-const COL_LANTERN_GOLD := Color("#C6A476")
-const COL_PARCHMENT := Color("#EFE6D0")
-const COL_MUTED_SAND := Color("#B9AC91")
-const COL_DARK_INK := Color("#19150E")
-const COL_MUTED_CRIMSON := Color("#7E2C28")
+const COL_OBSIDIAN := Color("#151210")
+const COL_DARK_STONE := Color("#241F1B")
+const COL_WARM_STONE := Color("#443B31")
+const COL_WARM_BRASS := Color("#C89B4B")
+const COL_LANTERN_GOLD := Color("#E6BE6A")
+const COL_PARCHMENT := Color("#F4ECE0")
+const COL_MUTED_SAND := Color("#B8A994")
+const COL_DARK_INK := Color("#14100B")
+const COL_MUTED_CRIMSON := Color("#8E2728")
 
 # Semantic aliases (used across modals & widgets)
-const COL_OBSIDIAN_BG := Color(0.094, 0.110, 0.067, 0.96)   # #181C11
-const COL_CARD_BG := Color(0.145, 0.149, 0.098, 0.94)       # deep olive-stone
-const COL_SLATE_BTN := Color(0.247, 0.231, 0.153, 0.96)     # #3F3B27
-const COL_SLATE_HOVER := Color(0.350, 0.330, 0.235, 0.98)
-const COL_BRASS_BORDER := Color(0.690, 0.557, 0.384, 0.94)  # #B08E62
-const COL_BRASS_SUBTLE := Color(0.443, 0.427, 0.325, 0.78)  # #716D53
-const COL_GOLD_PRIMARY := Color(0.776, 0.643, 0.463, 1.0)   # #C6A476
-const COL_GOLD_HOVER := Color(0.865, 0.748, 0.575, 1.0)
-const COL_GOLD_TEXT := Color(0.937, 0.902, 0.816, 1.0)      # #EFE6D0
-const COL_INK_DARK := Color(0.098, 0.082, 0.055, 1.0)       # #19150E
-const COL_CRIMSON_DEST := Color(0.494, 0.173, 0.157, 0.96)  # #7E2C28
-const COL_TEXT_BRIGHT := Color(0.937, 0.902, 0.816, 1.0)    # #EFE6D0
-const COL_TEXT_MUTED := Color(0.725, 0.675, 0.569, 1.0)     # #B9AC91
-const COL_DISABLED_BG := Color(0.125, 0.133, 0.090, 0.72)
-const COL_DISABLED_TEXT := Color(0.502, 0.478, 0.396, 0.82)
-const COL_SCRIM := Color(0.055, 0.065, 0.038, 0.70)
+const COL_OBSIDIAN_BG := Color(0.082, 0.071, 0.063, 0.95)   # #151210
+const COL_CARD_BG := Color(0.110, 0.090, 0.078, 0.94)       # deep warm espresso
+const COL_SLATE_BTN := Color(0.141, 0.122, 0.106, 0.96)     # #241F1B
+const COL_SLATE_HOVER := Color(0.240, 0.200, 0.160, 0.98)
+const COL_BRASS_BORDER := Color(0.784, 0.608, 0.294, 0.95)  # #C89B4B
+const COL_BRASS_SUBTLE := Color(0.478, 0.384, 0.251, 0.78)  # #7A6240
+const COL_GOLD_PRIMARY := Color(0.902, 0.745, 0.416, 1.0)   # #E6BE6A
+const COL_GOLD_HOVER := Color(0.965, 0.871, 0.612, 1.0)
+const COL_GOLD_TEXT := Color(0.957, 0.925, 0.878, 1.0)      # #F4ECE0
+const COL_INK_DARK := Color(0.078, 0.063, 0.043, 1.0)       # #14100B
+const COL_CRIMSON_DEST := Color(0.557, 0.153, 0.157, 0.96)  # #8E2728
+const COL_TEXT_BRIGHT := Color(0.957, 0.925, 0.878, 1.0)    # #F4ECE0
+const COL_TEXT_MUTED := Color(0.722, 0.663, 0.580, 1.0)     # #B8A994
+const COL_DISABLED_BG := Color(0.102, 0.090, 0.078, 0.72)
+const COL_DISABLED_TEXT := Color(0.486, 0.443, 0.388, 0.82)
+const COL_SCRIM := Color(0.035, 0.025, 0.020, 0.72)
 
 static var _atlas_tex: Texture2D = null
 static var _atlas_slices: Dictionary = {}
@@ -244,6 +244,12 @@ static func make_card_box(pad: float = CARD_PAD) -> StyleBox:
 	return make_slice_box("inset_card", pad, pad)
 
 
+static func make_hud_glass(px: float = 10.0, py: float = 5.0) -> StyleBox:
+	if has_slice("hud_glass"):
+		return make_slice_box("hud_glass", px, py)
+	return make_slice_box("hud_strip", px, py)
+
+
 static func make_hud_strip(px: float = 10.0, py: float = 5.0) -> StyleBox:
 	return make_slice_box("hud_strip", px, py)
 
@@ -261,9 +267,19 @@ static func make_bar_casing() -> StyleBox:
 
 
 static func make_bar_fill(col: Color) -> StyleBoxFlat:
+	return make_bar_fill_glossy(col)
+
+
+static func make_bar_fill_glossy(col: Color) -> StyleBoxFlat:
 	var sf := StyleBoxFlat.new()
 	sf.bg_color = col
+	sf.border_width_top = 2
+	sf.border_width_bottom = 2
+	sf.border_width_left = 0
+	sf.border_width_right = 0
+	sf.border_color = col.lightened(0.32)
 	sf.set_corner_radius_all(2)
+	sf.shadow_color = Color(0.0, 0.0, 0.0, 0.0)
 	return sf
 
 

@@ -35,6 +35,10 @@ var _arena_portrait_cache: Dictionary = {} # fighter_id -> Texture2D
 var _arena_clip_cache: Dictionary = {}     # "fighter_id:clip" -> Texture2D
 var _arena_frame_cache: Dictionary = {}    # "fighter_id:clip:frame" -> AtlasTexture (preserved across Arena exits!)
 var _v160_arena_backdrop_tex: Texture2D = null
+var _v161_arena_bowl_tex: Texture2D = null
+var _v161_arena_parapet_tex: Texture2D = null
+var _v161_arena_floor_tex: Texture2D = null
+var _v161_arena_banners_tex: Texture2D = null
 var _v153_village_tex: Texture2D = null
 var _v153_village_pools: Dictionary = {"residential": [], "workshop": [], "civic": [], "ruin": []}
 var _v153_wildlife_tex: Texture2D = null
@@ -397,7 +401,6 @@ const V15_ARENA_MANIFEST_PATH: String = "res://assets/v15_arena/manifest.json"
 
 const V15_MACRO_FILES := {
 	"tree_autumn_strip": "tree_autumn_strip.png",
-	"props_sheet": "props_sheet.png",
 	"portal_strip": "portal_strip.png",
 	"dog_golden": "dog_golden.png",
 	"dog_akita": "dog_akita.png",
@@ -1414,6 +1417,30 @@ func get_v160_arena_backdrop_tex() -> Texture2D:
 	if _v160_arena_backdrop_tex == null:
 		_v160_arena_backdrop_tex = _load_tex("arena_kitbash/v160_arena_backdrop.png")
 	return _v160_arena_backdrop_tex
+
+
+func get_v161_arena_bowl_tex() -> Texture2D:
+	if _v161_arena_bowl_tex == null:
+		_v161_arena_bowl_tex = _load_tex("arena_kitbash/v161_arena_bowl.png")
+	return _v161_arena_bowl_tex
+
+
+func get_v161_arena_parapet_tex() -> Texture2D:
+	if _v161_arena_parapet_tex == null:
+		_v161_arena_parapet_tex = _load_tex("arena_kitbash/v161_arena_parapet.png")
+	return _v161_arena_parapet_tex
+
+
+func get_v161_arena_floor_tex() -> Texture2D:
+	if _v161_arena_floor_tex == null:
+		_v161_arena_floor_tex = _load_tex("arena_kitbash/v161_arena_floor.png")
+	return _v161_arena_floor_tex
+
+
+func get_v161_arena_banners_tex() -> Texture2D:
+	if _v161_arena_banners_tex == null:
+		_v161_arena_banners_tex = _load_tex("arena_kitbash/v161_arena_banners.png")
+	return _v161_arena_banners_tex
 
 
 func _load_v153_atlases() -> void:

@@ -405,9 +405,15 @@ func _apply_layout() -> void:
 		if _err_banner.visible:
 			next_y += 46.0
 	if _unclean_banner != null:
-		_unclean_banner.position = Vector2(bx, next_y)
-		_unclean_banner.size = Vector2(minf(banner_w, 460.0), 42.0)
-		_unclean_banner.position.x = clampf((vp_size.x - _unclean_banner.size.x) * 0.5, pad_l, maxf(pad_l, vp_size.x - pad_r - _unclean_banner.size.x))
+		# Place cleanly below RealmRibbon on left (never over TopCenterPill speed controls or Arena HP/clock!)
+		var ub_w: float = minf(banner_w * 0.56, 420.0)
+		var ub_x: float = pad_l
+		var ub_y: float = maxf(pad_t + 206.0, _arena_strip_top_override) if _arena_mode else (pad_t + 72.0)
+		if _err_banner != null and _err_banner.visible:
+			ub_y = maxf(ub_y, _err_banner.position.y + _err_banner.size.y + 4.0)
+		ub_y = minf(ub_y, maxf(pad_t + 8.0, vp_size.y - 120.0))
+		_unclean_banner.position = Vector2(clampf(ub_x, pad_l, maxf(pad_l, vp_size.x - pad_r - ub_w)), ub_y)
+		_unclean_banner.size = Vector2(ub_w, 38.0)
 
 	if _strip_panel != null:
 		var sx: float = pad_l if _arena_mode else _anchor_rect.position.x
@@ -471,11 +477,11 @@ func _build_ui() -> void:
 	_err_banner.add_child(erow)
 	_root.add_child(_err_banner)
 
-	# One-line unclean previous run notice
+	# One-line unclean previous run notice (Royal Obsidian & Burnished Gold)
 	_unclean_banner = PanelContainer.new()
 	_unclean_banner.visible = false
 	_unclean_banner.mouse_filter = Control.MOUSE_FILTER_STOP
-	_unclean_banner.add_theme_stylebox_override("panel", _make_box_style(Color(0.24, 0.14, 0.04, 0.90), Color(0.88, 0.62, 0.22, 0.88)))
+	_unclean_banner.add_theme_stylebox_override("panel", _make_box_style(Color(0.082, 0.068, 0.055, 0.90), Color(0.84, 0.65, 0.30, 0.88)))
 	var urow := HBoxContainer.new()
 	urow.add_theme_constant_override("separation", 6)
 	_unclean_lbl = Label.new()
@@ -483,16 +489,16 @@ func _build_ui() -> void:
 	_unclean_lbl.clip_text = true
 	_unclean_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_unclean_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
-	_unclean_lbl.add_theme_color_override("font_color", Color(0.98, 0.86, 0.56))
+	_unclean_lbl.add_theme_color_override("font_color", Color(0.95, 0.84, 0.56))
 	if body_font != null:
 		_unclean_lbl.add_theme_font_override("font", body_font)
 	urow.add_child(_unclean_lbl)
 	_unclean_close_btn = Button.new()
 	_unclean_close_btn.text = "X"
 	_unclean_close_btn.flat = true
-	_unclean_close_btn.custom_minimum_size = Vector2(40.0, 40.0)
+	_unclean_close_btn.custom_minimum_size = Vector2(36.0, 32.0)
 	_unclean_close_btn.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
-	_unclean_close_btn.add_theme_color_override("font_color", Color(0.98, 0.86, 0.56))
+	_unclean_close_btn.add_theme_color_override("font_color", Color(0.95, 0.84, 0.56))
 	_unclean_close_btn.pressed.connect(dismiss_unclean_banner)
 	urow.add_child(_unclean_close_btn)
 	_unclean_banner.add_child(urow)
@@ -502,7 +508,7 @@ func _build_ui() -> void:
 	_strip_panel = PanelContainer.new()
 	_strip_panel.visible = false
 	_strip_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_strip_panel.add_theme_stylebox_override("panel", _make_box_style(Color(0.05, 0.04, 0.03, 0.92), Color(0.72, 0.56, 0.30, 0.86)))
+	_strip_panel.add_theme_stylebox_override("panel", _make_box_style(Color(0.082, 0.068, 0.058, 0.90), Color(0.784, 0.608, 0.294, 0.86)))
 	var srow := HBoxContainer.new()
 	srow.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	srow.add_theme_constant_override("separation", 5)

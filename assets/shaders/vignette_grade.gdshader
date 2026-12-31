@@ -17,13 +17,13 @@ void fragment() {
 
 	// Era warmth shifts subtle warm-top / cool-bottom balance (-1.0 cool .. +1.0 warm)
 	float w = clamp(era_warmth, -1.0, 1.0);
-	vec3 base_top = vec3(0.98, 0.84, 0.56);
-	vec3 base_bot = vec3(0.04, 0.07, 0.14);
-	vec3 warm_top = mix(base_top, vec3(1.0, 0.78, 0.42), max(w, 0.0));
-	warm_top = mix(warm_top, vec3(0.62, 0.78, 0.98), max(-w, 0.0));
-	vec3 cool_bot = mix(base_bot, vec3(0.16, 0.09, 0.05), max(w, 0.0));
-	cool_bot = mix(cool_bot, vec3(0.02, 0.06, 0.18), max(-w, 0.0));
-	vec3 vig_col = mix(vec3(0.03, 0.05, 0.09), vec3(0.19, 0.13, 0.07), pm);
+	vec3 base_top = vec3(1.00, 0.85, 0.54);
+	vec3 base_bot = vec3(0.06, 0.045, 0.035);
+	vec3 warm_top = mix(base_top, vec3(1.0, 0.78, 0.40), max(w, 0.0));
+	warm_top = mix(warm_top, vec3(0.64, 0.78, 0.96), max(-w, 0.0));
+	vec3 cool_bot = mix(base_bot, vec3(0.14, 0.08, 0.045), max(w, 0.0));
+	cool_bot = mix(cool_bot, vec3(0.03, 0.055, 0.14), max(-w, 0.0));
+	vec3 vig_col = mix(vec3(0.055, 0.040, 0.030), vec3(0.18, 0.12, 0.065), pm);
 
 	// Subtle aged parchment rim wash when at Atlas zoom
 	float parch_rim = smoothstep(0.42, 0.92, aspect_dist) * pm * 0.24;

@@ -1912,9 +1912,9 @@ func _apply_v13_styling() -> void:
 	var disp_bold: Font = PixelTheme.get_display_font_bold()
 	var body_semi: Font = PixelTheme.get_body_font_semi()
 
-	# Unified Obsidian & Warm-Brass 9-slice surfaces via UITheme.gd (sleek <= 60px top bar)
-	var bar_sb: StyleBox = UITheme.make_hud_strip(8.0, 2.0)
-	var bottom_bar_sb: StyleBox = UITheme.make_hud_strip(8.0, 2.0)
+	# Unified Royal Obsidian & Burnished Gold breathable glass chrome via UITheme.gd
+	var bar_sb: StyleBox = UITheme.make_hud_glass(8.0, 2.0)
+	var bottom_bar_sb: StyleBox = UITheme.make_hud_glass(8.0, 2.0)
 	var sub_sb: StyleBox = UITheme.make_card_box(10.0)
 	var date_sb: StyleBox = UITheme.make_slice_box("inset_card", 6.0, 1.0)
 
@@ -1938,6 +1938,23 @@ func _apply_v13_styling() -> void:
 	_armed_lbl.add_theme_color_override("font_color", UITheme.COL_GOLD_TEXT)
 	_armed_lbl.add_theme_font_override("font", body_semi)
 	_fps_chip.add_theme_stylebox_override("panel", UITheme.make_compact_panel(8.0, 3.0))
+
+	# Ornate gilded brass minimap bezel overlay (zero input blocking!)
+	if _minimap != null and _minimap.get_node_or_null("MinimapGildedBezel") == null:
+		var bezel_tex: Texture2D = PixelTheme.get_v14_tex("bezel_minimap.png")
+		if bezel_tex != null:
+			var mframe := TextureRect.new()
+			mframe.name = "MinimapGildedBezel"
+			mframe.texture = bezel_tex
+			mframe.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			mframe.offset_left = -5.0
+			mframe.offset_top = -5.0
+			mframe.offset_right = 5.0
+			mframe.offset_bottom = 5.0
+			mframe.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			mframe.stretch_mode = TextureRect.STRETCH_SCALE
+			mframe.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_minimap.add_child(mframe)
 
 	var empty_sb := StyleBoxEmpty.new()
 	_era_toggle_btn.add_theme_stylebox_override("normal", empty_sb)
@@ -3412,7 +3429,7 @@ func _open_coliseum() -> void:
 			_coliseum_transitioning = false
 			if _coliseum_modal != null and not _coliseum_modal.is_open():
 				_coliseum_modal.open_lobby()
-		, 0.05)
+		, 0.0)
 	else:
 		_coliseum_modal.open_lobby()
 
@@ -3440,7 +3457,7 @@ func _open_coliseum_for(kid: int, agent_id: int = -1) -> void:
 			_coliseum_modal.open_lobby()
 	if _splash != null and is_inside_tree() and _splash.has_method("play_curtain"):
 		_coliseum_transitioning = true
-		_splash.play_curtain("coliseum", "Entering the Grand Coliseum...", do_open, 0.05)
+		_splash.play_curtain("coliseum", "Entering the Grand Coliseum...", do_open, 0.0)
 	else:
 		do_open.call()
 

@@ -1,9 +1,9 @@
 class_name PixelTheme
 extends RefCounted
 
-## Living Realms v15.8.0 — Unified Theme Facade & Icon/Font Registry.
+## Living Realms v16.1.0 — Unified Theme Facade & Icon/Font Registry.
 ## Delegates the single shared Theme and 9-slice StyleBoxes directly to UITheme.gd
-## (assets/ui/v158_medieval_ui.png) with the splash_bg.png obsidian/brass palette.
+## (assets/ui/v161_cinematic_ui.png) with the Royal Obsidian & Burnished Gold palette.
 ## Keeps all 4 curated static .ttf fonts referenced and crisp icon helpers intact.
 
 const PATH_FONT_DISPLAY: String = "res://assets/fonts/display_bold.ttf"
@@ -15,37 +15,37 @@ const DIR_HUD_ICONS: String = "res://assets/ui/hud/"
 const DIR_UI_FRAMES: String = "res://assets/ui_frames/"
 const DIR_UI_LEGACY: String = "res://assets/ui/"
 
-# Core Obsidian & Warm-Brass Palette (aligned to splash_bg.png)
-const COL_BG_DARK := Color(0.094, 0.110, 0.067, 0.96)       # #181C11 Obsidian
-const COL_BG_PANEL := Color(0.115, 0.128, 0.082, 0.95)
-const COL_BG_CARD := Color(0.145, 0.149, 0.098, 0.94)
-const COL_GLASS := Color(0.094, 0.110, 0.067, 0.93)
-const COL_GLASS_DEEP := Color(0.078, 0.090, 0.055, 0.95)
-const COL_BORDER_GLASS := Color(0.690, 0.557, 0.384, 0.88)  # #B08E62 Warm Brass
-const COL_BORDER_SUBTLE := Color(0.443, 0.427, 0.325, 0.72) # #716D53 Warm Stone
-const COL_HIGHLIGHT_TOP := Color(0.776, 0.643, 0.463, 0.38)
-const COL_HAIRLINE_GOLD := Color(0.690, 0.557, 0.384, 0.76)
-const COL_BORDER_WOOD := Color(0.443, 0.427, 0.325, 0.82)
-const COL_BORDER_GOLD := Color(0.776, 0.643, 0.463, 0.98)   # #C6A476 Lantern Gold
-const COL_SHADOW := Color(0.03, 0.03, 0.02, 0.56)
+# Core Royal Obsidian & Burnished Gold Palette (harmonized with splash_bg & coliseum)
+const COL_BG_DARK := Color(0.082, 0.071, 0.063, 0.95)       # #151210 Obsidian
+const COL_BG_PANEL := Color(0.098, 0.082, 0.071, 0.95)
+const COL_BG_CARD := Color(0.110, 0.090, 0.078, 0.94)
+const COL_GLASS := Color(0.082, 0.071, 0.063, 0.86)
+const COL_GLASS_DEEP := Color(0.055, 0.045, 0.038, 0.92)
+const COL_BORDER_GLASS := Color(0.784, 0.608, 0.294, 0.90)  # #C89B4B Burnished Brass
+const COL_BORDER_SUBTLE := Color(0.478, 0.384, 0.251, 0.72) # #7A6240 Antique Bronze
+const COL_HIGHLIGHT_TOP := Color(0.902, 0.745, 0.416, 0.44)
+const COL_HAIRLINE_GOLD := Color(0.784, 0.608, 0.294, 0.82)
+const COL_BORDER_WOOD := Color(0.478, 0.384, 0.251, 0.84)
+const COL_BORDER_GOLD := Color(0.902, 0.745, 0.416, 0.98)   # #E6BE6A Specular Gold
+const COL_SHADOW := Color(0.02, 0.015, 0.01, 0.62)
 
-const COL_TEXT := Color(0.937, 0.902, 0.816, 1.0)           # #EFE6D0 Parchment
-const COL_TEXT_DARK := Color(0.098, 0.082, 0.055, 1.0)      # #19150E Dark Ink
-const COL_GOLD_TEXT := Color(0.937, 0.902, 0.816, 1.0)      # #EFE6D0 Parchment
-const COL_MUTED := Color(0.725, 0.675, 0.569, 1.0)          # #B9AC91 Muted Sand
+const COL_TEXT := Color(0.957, 0.925, 0.878, 1.0)           # #F4ECE0 Parchment
+const COL_TEXT_DARK := Color(0.078, 0.063, 0.043, 1.0)      # #14100B Dark Ink
+const COL_GOLD_TEXT := Color(0.957, 0.925, 0.878, 1.0)      # #F4ECE0 Parchment
+const COL_MUTED := Color(0.722, 0.663, 0.580, 1.0)          # #B8A994 Muted Sand
 
-const COL_BTN := Color(0.247, 0.231, 0.153, 0.96)           # #3F3B27 Dark Stone
-const COL_BTN_HOVER := Color(0.350, 0.330, 0.235, 0.98)
-const COL_BTN_PRESSED := Color(0.145, 0.135, 0.090, 0.98)
-const COL_BTN_GOLD_BG := Color(0.360, 0.290, 0.180, 0.96)
-const COL_BTN_GOLD_SOLID := Color(0.776, 0.643, 0.463, 1.0) # #C6A476
+const COL_BTN := Color(0.141, 0.122, 0.106, 0.96)           # #241F1B Dark Bronze
+const COL_BTN_HOVER := Color(0.240, 0.200, 0.160, 0.98)
+const COL_BTN_PRESSED := Color(0.095, 0.080, 0.068, 0.98)
+const COL_BTN_GOLD_BG := Color(0.320, 0.240, 0.140, 0.96)
+const COL_BTN_GOLD_SOLID := Color(0.902, 0.745, 0.416, 1.0) # #E6BE6A
 
-# Semantic enamel accents (harmonized muted medieval tones)
-const COL_GOLD := Color(0.776, 0.643, 0.463, 1.0)           # #C6A476 Lantern Gold
-const COL_AMBER := Color(0.840, 0.625, 0.330, 1.0)
-const COL_SKY := Color(0.505, 0.720, 0.860, 1.0)
-const COL_EMERALD := Color(0.390, 0.725, 0.490, 1.0)
-const COL_CRIMSON := Color(0.760, 0.300, 0.270, 1.0)        # Alert highlight (brighter than button bg #7E2C28)
+# Semantic enamel accents (crisp royal medieval tones)
+const COL_GOLD := Color(0.902, 0.745, 0.416, 1.0)           # #E6BE6A Specular Gold
+const COL_AMBER := Color(0.920, 0.690, 0.310, 1.0)
+const COL_SKY := Color(0.329, 0.659, 0.800, 1.0)            # #54A8CC Arcane Sky
+const COL_EMERALD := Color(0.247, 0.651, 0.392, 1.0)        # #3FA664 Emerald
+const COL_CRIMSON := Color(0.780, 0.240, 0.235, 1.0)        # Alert highlight (brighter than button bg #8E2728)
 
 # Map logical icon names -> rich full-color painted v14 mini icons
 const V14_ICON_MAP: Dictionary = {
@@ -345,11 +345,11 @@ static func make_flat_btn(
 
 
 static func make_pill_box(_bg: Color = COL_GLASS, _border: Color = COL_BORDER_GLASS) -> StyleBox:
-	return UITheme.make_hud_strip(10.0, 4.0)
+	return UITheme.make_hud_glass(10.0, 4.0)
 
 
 static func make_unified_bar_box(_border: Color = COL_BORDER_GLASS) -> StyleBox:
-	return UITheme.make_hud_strip(10.0, 4.0)
+	return UITheme.make_hud_glass(10.0, 4.0)
 
 
 static func make_subcard_box() -> StyleBox:

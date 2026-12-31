@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://4h6rr1ds3ya1"
-path="res://.godot/imported/v158_medieval_ui.png-dd187b29ff7039cc6ad21c3df37aaa7e.ctex"
+uid="uid://b6heltdg0ndb1"
+path="res://.godot/imported/v161_arena_banners.png-9c502896325bdc707ca0470995b2f877.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/ui/v158_medieval_ui.png"
-dest_files=["res://.godot/imported/v158_medieval_ui.png-dd187b29ff7039cc6ad21c3df37aaa7e.ctex"]
+source_file="res://assets/arena_kitbash/v161_arena_banners.png"
+dest_files=["res://.godot/imported/v161_arena_banners.png-9c502896325bdc707ca0470995b2f877.ctex"]
 
 [params]
 

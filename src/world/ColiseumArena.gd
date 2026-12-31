@@ -50,9 +50,9 @@ const CROWD_COLUMN_EXCLUSIONS: Array[Rect2] = []
 static func get_crowd_tier_spec(tier: int) -> Dictionary:
 	var t: int = clampi(tier, 0, 3)
 	return {
-		"rx": OVAL_RX + 98.0 - float(t) * 18.0 - 6.0,
-		"ry": OVAL_RY + 80.0 - float(t) * 13.0 - 4.0,
-		"cy": OVAL_CY - 28.0 + float(t) * 4.5,
+		"rx": 328.0 - float(t) * 12.0,
+		"ry": 52.0 + float(t) * 2.0,
+		"cy": 164.0 + float(t) * 14.67,
 	}
 
 
@@ -133,6 +133,8 @@ class CrowdCanvas extends Node2D:
 			var flip_b: bool = bool(cd["flip"])
 			if flip_b:
 				dst = Rect2(dx + dw, dy, -dw, dh)
+			# Subtle ground contact shadow beneath every seated spectator for grounded amphitheater depth
+			draw_rect(Rect2(roundf(bx - dw * 0.30), roundf(by - 1.5), roundf(dw * 0.60), 2.5), Color(0.06, 0.035, 0.02, 0.44), true)
 			# Pass 1: Neutralized base (preserves skin, hair, tools & #1A1410 outlines untouched!)
 			draw_texture_rect_region(crowd_tex, dst, base_r, Color(shade, shade, shade, 1.0))
 			# Pass 2: Tintable blue-clothing mask modulated with exact empire color
@@ -156,6 +158,36 @@ class VignetteNode extends Node2D:
 			var pc: Color = pulse_col
 			pc.a = pulse_alpha
 			draw_texture_rect(vig_tex, Rect2(-40.0, -40.0, 720.0, 440.0), false, pc)
+
+
+## Pooled golden-hour sunlit dust motes drifting across the arena (single Node2D._draw() batch, zero GPUParticles2D).
+class ArenaDustMotesNode extends Node2D:
+	var motes: Array[Dictionary] = []
+	var active_count: int = 20
+	var anim_time: float = 0.0
+
+	func _init() -> void:
+		for i in range(32):
+			var sf: float = float(i) * 1.6180339
+			motes.append({
+				"bx": 64.0 + fmod(sf * 197.0, 512.0),
+				"by": 108.0 + fmod(sf * 89.0, 198.0),
+				"spd": 5.0 + fmod(sf * 13.0, 9.0),
+				"r": 0.9 + fmod(sf * 0.7, 1.1),
+				"ph": sf * 2.7,
+			})
+
+	func _draw() -> void:
+		var cnt: int = mini(active_count, motes.size())
+		for i in range(cnt):
+			var md: Dictionary = motes[i]
+			var ph: float = float(md["ph"])
+			var mx: float = float(md["bx"]) + sin(anim_time * 0.42 + ph) * 18.0
+			var my: float = fposmod(float(md["by"]) - anim_time * float(md["spd"]) - 102.0, 210.0) + 102.0
+			var a: float = (0.14 + 0.16 * (0.5 + 0.5 * sin(anim_time * 1.9 + ph))) * (1.0 - absf((my - 208.0) / 120.0) * 0.55)
+			var r: float = float(md["r"])
+			draw_circle(Vector2(mx, my), r + 0.8, Color(1.0, 0.78, 0.40, a * 0.35))
+			draw_circle(Vector2(mx, my), r, Color(1.0, 0.92, 0.68, a))
 
 
 ## Pooled confetti shower drawn in ONE Node2D._draw() call (zero MultiMesh churn!).
@@ -353,6 +385,14 @@ var _last_vignette_pulse_kind: String = ""
 var _stage_sprites: Dictionary = {}
 var _banner_polys_a: Array[Polygon2D] = []
 var _banner_polys_b: Array[Polygon2D] = []
+var _banner_sprites_a: Array[Dictionary] = []
+var _banner_sprites_b: Array[Dictionary] = []
+var _brazier_stands: Array[Sprite2D] = []
+var _lantern_halos: Array[Dictionary] = []
+var _fallback_stage_nodes: Array[CanvasItem] = []
+var _fallback_pit_nodes: Array[CanvasItem] = []
+var _glow_tex: ImageTexture = null
+var _dust_motes: ArenaDustMotesNode = null
 var _portal_sprite: Sprite2D = null
 var _portal_glow: Polygon2D = null
 var _portal_active: bool = false
@@ -481,6 +521,9 @@ func set_graphics_quality(q: int) -> void:
 	if _crowd_canvas != null:
 		_crowd_canvas.active_count = _active_crowd_count
 		_crowd_canvas.queue_redraw()
+	if _dust_motes != null:
+		_dust_motes.active_count = 10 if _graphics_quality == 0 else (20 if _graphics_quality == 1 else 32)
+		_dust_motes.queue_redraw()
 
 
 func set_is_grand_final(flag: bool) -> void:
@@ -521,7 +564,8 @@ func fast_forward_to_finish(max_steps: int = 4000) -> void:
 		if bool(_units[ui]["active"]):
 			_sync_unit_visual(ui)
 	_set_letterbox_px(0.0)
-	_update_camera(1.0)
+	if _phase != 4:
+		_update_camera(1.0)
 	if _shadows_node != null:
 		_shadows_node.queue_redraw()
 	if _team_rings_node != null:
@@ -783,12 +827,28 @@ func _ensure_built() -> void:
 		_overlay_layer.z_as_relative = false
 
 	_build_vignette_tex()
+	_build_glow_tex()
 	_build_amphitheater_backdrop()
 	_build_oval_pit_floor()
 	_build_crowd_canvas()
 	_build_units()
 	_build_fx_pools()
 	_build_overlay()
+
+
+func _build_glow_tex() -> void:
+	var sz: int = 64
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var half: float = float(sz - 1) * 0.5
+	for y in range(sz):
+		for x in range(sz):
+			var dx: float = (float(x) - half) / half
+			var dy: float = (float(y) - half) / half
+			var d: float = sqrt(dx * dx + dy * dy)
+			var a: float = clampf(1.0 - d, 0.0, 1.0)
+			a = a * a * 0.85
+			img.set_pixel(x, y, Color(1.0, 0.72, 0.30, a))
+	_glow_tex = ImageTexture.create_from_image(img)
 
 
 func _build_vignette_tex() -> void:
@@ -840,10 +900,10 @@ func _build_amphitheater_backdrop() -> void:
 	_backdrop_layer.add_child(colonnade_fill)
 
 	# Unified v16.0.0 Coliseum Backdrop (760x300): warm sunset clouds + misty mountains + upper open
-	# sandstone arches + lower curved lantern-lit colonnade positioned right above the curved crowd bowl!
+	# sandstone arches + lower curved lantern-lit colonnade positioned cleanly above the curved bowl!
 	var bg_sp := Sprite2D.new()
 	bg_sp.name = "V160ArenaBackdrop"
-	bg_sp.position = Vector2(OVAL_CX, 42.0)
+	bg_sp.position = Vector2(OVAL_CX, 38.0)
 	bg_sp.scale = Vector2(1.0, 0.48)
 	bg_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	bg_sp.z_index = GameProportions.Z_SKY
@@ -852,6 +912,46 @@ func _build_amphitheater_backdrop() -> void:
 	_backdrop_layer.add_child(bg_sp)
 	_stage_sprites["v160_backdrop"] = bg_sp
 
+	# Pixel-art v16.1.0 Coliseum stage layers (replace flat untextured Polygon2D bowl/tiers/parapet!)
+	var bowl_sp := Sprite2D.new()
+	bowl_sp.name = "V161ArenaBowl"
+	bowl_sp.centered = false
+	bowl_sp.position = Vector2(-60.0, 88.0)
+	bowl_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	bowl_sp.z_index = GameProportions.Z_WALL
+	bowl_sp.z_as_relative = false
+	bowl_sp.visible = false
+	_backdrop_layer.add_child(bowl_sp)
+	_stage_sprites["v161_bowl"] = bowl_sp
+
+	var par_sp := Sprite2D.new()
+	par_sp.name = "V161ArenaParapet"
+	par_sp.centered = false
+	par_sp.position = Vector2(-60.0, 132.0)
+	par_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	par_sp.z_index = GameProportions.Z_PARAPET
+	par_sp.z_as_relative = false
+	par_sp.visible = false
+	_backdrop_layer.add_child(par_sp)
+	_stage_sprites["v161_parapet"] = par_sp
+
+	# Zero-overdraw warm additive colonnade lantern glow pools (6 glowing arches across upper wall!)
+	_lantern_halos.clear()
+	var add_mat := CanvasItemMaterial.new()
+	add_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	var l_xs: Array[float] = [66.0, 162.0, 260.0, 380.0, 478.0, 574.0]
+	for li in range(l_xs.size()):
+		var lsp := Sprite2D.new()
+		lsp.texture = _glow_tex
+		lsp.material = add_mat
+		lsp.position = Vector2(l_xs[li], 96.0 if (li == 1 or li == 4) else 98.0)
+		lsp.scale = Vector2(0.85, 0.52)
+		lsp.modulate = Color(1.0, 0.68, 0.24, 0.26)
+		lsp.z_index = GameProportions.Z_WALL + 2
+		lsp.z_as_relative = false
+		_backdrop_layer.add_child(lsp)
+		_lantern_halos.append({"sprite": lsp, "phase": float(li) * 1.15, "base_a": 0.26})
+
 	# Subtle stake-tinted sun glow behind upper amphitheater rim
 	_sun_halo = Polygon2D.new()
 	_sun_halo.polygon = _make_ellipse_pts(130.0, 48.0, 28)
@@ -859,8 +959,8 @@ func _build_amphitheater_backdrop() -> void:
 	_sun_halo.color = Color(1.0, 0.64, 0.24, 0.14)
 	_backdrop_layer.add_child(_sun_halo)
 
-	# Curved tiered sandstone amphitheater seating bowl (outer lip trimmed cleanly to y=106 at center so
-	# every glowing lantern on the v160 colonnade reads unobstructed above the crowd bowl!)
+	_fallback_stage_nodes.clear()
+	# Fallback untextured bowl (strictly hidden whenever v161_arena_bowl.png is bound!)
 	var outer_bowl := Polygon2D.new()
 	outer_bowl.polygon = _make_ellipse_pts(OVAL_RX + 104.0, OVAL_RY + 84.0, 48, PI, TAU)
 	outer_bowl.position = Vector2(OVAL_CX, OVAL_CY - 22.0)
@@ -868,6 +968,7 @@ func _build_amphitheater_backdrop() -> void:
 	outer_bowl.z_index = GameProportions.Z_WALL
 	outer_bowl.z_as_relative = false
 	_backdrop_layer.add_child(outer_bowl)
+	_fallback_stage_nodes.append(outer_bowl)
 
 	for ti in range(4):
 		var t_rx: float = OVAL_RX + 98.0 - float(ti) * 18.0
@@ -880,6 +981,7 @@ func _build_amphitheater_backdrop() -> void:
 		riser.z_index = GameProportions.Z_WALL
 		riser.z_as_relative = false
 		_backdrop_layer.add_child(riser)
+		_fallback_stage_nodes.append(riser)
 		var t_poly := Polygon2D.new()
 		t_poly.polygon = _make_ellipse_pts(t_rx, t_ry, 44, PI, TAU)
 		t_poly.position = Vector2(OVAL_CX, t_cy)
@@ -888,8 +990,8 @@ func _build_amphitheater_backdrop() -> void:
 		t_poly.z_index = GameProportions.Z_WALL
 		t_poly.z_as_relative = false
 		_backdrop_layer.add_child(t_poly)
+		_fallback_stage_nodes.append(t_poly)
 
-	# Clean low front stone retaining wall separating spectators (Z_CROWD=20) from sand (Z_SAND=40)
 	var wall_top := Polygon2D.new()
 	wall_top.polygon = _make_ellipse_pts(OVAL_RX + 16.0, OVAL_RY + 22.0, 44, PI, TAU)
 	wall_top.position = Vector2(OVAL_CX, OVAL_CY - 12.0)
@@ -897,6 +999,7 @@ func _build_amphitheater_backdrop() -> void:
 	wall_top.z_index = GameProportions.Z_PARAPET
 	wall_top.z_as_relative = false
 	_backdrop_layer.add_child(wall_top)
+	_fallback_stage_nodes.append(wall_top)
 
 	var wall_face := Polygon2D.new()
 	wall_face.polygon = _make_ellipse_pts(OVAL_RX + 13.0, OVAL_RY + 14.0, 44, PI, TAU)
@@ -905,40 +1008,16 @@ func _build_amphitheater_backdrop() -> void:
 	wall_face.z_index = GameProportions.Z_PARAPET
 	wall_face.z_as_relative = false
 	_backdrop_layer.add_child(wall_face)
+	_fallback_stage_nodes.append(wall_face)
 
-	# Recessed left/right arched fighter entrance gates + anchored stone gate piers & waving swallowtail pole flags
+	# Waving swallowtail pole flags perched cleanly on the two recessed portcullis gate piers
 	_gate_flags.clear()
 	for gi in range(2):
-		var gx: float = 66.0 if gi == 0 else 574.0
+		var gx: float = 46.0 if gi == 0 else 594.0
 		var is_left: bool = (gi == 0)
-		var gate_arch := Polygon2D.new()
-		gate_arch.polygon = _make_ellipse_pts(20.0, 26.0, 16, PI, TAU)
-		gate_arch.position = Vector2(gx, 198.0)
-		gate_arch.color = Color(0.06, 0.04, 0.03)
-		gate_arch.z_index = GameProportions.Z_PARAPET
-		gate_arch.z_as_relative = false
-		_backdrop_layer.add_child(gate_arch)
-		var gate_frame := Line2D.new()
-		gate_frame.points = _make_ellipse_pts(21.0, 27.0, 16, PI, TAU)
-		gate_frame.position = Vector2(gx, 198.0)
-		gate_frame.width = 3.0
-		gate_frame.default_color = Color(0.50, 0.38, 0.28)
-		gate_frame.z_index = GameProportions.Z_PARAPET
-		gate_frame.z_as_relative = false
-		_backdrop_layer.add_child(gate_frame)
-
-		# Solid stone gate pier cap on top of each archway anchoring the flagpole (never floating!)
-		var pier_cap := Polygon2D.new()
-		pier_cap.polygon = PackedVector2Array([Vector2(-12, -5), Vector2(12, -5), Vector2(14, 3), Vector2(-14, 3)])
-		pier_cap.position = Vector2(gx, 170.0)
-		pier_cap.color = Color(0.46, 0.35, 0.25)
-		pier_cap.z_index = GameProportions.Z_PARAPET + 1
-		pier_cap.z_as_relative = false
-		_backdrop_layer.add_child(pier_cap)
-
 		var pole := ColorRect.new()
-		pole.size = Vector2(2.0, 32.0)
-		pole.position = Vector2(gx - 1.0, 136.0)
+		pole.size = Vector2(2.0, 28.0)
+		pole.position = Vector2(gx - 1.0, 152.0)
 		pole.color = Color(0.28, 0.21, 0.14)
 		pole.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		pole.z_index = GameProportions.Z_PARAPET + 1
@@ -946,16 +1025,16 @@ func _build_amphitheater_backdrop() -> void:
 		_backdrop_layer.add_child(pole)
 
 		var finial := Polygon2D.new()
-		finial.polygon = _make_ellipse_pts(3.0, 3.0, 8)
-		finial.position = Vector2(gx, 135.0)
-		finial.color = Color(0.92, 0.76, 0.34)
+		finial.polygon = _make_ellipse_pts(2.8, 2.8, 8)
+		finial.position = Vector2(gx, 151.0)
+		finial.color = Color(0.95, 0.82, 0.42)
 		finial.z_index = GameProportions.Z_PARAPET + 2
 		finial.z_as_relative = false
 		_backdrop_layer.add_child(finial)
 
 		var gflag := Sprite2D.new()
-		gflag.position = Vector2(gx + (15.0 if is_left else -15.0), 149.0)
-		gflag.scale = Vector2(1.10 if is_left else -1.10, 1.10)
+		gflag.position = Vector2(gx + (15.0 if is_left else -15.0), 163.0)
+		gflag.scale = Vector2(1.05 if is_left else -1.05, 1.05)
 		gflag.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		gflag.region_enabled = true
 		gflag.z_index = GameProportions.Z_PARAPET + 2
@@ -985,187 +1064,166 @@ func _build_amphitheater_backdrop() -> void:
 	_portal_sprite.visible = false
 	_backdrop_layer.add_child(_portal_sprite)
 
-	# 4 crisp symmetrical masonry piers along the low retaining parapet (strictly outside the sand oval!)
-	# Each pier holds 1 properly anchored hanging banner (Team A left 2, Team B right 2) + 1 centered 28x28 crest!
+	# 4 pixel-art pleated hanging banners anchored squarely to the 4 carved masonry piers in v161_arena_parapet.png!
 	_banner_polys_a.clear()
 	_banner_polys_b.clear()
+	_banner_sprites_a.clear()
+	_banner_sprites_b.clear()
 	_banner_crests_a.clear()
 	_banner_crests_b.clear()
-	var pier_xs: Array[float] = [132.0, 224.0, 416.0, 508.0]
+	var pier_coords: Array[Vector2] = [
+		Vector2(105.0, 169.0),
+		Vector2(242.0, 158.0),
+		Vector2(398.0, 158.0),
+		Vector2(535.0, 169.0),
+	]
 	for bx_i in range(4):
-		var bx: float = pier_xs[bx_i]
-		var by: float = 194.0 if (bx_i == 0 or bx_i == 3) else 180.0
-		# Masonry pier body + cornice cap anchored into the parapet wall
-		var pier_sh := Polygon2D.new()
-		pier_sh.polygon = PackedVector2Array([Vector2(-15, -4), Vector2(15, -4), Vector2(16, 26), Vector2(-16, 26)])
-		pier_sh.position = Vector2(bx, by)
-		pier_sh.color = Color(0.18, 0.13, 0.095)
-		pier_sh.z_index = GameProportions.Z_PARAPET
-		pier_sh.z_as_relative = false
-		_backdrop_layer.add_child(pier_sh)
+		var bx: float = pier_coords[bx_i].x
+		var by: float = pier_coords[bx_i].y
 
-		var pier_body := Polygon2D.new()
-		pier_body.polygon = PackedVector2Array([Vector2(-13, -3), Vector2(13, -3), Vector2(14, 24), Vector2(-14, 24)])
-		pier_body.position = Vector2(bx, by)
-		pier_body.color = Color(0.38, 0.29, 0.21)
-		pier_body.z_index = GameProportions.Z_PARAPET
-		pier_body.z_as_relative = false
-		_backdrop_layer.add_child(pier_body)
+		# Animated pleated cloth base + dye-mask sprites (v161_arena_banners.png)
+		var base_sp := Sprite2D.new()
+		base_sp.centered = false
+		base_sp.position = Vector2(bx - 16.0, by)
+		base_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		base_sp.region_enabled = true
+		base_sp.region_rect = Rect2(0, 0, 32, 48)
+		base_sp.z_index = GameProportions.Z_PARAPET + 1
+		base_sp.z_as_relative = false
+		base_sp.visible = false
+		_backdrop_layer.add_child(base_sp)
 
-		var pier_top := Polygon2D.new()
-		pier_top.polygon = PackedVector2Array([Vector2(-16, -6), Vector2(16, -6), Vector2(15, -1), Vector2(-15, -1)])
-		pier_top.position = Vector2(bx, by)
-		pier_top.color = Color(0.52, 0.40, 0.29)
-		pier_top.z_index = GameProportions.Z_PARAPET + 1
-		pier_top.z_as_relative = false
-		_backdrop_layer.add_child(pier_top)
+		var mask_sp := Sprite2D.new()
+		mask_sp.centered = false
+		mask_sp.position = Vector2(bx - 16.0, by)
+		mask_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		mask_sp.region_enabled = true
+		mask_sp.region_rect = Rect2(0, 48, 32, 48)
+		mask_sp.modulate = Color(0.86, 0.64, 0.24) if bx < OVAL_CX else Color(0.24, 0.68, 0.56)
+		mask_sp.z_index = GameProportions.Z_PARAPET + 1
+		mask_sp.z_as_relative = false
+		mask_sp.visible = false
+		_backdrop_layer.add_child(mask_sp)
 
-		# Brass crossbar rod anchoring the hanging banner cleanly to the pier
-		var rod := ColorRect.new()
-		rod.size = Vector2(30.0, 2.5)
-		rod.position = Vector2(bx - 15.0, by - 2.0)
-		rod.color = Color(0.86, 0.70, 0.34)
-		rod.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		rod.z_index = GameProportions.Z_PARAPET + 1
-		rod.z_as_relative = false
-		_backdrop_layer.add_child(rod)
-
+		# Fallback polygon (hidden whenever v161_arena_banners.png is loaded)
 		var bp := Polygon2D.new()
-		bp.polygon = PackedVector2Array([Vector2(-13, 0), Vector2(13, 0), Vector2(13, 25), Vector2(0, 33), Vector2(-13, 25)])
+		bp.polygon = PackedVector2Array([Vector2(-12, 0), Vector2(12, 0), Vector2(12, 26), Vector2(0, 34), Vector2(-12, 26)])
 		bp.position = Vector2(bx, by)
 		bp.color = Color(0.82, 0.22, 0.18) if bx < OVAL_CX else Color(0.22, 0.56, 0.90)
 		bp.z_index = GameProportions.Z_PARAPET + 1
 		bp.z_as_relative = false
 		_backdrop_layer.add_child(bp)
-		var trim := Line2D.new()
-		trim.points = PackedVector2Array([Vector2(-13, 0), Vector2(13, 0), Vector2(13, 25), Vector2(0, 33), Vector2(-13, 25), Vector2(-13, 0)])
-		trim.width = 1.4
-		trim.default_color = Color(0.95, 0.80, 0.34, 0.94)
-		bp.add_child(trim)
+		_fallback_stage_nodes.append(bp)
 
-		# Centered 28x28 empire crest overlaid cleanly IN FRONT of the banner cloth
+		# Centered empire crest overlaid cleanly IN FRONT of the pleated cloth
 		var crest_sp := Sprite2D.new()
-		crest_sp.position = Vector2(bx, by + 13.0)
-		crest_sp.scale = Vector2(0.82, 0.82)
+		crest_sp.position = Vector2(bx, by + 17.0)
+		crest_sp.scale = Vector2(0.68, 0.68)
 		crest_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		crest_sp.z_index = GameProportions.Z_PARAPET + 2
 		crest_sp.z_as_relative = false
 		crest_sp.visible = false
 		_backdrop_layer.add_child(crest_sp)
 
+		var b_entry := {"base": base_sp, "mask": mask_sp, "phase": float(bx_i) * 0.95}
 		if bx < OVAL_CX:
 			_banner_polys_a.append(bp)
+			_banner_sprites_a.append(b_entry)
 			_banner_crests_a.append(crest_sp)
 		else:
 			_banner_polys_b.append(bp)
+			_banner_sprites_b.append(b_entry)
 			_banner_crests_b.append(crest_sp)
 
-	# 4 symmetrical glowing braziers flanking the two side entrance archways (strictly behind sand top curb!)
+	# 4 wrought-iron pedestal braziers flanking the recessed portcullis gates + additive torchlight glow pools!
 	_brazier_sprites.clear()
+	_brazier_stands.clear()
 	var brazier_coords: Array[Vector2] = [
-		Vector2(38.0, 204.0),
-		Vector2(94.0, 206.0),
-		Vector2(546.0, 206.0),
-		Vector2(602.0, 204.0),
+		Vector2(22.0, 224.0),
+		Vector2(78.0, 228.0),
+		Vector2(562.0, 228.0),
+		Vector2(618.0, 224.0),
 	]
 	for bi in range(4):
 		var br_x: float = brazier_coords[bi].x
 		var br_y: float = brazier_coords[bi].y
-		var stand := Polygon2D.new()
-		stand.polygon = PackedVector2Array([Vector2(-7, -3), Vector2(7, -3), Vector2(5, 11), Vector2(-5, 11)])
-		stand.position = Vector2(br_x, br_y)
-		stand.color = Color(0.22, 0.16, 0.12)
-		stand.z_index = GameProportions.Z_PARAPET + 1
-		stand.z_as_relative = false
-		_backdrop_layer.add_child(stand)
-		var bowl := Polygon2D.new()
-		bowl.polygon = PackedVector2Array([Vector2(-9, -6), Vector2(9, -6), Vector2(6, -1), Vector2(-6, -1)])
-		bowl.position = Vector2(br_x, br_y)
-		bowl.color = Color(0.36, 0.25, 0.16)
-		bowl.z_index = GameProportions.Z_PARAPET + 1
-		bowl.z_as_relative = false
-		_backdrop_layer.add_child(bowl)
-		var halo := Polygon2D.new()
-		halo.polygon = _make_ellipse_pts(26.0, 16.0, 16)
-		halo.position = Vector2(br_x, br_y - 10.0)
-		halo.color = Color(1.0, 0.62, 0.18, 0.16)
-		halo.z_index = GameProportions.Z_PARAPET + 1
-		halo.z_as_relative = false
-		_backdrop_layer.add_child(halo)
+		var stand_sp := Sprite2D.new()
+		stand_sp.centered = false
+		stand_sp.position = Vector2(br_x - 16.0, br_y - 44.0)
+		stand_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		stand_sp.region_enabled = true
+		stand_sp.region_rect = Rect2(128, 0, 32, 48)
+		stand_sp.z_index = GameProportions.Z_PARAPET + 1
+		stand_sp.z_as_relative = false
+		stand_sp.visible = false
+		_backdrop_layer.add_child(stand_sp)
+		_brazier_stands.append(stand_sp)
+
+		var halo_sp := Sprite2D.new()
+		halo_sp.texture = _glow_tex
+		halo_sp.material = add_mat
+		halo_sp.position = Vector2(br_x, br_y - 30.0)
+		halo_sp.scale = Vector2(1.45, 0.92)
+		halo_sp.modulate = Color(1.0, 0.62, 0.18, 0.34)
+		halo_sp.z_index = GameProportions.Z_PARAPET + 1
+		halo_sp.z_as_relative = false
+		_backdrop_layer.add_child(halo_sp)
+
 		var fsp := Sprite2D.new()
-		fsp.position = Vector2(br_x, br_y - 14.0)
-		fsp.scale = Vector2(1.05, 1.05)
+		fsp.position = Vector2(br_x, br_y - 33.0)
+		fsp.scale = Vector2(1.08, 1.08)
 		fsp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		fsp.region_enabled = true
 		fsp.z_index = GameProportions.Z_PARAPET + 2
 		fsp.z_as_relative = false
 		fsp.visible = false
 		_backdrop_layer.add_child(fsp)
-		_brazier_sprites.append({"sprite": fsp, "halo": halo, "phase": float(bi) * 1.4, "clip": "brazier_fire_1" if (bi % 2 == 0) else "brazier_fire_2"})
+		_brazier_sprites.append({"sprite": fsp, "halo_sp": halo_sp, "phase": float(bi) * 1.4, "clip": "brazier_fire_1" if (bi % 2 == 0) else "brazier_fire_2"})
 
 
 func _build_oval_pit_floor() -> void:
 	if _pit_layer == null:
 		return
+	_fallback_pit_nodes.clear()
+	# Primary pixel-art v16.1.0 textured raked sand oval + carved stone curb + royal sun medallion!
+	var fl_sp := Sprite2D.new()
+	fl_sp.name = "V161ArenaFloor"
+	fl_sp.centered = false
+	fl_sp.position = Vector2(-60.0, 196.0)
+	fl_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	fl_sp.visible = false
+	_pit_layer.add_child(fl_sp)
+	_stage_sprites["v161_floor"] = fl_sp
+
+	# Sunlit golden dust motes floating gently across arena light shafts
+	_dust_motes = ArenaDustMotesNode.new()
+	_dust_motes.name = "ArenaDustMotesNode"
+	_dust_motes.z_index = GameProportions.Z_VFX - 10
+	_dust_motes.z_as_relative = false
+	_dust_motes.active_count = 10 if _graphics_quality == 0 else (20 if _graphics_quality == 1 else 32)
+	add_child(_dust_motes)
+
+	# Fallback untextured sand ovals (strictly hidden whenever v161_arena_floor.png is bound!)
 	var curb_outer := Polygon2D.new()
 	curb_outer.polygon = _make_ellipse_pts(OVAL_RX + 12.0, OVAL_RY + 10.0, 48)
 	curb_outer.position = Vector2(OVAL_CX, OVAL_CY + 2.0)
 	curb_outer.color = Color(0.18, 0.12, 0.09)
 	_pit_layer.add_child(curb_outer)
-
-	var curb_lip := Polygon2D.new()
-	curb_lip.polygon = _make_ellipse_pts(OVAL_RX + 6.0, OVAL_RY + 5.0, 48)
-	curb_lip.position = Vector2(OVAL_CX, OVAL_CY)
-	curb_lip.color = Color(0.42, 0.31, 0.22)
-	_pit_layer.add_child(curb_lip)
+	_fallback_pit_nodes.append(curb_outer)
 
 	var sand_outer := Polygon2D.new()
 	sand_outer.polygon = _make_ellipse_pts(OVAL_RX, OVAL_RY, 48)
 	sand_outer.position = Vector2(OVAL_CX, OVAL_CY)
-	sand_outer.color = Color(0.54, 0.43, 0.31) # Calmer, warmer desaturated sand for crisp fighter & VFX contrast!
+	sand_outer.color = Color(0.54, 0.43, 0.31)
 	_pit_layer.add_child(sand_outer)
-
-	var sand_mid := Polygon2D.new()
-	sand_mid.polygon = _make_ellipse_pts(OVAL_RX - 24.0, OVAL_RY - 8.0, 44)
-	sand_mid.position = Vector2(OVAL_CX, OVAL_CY + 1.0)
-	sand_mid.color = Color(0.62, 0.50, 0.36)
-	_pit_layer.add_child(sand_mid)
+	_fallback_pit_nodes.append(sand_outer)
 
 	var sand_hot := Polygon2D.new()
 	sand_hot.polygon = _make_ellipse_pts(OVAL_RX - 68.0, OVAL_RY - 17.0, 40)
 	sand_hot.position = Vector2(OVAL_CX, OVAL_CY + 2.0)
 	sand_hot.color = Color(0.76, 0.58, 0.36)
 	_pit_layer.add_child(sand_hot)
-
-	# Painted arena rings & center crest line
-	for rk in [0.76, 0.46]:
-		var rline := Line2D.new()
-		var rpts: PackedVector2Array = _make_ellipse_pts(OVAL_RX * rk, OVAL_RY * rk, 40)
-		rpts.append(rpts[0])
-		rline.points = rpts
-		rline.position = Vector2(OVAL_CX, OVAL_CY)
-		rline.width = 1.4
-		rline.default_color = Color(0.46, 0.32, 0.19, 0.32)
-		_pit_layer.add_child(rline)
-
-	var inner_ring := Line2D.new()
-	var ipts: PackedVector2Array = _make_ellipse_pts(42.0, 12.0, 28)
-	ipts.append(ipts[0])
-	inner_ring.points = ipts
-	inner_ring.position = Vector2(OVAL_CX, OVAL_CY)
-	inner_ring.width = 2.0
-	inner_ring.default_color = Color(0.92, 0.72, 0.32, 0.44)
-	_pit_layer.add_child(inner_ring)
-
-	var fg_wall := Line2D.new()
-	fg_wall.points = _make_ellipse_pts(OVAL_RX + 20.0, OVAL_RY + 20.0, 32, 0.14, PI - 0.14)
-	fg_wall.position = Vector2(OVAL_CX, OVAL_CY + 14.0)
-	fg_wall.width = 5.0
-	fg_wall.joint_mode = Line2D.LINE_JOINT_ROUND
-	fg_wall.begin_cap_mode = Line2D.LINE_CAP_ROUND
-	fg_wall.end_cap_mode = Line2D.LINE_CAP_ROUND
-	fg_wall.default_color = Color(0.18, 0.13, 0.09, 0.72)
-	_pit_layer.add_child(fg_wall)
+	_fallback_pit_nodes.append(sand_hot)
 
 	# Visible pulsing crimson/ember shrinking perimeter ring during Sudden Death
 	_sd_ring_unit = _make_ellipse_pts(1.0, 1.0, 48)
@@ -1216,12 +1274,15 @@ func _populate_crowd_specs() -> void:
 			var sample_steps: int = row_cap * 3
 			for s in range(sample_steps):
 				var u_f: float = (float(s) + 0.5) / float(sample_steps)
-				var ang: float = lerpf(-PI * 0.94, -PI * 0.06, u_f)
-				if absf(ang + PI * 0.5) < 0.16:
+				var ang: float = lerpf(-PI * 0.90, -PI * 0.10, u_f)
+				# Skip the 3 carved radial sandstone stair aisles (left ~134, center ~320, right ~506)
+				if absf(ang + PI * 0.5) < 0.13:
 					continue
 				var tx: float = OVAL_CX + cos(ang) * rx_s
 				var ty: float = cy_s + sin(ang) * ry_s
-				if tx < 10.0 or tx > STAGE_W - 10.0 or ty < 86.0:
+				if tx < 16.0 or tx > STAGE_W - 16.0 or ty < 104.0 or ty > 176.0:
+					continue
+				if absf(tx - 138.0) < 16.0 or absf(tx - 502.0) < 16.0:
 					continue
 				if is_point_behind_fg_column(tx, ty):
 					continue
@@ -1274,6 +1335,47 @@ func _apply_stage_atlas() -> void:
 		bsp_v160.texture = v160_bg
 		bsp_v160.visible = true
 
+	# Bind pixel-art v16.1.0 Coliseum bowl, parapet, floor, banners & wrought-iron braziers
+	var v161_bowl: Texture2D = _atlas.get_v161_arena_bowl_tex() if _atlas.has_method("get_v161_arena_bowl_tex") else null
+	var v161_par: Texture2D = _atlas.get_v161_arena_parapet_tex() if _atlas.has_method("get_v161_arena_parapet_tex") else null
+	var v161_fl: Texture2D = _atlas.get_v161_arena_floor_tex() if _atlas.has_method("get_v161_arena_floor_tex") else null
+	var v161_ban: Texture2D = _atlas.get_v161_arena_banners_tex() if _atlas.has_method("get_v161_arena_banners_tex") else null
+	var has_v161_stage: bool = (v161_bowl != null and v161_par != null and v161_fl != null)
+	if _stage_sprites.has("v161_bowl"):
+		var bsp: Sprite2D = _stage_sprites["v161_bowl"] as Sprite2D
+		bsp.texture = v161_bowl
+		bsp.visible = (v161_bowl != null)
+	if _stage_sprites.has("v161_parapet"):
+		var psp: Sprite2D = _stage_sprites["v161_parapet"] as Sprite2D
+		psp.texture = v161_par
+		psp.visible = (v161_par != null)
+	if _stage_sprites.has("v161_floor"):
+		var flsp: Sprite2D = _stage_sprites["v161_floor"] as Sprite2D
+		flsp.texture = v161_fl
+		flsp.visible = (v161_fl != null)
+	for fn: CanvasItem in _fallback_stage_nodes:
+		fn.visible = not has_v161_stage
+	for fp: CanvasItem in _fallback_pit_nodes:
+		fp.visible = (v161_fl == null)
+	if v161_ban != null:
+		for ba: Dictionary in _banner_sprites_a:
+			(ba["base"] as Sprite2D).texture = v161_ban
+			(ba["base"] as Sprite2D).visible = true
+			(ba["mask"] as Sprite2D).texture = v161_ban
+			(ba["mask"] as Sprite2D).visible = true
+		for bb: Dictionary in _banner_sprites_b:
+			(bb["base"] as Sprite2D).texture = v161_ban
+			(bb["base"] as Sprite2D).visible = true
+			(bb["mask"] as Sprite2D).texture = v161_ban
+			(bb["mask"] as Sprite2D).visible = true
+		for bp_old: Polygon2D in _banner_polys_a:
+			bp_old.visible = false
+		for bp_old: Polygon2D in _banner_polys_b:
+			bp_old.visible = false
+		for st_sp: Sprite2D in _brazier_stands:
+			st_sp.texture = v161_ban
+			st_sp.visible = true
+
 	_vfx_tex = _atlas.get_v1531_vfx_tex()
 	var vm: Dictionary = _atlas.get_v1531_vfx_meta()
 	_vfx_clips = vm.get("clips", {}) as Dictionary
@@ -1307,20 +1409,7 @@ func _apply_stage_atlas() -> void:
 			if bp_rects.has(gk) and bp_clips.has(gk):
 				gsp.texture = _banners_tex
 				gsp.visible = true
-	# Subtle center floor seal medallion on the sand pit
-	var props_tex: Texture2D = _atlas.get_v15_macro_tex("props_sheet")
-	if props_tex != null and _pit_layer != null and not _stage_sprites.has("macro_center_seal"):
-		var seal := Sprite2D.new()
-		seal.texture = props_tex
-		seal.region_enabled = true
-		seal.region_rect = Rect2(117, 130, 41, 18)
-		seal.position = Vector2(OVAL_CX, OVAL_CY)
-		seal.scale = Vector2(2.1, 1.45)
-		seal.modulate = Color(0.90, 0.78, 0.60, 0.42)
-		seal.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		_pit_layer.add_child(seal)
-		_stage_sprites["macro_center_seal"] = seal
-	_stage_atlas_bound = (v160_bg != null or _vfx_tex != null)
+	_stage_atlas_bound = (v160_bg != null or v161_bowl != null or _vfx_tex != null)
 
 
 func _clamp_to_oval(px: float, py: float, margin: float = -1.0) -> Vector2:
@@ -1425,9 +1514,15 @@ func _build_fx_pools() -> void:
 	if _fx_layer == null:
 		return
 	_decals.clear()
-	for _i in range(DECAL_POOL_SIZE):
+	for di in range(DECAL_POOL_SIZE):
 		var dp := Polygon2D.new()
-		dp.polygon = _make_ellipse_pts(14.0, 4.5, 10)
+		var org_pts := PackedVector2Array()
+		var segs: int = 12
+		for si in range(segs):
+			var ang: float = (TAU * float(si)) / float(segs)
+			var jitter: float = 0.82 + 0.32 * absf(sin(float(di * 17 + si * 29) * 1.37))
+			org_pts.append(Vector2(cos(ang) * 14.0 * jitter, sin(ang) * 4.5 * jitter))
+		dp.polygon = org_pts
 		dp.visible = false
 		_decal_layer.add_child(dp)
 		_decals.append({"poly": dp})
@@ -1797,6 +1892,10 @@ func setup_match(match_data: Dictionary, atlas: AssetAtlas, stake_id: String) ->
 		bp.color = col_a
 	for bp: Polygon2D in _banner_polys_b:
 		bp.color = col_b
+	for ba: Dictionary in _banner_sprites_a:
+		(ba["mask"] as Sprite2D).modulate = col_a.lerp(Color(0.96, 0.90, 0.80), 0.14)
+	for bb: Dictionary in _banner_sprites_b:
+		(bb["mask"] as Sprite2D).modulate = col_b.lerp(Color(0.96, 0.90, 0.80), 0.14)
 	if _atlas != null:
 		var cta: Texture2D = _atlas.get_v154_crest_tex(crest_a)
 		var ctb: Texture2D = _atlas.get_v154_crest_tex(crest_b)
@@ -2515,7 +2614,9 @@ func _spawn_decal(wx: float, wy: float, rx: float, ry: float, col: Color) -> voi
 	var p: Polygon2D = dd["poly"] as Polygon2D
 	p.position = Vector2(wx, wy)
 	p.scale = Vector2(rx / 14.0, ry / 4.5)
-	p.color = col
+	var soft_c: Color = col
+	soft_c.a = minf(col.a, 0.20)
+	p.color = soft_c
 	p.visible = true
 
 
@@ -3943,7 +4044,7 @@ func _step_atmosphere(dt: float) -> void:
 		if _crowd_state_t <= 0.0:
 			_crowd_state = 0
 
-	# Animated Mini Fires braziers!
+	# Animated Mini Fires braziers + additive warm torchlight glow pools!
 	for bd: Dictionary in _brazier_sprites:
 		var ph: float = float(bd["phase"])
 		var fsp: Sprite2D = bd["sprite"] as Sprite2D
@@ -3953,9 +4054,34 @@ func _step_atmosphere(dt: float) -> void:
 			var ent: Dictionary = _vfx_entries[clip] as Dictionary
 			var fi: int = posmod(int(floor(_elapsed * float(meta["fps"]) + ph * 3.0)), maxi(1, int(meta["frames"])))
 			fsp.region_rect = Rect2(float(ent["x"]) + float(fi) * float(meta["cw"]), float(ent["y"]), float(meta["cw"]), float(meta["ch"]))
-		var halo: Polygon2D = bd["halo"] as Polygon2D
-		var flick: float = sin(_elapsed * 11.0 + ph) * 0.05
-		halo.color = Color(1.0, 0.62, 0.18, 0.15 + flick + _crowd_hype * 0.05)
+		var halo_sp: Sprite2D = bd["halo_sp"] as Sprite2D
+		var flick: float = sin(_elapsed * 11.0 + ph) * 0.06
+		halo_sp.modulate = Color(1.0, 0.62, 0.18, 0.30 + flick + _crowd_hype * 0.08)
+
+	# Upper colonnade lantern glow flicker
+	for lh: Dictionary in _lantern_halos:
+		var lsp: Sprite2D = lh["sprite"] as Sprite2D
+		var lph: float = float(lh["phase"])
+		var base_a: float = float(lh["base_a"])
+		lsp.modulate = Color(1.0, 0.68, 0.24, base_a + sin(_elapsed * 7.5 + lph) * 0.04)
+
+	# Animate swaying pleated cloth banners on all 4 piers (4 frames @ ~4 fps)
+	for ba_l: Dictionary in _banner_sprites_a:
+		var b_sp: Sprite2D = ba_l["base"] as Sprite2D
+		if b_sp.visible:
+			var bfi: int = posmod(int(floor(_elapsed * 3.6 + float(ba_l["phase"]))), 4)
+			b_sp.region_rect = Rect2(float(bfi * 32), 0.0, 32.0, 48.0)
+			(ba_l["mask"] as Sprite2D).region_rect = Rect2(float(bfi * 32), 48.0, 32.0, 48.0)
+	for bb_l: Dictionary in _banner_sprites_b:
+		var b_sp2: Sprite2D = bb_l["base"] as Sprite2D
+		if b_sp2.visible:
+			var bfi2: int = posmod(int(floor(_elapsed * 3.6 + float(bb_l["phase"]))), 4)
+			b_sp2.region_rect = Rect2(float(bfi2 * 32), 0.0, 32.0, 48.0)
+			(bb_l["mask"] as Sprite2D).region_rect = Rect2(float(bfi2 * 32), 48.0, 32.0, 48.0)
+
+	if _dust_motes != null and not _fast_forward:
+		_dust_motes.anim_time = _elapsed
+		_dust_motes.queue_redraw()
 
 	if _fast_forward:
 		return
@@ -4419,8 +4545,25 @@ func _update_camera(dt: float) -> void:
 
 	var lerp_a: float = clampf(dt * lerp_spd, 0.0, 1.0)
 	_camera.position = _camera.position.lerp(target_pos, lerp_a)
-	var cur_z: float = lerpf(_camera.zoom.x, target_zoom, lerp_a)
+	var cur_z: float = maxf(lerpf(_camera.zoom.x, target_zoom, lerp_a), 0.88)
 	_camera.zoom = Vector2(cur_z, cur_z)
+	var vp_sz: Vector2 = get_viewport_rect().size
+	if vp_sz.x <= 0.0 or vp_sz.y <= 0.0:
+		vp_sz = Vector2(640.0, 360.0)
+	var half_vw: float = (vp_sz.x * 0.5) / cur_z
+	var half_vh: float = (vp_sz.y * 0.5) / cur_z
+	var min_cx: float = -56.0 + half_vw
+	var max_cx: float = 696.0 - half_vw
+	if min_cx > max_cx:
+		_camera.position.x = OVAL_CX
+	else:
+		_camera.position.x = clampf(_camera.position.x, min_cx, max_cx)
+	var min_cy: float = -24.0 + half_vh
+	var max_cy: float = 374.0 - half_vh
+	if min_cy > max_cy:
+		_camera.position.y = 182.0
+	else:
+		_camera.position.y = clampf(_camera.position.y, min_cy, max_cy)
 
 	if _shake_mag > 0.05 and _shake_mult > 0.001:
 		var eff_s: float = _shake_mag * _shake_mult
@@ -4552,6 +4695,20 @@ func cleanup_arena() -> void:
 		var bs: Sprite2D = bd["sprite"] as Sprite2D
 		if bs != null:
 			bs.texture = null
+		var hsp: Sprite2D = bd.get("halo_sp", null) as Sprite2D
+		if hsp != null:
+			hsp.texture = null
+	for lh: Dictionary in _lantern_halos:
+		(lh["sprite"] as Sprite2D).texture = null
+	for ba_c: Dictionary in _banner_sprites_a:
+		(ba_c["base"] as Sprite2D).texture = null
+		(ba_c["mask"] as Sprite2D).texture = null
+	for bb_c: Dictionary in _banner_sprites_b:
+		(bb_c["base"] as Sprite2D).texture = null
+		(bb_c["mask"] as Sprite2D).texture = null
+	for st_c: Sprite2D in _brazier_stands:
+		st_c.texture = null
+	_glow_tex = null
 	for ca_sp: Sprite2D in _banner_crests_a:
 		ca_sp.texture = null
 	for cb_sp: Sprite2D in _banner_crests_b:

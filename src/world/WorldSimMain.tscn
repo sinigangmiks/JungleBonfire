@@ -956,7 +956,7 @@ grow_horizontal = 0
 grow_vertical = 0
 theme_override_font_sizes/font_size = 14
 theme_override_colors/font_color = Color(0.725, 0.675, 0.569, 0.66)
-text = "v16.0.0"
+text = "v16.1.0"
 horizontal_alignment = 2
 
 [node name="ModalScrim" type="ColorRect" parent="HUDLayer/Root"]
@@ -1258,7 +1258,7 @@ alignment = 2
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 14
-text = "v16.0.0"
+text = "v16.1.0"
 
 [node name="ReturnTitleBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow"]
 visible = false

@@ -1,6 +1,6 @@
 extends SceneTree
 
-## Living Realms v16.0.0 — Headless Smoke Test.
+## Living Realms v16.1.0 — Headless Smoke Test.
 ## Validates version constants, export_presets.cfg & project.godot guardrails, curated
 ## assets/fonts & assets/audio manifests, AudioSystem lifecycle/cooldowns/throttling,
 ## rectangular 2:1 WorldGen Compact/Standard/Grand presets, RealmWorldSim step_budgeted()
@@ -1021,7 +1021,7 @@ func _verify_standalone_splash() -> void:
 
 
 func _run_all() -> void:
-	print("=== Living Realms v16.0.0 Headless Smoke Test ===")
+	print("=== Living Realms v16.1.0 Headless Smoke Test ===")
 
 	# 1. Version & save schema constants
 	var app_ver_var: Variant = _read_script_const("res://src/autoload/GameConstants.gd", "GameConstants", "APP_VERSION")
@@ -1030,8 +1030,8 @@ func _run_all() -> void:
 	var app_ver: String = str(app_ver_var) if app_ver_var != null else ""
 	var app_code: int = int(app_code_var) if app_code_var != null else -1
 	var save_schema: int = int(schema_var) if schema_var != null else -1
-	_check(app_ver == "16.0.0", "GameConstants.APP_VERSION == 16.0.0", "got '%s'" % app_ver)
-	_check(app_code == 160000, "GameConstants.APP_VERSION_CODE == 160000", "got %d" % app_code)
+	_check(app_ver == "16.1.0", "GameConstants.APP_VERSION == 16.1.0", "got '%s'" % app_ver)
+	_check(app_code == 160100, "GameConstants.APP_VERSION_CODE == 160100", "got %d" % app_code)
 	_check(save_schema == 7, "SaveManager.SAVE_SCHEMA_VERSION == 7", "got %d" % save_schema)
 
 	# 1b. v15.2.0 Fonts, Audio assets & AudioSystem lifecycle
@@ -1462,7 +1462,7 @@ func _run_all() -> void:
 	var pg_text: String = pg_file.get_as_text() if pg_file != null else ""
 	if pg_file != null:
 		pg_file.close()
-	_check(pg_text.contains('config/version="16.0.0"'), 'project.godot preserves config/version="16.0.0"')
+	_check(pg_text.contains('config/version="16.1.0"'), 'project.godot preserves config/version="16.1.0"')
 	_check(not pg_text.contains("addons/godot_antigravity_mcp"), "project.godot omits untracked addons/godot_antigravity_mcp entries")
 	_check(pg_text.contains("boot_splash/stretch_mode=4"), "project.godot preserves boot_splash/stretch_mode=4")
 	_check(not pg_text.contains("boot_splash/fullsize"), "project.godot omits boot_splash/fullsize")
@@ -1476,8 +1476,8 @@ func _run_all() -> void:
 	var ep_text: String = ep_file.get_as_text() if ep_file != null else ""
 	if ep_file != null:
 		ep_file.close()
-	_check(ep_text.contains('version/name="16.0.0"'), 'export_presets.cfg has version/name="16.0.0"')
-	_check(ep_text.contains("version/code=160000"), "export_presets.cfg has version/code=160000")
+	_check(ep_text.contains('version/name="16.1.0"'), 'export_presets.cfg has version/name="16.1.0"')
+	_check(ep_text.contains("version/code=160100"), "export_presets.cfg has version/code=160100")
 	_check(ep_text.contains('exclude_filter="addons/*'), 'export_presets.cfg exclude_filter includes "addons/*"')
 	_check(ep_text.contains('include_filter="*.json"'), 'export_presets.cfg has include_filter="*.json"')
 
@@ -2330,12 +2330,12 @@ func _verify_v1580(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	var t_pix: Theme = PixelTheme.build_atlas_theme()
 	var t_ui: Theme = UITheme.build_shared_theme()
 	_check(t_pix != null and t_pix == t_ui, "v15.8.0 PixelTheme and UITheme return the single unified Theme")
-	_check(UITheme.has_slice("modal_frame") and UITheme.make_obsidian_panel() is StyleBoxTexture, "v15.8.0 v158_medieval_ui.png 9-slice modal_frame is StyleBoxTexture")
+	_check(UITheme.has_slice("modal_frame") and UITheme.make_obsidian_panel() is StyleBoxTexture, "v16.1.0 v161_cinematic_ui.png 9-slice modal_frame is StyleBoxTexture")
 	_check(
-		UITheme.COL_OBSIDIAN.to_html(false).to_upper() == "181C11"
-		and UITheme.COL_WARM_BRASS.to_html(false).to_upper() == "B08E62"
-		and UITheme.COL_LANTERN_GOLD.to_html(false).to_upper() == "C6A476",
-		"v15.8.0 UITheme palette matches splash_bg obsidian/brass/gold"
+		UITheme.COL_OBSIDIAN.to_html(false).to_upper() == "151210"
+		and UITheme.COL_WARM_BRASS.to_html(false).to_upper() == "C89B4B"
+		and UITheme.COL_LANTERN_GOLD.to_html(false).to_upper() == "E6BE6A",
+		"v16.1.0 UITheme palette matches Royal Obsidian & Burnished Gold"
 	)
 	_check(
 		UITheme.get_display_font_bold() != null
@@ -3606,8 +3606,8 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	# Camera limits, zero legacy stage nodes, portal hidden at start, crowd behind parapet
 	var cam16: Camera2D = a16.get_node_or_null("ArenaCamera") as Camera2D
 	_check(
-		cam16 != null and cam16.limit_left == -120 and cam16.limit_top == -80 and cam16.limit_right == 760 and cam16.limit_bottom == 440,
-		"v16.0.0 ArenaCamera limits expanded to (-120,-80,760,440)",
+		cam16 != null and cam16.limit_left == -60 and cam16.limit_top == -30 and cam16.limit_right == 700 and cam16.limit_bottom == 376,
+		"v16.1.0 ArenaCamera limits locked inside v161 stage bounds (-60,-30,700,376)",
 		"got (%d,%d,%d,%d)" % [cam16.limit_left, cam16.limit_top, cam16.limit_right, cam16.limit_bottom] if cam16 else "null"
 	)
 	var st_spr: Dictionary = a16.get("_stage_sprites") as Dictionary
@@ -4008,6 +4008,56 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 			if not sq_dup_ok:
 				break
 	_check(sq_dup_ok, "v16.0.0 regression: 4v4 squad fighter names are unique across both teams", sq_dup_msg)
+
+	# --- v16.1.0 Cinematic Visual & UI Overhaul checks ---
+	var ui_t_v161: Texture2D = UITheme.get_atlas_tex()
+	var missing_slices: Array[String] = []
+	for sk: String in ["modal_frame", "hud_glass", "hud_strip", "inset_card", "ribbon_header", "bar_casing", "btn_gold_normal", "btn_crimson_normal", "divider_brass"]:
+		if not UITheme.has_slice(sk):
+			missing_slices.append(sk)
+	_check(ui_t_v161 != null and missing_slices.is_empty(), "v16.1.0 UITheme loads v161_cinematic_ui atlas & all key slices", "missing=%s" % str(missing_slices))
+
+	var atl161 := AssetAtlas.new()
+	var bowl_t: Texture2D = atl161.get_v161_arena_bowl_tex()
+	var par_t: Texture2D = atl161.get_v161_arena_parapet_tex()
+	var fl_t: Texture2D = atl161.get_v161_arena_floor_tex()
+	var ban_t: Texture2D = atl161.get_v161_arena_banners_tex()
+	_check(bowl_t != null and par_t != null and fl_t != null and ban_t != null, "v16.1.0 AssetAtlas loads all 4 pixel-art Coliseum stage layers")
+
+	var ar161 := (load("res://src/world/ColiseumArena.tscn") as PackedScene).instantiate() as ColiseumArena
+	root.add_child(ar161)
+	ar161.setup_match({"fighter_a": {"name": "A", "fighter_id": "hero_knight_1", "max_hp": 320, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD}, "fighter_b": {"name": "B", "fighter_id": "evil_wizard_2", "max_hp": 320, "dmg": 18, "kingdom_id": 1, "color": Color.SKY_BLUE}}, atl161, "relic_trophy")
+	var fb_vis_cnt: int = 0
+	for fn_v in (ar161.get("_fallback_stage_nodes") as Array):
+		if (fn_v as CanvasItem).visible:
+			fb_vis_cnt += 1
+	for fp_v in (ar161.get("_fallback_pit_nodes") as Array):
+		if (fp_v as CanvasItem).visible:
+			fb_vis_cnt += 1
+	var dm_node: Node = ar161.get_node_or_null("ArenaDustMotesNode")
+	_check(dm_node != null and fb_vis_cnt == 0, "v16.1.0 ColiseumArena hides flat Polygon2D fallbacks & creates ArenaDustMotesNode", "fb_vis=%d" % fb_vis_cnt)
+	ar161.cleanup_arena()
+	root.remove_child(ar161)
+	ar161.free()
+
+	var bad_mermaid: int = 0
+	var mw_check: int = 0
+	for lm_m: Dictionary in v16_sim.world.landmarks:
+		if str(lm_m.get("kind", "")) == "mermaid_house":
+			mw_check += 1
+			var mt: Vector2i = lm_m["tile"] as Vector2i
+			if not (v16_sim.world.is_water(mt.x - 1, mt.y) and v16_sim.world.is_water(mt.x + 1, mt.y) and v16_sim.world.is_water(mt.x, mt.y - 1) and v16_sim.world.is_water(mt.x, mt.y + 1)):
+				bad_mermaid += 1
+	_check(bad_mermaid == 0, "v16.1.0 mermaid_house spawns strictly on 4-neighbor water tiles", "checked=%d bad=%d" % [mw_check, bad_mermaid])
+
+	var dh161: Node = root.get_node_or_null("DebugHUD")
+	if dh161 != null:
+		dh161.call("set_arena_mode", false)
+		dh161.call("_apply_layout")
+		var ub161: Control = dh161.get("_unclean_banner") as Control
+		var top_center_approx := Rect2(508.0, 8.0, 264.0, 44.0)
+		var ub_rect := Rect2(ub161.position, ub161.size) if ub161 != null else Rect2()
+		_check(ub161 != null and not ub_rect.intersects(top_center_approx), "v16.1.0 DebugHUD unclean banner never overlaps TopCenterPill", "ub=%s" % str(ub_rect))
 
 	v16_sim.release_world_memory()
 	await process_frame

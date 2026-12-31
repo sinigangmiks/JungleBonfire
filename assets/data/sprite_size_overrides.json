@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "notes": "Declarative overrides merged on top of CV measurements in tools/bake_sprite_true_sizes.py. Supports core_body [x,y,w,h], head_y, foot_y, cx, stance_w, tier, hover_y, scale_bias, class, max_env_w, max_env_h.",
+  "fighters": {
+    "solar_valkyrie": {
+      "core_body": [35, 18, 28, 37],
+      "cx": 50.0,
+      "stance_w": 18.0
+    },
+    "fallen_valkyrie": {
+      "core_body": [36, 16, 20, 30],
+      "cx": 46.5,
+      "stance_w": 15.0
+    },
+    "hero_knight_1": {
+      "core_body": [35, 36, 35, 47],
+      "cx": 51.5,
+      "stance_w": 24.0
+    },
+    "metal_bladekeeper": {
+      "core_body": [46, 37, 24, 42],
+      "cx": 58.0,
+      "stance_w": 18.0
+    },
+    "water_priestess": {
+      "core_body": [48, 16, 20, 36],
+      "cx": 58.0,
+      "stance_w": 16.0
+    },
+    "medieval_king_1": {
+      "core_body": [48, 16, 34, 67],
+      "cx": 64.5,
+      "stance_w": 22.0
+    },
+    "wizard": {
+      "core_body": [46, 62, 34, 77],
+      "cx": 62.0,
+      "stance_w": 24.0
+    },
+    "crystal_mauler": {
+      "core_body": [42, 42, 32, 37],
+      "cx": 58.0,
+      "stance_w": 26.0,
+      "scale_bias": 0.96
+    },
+    "valhalla_lightning": {
+      "scale_bias": 0.96
+    }
+  },
+  "world": {}
+}

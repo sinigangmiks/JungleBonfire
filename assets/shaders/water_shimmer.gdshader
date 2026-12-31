@@ -30,11 +30,12 @@ void fragment() {
 	float c_b = dot(texture(caustic_tex, uv_b).rgb, vec3(0.25, 0.55, 0.20));
 	float caustics = smoothstep(0.52, 0.92, (c_a + c_b) * 0.55);
 
-	// Lean mobile-friendly swell, crest & caustic-driven sparkle (no nested sin())
-	float swell = 0.5 + 0.5 * sin(uv_iso.x * 82.0 + uv_iso.y * 92.0 - TIME * 1.15);
-	float crest_ridge = smoothstep(0.76, 0.98, swell) * (0.30 + 0.70 * deep);
-	float sun_band = smoothstep(0.72, 0.98, sin(uv_iso.x * 19.0 - uv_iso.y * 24.0 - TIME * 0.42));
-	float glint = smoothstep(0.78, 0.97, c_a * c_b * 1.45) * (0.45 + 0.55 * shallow) * (0.55 + 0.85 * sun_band);
+	// Lean mobile-friendly organic wave swell, broken crest & caustic-driven sparkle (no straight iso zebra bands!)
+	float wave_warp = (c_a - 0.5) * 3.8 + (c_b - 0.5) * 2.6;
+	float swell = 0.5 + 0.5 * sin(uv_iso.x * 36.0 + uv_iso.y * 54.0 + wave_warp - TIME * 1.15);
+	float crest_ridge = smoothstep(0.80, 0.99, swell) * smoothstep(0.42, 0.85, c_a) * (0.28 + 0.62 * deep);
+	float sun_band = smoothstep(0.68, 0.98, 0.5 + 0.5 * sin(uv_iso.x * 11.0 + uv_iso.y * 7.0 + wave_warp * 0.7 - TIME * 0.35));
+	float glint = smoothstep(0.76, 0.96, c_a * c_b * 1.48) * (0.45 + 0.55 * shallow) * (0.50 + 0.75 * sun_band);
 
 	// Rolling animated shoreline white surf foam + crisp wet-edge crest
 	float surf_phase = sin(shore * 20.0 + (uv_iso.x * 18.0 - uv_iso.y * 28.0) + TIME * 2.25);
@@ -51,21 +52,21 @@ void fragment() {
 	float out_a = 0.0;
 
 	// Subtle deep-ocean swell shadow/highlight + crest rim
-	float deep_amt = deep * smoothstep(0.45, 0.95, swell) * 0.16;
-	out_rgb = mix(out_rgb, deep_swell_col, deep_amt * 2.4);
+	float deep_amt = deep * smoothstep(0.45, 0.95, swell) * 0.11;
+	out_rgb = mix(out_rgb, deep_swell_col, deep_amt * 2.2);
 	out_a += deep_amt;
-	out_rgb = mix(out_rgb, vec3(0.54, 0.88, 0.96), crest_ridge * 0.45);
-	out_a += crest_ridge * 0.14;
+	out_rgb = mix(out_rgb, vec3(0.54, 0.88, 0.96), crest_ridge * 0.38);
+	out_a += crest_ridge * 0.09;
 
 	// Turquoise shallow & river caustics
-	float caus_amt = caustics * (0.09 + 0.18 * shallow);
+	float caus_amt = caustics * (0.10 + 0.18 * shallow);
 	out_rgb = mix(out_rgb, caustic_col, caus_amt * 3.0);
 	out_a += caus_amt;
 
-	// Sparkling sunlight glints + warm diagonal sun shimmer
-	out_rgb = mix(out_rgb, glint_col, glint * 0.88);
-	out_a += glint * 0.38;
-	out_a += sun_band * deep * 0.06;
+	// Sparkling sunlight glints + gentle warm shimmer
+	out_rgb = mix(out_rgb, glint_col, glint * 0.85);
+	out_a += glint * 0.32;
+	out_a += sun_band * c_b * deep * 0.035;
 
 	// Rolling white shoreline surf foam
 	out_rgb = mix(out_rgb, foam_col, foam * 0.92);

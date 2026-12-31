@@ -11,9 +11,10 @@ signal dismissed()
 const SPLASH_PATH: String = "res://assets/branding/splash_bg.png"
 const CONTEXT_SPLASH_PATHS: Dictionary = {
 	"title": "res://assets/branding/splash_bg.png",
-	"new_world": "res://assets/branding/splash_war_realm.png",
+	"new_world": "res://assets/branding/splash_worldgen.png",
 	"load_world": "res://assets/branding/splash_voyage.png",
 	"coliseum": "res://assets/branding/splash_coliseum.png",
+	"war": "res://assets/branding/splash_war_realm.png",
 }
 const CREST_PATH: String = "res://assets/ui_frames/emblem_crest.png"
 const SLOW_HINT_DELAY: float = 6.0
@@ -206,19 +207,23 @@ func _ready() -> void:
 	stack.anchor_bottom = 1.0
 	stack.offset_left = -310.0
 	stack.offset_right = 310.0
-	stack.offset_top = -348.0
-	stack.offset_bottom = -36.0
+	stack.offset_top = -420.0
+	stack.offset_bottom = -28.0
+	stack.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	stack.alignment = BoxContainer.ALIGNMENT_END
-	stack.add_theme_constant_override("separation", 10)
+	stack.add_theme_constant_override("separation", 8)
 	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_stack = stack
 	_root.add_child(stack)
 
-	if ResourceLoader.exists(CREST_PATH):
+	var crest_tex: Texture2D = UITheme.get_royal_crest_tex()
+	if crest_tex == null and ResourceLoader.exists(CREST_PATH):
+		crest_tex = load(CREST_PATH) as Texture2D
+	if crest_tex != null:
 		_crest = TextureRect.new()
-		_crest.texture = load(CREST_PATH) as Texture2D
-		_crest.custom_minimum_size = Vector2(64, 64)
-		_crest.pivot_offset = Vector2(32, 32)
+		_crest.texture = crest_tex
+		_crest.custom_minimum_size = Vector2(72, 72)
+		_crest.pivot_offset = Vector2(36, 36)
 		_crest.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		_crest.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		_crest.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
@@ -241,22 +246,22 @@ func _ready() -> void:
 	div.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	stack.add_child(div)
 
-	# Crafted gilded lower reading plate wrapping the loading progress & chronicler lore
+	# Clean 4-sided stone & gold inset plate framing loading bar, status, percentage & tip
 	var plate := PanelContainer.new()
-	plate.add_theme_stylebox_override("panel", UITheme.make_bezel_gold(20.0, 11.0))
+	plate.add_theme_stylebox_override("panel", UITheme.make_slice_box("inset_card", 22.0, 14.0))
 	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stack.add_child(plate)
 
 	var plate_vb := VBoxContainer.new()
-	plate_vb.add_theme_constant_override("separation", 8)
+	plate_vb.add_theme_constant_override("separation", 6)
 	plate_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	plate.add_child(plate_vb)
 
 	# Beveled 9-slice progress bar casing with textured gold enamel fill
 	var bar_case := PanelContainer.new()
-	bar_case.custom_minimum_size = Vector2(440, 16)
-	bar_case.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	bar_case.add_theme_stylebox_override("panel", UITheme.make_bar_casing())
+	bar_case.custom_minimum_size = Vector2(440, 40)
+	bar_case.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar_case.add_theme_stylebox_override("panel", UITheme.make_loading_bar_casing())
 	bar_case.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_bar_case = bar_case
 	plate_vb.add_child(bar_case)
@@ -280,7 +285,7 @@ func _ready() -> void:
 
 	var info_row := HBoxContainer.new()
 	info_row.custom_minimum_size = Vector2(440, 24)
-	info_row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	info_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_info_row = info_row
 	plate_vb.add_child(info_row)
@@ -321,6 +326,7 @@ func _ready() -> void:
 	_slow_hint_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
 	_slow_hint_lbl.add_theme_color_override("font_color", Color(0.73, 0.68, 0.57, 0.72))
 	_slow_hint_lbl.modulate.a = 0.0
+	_slow_hint_lbl.visible = false
 	_slow_hint_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	plate_vb.add_child(_slow_hint_lbl)
 
@@ -360,7 +366,7 @@ func _apply_responsive_layout() -> void:
 	_stack.offset_right = stack_w * 0.5
 	var bar_w: float = clampf(minf(440.0, stack_w - 16.0), 180.0, 440.0)
 	if _bar_case != null:
-		_bar_case.custom_minimum_size = Vector2(bar_w, 14.0)
+		_bar_case.custom_minimum_size = Vector2(bar_w, 40.0)
 	if _info_row != null:
 		_info_row.custom_minimum_size = Vector2(bar_w, 24.0)
 
@@ -659,6 +665,7 @@ func _process(delta: float) -> void:
 	if _embers != null:
 		_embers.step(dt)
 	if _slow_hint_lbl != null and _elapsed >= SLOW_HINT_DELAY:
+		_slow_hint_lbl.visible = true
 		_slow_hint_lbl.modulate.a = clampf((_elapsed - SLOW_HINT_DELAY) / 0.8, 0.0, 1.0)
 	if not _revealing:
 		_tip_t += dt

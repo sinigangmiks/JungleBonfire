@@ -40,56 +40,92 @@ const ARCHETYPES: Array[String] = ["Expansionist", "Mercantile", "Zealous", "For
 const CITY_TIERS: Array[String] = ["Outpost", "Hamlet", "Village", "Town", "Citadel", "Metropolis"]
 const TECH_ROMAN: Array[String] = ["I", "II", "III", "IV"]
 
-# 12 starting kingdoms: 2 each of Humans, Sylvan, Ashveil, Ironkin, Sporeborn, and Orcs!
+# 12 starting kingdoms mapped to 12 DISTINCT architectural civilizations (Race enum 0..5 untouched for v7 save compat!)
 const KINGDOM_PRESETS: Array[Dictionary] = [
-	{"name": "Sunward Crown", "race": Race.HUMANS, "color": Color(0.96, 0.76, 0.22), "arch": "Mercantile"},
-	{"name": "Crimson March", "race": Race.HUMANS, "color": Color(0.92, 0.28, 0.28), "arch": "Expansionist"},
-	{"name": "Verdant Pact", "race": Race.SYLVAN, "color": Color(0.24, 0.86, 0.50), "arch": "Expansionist"},
-	{"name": "Mossfang Circle", "race": Race.SYLVAN, "color": Color(0.18, 0.74, 0.72), "arch": "Fortress"},
-	{"name": "Ashveil Coven", "race": Race.ASHVEIL, "color": Color(0.70, 0.36, 0.96), "arch": "Zealous"},
-	{"name": "Obsidian Spire", "race": Race.ASHVEIL, "color": Color(0.92, 0.34, 0.78), "arch": "Zealous"},
-	{"name": "Ironclad Guild", "race": Race.IRONKIN, "color": Color(0.36, 0.68, 0.98), "arch": "Fortress"},
-	{"name": "Deepforge Clan", "race": Race.IRONKIN, "color": Color(0.24, 0.50, 0.88), "arch": "Mercantile"},
-	{"name": "Sporeborn Hive", "race": Race.BLIGHT, "color": Color(0.50, 0.98, 0.20), "arch": "Predator"},
-	{"name": "Mycelial Maw", "race": Race.BLIGHT, "color": Color(0.36, 0.84, 0.14), "arch": "Predator"},
-	{"name": "Ironjaw Horde", "race": Race.ORCS, "color": Color(0.78, 0.38, 0.16), "arch": "Expansionist"},
-	{"name": "Redfang Clan", "race": Race.ORCS, "color": Color(0.86, 0.22, 0.18), "arch": "Predator"},
+	{"name": "Sunward Crown", "race": Race.HUMANS, "color": Color(0.96, 0.76, 0.22), "arch": "Mercantile", "arch_style": "humans"},
+	{"name": "Crimson March", "race": Race.HUMANS, "color": Color(0.92, 0.28, 0.28), "arch": "Expansionist", "arch_style": "solar_valkyrie"},
+	{"name": "Verdant Pact", "race": Race.SYLVAN, "color": Color(0.24, 0.86, 0.50), "arch": "Expansionist", "arch_style": "sylvan"},
+	{"name": "Mossfang Circle", "race": Race.SYLVAN, "color": Color(0.18, 0.74, 0.72), "arch": "Fortress", "arch_style": "tide_coral"},
+	{"name": "Ashveil Coven", "race": Race.ASHVEIL, "color": Color(0.70, 0.36, 0.96), "arch": "Zealous", "arch_style": "ashveil"},
+	{"name": "Obsidian Spire", "race": Race.ASHVEIL, "color": Color(0.92, 0.34, 0.78), "arch": "Zealous", "arch_style": "shadow_shogunate"},
+	{"name": "Ironclad Guild", "race": Race.IRONKIN, "color": Color(0.36, 0.68, 0.98), "arch": "Fortress", "arch_style": "ironkin"},
+	{"name": "Deepforge Clan", "race": Race.IRONKIN, "color": Color(0.24, 0.50, 0.88), "arch": "Mercantile", "arch_style": "runetech"},
+	{"name": "Sporeborn Hive", "race": Race.BLIGHT, "color": Color(0.50, 0.98, 0.20), "arch": "Predator", "arch_style": "sporeborn"},
+	{"name": "Mycelial Maw", "race": Race.BLIGHT, "color": Color(0.36, 0.84, 0.14), "arch": "Predator", "arch_style": "necropolis"},
+	{"name": "Ironjaw Horde", "race": Race.ORCS, "color": Color(0.78, 0.38, 0.16), "arch": "Expansionist", "arch_style": "orcs"},
+	{"name": "Redfang Clan", "race": Race.ORCS, "color": Color(0.86, 0.22, 0.18), "arch": "Predator", "arch_style": "abyssal_demon"},
 ]
+
+const ARCH_STYLES: Array[String] = [
+	"humans", "solar_valkyrie", "sylvan", "tide_coral",
+	"ashveil", "shadow_shogunate", "ironkin", "runetech",
+	"sporeborn", "necropolis", "orcs", "abyssal_demon",
+]
+
+const BUILDING_POOL_BY_ARCH := {
+	"humans": ["v170_hum_keep.png", "v170_hum_cathedral.png", "v170_hum_manor.png", "v170_hum_windmill.png", "v170_hum_watchtower.png", "v170_hum_market.png"],
+	"solar_valkyrie": ["v170_valk_citadel.png", "v170_valk_sanctuary.png", "v170_valk_spire.png", "v170_valk_cloister.png", "v170_valk_belltower.png", "v170_valk_fountain.png"],
+	"sylvan": ["v170_syl_great_tree.png", "v170_syl_leaf_hut.png", "v170_syl_canopy_tower.png", "v170_syl_conservatory.png", "v170_syl_root_shrine.png", "v170_syl_grove_hall.png"],
+	"tide_coral": ["v170_tide_palace.png", "v170_tide_pavilion.png", "v170_tide_lighthouse.png", "v170_tide_hall.png", "v170_tide_watchtower.png", "v170_tide_gate.png"],
+	"ashveil": ["v170_ash_blood_spire.png", "v170_ash_mausoleum.png", "v170_ash_belfry.png", "v170_ash_observatory.png", "v170_ash_velvet_manor.png", "v170_ash_lantern_gate.png"],
+	"shadow_shogunate": ["v170_sho_tenshu.png", "v170_sho_shrine.png", "v170_sho_fortress.png", "v170_sho_dojo.png", "v170_sho_pagoda.png", "v170_sho_teahouse.png"],
+	"ironkin": ["v170_irn_citadel.png", "v170_irn_foundry.png", "v170_irn_stone_hall.png", "v170_irn_clocktower.png", "v170_irn_bastion.png", "v170_irn_smelter.png"],
+	"runetech": ["v170_rune_reactor.png", "v170_rune_tesla.png", "v170_rune_hangar.png", "v170_rune_dome.png", "v170_rune_steamworks.png", "v170_rune_beacon.png"],
+	"sporeborn": ["v170_blt_spore_hive.png", "v170_blt_bulb_dome.png", "v170_blt_chitin_spire.png", "v170_blt_pustule_nest.png", "v170_blt_acid_pit.png", "v170_blt_mycel_gate.png"],
+	"necropolis": ["v170_nec_ziggurat.png", "v170_nec_ossuary.png", "v170_nec_apothecary.png", "v170_nec_chapel.png", "v170_nec_spire.png", "v170_nec_altar.png"],
+	"orcs": ["v170_orc_warhall.png", "v170_orc_skull_tent.png", "v170_orc_longhouse.png", "v170_orc_bone_forge.png", "v170_orc_palisade_tower.png", "v170_orc_war_pit.png"],
+	"abyssal_demon": ["v170_dem_citadel.png", "v170_dem_hellforge.png", "v170_dem_magma_spire.png", "v170_dem_barracks.png", "v170_dem_altar.png", "v170_dem_watchtower.png"],
+}
+
+const CENTER_BUILDING_BY_ARCH := {
+	"humans": "v170_hum_keep.png",
+	"solar_valkyrie": "v170_valk_citadel.png",
+	"sylvan": "v170_syl_great_tree.png",
+	"tide_coral": "v170_tide_palace.png",
+	"ashveil": "v170_ash_blood_spire.png",
+	"shadow_shogunate": "v170_sho_tenshu.png",
+	"ironkin": "v170_irn_citadel.png",
+	"runetech": "v170_rune_reactor.png",
+	"sporeborn": "v170_blt_spore_hive.png",
+	"necropolis": "v170_nec_ziggurat.png",
+	"orcs": "v170_orc_warhall.png",
+	"abyssal_demon": "v170_dem_citadel.png",
+}
 
 const BUILDING_POOL_BY_RACE := {
 	Race.HUMANS: [
-		"v9_hum_cathedral.png", "v9_hum_windmill.png", "v9_hum_manor.png",
-		"v9_hum_watchtower.png", "v9_hum_market.png", "v9_hum_keep.png",
+		"v170_hum_cathedral.png", "v170_hum_windmill.png", "v170_hum_manor.png",
+		"v170_hum_watchtower.png", "v170_hum_market.png", "v170_hum_keep.png",
 	],
 	Race.SYLVAN: [
-		"v9_syl_leaf_hut.png", "v9_syl_canopy_tower.png", "v9_syl_conservatory.png",
-		"v9_syl_root_shrine.png", "v9_syl_grove_hall.png", "v9_syl_great_tree.png",
+		"v170_syl_leaf_hut.png", "v170_syl_canopy_tower.png", "v170_syl_conservatory.png",
+		"v170_syl_root_shrine.png", "v170_syl_grove_hall.png", "v170_syl_great_tree.png",
 	],
 	Race.ASHVEIL: [
-		"v9_ash_mausoleum.png", "v9_ash_belfry.png", "v9_ash_observatory.png",
-		"v9_ash_velvet_manor.png", "v9_ash_lantern_gate.png", "v9_ash_blood_spire.png",
+		"v170_ash_mausoleum.png", "v170_ash_belfry.png", "v170_ash_observatory.png",
+		"v170_ash_velvet_manor.png", "v170_ash_lantern_gate.png", "v170_ash_blood_spire.png",
 	],
 	Race.IRONKIN: [
-		"v9_irn_foundry.png", "v9_irn_stone_hall.png", "v9_irn_clocktower.png",
-		"v9_irn_bastion.png", "v9_irn_smelter.png", "v9_irn_citadel.png",
+		"v170_irn_foundry.png", "v170_irn_stone_hall.png", "v170_irn_clocktower.png",
+		"v170_irn_bastion.png", "v170_irn_smelter.png", "v170_irn_citadel.png",
 	],
 	Race.BLIGHT: [
-		"v9_blt_bulb_dome.png", "v9_blt_chitin_spire.png", "v9_blt_pustule_nest.png",
-		"v9_blt_acid_pit.png", "v9_blt_mycel_gate.png", "v9_blt_spore_hive.png",
+		"v170_blt_bulb_dome.png", "v170_blt_chitin_spire.png", "v170_blt_pustule_nest.png",
+		"v170_blt_acid_pit.png", "v170_blt_mycel_gate.png", "v170_blt_spore_hive.png",
 	],
 	Race.ORCS: [
-		"v9_orc_skull_tent.png", "v9_orc_longhouse.png", "v9_orc_bone_forge.png",
-		"v9_orc_palisade_tower.png", "v9_orc_war_pit.png", "v9_orc_warhall.png",
+		"v170_orc_skull_tent.png", "v170_orc_longhouse.png", "v170_orc_bone_forge.png",
+		"v170_orc_palisade_tower.png", "v170_orc_war_pit.png", "v170_orc_warhall.png",
 	],
 }
 
 const CENTER_BUILDING_BY_RACE := {
-	Race.HUMANS: "v9_hum_keep.png",
-	Race.SYLVAN: "v9_syl_great_tree.png",
-	Race.ASHVEIL: "v9_ash_blood_spire.png",
-	Race.IRONKIN: "v9_irn_citadel.png",
-	Race.BLIGHT: "v9_blt_spore_hive.png",
-	Race.ORCS: "v9_orc_warhall.png",
+	Race.HUMANS: "v170_hum_keep.png",
+	Race.SYLVAN: "v170_syl_great_tree.png",
+	Race.ASHVEIL: "v170_ash_blood_spire.png",
+	Race.IRONKIN: "v170_irn_citadel.png",
+	Race.BLIGHT: "v170_blt_spore_hive.png",
+	Race.ORCS: "v170_orc_warhall.png",
 }
 
 const LEGACY_BUILDING_FALLBACK_BY_RACE := {
@@ -102,13 +138,13 @@ const LEGACY_BUILDING_FALLBACK_BY_RACE := {
 }
 
 const BIOME_BUILDING_OVERRIDES := {
-	RealmWorldGen.Biome.TUNDRA: ["v9_bio_tundra_lodge.png", "v9_bio_tundra_hall.png"],
-	RealmWorldGen.Biome.SNOW_PEAK: ["v9_bio_tundra_lodge.png", "v9_bio_tundra_hall.png"],
-	RealmWorldGen.Biome.DESERT: ["v9_bio_desert_adobe.png", "v9_bio_desert_bazaar.png"],
-	RealmWorldGen.Biome.OASIS: ["v9_bio_desert_adobe.png", "v9_bio_desert_bazaar.png"],
-	RealmWorldGen.Biome.BADLANDS: ["v9_bio_desert_adobe.png", "v9_bio_desert_bazaar.png"],
-	RealmWorldGen.Biome.VOLCANIC_ASH: ["v9_bio_volc_shrine.png", "v9_bio_volc_forge.png"],
-	RealmWorldGen.Biome.BLOSSOM_GROVE: ["v9_bio_sakura_pagoda.png", "v9_bio_sakura_teahouse.png"],
+	RealmWorldGen.Biome.TUNDRA: ["v170_bio_tundra_lodge.png", "v170_bio_tundra_hall.png", "v170_bio_tundra_tower.png"],
+	RealmWorldGen.Biome.SNOW_PEAK: ["v170_bio_tundra_lodge.png", "v170_bio_tundra_hall.png", "v170_bio_tundra_tower.png"],
+	RealmWorldGen.Biome.DESERT: ["v170_bio_desert_adobe.png", "v170_bio_desert_bazaar.png", "v170_bio_desert_minaret.png"],
+	RealmWorldGen.Biome.OASIS: ["v170_bio_desert_adobe.png", "v170_bio_desert_bazaar.png", "v170_bio_desert_minaret.png"],
+	RealmWorldGen.Biome.BADLANDS: ["v170_bio_desert_adobe.png", "v170_bio_desert_bazaar.png", "v170_bio_desert_minaret.png"],
+	RealmWorldGen.Biome.VOLCANIC_ASH: ["v170_bio_volc_shrine.png", "v170_bio_volc_forge.png"],
+	RealmWorldGen.Biome.BLOSSOM_GROVE: ["v170_bio_sakura_pagoda.png", "v170_sho_teahouse.png"],
 }
 
 const CITY_SYLLABLES_A: Array[String] = ["Sol", "Val", "Kor", "Ash", "Syl", "Iron", "Moss", "Dawn", "Vex", "Red", "Briar", "Oakh", "Frost", "Dread", "Fern", "Gold", "Raven", "Star", "Dun", "Crest", "Grom", "Skar"]
@@ -743,7 +779,7 @@ func spawn_empires_step() -> void:
 		var spawn_tile: Vector2i = _find_kingdom_spawn(race)
 		if spawn_tile.x < 0:
 			continue
-		var k: Dictionary = _create_kingdom(str(preset["name"]), race, preset["color"] as Color, str(preset["arch"]))
+		var k: Dictionary = _create_kingdom(str(preset["name"]), race, preset["color"] as Color, str(preset["arch"]), str(preset.get("arch_style", "")))
 		var kid: int = int(k["id"])
 		var c: Dictionary = _create_city(kid, spawn_tile, true)
 		var cid: int = int(c["id"])
@@ -802,7 +838,7 @@ func spawn_empires_async(progress: Callable = Callable(), p_lo: float = 0.55, p_
 		var race: int = int(preset["race"])
 		var spawn_tile: Vector2i = _find_kingdom_spawn(race)
 		if spawn_tile.x >= 0:
-			var k: Dictionary = _create_kingdom(str(preset["name"]), race, preset["color"] as Color, str(preset["arch"]))
+			var k: Dictionary = _create_kingdom(str(preset["name"]), race, preset["color"] as Color, str(preset["arch"]), str(preset.get("arch_style", "")))
 			var kid: int = int(k["id"])
 			var c: Dictionary = _create_city(kid, spawn_tile, true)
 			var cid: int = int(c["id"])
@@ -951,7 +987,31 @@ func _find_kingdom_spawn(race: int) -> Vector2i:
 	return Vector2i(-1, -1)
 
 
-func _create_kingdom(kname: String, race: int, col: Color, arch: String = "") -> Dictionary:
+func resolve_kingdom_arch_style(k: Dictionary) -> String:
+	var explicit: String = str(k.get("arch_style", ""))
+	if BUILDING_POOL_BY_ARCH.has(explicit):
+		return explicit
+	var race: int = int(k.get("race", Race.HUMANS))
+	var kid: int = int(k.get("id", 0))
+	var doc_id: String = str(k.get("doctrine_id", ""))
+	var pick_alt: bool = ((kid & 1) == 0) or doc_id in ["pyre_covenant", "shadow_guild", "tide_wardens", "ashen_horde"]
+	match race:
+		Race.HUMANS:
+			return "solar_valkyrie" if pick_alt else "humans"
+		Race.SYLVAN:
+			return "tide_coral" if pick_alt else "sylvan"
+		Race.ASHVEIL:
+			return "shadow_shogunate" if pick_alt else "ashveil"
+		Race.IRONKIN:
+			return "runetech" if pick_alt else "ironkin"
+		Race.BLIGHT:
+			return "necropolis" if pick_alt else "sporeborn"
+		Race.ORCS:
+			return "abyssal_demon" if pick_alt else "orcs"
+	return "humans"
+
+
+func _create_kingdom(kname: String, race: int, col: Color, arch: String = "", arch_style: String = "") -> Dictionary:
 	var kid: int = _next_kingdom_id
 	_next_kingdom_id += 1
 	if arch.is_empty():
@@ -970,6 +1030,7 @@ func _create_kingdom(kname: String, race: int, col: Color, arch: String = "") ->
 		"race": race,
 		"color": col,
 		"archetype": arch,
+		"arch_style": arch_style,
 		"doctrine_id": doc_id,
 		"doctrine_name": str(doc_def["name"]),
 		"leader": ruler_name,
@@ -994,6 +1055,7 @@ func _create_kingdom(kname: String, race: int, col: Color, arch: String = "") ->
 		"founded_year": year,
 	}
 	weather_creed.ensure_kingdom_defaults(k)
+	k["arch_style"] = resolve_kingdom_arch_style(k)
 	kingdoms.append(k)
 	kingdom_map[kid] = k
 	kingdom_color_map[kid] = col
@@ -1171,30 +1233,24 @@ func _place_city_building(c: Dictionary, tile: Vector2i, is_center: bool, distri
 	var k: Dictionary = get_kingdom(int(c["kingdom_id"]))
 	if k.is_empty():
 		return false
+	var resolved_arch: String = resolve_kingdom_arch_style(k)
+	if not BUILDING_POOL_BY_ARCH.has(str(k.get("arch_style", ""))):
+		k["arch_style"] = resolved_arch
 	var race: int = int(k["race"])
-	var pool: Array = BUILDING_POOL_BY_RACE.get(race, BUILDING_POOL_BY_RACE[Race.HUMANS])
-	var sprite_name: String = str(pool[rng.randi() % pool.size()])
+	var pool: Array = BUILDING_POOL_BY_ARCH.get(resolved_arch, BUILDING_POOL_BY_RACE.get(race, BUILDING_POOL_BY_RACE[Race.HUMANS]))
+	var sprite_name: String = str(pool[posmod(tile.x * 37 + tile.y * 19 + int(c["id"]) * 11, pool.size())])
 	var used_biome_override: bool = false
 	if is_center:
-		sprite_name = str(CENTER_BUILDING_BY_RACE.get(race, "v9_hum_keep.png"))
+		sprite_name = str(CENTER_BUILDING_BY_ARCH.get(resolved_arch, CENTER_BUILDING_BY_RACE.get(race, "v170_hum_keep.png")))
 	else:
 		var bm: int = world.get_biome(tile.x, tile.y)
-		if BIOME_BUILDING_OVERRIDES.has(bm) and rng.randf() < 0.36:
+		if BIOME_BUILDING_OVERRIDES.has(bm) and rng.randf() < 0.20:
 			var bpool: Array = BIOME_BUILDING_OVERRIDES[bm] as Array
 			if not bpool.is_empty():
-				sprite_name = str(bpool[rng.randi() % bpool.size()])
+				sprite_name = str(bpool[posmod(tile.x * 29 + tile.y * 43, bpool.size())])
 				used_biome_override = true
-		elif (race == Race.HUMANS or race == Race.IRONKIN or race == Race.SYLVAN or race == Race.ASHVEIL) and rng.randf() < 0.50:
-			var c_tier: int = int(c.get("tier", 0))
-			var v153_cat: String = district_cat
-			if v153_cat.is_empty() or (v153_cat != "civic" and v153_cat != "workshop" and v153_cat != "residential"):
-				v153_cat = "civic" if (c_tier >= 2 and rng.randf() < 0.40) else ("workshop" if (c_tier >= 1 and rng.randf() < 0.55) else "residential")
-			var v153_pool: Array[String] = atlas.get_v153_building_pool(v153_cat)
-			if v153_pool.is_empty():
-				v153_pool = atlas.get_v153_building_pool("workshop")
-			if not v153_pool.is_empty():
-				var det_idx: int = posmod(tile.x * 73 + tile.y * 41 + int(c["id"]) * 17, v153_pool.size())
-				sprite_name = v153_pool[det_idx]
+		elif district_cat == "residential" and rng.randf() < 0.08:
+			sprite_name = "v170_rural_barn_well.png"
 	var tex_ref: Texture2D = atlas.get_building_tex(sprite_name)
 	if tex_ref == null and used_biome_override:
 		var race_pick: String = str(pool[rng.randi() % pool.size()])
@@ -8074,6 +8130,7 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 		if not kd.has("id") or not (kd.get("color", null) is Color):
 			continue
 		weather_creed.ensure_kingdom_defaults(kd)
+		kd["arch_style"] = resolve_kingdom_arch_style(kd)
 		kingdoms.append(kd)
 		var kid: int = int(kd["id"])
 		kingdom_map[kid] = kd

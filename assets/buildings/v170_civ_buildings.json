@@ -1,0 +1,679 @@
+{
+  "pages": [
+    "v170_civ_buildings_0.png"
+  ],
+  "entries": {
+    "v170_ash_blood_spire": {
+      "page": 0,
+      "x": 4,
+      "y": 4,
+      "w": 157,
+      "h": 176,
+      "class": "bld_cathedral"
+    },
+    "v170_bio_sakura_pagoda": {
+      "page": 0,
+      "x": 167,
+      "y": 4,
+      "w": 134,
+      "h": 176,
+      "class": "bld_cathedral"
+    },
+    "v170_blt_spore_hive": {
+      "page": 0,
+      "x": 307,
+      "y": 4,
+      "w": 131,
+      "h": 176,
+      "class": "bld_keep"
+    },
+    "v170_dem_citadel": {
+      "page": 0,
+      "x": 444,
+      "y": 4,
+      "w": 173,
+      "h": 176,
+      "class": "bld_keep"
+    },
+    "v170_hum_cathedral": {
+      "page": 0,
+      "x": 623,
+      "y": 4,
+      "w": 146,
+      "h": 176,
+      "class": "bld_cathedral"
+    },
+    "v170_sho_tenshu": {
+      "page": 0,
+      "x": 775,
+      "y": 4,
+      "w": 173,
+      "h": 176,
+      "class": "bld_keep"
+    },
+    "v170_syl_great_tree": {
+      "page": 0,
+      "x": 954,
+      "y": 4,
+      "w": 165,
+      "h": 176,
+      "class": "bld_keep"
+    },
+    "v170_tide_palace": {
+      "page": 0,
+      "x": 1125,
+      "y": 4,
+      "w": 174,
+      "h": 176,
+      "class": "bld_keep"
+    },
+    "v170_valk_citadel": {
+      "page": 0,
+      "x": 1305,
+      "y": 4,
+      "w": 157,
+      "h": 176,
+      "class": "bld_keep"
+    },
+    "v170_valk_sanctuary": {
+      "page": 0,
+      "x": 1468,
+      "y": 4,
+      "w": 171,
+      "h": 176,
+      "class": "bld_cathedral"
+    },
+    "v170_irn_citadel": {
+      "page": 0,
+      "x": 1645,
+      "y": 4,
+      "w": 176,
+      "h": 173,
+      "class": "bld_keep"
+    },
+    "v170_nec_ziggurat": {
+      "page": 0,
+      "x": 1827,
+      "y": 4,
+      "w": 176,
+      "h": 169,
+      "class": "bld_keep"
+    },
+    "v170_orc_warhall": {
+      "page": 0,
+      "x": 4,
+      "y": 186,
+      "w": 176,
+      "h": 168,
+      "class": "bld_keep"
+    },
+    "v170_hum_keep": {
+      "page": 0,
+      "x": 186,
+      "y": 186,
+      "w": 176,
+      "h": 166,
+      "class": "bld_keep"
+    },
+    "v170_rune_reactor": {
+      "page": 0,
+      "x": 368,
+      "y": 186,
+      "w": 176,
+      "h": 165,
+      "class": "bld_keep"
+    },
+    "v170_ash_belfry": {
+      "page": 0,
+      "x": 550,
+      "y": 186,
+      "w": 48,
+      "h": 148,
+      "class": "bld_tower"
+    },
+    "v170_ash_lantern_gate": {
+      "page": 0,
+      "x": 604,
+      "y": 186,
+      "w": 96,
+      "h": 148,
+      "class": "bld_house"
+    },
+    "v170_ash_mausoleum": {
+      "page": 0,
+      "x": 706,
+      "y": 186,
+      "w": 122,
+      "h": 148,
+      "class": "bld_manor"
+    },
+    "v170_ash_observatory": {
+      "page": 0,
+      "x": 834,
+      "y": 186,
+      "w": 92,
+      "h": 148,
+      "class": "bld_tower"
+    },
+    "v170_bio_desert_minaret": {
+      "page": 0,
+      "x": 932,
+      "y": 186,
+      "w": 53,
+      "h": 148,
+      "class": "bld_tower"
+    },
+    "v170_bio_tundra_tower": {
+      "page": 0,
+      "x": 991,
+      "y": 186,
+      "w": 89,
+      "h": 148,
+      "class": "bld_tower"
+    },
+    "v170_blt_chitin_spire": {
+      "page": 0,
+      "x": 1086,
+      "y": 186,
+      "w": 87,
+      "h": 148,
+      "class": "bld_tower"
+    },
+    "v170_blt_mycel_gate": {
+      "page": 0,
+      "x": 1179,
+      "y": 186,
+      "w": 135,
+      "h": 148,
+      "class": "bld_house"
+    },
+    "v170_dem_hellforge": {
+      "page": 0,
+      "x": 1320,
+      "y": 186,
+      "w": 147,
+      "h": 148,
+      "class": "bld_workshop"
+    },
+    "v170_dem_magma_spire": {
+      "page": 0,
+      "x": 1473,
+      "y": 186,
+      "w": 118,
+      "h": 148,
+      "class": "bld_tower"
+    },
+    "v170_dem_watchtower": {
+      "page": 0,
+      "x": 1597,
+      "y": 186,
+      "w": 137,
+      "h": 148,
+      "class": "bld_tower"
+    },
+    "v170_hum_watchtower": {
+      "page": 0,
+      "x": 1740,
+      "y": 186,
+      "w": 69,
+      "h": 148,
+      "class": "bld_tower"
+    },
+    "v170_hum_windmill": {
+      "page": 0,
+      "x": 1815,
+      "y": 186,
+      "w": 96,
+      "h": 148,
+      "class": "bld_workshop"
+    },
+    "v170_irn_bastion": {
+      "page": 0,
+      "x": 1917,
+      "y": 186,
+      "w": 122,
+      "h": 148,
+      "class": "bld_tower"
+    },
+    "v170_irn_clocktower": {
+      "page": 0,
+      "x": 4,
+      "y": 360,
+      "w": 73,
+      "h": 148,
+      "class": "bld_tower"
+    },
+    "v170_nec_altar": {
+      "page": 0,
+      "x": 83,
+      "y": 360,
+      "w": 146,
+      "h": 148,
+      "class": "bld_workshop"
+    },
+    "v170_nec_apothecary": {
+      "page": 0,
+      "x": 235,
+      "y": 360,
+      "w": 99,
+      "h": 148,
+      "class": "bld_tower"
+    },
+    "v170_nec_chapel": {
+      "page": 0,
+      "x": 340,
+      "y": 360,
+      "w": 131,
+      "h": 148,
+      "class": "bld_house"
+    },
+    "v170_nec_spire": {
+      "page": 0,
+      "x": 477,
+      "y": 360,
+      "w": 62,
+      "h": 148,
+      "class": "bld_tower"
+    },
+    "v170_orc_bone_forge": {
+      "page": 0,
+      "x": 545,
+      "y": 360,
+      "w": 148,
+      "h": 148,
+      "class": "bld_workshop"
+    },
+    "v170_orc_palisade_tower": {
+      "page": 0,
+      "x": 699,
+      "y": 360,
+      "w": 84,
+      "h": 148,
+      "class": "bld_tower"
+    },
+    "v170_ruin_castle": {
+      "page": 0,
+      "x": 789,
+      "y": 360,
+      "w": 143,
+      "h": 148,
+      "class": "bld_ruin"
+    },
+    "v170_rune_beacon": {
+      "page": 0,
+      "x": 938,
+      "y": 360,
+      "w": 74,
+      "h": 148,
+      "class": "bld_tower"
+    },
+    "v170_rune_dome": {
+      "page": 0,
+      "x": 1018,
+      "y": 360,
+      "w": 141,
+      "h": 148,
+      "class": "bld_manor"
+    },
+    "v170_rune_tesla": {
+      "page": 0,
+      "x": 1165,
+      "y": 360,
+      "w": 73,
+      "h": 148,
+      "class": "bld_tower"
+    },
+    "v170_sho_pagoda": {
+      "page": 0,
+      "x": 1244,
+      "y": 360,
+      "w": 86,
+      "h": 148,
+      "class": "bld_tower"
+    },
+    "v170_sho_teahouse": {
+      "page": 0,
+      "x": 1336,
+      "y": 360,
+      "w": 140,
+      "h": 148,
+      "class": "bld_house"
+    },
+    "v170_syl_canopy_tower": {
+      "page": 0,
+      "x": 1482,
+      "y": 360,
+      "w": 94,
+      "h": 148,
+      "class": "bld_tower"
+    },
+    "v170_tide_lighthouse": {
+      "page": 0,
+      "x": 1582,
+      "y": 360,
+      "w": 66,
+      "h": 148,
+      "class": "bld_tower"
+    },
+    "v170_tide_pavilion": {
+      "page": 0,
+      "x": 1654,
+      "y": 360,
+      "w": 146,
+      "h": 148,
+      "class": "bld_manor"
+    },
+    "v170_tide_watchtower": {
+      "page": 0,
+      "x": 1806,
+      "y": 360,
+      "w": 87,
+      "h": 148,
+      "class": "bld_tower"
+    },
+    "v170_valk_belltower": {
+      "page": 0,
+      "x": 1899,
+      "y": 360,
+      "w": 77,
+      "h": 148,
+      "class": "bld_tower"
+    },
+    "v170_valk_fountain": {
+      "page": 0,
+      "x": 4,
+      "y": 514,
+      "w": 135,
+      "h": 148,
+      "class": "bld_house"
+    },
+    "v170_valk_spire": {
+      "page": 0,
+      "x": 145,
+      "y": 514,
+      "w": 58,
+      "h": 148,
+      "class": "bld_tower"
+    },
+    "v170_bio_volc_shrine": {
+      "page": 0,
+      "x": 209,
+      "y": 514,
+      "w": 148,
+      "h": 146,
+      "class": "bld_tower"
+    },
+    "v170_ash_velvet_manor": {
+      "page": 0,
+      "x": 363,
+      "y": 514,
+      "w": 148,
+      "h": 145,
+      "class": "bld_manor"
+    },
+    "v170_irn_stone_hall": {
+      "page": 0,
+      "x": 517,
+      "y": 514,
+      "w": 148,
+      "h": 145,
+      "class": "bld_house"
+    },
+    "v170_nec_ossuary": {
+      "page": 0,
+      "x": 671,
+      "y": 514,
+      "w": 148,
+      "h": 145,
+      "class": "bld_manor"
+    },
+    "v170_bio_tundra_lodge": {
+      "page": 0,
+      "x": 825,
+      "y": 514,
+      "w": 148,
+      "h": 144,
+      "class": "bld_hut"
+    },
+    "v170_tide_gate": {
+      "page": 0,
+      "x": 979,
+      "y": 514,
+      "w": 148,
+      "h": 144,
+      "class": "bld_manor"
+    },
+    "v170_bio_tundra_hall": {
+      "page": 0,
+      "x": 1133,
+      "y": 514,
+      "w": 148,
+      "h": 142,
+      "class": "bld_manor"
+    },
+    "v170_dem_barracks": {
+      "page": 0,
+      "x": 1287,
+      "y": 514,
+      "w": 148,
+      "h": 141,
+      "class": "bld_house"
+    },
+    "v170_ruin_house": {
+      "page": 0,
+      "x": 1441,
+      "y": 514,
+      "w": 148,
+      "h": 141,
+      "class": "bld_ruin"
+    },
+    "v170_blt_bulb_dome": {
+      "page": 0,
+      "x": 1595,
+      "y": 514,
+      "w": 148,
+      "h": 140,
+      "class": "bld_house"
+    },
+    "v170_sho_shrine": {
+      "page": 0,
+      "x": 1749,
+      "y": 514,
+      "w": 148,
+      "h": 139,
+      "class": "bld_manor"
+    },
+    "v170_syl_leaf_hut": {
+      "page": 0,
+      "x": 4,
+      "y": 668,
+      "w": 148,
+      "h": 138,
+      "class": "bld_hut"
+    },
+    "v170_rune_hangar": {
+      "page": 0,
+      "x": 158,
+      "y": 668,
+      "w": 148,
+      "h": 137,
+      "class": "bld_workshop"
+    },
+    "v170_rune_steamworks": {
+      "page": 0,
+      "x": 312,
+      "y": 668,
+      "w": 148,
+      "h": 137,
+      "class": "bld_workshop"
+    },
+    "v170_dem_altar": {
+      "page": 0,
+      "x": 466,
+      "y": 668,
+      "w": 148,
+      "h": 136,
+      "class": "bld_workshop"
+    },
+    "v170_hum_manor": {
+      "page": 0,
+      "x": 620,
+      "y": 668,
+      "w": 148,
+      "h": 135,
+      "class": "bld_manor"
+    },
+    "v170_irn_foundry": {
+      "page": 0,
+      "x": 774,
+      "y": 668,
+      "w": 148,
+      "h": 134,
+      "class": "bld_workshop"
+    },
+    "v170_syl_conservatory": {
+      "page": 0,
+      "x": 928,
+      "y": 668,
+      "w": 148,
+      "h": 133,
+      "class": "bld_manor"
+    },
+    "v170_bio_volc_forge": {
+      "page": 0,
+      "x": 1082,
+      "y": 668,
+      "w": 148,
+      "h": 131,
+      "class": "bld_workshop"
+    },
+    "v170_tide_hall": {
+      "page": 0,
+      "x": 1236,
+      "y": 668,
+      "w": 148,
+      "h": 131,
+      "class": "bld_house"
+    },
+    "v170_hum_market": {
+      "page": 0,
+      "x": 1390,
+      "y": 668,
+      "w": 148,
+      "h": 130,
+      "class": "bld_house"
+    },
+    "v170_rural_barn_well": {
+      "page": 0,
+      "x": 1544,
+      "y": 668,
+      "w": 148,
+      "h": 130,
+      "class": "bld_hut"
+    },
+    "v170_bio_desert_adobe": {
+      "page": 0,
+      "x": 1698,
+      "y": 668,
+      "w": 148,
+      "h": 129,
+      "class": "bld_house"
+    },
+    "v170_orc_skull_tent": {
+      "page": 0,
+      "x": 1852,
+      "y": 668,
+      "w": 148,
+      "h": 129,
+      "class": "bld_hut"
+    },
+    "v170_bio_desert_bazaar": {
+      "page": 0,
+      "x": 4,
+      "y": 812,
+      "w": 148,
+      "h": 128,
+      "class": "bld_manor"
+    },
+    "v170_syl_grove_hall": {
+      "page": 0,
+      "x": 158,
+      "y": 812,
+      "w": 148,
+      "h": 125,
+      "class": "bld_house"
+    },
+    "v170_syl_root_shrine": {
+      "page": 0,
+      "x": 312,
+      "y": 812,
+      "w": 148,
+      "h": 125,
+      "class": "bld_workshop"
+    },
+    "v170_irn_smelter": {
+      "page": 0,
+      "x": 466,
+      "y": 812,
+      "w": 148,
+      "h": 124,
+      "class": "bld_workshop"
+    },
+    "v170_orc_longhouse": {
+      "page": 0,
+      "x": 620,
+      "y": 812,
+      "w": 148,
+      "h": 124,
+      "class": "bld_house"
+    },
+    "v170_sho_dojo": {
+      "page": 0,
+      "x": 774,
+      "y": 812,
+      "w": 148,
+      "h": 123,
+      "class": "bld_house"
+    },
+    "v170_sho_fortress": {
+      "page": 0,
+      "x": 928,
+      "y": 812,
+      "w": 148,
+      "h": 123,
+      "class": "bld_manor"
+    },
+    "v170_orc_war_pit": {
+      "page": 0,
+      "x": 1082,
+      "y": 812,
+      "w": 148,
+      "h": 121,
+      "class": "bld_manor"
+    },
+    "v170_valk_cloister": {
+      "page": 0,
+      "x": 1236,
+      "y": 812,
+      "w": 148,
+      "h": 120,
+      "class": "bld_manor"
+    },
+    "v170_blt_pustule_nest": {
+      "page": 0,
+      "x": 1390,
+      "y": 812,
+      "w": 148,
+      "h": 117,
+      "class": "bld_hut"
+    },
+    "v170_blt_acid_pit": {
+      "page": 0,
+      "x": 1544,
+      "y": 812,
+      "w": 148,
+      "h": 112,
+      "class": "bld_workshop"
+    }
+  }
+}

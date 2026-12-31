@@ -285,21 +285,21 @@ theme_override_constants/separation = 6
 alignment = 1
 
 [node name="ColiseumBtn" type="Button" parent="HUDLayer/Root/TopRightPill/ActionRow"]
-custom_minimum_size = Vector2(76, 40)
+custom_minimum_size = Vector2(70, 36)
 layout_mode = 2
 theme_override_font_sizes/font_size = 14
 theme_override_constants/icon_max_width = 18
 text = "Arena"
 
 [node name="DiploBtn" type="Button" parent="HUDLayer/Root/TopRightPill/ActionRow"]
-custom_minimum_size = Vector2(76, 40)
+custom_minimum_size = Vector2(70, 36)
 layout_mode = 2
 theme_override_font_sizes/font_size = 14
 theme_override_constants/icon_max_width = 18
 text = "Realms"
 
 [node name="MenuBtn" type="Button" parent="HUDLayer/Root/TopRightPill/ActionRow"]
-custom_minimum_size = Vector2(76, 40)
+custom_minimum_size = Vector2(68, 36)
 layout_mode = 2
 theme_override_font_sizes/font_size = 14
 theme_override_constants/icon_max_width = 18
@@ -335,13 +335,13 @@ mouse_filter = 2
 theme_override_constants/separation = 4
 
 [node name="Minimap" type="Control" parent="HUDLayer/Root/BottomLeftCluster"]
-custom_minimum_size = Vector2(172, 172)
+custom_minimum_size = Vector2(168, 88)
 layout_mode = 2
 size_flags_horizontal = 0
 script = ExtResource("4_mini")
 
 [node name="LensPill" type="PanelContainer" parent="HUDLayer/Root/BottomLeftCluster"]
-custom_minimum_size = Vector2(172, 46)
+custom_minimum_size = Vector2(168, 36)
 layout_mode = 2
 size_flags_horizontal = 0
 
@@ -357,20 +357,20 @@ anchor_left = 0.5
 anchor_top = 1.0
 anchor_right = 0.5
 anchor_bottom = 1.0
-offset_left = -170.0
-offset_top = -66.0
-offset_right = 170.0
+offset_left = -154.0
+offset_top = -60.0
+offset_right = 154.0
 offset_bottom = -10.0
 grow_horizontal = 2
 grow_vertical = 0
 
 [node name="ActionRow" type="HBoxContainer" parent="HUDLayer/Root/BottomActionPill"]
 layout_mode = 2
-theme_override_constants/separation = 6
+theme_override_constants/separation = 4
 alignment = 1
 
 [node name="ActionBtn" type="Button" parent="HUDLayer/Root/BottomActionPill/ActionRow"]
-custom_minimum_size = Vector2(76, 48)
+custom_minimum_size = Vector2(70, 38)
 layout_mode = 2
 theme_override_font_sizes/font_size = 14
 theme_override_constants/icon_max_width = 16
@@ -379,7 +379,7 @@ icon_alignment = 1
 vertical_icon_alignment = 0
 
 [node name="DirectorBtn" type="Button" parent="HUDLayer/Root/BottomActionPill/ActionRow"]
-custom_minimum_size = Vector2(76, 48)
+custom_minimum_size = Vector2(70, 38)
 layout_mode = 2
 theme_override_font_sizes/font_size = 14
 theme_override_constants/icon_max_width = 16
@@ -388,7 +388,7 @@ icon_alignment = 1
 vertical_icon_alignment = 0
 
 [node name="GraspBtn" type="Button" parent="HUDLayer/Root/BottomActionPill/ActionRow"]
-custom_minimum_size = Vector2(76, 48)
+custom_minimum_size = Vector2(70, 38)
 layout_mode = 2
 theme_override_font_sizes/font_size = 14
 theme_override_constants/icon_max_width = 16
@@ -397,7 +397,7 @@ icon_alignment = 1
 vertical_icon_alignment = 0
 
 [node name="EventsBtn" type="Button" parent="HUDLayer/Root/BottomActionPill/ActionRow"]
-custom_minimum_size = Vector2(76, 48)
+custom_minimum_size = Vector2(70, 38)
 layout_mode = 2
 theme_override_font_sizes/font_size = 14
 theme_override_constants/icon_max_width = 16
@@ -412,8 +412,8 @@ anchor_left = 1.0
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -330.0
-offset_top = -212.0
+offset_left = -278.0
+offset_top = -146.0
 offset_right = -10.0
 offset_bottom = -10.0
 grow_horizontal = 0
@@ -425,13 +425,13 @@ layout_mode = 1
 anchors_preset = 1
 anchor_left = 1.0
 anchor_right = 1.0
-offset_left = -126.0
+offset_left = -112.0
 offset_top = 0.0
 offset_right = 0.0
-offset_bottom = 48.0
+offset_bottom = 36.0
 grow_horizontal = 0
-custom_minimum_size = Vector2(126, 48)
-theme_override_font_sizes/font_size = 14
+custom_minimum_size = Vector2(112, 36)
+theme_override_font_sizes/font_size = 13
 text = "Chronicle"
 
 [node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/ChronicleBox"]
@@ -439,11 +439,11 @@ layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_top = 54.0
+offset_top = 42.0
 grow_horizontal = 2
 grow_vertical = 2
 alignment = 2
-theme_override_constants/separation = 6
+theme_override_constants/separation = 4
 
 [node name="InspectorPanel" type="PanelContainer" parent="HUDLayer/Root"]
 visible = false
@@ -956,7 +956,7 @@ grow_horizontal = 0
 grow_vertical = 0
 theme_override_font_sizes/font_size = 14
 theme_override_colors/font_color = Color(0.725, 0.675, 0.569, 0.66)
-text = "v16.5.0"
+text = "v17.0.0"
 horizontal_alignment = 2
 
 [node name="ModalScrim" type="ColorRect" parent="HUDLayer/Root"]
@@ -987,25 +987,25 @@ grow_vertical = 2
 
 [node name="Margin" type="MarginContainer" parent="HUDLayer/Root/MenuPanel"]
 layout_mode = 2
-theme_override_constants/margin_left = 18
-theme_override_constants/margin_top = 12
-theme_override_constants/margin_right = 18
-theme_override_constants/margin_bottom = 12
+theme_override_constants/margin_left = 26
+theme_override_constants/margin_top = 20
+theme_override_constants/margin_right = 26
+theme_override_constants/margin_bottom = 20
 
 [node name="VBox" type="VBoxContainer" parent="HUDLayer/Root/MenuPanel/Margin"]
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 6
 
 [node name="MenuTitle" type="Label" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 24
+theme_override_font_sizes/font_size = 22
 text = "KINGDOM MENU"
 horizontal_alignment = 1
 
 [node name="DividerLine" type="ColorRect" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
-custom_minimum_size = Vector2(0, 2)
+custom_minimum_size = Vector2(0, 1)
 layout_mode = 2
-color = Color(0.784, 0.608, 0.294, 0.42)
+color = Color(0.784, 0.608, 0.294, 0.28)
 
 [node name="ColsScroll" type="ScrollContainer" parent="HUDLayer/Root/MenuPanel/Margin/VBox"]
 layout_mode = 2
@@ -1258,7 +1258,7 @@ alignment = 2
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 14
-text = "v16.5.0"
+text = "v17.0.0"
 
 [node name="ReturnTitleBtn" type="Button" parent="HUDLayer/Root/MenuPanel/Margin/VBox/FooterRow"]
 visible = false

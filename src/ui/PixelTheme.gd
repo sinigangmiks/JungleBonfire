@@ -14,6 +14,76 @@ const DIR_V14: String = "res://assets/ui/v14/"
 const DIR_HUD_ICONS: String = "res://assets/ui/hud/"
 const DIR_UI_FRAMES: String = "res://assets/ui_frames/"
 const DIR_UI_LEGACY: String = "res://assets/ui/"
+const V170_ICONS_PNG_PATH: String = "res://assets/ui/v170_icons_48.png"
+const V170_ICONS_JSON_PATH: String = "res://assets/ui/v170_icons_48.json"
+
+const V170_ICON_MAP: Dictionary = {
+	"milestone": "crown",
+	"crown": "crown",
+	"empire": "shield",
+	"lens_pol": "map",
+	"shield": "shield",
+	"city": "build",
+	"pop": "pop",
+	"war": "spark_war",
+	"lens_war": "spark_war",
+	"sword": "sword",
+	"gold": "gold",
+	"action": "spark_war",
+	"camera": "map",
+	"follow": "map",
+	"realms": "map",
+	"world_new": "map",
+	"powers": "lightning",
+	"menu": "gear",
+	"pause": "pause",
+	"enter": "play",
+	"continue": "play",
+	"speed1": "play",
+	"fast_forward": "fast_forward",
+	"close": "close",
+	"save": "book",
+	"load": "scroll",
+	"chronicle": "book",
+	"update": "update",
+	"audio_on": "audio",
+	"audio_off": "audio",
+	"heart": "heart",
+	"hp": "heart",
+	"flame": "erupt",
+	"chaos": "quake",
+	"shake": "quake",
+	"skull": "skull",
+	"feast": "festival",
+	"recruit": "spawn_champion",
+	"peace": "shield",
+	"bless": "star",
+	"trophy": "coliseum",
+	"target": "grasp",
+	"labels": "star",
+	"borders": "map",
+	"daynight": "golden_age",
+	"perf": "gear",
+	"lens_bio": "bloom",
+	"coliseum": "coliseum",
+	"grasp": "grasp",
+	"search": "scroll",
+	"relic": "gem",
+	"beast": "apex_raid",
+	"dagger": "daggers",
+	"lock": "lock",
+	"key": "key",
+	"gem": "gem",
+	"boots": "boots",
+	"armor": "armor",
+	"bow": "bow",
+	"staff": "staff",
+	"axe": "axe",
+	"potion": "potion",
+	"trap": "trap",
+	"weather_rain": "storm",
+	"weather_drought": "golden_age",
+}
 
 # Core Royal Obsidian & Burnished Gold Palette (harmonized with splash_bg & coliseum)
 const COL_BG_DARK := Color(0.082, 0.071, 0.063, 0.95)       # #151210 Obsidian
@@ -151,6 +221,31 @@ static var _tex_cache: Dictionary = {}
 static var _v14_cache: Dictionary = {}
 static var _icon_cache: Dictionary = {}
 static var _hud_icon_cache: Dictionary = {}
+static var _v170_icons_loaded: bool = false
+static var _v170_icons_tex: Texture2D = null
+static var _v170_icons_cache: Dictionary = {}
+
+
+static func _get_v170_icon(key: String) -> Texture2D:
+	if not _v170_icons_loaded:
+		_v170_icons_loaded = true
+		if ResourceLoader.exists(V170_ICONS_PNG_PATH) and FileAccess.file_exists(V170_ICONS_JSON_PATH):
+			_v170_icons_tex = load(V170_ICONS_PNG_PATH) as Texture2D
+			var f: FileAccess = FileAccess.open(V170_ICONS_JSON_PATH, FileAccess.READ)
+			if f != null and _v170_icons_tex != null:
+				var parsed: Variant = JSON.parse_string(f.get_as_text())
+				f.close()
+				if parsed is Dictionary:
+					var ents: Dictionary = (parsed as Dictionary).get("entries", {}) as Dictionary
+					for ek_v in ents.keys():
+						var ek: String = str(ek_v)
+						var ed: Dictionary = ents[ek_v] as Dictionary
+						var at := AtlasTexture.new()
+						at.atlas = _v170_icons_tex
+						at.region = Rect2(float(ed["x"]), float(ed["y"]), float(ed["w"]), float(ed["h"]))
+						at.filter_clip = true
+						_v170_icons_cache[ek] = at
+	return _v170_icons_cache.get(key, null) as Texture2D
 
 
 static func get_display_font() -> Font:
@@ -224,7 +319,11 @@ static func get_hud_icon(icon_name: String) -> Texture2D:
 		return _hud_icon_cache[key] as Texture2D
 
 	var tex: Texture2D = null
-	if V14_ICON_MAP.has(key):
+	if V170_ICON_MAP.has(key):
+		tex = _get_v170_icon(str(V170_ICON_MAP[key]))
+	if tex == null:
+		tex = _get_v170_icon(key)
+	if tex == null and V14_ICON_MAP.has(key):
 		tex = get_v14_tex(str(V14_ICON_MAP[key]))
 	if tex == null:
 		tex = get_v14_tex("ic_" + key + ".png")
@@ -364,7 +463,7 @@ static func make_card_box(accent_color: Color = Color(0, 0, 0, 0)) -> StyleBox:
 
 
 static func make_active_gold_btn_box() -> StyleBox:
-	return UITheme.make_active_tab(10.0, 6.0)
+	return UITheme.make_slice_box("inset_card_selected", 10.0, 5.0)
 
 
 static func make_solid_gold_btn_box() -> StyleBox:

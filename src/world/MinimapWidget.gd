@@ -12,12 +12,13 @@ const MINI_W: int = 120
 const MINI_H: int = 60
 const MINI_SQ: int = 80
 const PULSE_INTERVAL: float = 0.25
-const FRAME_W: float = 204.0
-const FRAME_H: float = 108.0
+const FRAME_W: float = 168.0
+const FRAME_H: float = 88.0
 const FRAME_PAD: float = 6.0
 
 var sim: RealmWorldSim = null
 var camera: Camera2D = null
+var renderer: Node2D = null
 var _mini_img: Image = null
 var _mini_tex: ImageTexture = null
 var _mini_img_w: int = MINI_W
@@ -358,17 +359,36 @@ func _draw() -> void:
 			draw_circle(vp_m, 4.6 if _pulse_on else 3.6, Color(1.0, 0.34, 0.12, 0.36))
 			draw_circle(vp_m, 2.2 if _pulse_on else 1.8, Color(1.0, 0.50, 0.14, 1.0))
 
-		# Camera viewport box
+		# Camera viewport footprint (tilted diamond quad in isometric mode!)
 		if is_instance_valid(camera) and is_finite(camera.zoom.x) and is_finite(camera.zoom.y):
 			var vp_sz: Vector2 = get_viewport_rect().size
 			var vs := Vector2(vp_sz.x / maxf(camera.zoom.x, 0.1), vp_sz.y / maxf(camera.zoom.y, 0.1))
 			var cam_c: Vector2 = camera.get_screen_center_position()
 			if is_finite(cam_c.x) and is_finite(cam_c.y):
-				var tl: Vector2 = cam_c - vs * 0.5
-				var r := Rect2(mr.position.x + tl.x * inv_w, mr.position.y + tl.y * inv_h, vs.x * inv_w, vs.y * inv_h)
-				r = r.intersection(mr)
-				if r.size.x > 1.0 and r.size.y > 1.0:
-					draw_rect(r, Color(1.0, 0.96, 0.84, 0.94), false, 1.6)
+				if is_instance_valid(renderer) and renderer.has_method("diorama_to_sim"):
+					var hvs: Vector2 = vs * 0.5
+					var corners_d: Array[Vector2] = [
+						cam_c + Vector2(-hvs.x, -hvs.y),
+						cam_c + Vector2(hvs.x, -hvs.y),
+						cam_c + Vector2(hvs.x, hvs.y),
+						cam_c + Vector2(-hvs.x, hvs.y),
+					]
+					var qpts := PackedVector2Array()
+					qpts.resize(5)
+					for qi in range(4):
+						var sp_q: Vector2 = renderer.call("diorama_to_sim", corners_d[qi]) as Vector2
+						qpts[qi] = Vector2(
+							clampf(mr.position.x + sp_q.x * inv_w, mr.position.x, mr.end.x),
+							clampf(mr.position.y + sp_q.y * inv_h, mr.position.y, mr.end.y)
+						)
+					qpts[4] = qpts[0]
+					draw_polyline(qpts, Color(1.0, 0.96, 0.84, 0.94), 1.6, true)
+				else:
+					var tl: Vector2 = cam_c - vs * 0.5
+					var r := Rect2(mr.position.x + tl.x * inv_w, mr.position.y + tl.y * inv_h, vs.x * inv_w, vs.y * inv_h)
+					r = r.intersection(mr)
+					if r.size.x > 1.0 and r.size.y > 1.0:
+						draw_rect(r, Color(1.0, 0.96, 0.84, 0.94), false, 1.6)
 
 	# Clean rounded-glass rim & subtle inner gold rule (no stretched square bezel!)
 	draw_rect(mr, PixelTheme.COL_BORDER_GLASS, false, 1.5)

@@ -31,28 +31,28 @@ const FLOOR_Y: float = OVAL_CY
 
 const PORTAL_X: float = 320.0
 const PORTAL_Y: float = 192.0
-const PORTAL_FRAMES: int = 17
-const PORTAL_FW: int = 96
-const PORTAL_FH: int = 56
+const PORTAL_FRAMES: int = 4
+const PORTAL_FW: int = 64
+const PORTAL_FH: int = 92
 
-const CROWD_LOW: int = 56
-const CROWD_MED: int = 108
-const CROWD_HIGH: int = 168
+const CROWD_LOW: int = 72
+const CROWD_MED: int = 132
+const CROWD_HIGH: int = 204
 const SUDDEN_DEATH_TIME: float = 48.0
 const MATCH_TIMEOUT_SEC: float = 105.0
 const INTRO_TOTAL_SEC: float = 3.60
 const OUTRO_TOTAL_SEC: float = 2.50
 
-## v15.7.0: Mid-crowd foreground stone columns REMOVED completely so ZERO spectators phase behind pillars.
+## v17.0.0: Mid-crowd foreground stone columns REMOVED completely so ZERO spectators phase behind pillars.
 const CROWD_COLUMN_EXCLUSIONS: Array[Rect2] = []
 
 
 static func get_crowd_tier_spec(tier: int) -> Dictionary:
-	var t: int = clampi(tier, 0, 3)
+	var t: int = clampi(tier, 0, 5)
 	return {
-		"rx": 328.0 - float(t) * 12.0,
-		"ry": 52.0 + float(t) * 2.0,
-		"cy": 164.0 + float(t) * 14.67,
+		"rx": 465.0 - float(t) * 14.0,
+		"ry": 14.0,
+		"cy": 84.0 + float(t) * 10.6,
 	}
 
 
@@ -154,11 +154,11 @@ class VignetteNode extends Node2D:
 
 	func _draw() -> void:
 		if vig_tex != null:
-			draw_texture_rect(vig_tex, Rect2(-40.0, -40.0, 720.0, 440.0), false, Color(1.0, 1.0, 1.0, 0.62))
+			draw_texture_rect(vig_tex, Rect2(-220.0, -130.0, 1080.0, 620.0), false, Color(1.0, 1.0, 1.0, 0.42))
 		if pulse_alpha > 0.01 and vig_tex != null:
 			var pc: Color = pulse_col
 			pc.a = pulse_alpha
-			draw_texture_rect(vig_tex, Rect2(-40.0, -40.0, 720.0, 440.0), false, pc)
+			draw_texture_rect(vig_tex, Rect2(-220.0, -130.0, 1080.0, 620.0), false, pc)
 
 
 ## Pooled golden-hour sunlit dust motes drifting across the arena (single Node2D._draw() batch, zero GPUParticles2D).
@@ -171,8 +171,8 @@ class ArenaDustMotesNode extends Node2D:
 		for i in range(32):
 			var sf: float = float(i) * 1.6180339
 			motes.append({
-				"bx": 64.0 + fmod(sf * 197.0, 512.0),
-				"by": 108.0 + fmod(sf * 89.0, 198.0),
+				"bx": -120.0 + fmod(sf * 283.0, 880.0),
+				"by": 60.0 + fmod(sf * 131.0, 320.0),
 				"spd": 5.0 + fmod(sf * 13.0, 9.0),
 				"r": 0.9 + fmod(sf * 0.7, 1.1),
 				"ph": sf * 2.7,
@@ -505,6 +505,12 @@ var _banners_tex: Texture2D = null
 var _banners_meta: Dictionary = {}
 var _banner_crests_a: Array[Sprite2D] = []
 var _banner_crests_b: Array[Sprite2D] = []
+var _v170_props_tex: Texture2D = null
+var _v170_props_meta: Dictionary = {}
+var _v170_wall_torches: Array[Sprite2D] = []
+var _v170_portcullis: Array[Sprite2D] = []
+var _v170_side_props: Array[Sprite2D] = []
+var _v170_stage_active: bool = false
 var _snares: Array[Dictionary] = []
 var _hazards: Array[Dictionary] = []
 var _hazards_node: ArenaHazardsNode = null
@@ -744,8 +750,8 @@ func skip_walkout() -> void:
 			uu["y"] = gl.y
 			_sync_unit_visual(si)
 		if _camera != null:
-			_camera.position = Vector2(OVAL_CX, 182.0)
-			_camera.zoom = Vector2(0.98 + _wide_aspect_zoom_bias, 0.98 + _wide_aspect_zoom_bias)
+			_camera.position = Vector2(OVAL_CX, 206.0)
+			_camera.zoom = Vector2(0.86 + _wide_aspect_zoom_bias * 0.4, 0.86 + _wide_aspect_zoom_bias * 0.4)
 			_sync_letterbox()
 		if not _fast_forward:
 			_spawn_popup(OVAL_CX, 148.0, "FIGHT!", Color(1.0, 0.88, 0.36))
@@ -914,6 +920,12 @@ func _ensure_built() -> void:
 		_overlay_layer.z_index = GameProportions.Z_OVERLAY
 		_overlay_layer.z_as_relative = false
 
+	if _camera != null:
+		var sr_lim: Rect2 = GameProportions.ARENA_STAGE_RECT
+		_camera.limit_left = int(sr_lim.position.x)
+		_camera.limit_top = int(sr_lim.position.y)
+		_camera.limit_right = int(sr_lim.end.x)
+		_camera.limit_bottom = int(sr_lim.end.y)
 	_build_vignette_tex()
 	_build_glow_tex()
 	_build_amphitheater_backdrop()
@@ -966,12 +978,71 @@ func _make_ellipse_pts(rx: float, ry: float, segs: int, a0: float = 0.0, a1: flo
 func _build_amphitheater_backdrop() -> void:
 	if _backdrop_layer == null:
 		return
-	# Full-bleed dark-sandstone base backdrop quad covering expanded camera limits [-120..760, -80..440]
+	# Full-bleed dark-sandstone base backdrop quad covering oversized 1024x576 stage bounds
 	var base_bg := Polygon2D.new()
-	base_bg.polygon = PackedVector2Array([Vector2(-120, -80), Vector2(760, -80), Vector2(760, 440), Vector2(-120, 440)])
+	base_bg.polygon = PackedVector2Array([Vector2(-240, -140), Vector2(880, -140), Vector2(880, 520), Vector2(-240, 520)])
 	base_bg.color = Color(0.11, 0.072, 0.052)
 	_backdrop_layer.add_child(base_bg)
 
+	# v17.0.0 Oversized Panoramic Master Stage (1024x576 centered around 640x360 VP with 192H/108V overscan!)
+	var v170_stage := Sprite2D.new()
+	v170_stage.name = "V170MasterStage"
+	v170_stage.centered = false
+	v170_stage.position = GameProportions.ARENA_STAGE_RECT.position
+	v170_stage.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	v170_stage.z_index = GameProportions.Z_SKY
+	v170_stage.z_as_relative = false
+	v170_stage.visible = false
+	_backdrop_layer.add_child(v170_stage)
+	_stage_sprites["v170_stage"] = v170_stage
+
+	# Left/right iron portcullis grilles inside the two side tunnel archways
+	_v170_portcullis.clear()
+	for pt_def in [
+		[Vector2(-90.0, 245.0), "left"],
+		[Vector2(728.0, 245.0), "right"],
+	]:
+		var pc_sp := Sprite2D.new()
+		pc_sp.position = pt_def[0] as Vector2
+		pc_sp.offset = Vector2(0.0, -49.0)
+		pc_sp.scale = Vector2(0.95, 0.90)
+		pc_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		pc_sp.z_index = GameProportions.Z_PARAPET + 1
+		pc_sp.z_as_relative = false
+		pc_sp.visible = false
+		_backdrop_layer.add_child(pc_sp)
+		_v170_portcullis.append(pc_sp)
+
+	# 2 animated wall torches flanking the inner tunnel pilasters
+	_v170_wall_torches.clear()
+	for wt_pos: Vector2 in [Vector2(-24.0, 186.0), Vector2(664.0, 186.0)]:
+		var wt_sp := Sprite2D.new()
+		wt_sp.position = wt_pos
+		wt_sp.offset = Vector2(0.0, -34.0)
+		wt_sp.scale = Vector2(0.72, 0.72)
+		wt_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		wt_sp.z_index = GameProportions.Z_PARAPET + 2
+		wt_sp.z_as_relative = false
+		wt_sp.visible = false
+		_backdrop_layer.add_child(wt_sp)
+		_v170_wall_torches.append(wt_sp)
+
+	# Side weapon rack & barrels strictly OUTSIDE the combat oval
+	_v170_side_props.clear()
+	for sp_def in [[Vector2(-108.0, 326.0), false], [Vector2(748.0, 326.0), true]]:
+		var rack_sp := Sprite2D.new()
+		rack_sp.position = sp_def[0] as Vector2
+		rack_sp.offset = Vector2(0.0, -38.0)
+		rack_sp.scale = Vector2(0.72, 0.72)
+		rack_sp.flip_h = bool(sp_def[1])
+		rack_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		rack_sp.z_index = GameProportions.Z_PARAPET + 2
+		rack_sp.z_as_relative = false
+		rack_sp.visible = false
+		_backdrop_layer.add_child(rack_sp)
+		_v170_side_props.append(rack_sp)
+
+	_fallback_stage_nodes.clear()
 	# Seamless warm sunset dusk sky gradient matching top row of v160_arena_backdrop.png up to y=-80
 	var sky := Polygon2D.new()
 	sky.polygon = PackedVector2Array([Vector2(-120, -80), Vector2(760, -80), Vector2(760, 120), Vector2(-120, 120)])
@@ -980,12 +1051,14 @@ func _build_amphitheater_backdrop() -> void:
 		Color(0.62, 0.37, 0.24), Color(0.62, 0.37, 0.24),
 	])
 	_backdrop_layer.add_child(sky)
+	_fallback_stage_nodes.append(sky)
 
 	# Lower colonnade dark shadow continuation so side curves below backdrop blend seamlessly into outer_bowl
 	var colonnade_fill := Polygon2D.new()
 	colonnade_fill.polygon = PackedVector2Array([Vector2(-120, 108), Vector2(760, 108), Vector2(760, 260), Vector2(-120, 260)])
 	colonnade_fill.color = Color(0.18, 0.12, 0.085)
 	_backdrop_layer.add_child(colonnade_fill)
+	_fallback_stage_nodes.append(colonnade_fill)
 
 	# Unified v16.0.0 Coliseum Backdrop (760x300): warm sunset clouds + misty mountains + upper open
 	# sandstone arches + lower curved lantern-lit colonnade positioned cleanly above the curved bowl!
@@ -1047,7 +1120,6 @@ func _build_amphitheater_backdrop() -> void:
 	_sun_halo.color = Color(1.0, 0.64, 0.24, 0.14)
 	_backdrop_layer.add_child(_sun_halo)
 
-	_fallback_stage_nodes.clear()
 	# Fallback untextured bowl (strictly hidden whenever v161_arena_bowl.png is bound!)
 	var outer_bowl := Polygon2D.new()
 	outer_bowl.polygon = _make_ellipse_pts(OVAL_RX + 104.0, OVAL_RY + 84.0, 48, PI, TAU)
@@ -1119,103 +1191,104 @@ func _build_amphitheater_backdrop() -> void:
 	_portal_sprite.visible = false
 	_backdrop_layer.add_child(_portal_sprite)
 
-	# 4 pixel-art pleated hanging banners centered cleanly on the smooth curved brick retaining wall bays below the coping lip
+	# 6 curvature-matched 4-pennant imperial banner swags across the 6 parapet bays of 1A
 	_banner_polys_a.clear()
 	_banner_polys_b.clear()
 	_banner_sprites_a.clear()
 	_banner_sprites_b.clear()
 	_banner_crests_a.clear()
 	_banner_crests_b.clear()
-	var pier_coords: Array[Vector2] = [
-		Vector2(172.0, 172.0),
-		Vector2(289.0, 165.0),
-		Vector2(351.0, 165.0),
-		Vector2(468.0, 172.0),
+	var bay_defs: Array = [
+		{"pos": Vector2(12.0, 166.0),  "swag": "swag_r1", "sc": 0.64, "team": 0},
+		{"pos": Vector2(116.0, 160.0), "swag": "swag_r1", "sc": 0.54, "team": 0},
+		{"pos": Vector2(213.0, 156.0), "swag": "swag_c",  "sc": 0.62, "team": 0},
+		{"pos": Vector2(429.0, 156.0), "swag": "swag_c",  "sc": 0.62, "team": 1},
+		{"pos": Vector2(526.0, 160.0), "swag": "swag_l1", "sc": 0.54, "team": 1},
+		{"pos": Vector2(628.0, 166.0), "swag": "swag_l1", "sc": 0.64, "team": 1},
 	]
-	for bx_i in range(4):
-		var bx: float = pier_coords[bx_i].x
-		var by: float = pier_coords[bx_i].y
+	for bx_i in range(bay_defs.size()):
+		var bdef: Dictionary = bay_defs[bx_i] as Dictionary
+		var bpos: Vector2 = bdef["pos"] as Vector2
+		var bx: float = bpos.x
+		var by: float = bpos.y
+		var swag_key: String = str(bdef["swag"])
+		var ban_sc: float = float(bdef["sc"])
+		var bteam: int = int(bdef["team"])
 
-		# Animated pleated cloth base + dye-mask sprites scaled flush onto the curved wall bays
-		var ban_sc: float = 0.64
 		var base_sp := Sprite2D.new()
-		base_sp.centered = false
-		base_sp.position = Vector2(bx - 16.0 * ban_sc, by)
+		base_sp.centered = true
+		base_sp.offset = Vector2(0.0, 18.0)
+		base_sp.position = Vector2(bx, by)
 		base_sp.scale = Vector2(ban_sc, ban_sc)
 		base_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		base_sp.region_enabled = true
-		base_sp.region_rect = Rect2(0, 0, 32, 48)
 		base_sp.z_index = GameProportions.Z_PARAPET + 1
 		base_sp.z_as_relative = false
 		base_sp.visible = false
 		_backdrop_layer.add_child(base_sp)
 
 		var mask_sp := Sprite2D.new()
-		mask_sp.centered = false
-		mask_sp.position = Vector2(bx - 16.0 * ban_sc, by)
+		mask_sp.centered = true
+		mask_sp.offset = Vector2(0.0, 18.0)
+		mask_sp.position = Vector2(bx, by)
 		mask_sp.scale = Vector2(ban_sc, ban_sc)
 		mask_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		mask_sp.region_enabled = true
-		mask_sp.region_rect = Rect2(0, 48, 32, 48)
-		mask_sp.modulate = Color(0.86, 0.64, 0.24) if bx < OVAL_CX else Color(0.24, 0.68, 0.56)
+		mask_sp.modulate = Color(0.86, 0.64, 0.24) if bteam == 0 else Color(0.24, 0.68, 0.56)
 		mask_sp.z_index = GameProportions.Z_PARAPET + 1
 		mask_sp.z_as_relative = false
 		mask_sp.visible = false
 		_backdrop_layer.add_child(mask_sp)
 
-		# Fallback polygon (hidden whenever v161_arena_banners.png is loaded)
+		# Fallback polygon (hidden whenever v170_coliseum_props is loaded)
 		var bp := Polygon2D.new()
 		bp.polygon = PackedVector2Array([Vector2(-12, 0), Vector2(12, 0), Vector2(12, 26), Vector2(0, 34), Vector2(-12, 26)])
 		bp.position = Vector2(bx, by)
 		bp.scale = Vector2(ban_sc, ban_sc)
-		bp.color = Color(0.82, 0.22, 0.18) if bx < OVAL_CX else Color(0.22, 0.56, 0.90)
+		bp.color = Color(0.82, 0.22, 0.18) if bteam == 0 else Color(0.22, 0.56, 0.90)
 		bp.z_index = GameProportions.Z_PARAPET + 1
 		bp.z_as_relative = false
 		_backdrop_layer.add_child(bp)
 		_fallback_stage_nodes.append(bp)
 
-		# Centered empire crest overlaid cleanly IN FRONT of the pleated cloth
-		var crest_sp := Sprite2D.new()
-		crest_sp.position = Vector2(bx, by + 20.0 * ban_sc)
-		crest_sp.scale = Vector2(0.36, 0.36)
-		crest_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		crest_sp.z_index = GameProportions.Z_PARAPET + 2
-		crest_sp.z_as_relative = false
-		crest_sp.visible = false
-		_backdrop_layer.add_child(crest_sp)
+		# Only 2 sculpted bronze Empire Crest Medallions mounted cleanly on Pier 2 (Team A) & Pier 5 (Team B)
+		if bx_i == 1 or bx_i == 4:
+			var crest_sp := Sprite2D.new()
+			crest_sp.position = Vector2(162.0 if bx_i == 1 else 480.0, 180.0)
+			crest_sp.scale = Vector2(0.36, 0.36)
+			crest_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			crest_sp.z_index = GameProportions.Z_PARAPET + 2
+			crest_sp.z_as_relative = false
+			crest_sp.visible = false
+			_backdrop_layer.add_child(crest_sp)
+			if bteam == 0:
+				_banner_crests_a.append(crest_sp)
+			else:
+				_banner_crests_b.append(crest_sp)
 
-		var b_entry := {"base": base_sp, "mask": mask_sp, "phase": float(bx_i) * 0.95}
-		if bx < OVAL_CX:
+		var b_entry := {"base": base_sp, "mask": mask_sp, "phase": float(bx_i) * 0.85, "swag": swag_key, "base_sc": ban_sc}
+		if bteam == 0:
 			_banner_polys_a.append(bp)
 			_banner_sprites_a.append(b_entry)
-			_banner_crests_a.append(crest_sp)
 		else:
 			_banner_polys_b.append(bp)
 			_banner_sprites_b.append(b_entry)
-			_banner_crests_b.append(crest_sp)
 
-	# 4 wrought-iron fire bowls seated squarely on top of the 4 carved stone pier caps + additive torchlight glow pools!
+	# 6 clawed wrought-iron fire braziers seated squarely on all 6 flat stone pier caps of 1A + additive glow halos!
 	_brazier_sprites.clear()
 	_brazier_stands.clear()
 	var brazier_coords: Array[Vector2] = [
-		Vector2(105.0, 168.0),
-		Vector2(240.0, 154.0),
-		Vector2(400.0, 154.0),
-		Vector2(535.0, 168.0),
+		Vector2(69.0, 155.0),
+		Vector2(161.0, 144.0),
+		Vector2(264.0, 138.0),
+		Vector2(378.0, 138.0),
+		Vector2(480.0, 144.0),
+		Vector2(572.0, 155.0),
 	]
-	for bi in range(4):
+	for bi in range(brazier_coords.size()):
 		var br_x: float = brazier_coords[bi].x
 		var br_y: float = brazier_coords[bi].y
-		var br_sc: float = 0.78
 		var stand_sp := Sprite2D.new()
-		stand_sp.centered = false
-		stand_sp.position = Vector2(br_x - 16.0 * br_sc, br_y - 16.0 * br_sc)
-		stand_sp.scale = Vector2(br_sc, br_sc)
-		stand_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		stand_sp.region_enabled = true
-		stand_sp.region_rect = Rect2(128, 2, 32, 16)
-		stand_sp.z_index = GameProportions.Z_PARAPET + 1
-		stand_sp.z_as_relative = false
 		stand_sp.visible = false
 		_backdrop_layer.add_child(stand_sp)
 		_brazier_stands.append(stand_sp)
@@ -1223,23 +1296,24 @@ func _build_amphitheater_backdrop() -> void:
 		var halo_sp := Sprite2D.new()
 		halo_sp.texture = _glow_tex
 		halo_sp.material = add_mat
-		halo_sp.position = Vector2(br_x, br_y - 11.0)
-		halo_sp.scale = Vector2(1.05, 0.62)
+		halo_sp.position = Vector2(br_x, br_y - 16.0)
+		halo_sp.scale = Vector2(1.05, 0.64)
 		halo_sp.modulate = Color(1.0, 0.62, 0.18, 0.34)
 		halo_sp.z_index = GameProportions.Z_PARAPET + 1
 		halo_sp.z_as_relative = false
 		_backdrop_layer.add_child(halo_sp)
 
 		var fsp := Sprite2D.new()
-		fsp.position = Vector2(br_x, br_y - 12.5)
-		fsp.scale = Vector2(0.84, 0.84)
+		fsp.position = Vector2(br_x, br_y + 2.0)
+		fsp.offset = Vector2(0.0, -34.0)
+		fsp.scale = Vector2(0.56, 0.56)
 		fsp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		fsp.region_enabled = true
 		fsp.z_index = GameProportions.Z_PARAPET + 2
 		fsp.z_as_relative = false
 		fsp.visible = false
 		_backdrop_layer.add_child(fsp)
-		_brazier_sprites.append({"sprite": fsp, "halo_sp": halo_sp, "phase": float(bi) * 1.4, "clip": "brazier_fire_2"})
+		_brazier_sprites.append({"sprite": fsp, "halo_sp": halo_sp, "phase": float(bi) * 1.15, "clip": "brazier_fire_2"})
 
 
 func _build_oval_pit_floor() -> void:
@@ -1314,59 +1388,63 @@ func _build_crowd_canvas() -> void:
 func _populate_crowd_specs() -> void:
 	if _crowd_canvas == null or _atlas == null:
 		return
-	var tex: Texture2D = _atlas.get_v1531_crowd_tex()
-	var meta: Dictionary = _atlas.get_v1531_crowd_meta()
+	var tex: Texture2D = _atlas.get_v170_coliseum_crowd_tex()
+	var meta: Dictionary = _atlas.get_v170_coliseum_crowd_meta()
+	var is_v170: bool = (tex != null)
+	if not is_v170:
+		tex = _atlas.get_v1531_crowd_tex()
+		meta = _atlas.get_v1531_crowd_meta()
 	_crowd_canvas.crowd_tex = tex
 	var roles: Array = meta.get("roles", []) as Array
 	var entries: Dictionary = meta.get("entries", {}) as Dictionary
 	var specs: Array[Dictionary] = []
 	if tex != null and not roles.is_empty():
-		# Snap spectators evenly onto the 4 curved amphitheater step rows (top/back -> front/low),
-		# strictly excluding foreground stone columns and the center portal archway.
-		var tier_counts: Array[int] = [44, 42, 42, 40] # sums to CROWD_HIGH (168)
+		# Seat all 32 animated spectators across ALL 6 curved stone seating rows of 1A,
+		# strictly skipping the 5 carved radial stone stair aisles (-112, 78, 320, 562, 751).
+		var tier_counts: Array[int] = [38, 36, 34, 34, 32, 30] # sums to CROWD_HIGH (204)
 		var seat_idx: int = 0
-		for tier in range(4):
+		for tier in range(6):
 			var ts: Dictionary = get_crowd_tier_spec(tier)
 			var rx_s: float = float(ts["rx"])
-			var ry_s: float = float(ts["ry"])
-			var cy_s: float = float(ts["cy"])
+			var row_mid_y: float = float(ts["cy"])
 			var row_cap: int = tier_counts[tier]
-			var valid_angles: Array[float] = []
+			var valid_xs: Array[float] = []
 			var sample_steps: int = row_cap * 3
 			for s in range(sample_steps):
 				var u_f: float = (float(s) + 0.5) / float(sample_steps)
-				var ang: float = lerpf(-PI * 0.90, -PI * 0.10, u_f)
-				# Skip the 3 carved radial sandstone stair aisles (left ~134, center ~320, right ~506)
-				if absf(ang + PI * 0.5) < 0.13:
+				var tx: float = lerpf(OVAL_CX - rx_s, OVAL_CX + rx_s, u_f)
+				# Skip all 5 radial stone staircases cleanly
+				if absf(tx - 320.0) < 20.0:
 					continue
-				var tx: float = OVAL_CX + cos(ang) * rx_s
-				var ty: float = cy_s + sin(ang) * ry_s
-				if tx < 16.0 or tx > STAGE_W - 16.0 or ty < 104.0 or ty > 176.0:
+				if absf(tx - 78.0) < 16.0 or absf(tx - 562.0) < 16.0:
 					continue
-				if absf(tx - 138.0) < 16.0 or absf(tx - 502.0) < 16.0:
+				if absf(tx - (-112.0)) < 16.0 or absf(tx - 751.0) < 16.0:
 					continue
-				if is_point_behind_fg_column(tx, ty):
+				# Keep outer bottom rows strictly behind the side tunnel roofs
+				if tier >= 3 and (tx < 22.0 or tx > 618.0):
 					continue
-				valid_angles.append(ang)
-			if valid_angles.is_empty():
+				valid_xs.append(tx)
+			if valid_xs.is_empty():
 				continue
 			for r_i in range(row_cap):
 				var pick_f: float = (float(r_i) + 0.5) / float(row_cap)
-				var vi: int = clampi(int(floor(pick_f * float(valid_angles.size()))), 0, valid_angles.size() - 1)
-				var ang: float = valid_angles[vi]
-				var bx: float = roundf(OVAL_CX + cos(ang) * rx_s)
-				var by: float = roundf(cy_s + sin(ang) * ry_s)
+				var vi: int = clampi(int(floor(pick_f * float(valid_xs.size()))), 0, valid_xs.size() - 1)
+				var bx: float = roundf(valid_xs[vi])
+				# Gentle perspective cup curve matching 1A's 6 stone benches (center slightly lower than outer edges)
+				var dx_n: float = (bx - OVAL_CX) / 460.0
+				var by: float = roundf(row_mid_y - (dx_n * dx_n) * 12.0)
+				var ang: float = lerpf(-PI * 0.90, -PI * 0.10, (bx - (OVAL_CX - rx_s)) / maxf(1.0, rx_s * 2.0))
 				var role_d: Dictionary = roles[seat_idx % roles.size()] as Dictionary
 				var b_ent: Dictionary = entries.get(str(role_d["base"]), {}) as Dictionary
 				var m_ent: Dictionary = entries.get(str(role_d["mask"]), {}) as Dictionary
 				var side: int = 0 if bx < OVAL_CX else 1
-				var shade: float = 0.72 + float(tier) * 0.08
+				var shade: float = 0.72 + float(tier) * 0.055
 				specs.append({
 					"x": bx, "y": by, "ang": ang, "side": side, "tier": tier,
 					"phase": float(seat_idx) * 0.53,
 					"shade": shade,
-					"neutral_mix": float(seat_idx % 5) * 0.10,
-					"sc": 1.04 + float(tier) * 0.04,
+					"neutral_mix": float(seat_idx % 5) * 0.08,
+					"sc": (0.58 + float(tier) * 0.03) if is_v170 else (1.04 + float(tier) * 0.04),
 					"flip": (bx > OVAL_CX),
 					"bx": float(b_ent.get("x", 0)),
 					"by": float(b_ent.get("y", 0)),
@@ -1386,39 +1464,121 @@ func _populate_crowd_specs() -> void:
 func _apply_stage_atlas() -> void:
 	if _atlas == null:
 		return
-	var v160_bg: Texture2D = null
-	if _atlas.has_method("get_v160_arena_backdrop_tex"):
-		v160_bg = _atlas.call("get_v160_arena_backdrop_tex") as Texture2D
-	if v160_bg == null and ResourceLoader.exists("res://assets/arena_kitbash/v160_arena_backdrop.png"):
-		v160_bg = load("res://assets/arena_kitbash/v160_arena_backdrop.png") as Texture2D
-	if _stage_sprites.has("v160_backdrop") and v160_bg != null:
-		var bsp_v160: Sprite2D = _stage_sprites["v160_backdrop"] as Sprite2D
-		bsp_v160.texture = v160_bg
-		bsp_v160.visible = true
+	var v170_st: Texture2D = _atlas.get_v170_coliseum_stage_tex() if _atlas.has_method("get_v170_coliseum_stage_tex") else null
+	_v170_props_tex = _atlas.get_v170_coliseum_props_tex() if _atlas.has_method("get_v170_coliseum_props_tex") else null
+	_v170_props_meta = _atlas.get_v170_coliseum_props_meta() if _atlas.has_method("get_v170_coliseum_props_meta") else {}
+	_v170_stage_active = (v170_st != null and _v170_props_tex != null)
 
-	# Bind pixel-art v16.1.0 Coliseum bowl, parapet, floor, banners & wrought-iron braziers
-	var v161_bowl: Texture2D = _atlas.get_v161_arena_bowl_tex() if _atlas.has_method("get_v161_arena_bowl_tex") else null
-	var v161_par: Texture2D = _atlas.get_v161_arena_parapet_tex() if _atlas.has_method("get_v161_arena_parapet_tex") else null
-	var v161_fl: Texture2D = _atlas.get_v161_arena_floor_tex() if _atlas.has_method("get_v161_arena_floor_tex") else null
-	var v161_ban: Texture2D = _atlas.get_v161_arena_banners_tex() if _atlas.has_method("get_v161_arena_banners_tex") else null
-	var has_v161_stage: bool = (v161_bowl != null and v161_par != null and v161_fl != null)
-	if _stage_sprites.has("v161_bowl"):
-		var bsp: Sprite2D = _stage_sprites["v161_bowl"] as Sprite2D
-		bsp.texture = v161_bowl
-		bsp.visible = (v161_bowl != null)
-	if _stage_sprites.has("v161_parapet"):
-		var psp: Sprite2D = _stage_sprites["v161_parapet"] as Sprite2D
-		psp.texture = v161_par
-		psp.visible = (v161_par != null)
-	if _stage_sprites.has("v161_floor"):
-		var flsp: Sprite2D = _stage_sprites["v161_floor"] as Sprite2D
-		flsp.texture = v161_fl
-		flsp.visible = (v161_fl != null)
+	if _stage_sprites.has("v170_stage"):
+		var mst: Sprite2D = _stage_sprites["v170_stage"] as Sprite2D
+		mst.texture = v170_st
+		mst.visible = (v170_st != null)
+
+	# Hide legacy backdrop/bowl/parapet/floor/lanterns whenever v170 oversized master stage is active!
+	for lk: String in ["v160_backdrop", "v161_bowl", "v161_parapet", "v161_floor"]:
+		if _stage_sprites.has(lk):
+			(_stage_sprites[lk] as Sprite2D).visible = false
+	for lh: Dictionary in _lantern_halos:
+		(lh["sprite"] as Sprite2D).visible = (not _v170_stage_active)
+	if _sun_halo != null:
+		_sun_halo.visible = (not _v170_stage_active)
+
+	var v161_ban: Texture2D = null
+	if not _v170_stage_active:
+		var v160_bg: Texture2D = _atlas.get_v160_arena_backdrop_tex() if _atlas.has_method("get_v160_arena_backdrop_tex") else null
+		if _stage_sprites.has("v160_backdrop") and v160_bg != null:
+			(_stage_sprites["v160_backdrop"] as Sprite2D).texture = v160_bg
+			(_stage_sprites["v160_backdrop"] as Sprite2D).visible = true
+		var v161_bowl: Texture2D = _atlas.get_v161_arena_bowl_tex() if _atlas.has_method("get_v161_arena_bowl_tex") else null
+		var v161_par: Texture2D = _atlas.get_v161_arena_parapet_tex() if _atlas.has_method("get_v161_arena_parapet_tex") else null
+		var v161_fl: Texture2D = _atlas.get_v161_arena_floor_tex() if _atlas.has_method("get_v161_arena_floor_tex") else null
+		v161_ban = _atlas.get_v161_arena_banners_tex() if _atlas.has_method("get_v161_arena_banners_tex") else null
+		if _stage_sprites.has("v161_bowl"):
+			(_stage_sprites["v161_bowl"] as Sprite2D).texture = v161_bowl
+			(_stage_sprites["v161_bowl"] as Sprite2D).visible = (v161_bowl != null)
+		if _stage_sprites.has("v161_parapet"):
+			(_stage_sprites["v161_parapet"] as Sprite2D).texture = v161_par
+			(_stage_sprites["v161_parapet"] as Sprite2D).visible = (v161_par != null)
+		if _stage_sprites.has("v161_floor"):
+			(_stage_sprites["v161_floor"] as Sprite2D).texture = v161_fl
+			(_stage_sprites["v161_floor"] as Sprite2D).visible = (v161_fl != null)
 	for fn: CanvasItem in _fallback_stage_nodes:
-		fn.visible = not has_v161_stage
+		fn.visible = not _v170_stage_active
 	for fp: CanvasItem in _fallback_pit_nodes:
-		fp.visible = (v161_fl == null)
-	if v161_ban != null:
+		fp.visible = not _v170_stage_active
+
+	if _v170_stage_active:
+		var prects: Dictionary = _v170_props_meta.get("rects", {}) as Dictionary
+		# Portcullis grilles
+		if _v170_portcullis.size() >= 2:
+			_v170_portcullis[0].texture = _atlas.get_v170_coliseum_prop_tex("portcullis_left")
+			_v170_portcullis[0].visible = (_v170_portcullis[0].texture != null)
+			_v170_portcullis[1].texture = _atlas.get_v170_coliseum_prop_tex("portcullis_right")
+			_v170_portcullis[1].visible = (_v170_portcullis[1].texture != null)
+		# Wall torches
+		for wti in range(_v170_wall_torches.size()):
+			var wt_t: Texture2D = _atlas.get_v170_coliseum_prop_tex("wall_torch_%d" % (wti % 2))
+			_v170_wall_torches[wti].texture = wt_t
+			_v170_wall_torches[wti].visible = (wt_t != null)
+		# Side weapon rack & barrels
+		var rk_t: Texture2D = _atlas.get_v170_coliseum_prop_tex("prop_rack_barrels")
+		for r_sp: Sprite2D in _v170_side_props:
+			r_sp.texture = rk_t
+			r_sp.visible = (rk_t != null)
+		# 6 curvature-matched 4-pennant imperial banner swags
+		for ba: Dictionary in _banner_sprites_a:
+			var sw_a: String = str(ba.get("swag", "swag_c"))
+			var rk_ba: String = "banner_%s_base" % sw_a
+			var rk_ma: String = "banner_%s_mask" % sw_a
+			if prects.has(rk_ba) and prects.has(rk_ma):
+				var rd_ba: Dictionary = prects[rk_ba] as Dictionary
+				var rd_ma: Dictionary = prects[rk_ma] as Dictionary
+				var sp_ba: Sprite2D = ba["base"] as Sprite2D
+				var sp_ma: Sprite2D = ba["mask"] as Sprite2D
+				sp_ba.texture = _v170_props_tex
+				sp_ba.region_rect = Rect2(float(rd_ba["x"]), float(rd_ba["y"]), float(rd_ba["w"]), float(rd_ba["h"]))
+				sp_ba.visible = true
+				sp_ma.texture = _v170_props_tex
+				sp_ma.region_rect = Rect2(float(rd_ma["x"]), float(rd_ma["y"]), float(rd_ma["w"]), float(rd_ma["h"]))
+				sp_ma.visible = true
+		for bb: Dictionary in _banner_sprites_b:
+			var sw_b: String = str(bb.get("swag", "swag_c"))
+			var rk_bb: String = "banner_%s_base" % sw_b
+			var rk_mb: String = "banner_%s_mask" % sw_b
+			if prects.has(rk_bb) and prects.has(rk_mb):
+				var rd_bb: Dictionary = prects[rk_bb] as Dictionary
+				var rd_mb: Dictionary = prects[rk_mb] as Dictionary
+				var sp_bb: Sprite2D = bb["base"] as Sprite2D
+				var sp_mb: Sprite2D = bb["mask"] as Sprite2D
+				sp_bb.texture = _v170_props_tex
+				sp_bb.region_rect = Rect2(float(rd_bb["x"]), float(rd_bb["y"]), float(rd_bb["w"]), float(rd_bb["h"]))
+				sp_bb.visible = true
+				sp_mb.texture = _v170_props_tex
+				sp_mb.region_rect = Rect2(float(rd_mb["x"]), float(rd_mb["y"]), float(rd_mb["w"]), float(rd_mb["h"]))
+				sp_mb.visible = true
+		for bp_old: Polygon2D in _banner_polys_a:
+			bp_old.visible = false
+		for bp_old: Polygon2D in _banner_polys_b:
+			bp_old.visible = false
+		# 6 clawed iron fire braziers
+		for bd: Dictionary in _brazier_sprites:
+			var fsp: Sprite2D = bd["sprite"] as Sprite2D
+			if prects.has("brazier_fire_0"):
+				var bfd: Dictionary = prects["brazier_fire_0"] as Dictionary
+				fsp.texture = _v170_props_tex
+				fsp.region_rect = Rect2(float(bfd["x"]), float(bfd["y"]), float(bfd["w"]), float(bfd["h"]))
+				fsp.visible = true
+		# 4-frame Demon Portal (strictly hidden until Beast Summon!)
+		if _portal_sprite != null and prects.has("demon_portal_0"):
+			var pd0: Dictionary = prects["demon_portal_0"] as Dictionary
+			_portal_sprite.texture = _v170_props_tex
+			_portal_sprite.region_rect = Rect2(float(pd0["x"]), float(pd0["y"]), float(pd0["w"]), float(pd0["h"]))
+			_portal_sprite.position = Vector2(320.0, 178.0)
+			_portal_sprite.scale = Vector2(0.88, 0.88)
+			_portal_sprite.visible = false
+		if _portal_glow != null:
+			_portal_glow.visible = false
+	elif v161_ban != null:
 		for ba: Dictionary in _banner_sprites_a:
 			(ba["base"] as Sprite2D).texture = v161_ban
 			(ba["base"] as Sprite2D).visible = true
@@ -1429,10 +1589,6 @@ func _apply_stage_atlas() -> void:
 			(bb["base"] as Sprite2D).visible = true
 			(bb["mask"] as Sprite2D).texture = v161_ban
 			(bb["mask"] as Sprite2D).visible = true
-		for bp_old: Polygon2D in _banner_polys_a:
-			bp_old.visible = false
-		for bp_old: Polygon2D in _banner_polys_b:
-			bp_old.visible = false
 		for st_sp: Sprite2D in _brazier_stands:
 			st_sp.texture = v161_ban
 			st_sp.visible = true
@@ -1441,27 +1597,25 @@ func _apply_stage_atlas() -> void:
 	var vm: Dictionary = _atlas.get_v1531_vfx_meta()
 	_vfx_clips = vm.get("clips", {}) as Dictionary
 	_vfx_entries = vm.get("entries", {}) as Dictionary
-	for bd: Dictionary in _brazier_sprites:
-		var fsp: Sprite2D = bd["sprite"] as Sprite2D
-		if _vfx_tex != null and _vfx_clips.has(str(bd["clip"])):
-			fsp.texture = _vfx_tex
-			fsp.visible = true
+	if not _v170_stage_active:
+		for bd: Dictionary in _brazier_sprites:
+			var fsp: Sprite2D = bd["sprite"] as Sprite2D
+			if _vfx_tex != null and _vfx_clips.has(str(bd["clip"])):
+				fsp.texture = _vfx_tex
+				fsp.visible = true
+		if _portal_sprite != null:
+			var ptex: Texture2D = _atlas.get_v15_macro_tex("portal_strip")
+			if ptex != null:
+				_portal_sprite.texture = ptex
+			_portal_sprite.visible = false
 	for ed: Dictionary in _efk_pool:
 		ed["active"] = false
 		ed["frames"] = []
 		(ed["sprite"] as Sprite2D).texture = null
 		(ed["sprite"] as Sprite2D).visible = false
-	if _portal_sprite != null:
-		var ptex: Texture2D = _atlas.get_v15_macro_tex("portal_strip")
-		if ptex != null:
-			_portal_sprite.texture = ptex
-		_portal_sprite.visible = false
-	if _portal_glow != null:
-		_portal_glow.visible = false
-	# Load banner/crest atlas handle cleanly for pier crests
 	_banners_tex = _atlas.get_v154_banners_tex()
 	_banners_meta = _atlas.get_v154_banners_meta()
-	_stage_atlas_bound = (v160_bg != null or v161_bowl != null or _vfx_tex != null)
+	_stage_atlas_bound = (_v170_stage_active or _vfx_tex != null)
 
 
 func _clamp_to_oval(px: float, py: float, margin: float = -1.0) -> Vector2:
@@ -1581,7 +1735,12 @@ func _build_fx_pools() -> void:
 		dp.polygon = org_pts
 		dp.visible = false
 		_decal_layer.add_child(dp)
-		_decals.append({"poly": dp})
+		var dsp := Sprite2D.new()
+		dsp.visible = false
+		dsp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		dsp.region_enabled = true
+		_decal_layer.add_child(dsp)
+		_decals.append({"poly": dp, "sprite": dsp})
 
 	_hazards.clear()
 	for _hi in range(MAX_HAZARDS):
@@ -1778,8 +1937,8 @@ func _build_overlay() -> void:
 	_overlay_layer.add_child(_special_callout_lbl)
 
 	_flash_rect = ColorRect.new()
-	_flash_rect.position = Vector2(-120.0, -80.0)
-	_flash_rect.size = Vector2(STAGE_W + 240.0, STAGE_H + 160.0)
+	_flash_rect.position = Vector2(-240.0, -140.0)
+	_flash_rect.size = Vector2(1120.0, 640.0)
 	_flash_rect.color = Color(1.0, 1.0, 1.0, 0.0)
 	_flash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	# Keep flash inside FxLayer so popups remain crisp above flashes!
@@ -1941,15 +2100,15 @@ func setup_match(match_data: Dictionary, atlas: AssetAtlas, stake_id: String) ->
 	var syn_buff_b: Dictionary = TacticalRoleSystem.get_synergy_buffs(str(_match_data.get("synergy_b", _match_data.get("team_b_synergy", ""))))
 	var a_slots: Array[int] = [0, 3, 4, 5]
 	var b_slots: Array[int] = [1, 6, 7, 8]
-	var y_offsets: Array[float] = [0.0, -24.0, 24.0, -10.0]
+	var y_offsets: Array[float] = [0.0, -34.0, 34.0, -14.0]
 	for idx in range(MAX_UNITS):
 		_hide_unit(idx)
 	for ti in range(mini(team_a_arr.size(), 4)):
 		var u_idx: int = a_slots[ti]
 		var fd: Dictionary = team_a_arr[ti] as Dictionary
-		var y_off: float = y_offsets[ti] if _team_size > 1 else 8.0
-		var x_st: float = 104.0 - float(ti) * 14.0
-		var x_gl: float = 188.0 - float(ti) * 18.0
+		var y_off: float = y_offsets[ti] if _team_size > 1 else 10.0
+		var x_st: float = 24.0 - float(ti) * 20.0
+		var x_gl: float = 178.0 - float(ti) * 24.0
 		_setup_unit(u_idx, fd, x_st, OVAL_CY + y_off, 1.0, x_gl, OVAL_CY + y_off, 0)
 		var su_a: Dictionary = _units[u_idx]
 		su_a["dmg"] = float(su_a["dmg"]) * (1.0 + float(syn_buff_a.get("dmg_bonus", 0.0)))
@@ -1960,9 +2119,9 @@ func setup_match(match_data: Dictionary, atlas: AssetAtlas, stake_id: String) ->
 	for ti in range(mini(team_b_arr.size(), 4)):
 		var u_idx: int = b_slots[ti]
 		var fd: Dictionary = team_b_arr[ti] as Dictionary
-		var y_off: float = -y_offsets[ti] if _team_size > 1 else -8.0
-		var x_st: float = 536.0 + float(ti) * 14.0
-		var x_gl: float = 452.0 + float(ti) * 18.0
+		var y_off: float = -y_offsets[ti] if _team_size > 1 else -10.0
+		var x_st: float = 616.0 + float(ti) * 20.0
+		var x_gl: float = 462.0 + float(ti) * 24.0
 		_setup_unit(u_idx, fd, x_st, OVAL_CY + y_off, -1.0, x_gl, OVAL_CY + y_off, 1)
 		var su_b: Dictionary = _units[u_idx]
 		su_b["dmg"] = float(su_b["dmg"]) * (1.0 + float(syn_buff_b.get("dmg_bonus", 0.0)))
@@ -2053,8 +2212,8 @@ func setup_match(match_data: Dictionary, atlas: AssetAtlas, stake_id: String) ->
 	_active = true
 
 	if _camera != null:
-		_camera.position = Vector2(OVAL_CX, 148.0)
-		_camera.zoom = Vector2(0.92 + _wide_aspect_zoom_bias, 0.92 + _wide_aspect_zoom_bias)
+		_camera.position = Vector2(OVAL_CX, 154.0)
+		_camera.zoom = Vector2(0.76 + _wide_aspect_zoom_bias * 0.5, 0.76 + _wide_aspect_zoom_bias * 0.5)
 		_camera.offset = Vector2.ZERO
 		_camera.enabled = true
 		_camera.make_current()
@@ -2129,6 +2288,14 @@ func _setup_unit(side: int, data: Dictionary, start_x: float, start_y: float, fa
 	var is_sum: bool = (side >= 9)
 	var team_id: int = team_override if team_override >= 0 else int(u["team"])
 	u["rendered_h"] = float(pspec["rendered_h"])
+	u["rendered_w"] = float(pspec["rendered_w"])
+	u["head_y"] = float(pspec.get("head_y", foot_y - float(pspec["true_vis_h"])))
+	var oh_px: Dictionary = pspec.get("overhang_px", {}) as Dictionary
+	u["overhang_l"] = float(oh_px.get("l", 0.0))
+	u["overhang_r"] = float(oh_px.get("r", 0.0))
+	u["overhang_t"] = float(oh_px.get("t", 0.0))
+	u["overhang_b"] = float(oh_px.get("b", 0.0))
+	u["weapon_reach_px"] = float(pspec.get("weapon_reach", 50.0))
 	u["crystal_y_offset"] = float(pspec["crystal_y_offset"])
 	u["crystal_r"] = float(pspec["crystal_r"])
 	u["crystal_gap"] = float(pspec["crystal_gap"])
@@ -2259,7 +2426,9 @@ func _setup_unit(side: int, data: Dictionary, start_x: float, start_y: float, fa
 	u["is_ranged"] = is_ranged
 	u["attack_range"] = float(arch["pref_range"]) * float(sz_prof["reach_mult"]) + (16.0 if is_ranged else 0.0)
 	if not is_ranged:
-		u["attack_range"] = maxf(50.0, float(u["attack_range"]))
+		var reach_front_px: float = float((pspec.get("attack_reach_px", {}) as Dictionary).get("front", 0.0))
+		var spear_bonus: float = clampf((reach_front_px - 36.0) * 0.25, 0.0, 14.0)
+		u["attack_range"] = maxf(50.0, float(u["attack_range"]) + spear_bonus)
 	u["move_speed"] = clampf((96.0 + s_agi * 2.2) * float(sz_prof["speed_mult"]), 78.0, 162.0)
 	u["attack_cd"] = 0.45 + _randf() * 0.35
 	u["dodge_cd"] = 0.65 + _randf() * 0.55
@@ -2815,6 +2984,30 @@ func _spawn_decal(wx: float, wy: float, rx: float, ry: float, col: Color) -> voi
 	var dd: Dictionary = _decals[_decal_cursor]
 	_decal_cursor = (_decal_cursor + 1) % _decals.size()
 	var p: Polygon2D = dd["poly"] as Polygon2D
+	var dsp: Sprite2D = dd.get("sprite", null) as Sprite2D
+	if _v170_stage_active and _v170_props_tex != null and dsp != null:
+		var prects: Dictionary = _v170_props_meta.get("rects", {}) as Dictionary
+		var dkey: String = "decal_debris"
+		if rx >= 26.0:
+			dkey = "decal_crater"
+		elif col.r > 0.72 and col.g > 0.45 and col.b < 0.32:
+			dkey = "decal_scorch"
+		elif col.b > col.r * 1.15 or (col.g > 0.75 and col.r > 0.75):
+			dkey = "decal_rune"
+		if prects.has(dkey):
+			var dr: Dictionary = prects[dkey] as Dictionary
+			p.visible = false
+			dsp.texture = _v170_props_tex
+			dsp.region_rect = Rect2(float(dr["x"]), float(dr["y"]), float(dr["w"]), float(dr["h"]))
+			dsp.position = Vector2(wx, wy)
+			var dw: float = maxf(1.0, float(dr["w"]))
+			var dh: float = maxf(1.0, float(dr["h"]))
+			dsp.scale = Vector2(clampf((rx * 2.2) / dw, 0.22, 0.65), clampf((ry * 2.4) / dh, 0.22, 0.65))
+			dsp.modulate = Color(1.0, 1.0, 1.0, 0.72)
+			dsp.visible = true
+			return
+	if dsp != null:
+		dsp.visible = false
 	p.position = Vector2(wx, wy)
 	p.scale = Vector2(rx / 14.0, ry / 4.5)
 	var soft_c: Color = col
@@ -4743,19 +4936,35 @@ func _step_atmosphere(dt: float) -> void:
 		if _crowd_state_t <= 0.0:
 			_crowd_state = 0
 
-	# Animated Mini Fires braziers + additive warm torchlight glow pools!
+	# Animated fire braziers + wall torches + additive warm torchlight glow pools!
+	var prects_a: Dictionary = _v170_props_meta.get("rects", {}) as Dictionary if _v170_stage_active else {}
 	for bd: Dictionary in _brazier_sprites:
 		var ph: float = float(bd["phase"])
 		var fsp: Sprite2D = bd["sprite"] as Sprite2D
-		var clip: String = str(bd["clip"])
-		if fsp.visible and _vfx_clips.has(clip):
-			var meta: Dictionary = _vfx_clips[clip] as Dictionary
-			var ent: Dictionary = _vfx_entries[clip] as Dictionary
-			var fi: int = posmod(int(floor(_elapsed * float(meta["fps"]) + ph * 3.0)), maxi(1, int(meta["frames"])))
-			fsp.region_rect = Rect2(float(ent["x"]) + float(fi) * float(meta["cw"]), float(ent["y"]), float(meta["cw"]), float(meta["ch"]))
+		if _v170_stage_active and _v170_props_tex != null:
+			var bfi_v: int = posmod(int(floor(_elapsed * 7.5 + ph * 2.0)), 4)
+			var bk_v: String = "brazier_fire_%d" % bfi_v
+			if fsp.visible and prects_a.has(bk_v):
+				var brd: Dictionary = prects_a[bk_v] as Dictionary
+				fsp.region_rect = Rect2(float(brd["x"]), float(brd["y"]), float(brd["w"]), float(brd["h"]))
+		else:
+			var clip: String = str(bd["clip"])
+			if fsp.visible and _vfx_clips.has(clip):
+				var meta: Dictionary = _vfx_clips[clip] as Dictionary
+				var ent: Dictionary = _vfx_entries[clip] as Dictionary
+				var fi: int = posmod(int(floor(_elapsed * float(meta["fps"]) + ph * 3.0)), maxi(1, int(meta["frames"])))
+				fsp.region_rect = Rect2(float(ent["x"]) + float(fi) * float(meta["cw"]), float(ent["y"]), float(meta["cw"]), float(meta["ch"]))
 		var halo_sp: Sprite2D = bd["halo_sp"] as Sprite2D
 		var flick: float = sin(_elapsed * 11.0 + ph) * 0.06
 		halo_sp.modulate = Color(1.0, 0.62, 0.18, 0.30 + flick + _crowd_hype * 0.08)
+
+	# Alternate wall torch flames
+	if _v170_stage_active and _atlas != null:
+		var wt_fi: int = posmod(int(floor(_elapsed * 7.0)), 2)
+		for wti in range(_v170_wall_torches.size()):
+			var wt_sp: Sprite2D = _v170_wall_torches[wti]
+			if wt_sp.visible:
+				wt_sp.texture = _atlas.get_v170_coliseum_prop_tex("wall_torch_%d" % ((wt_fi + wti) & 1))
 
 	# Upper colonnade lantern glow flicker
 	for lh: Dictionary in _lantern_halos:
@@ -4764,19 +4973,35 @@ func _step_atmosphere(dt: float) -> void:
 		var base_a: float = float(lh["base_a"])
 		lsp.modulate = Color(1.0, 0.68, 0.24, base_a + sin(_elapsed * 7.5 + lph) * 0.04)
 
-	# Animate swaying pleated cloth banners on all 4 piers (4 frames @ ~4 fps)
-	for ba_l: Dictionary in _banner_sprites_a:
-		var b_sp: Sprite2D = ba_l["base"] as Sprite2D
-		if b_sp.visible:
-			var bfi: int = posmod(int(floor(_elapsed * 3.6 + float(ba_l["phase"]))), 4)
-			b_sp.region_rect = Rect2(float(bfi * 32), 0.0, 32.0, 48.0)
-			(ba_l["mask"] as Sprite2D).region_rect = Rect2(float(bfi * 32), 48.0, 32.0, 48.0)
-	for bb_l: Dictionary in _banner_sprites_b:
-		var b_sp2: Sprite2D = bb_l["base"] as Sprite2D
-		if b_sp2.visible:
-			var bfi2: int = posmod(int(floor(_elapsed * 3.6 + float(bb_l["phase"]))), 4)
-			b_sp2.region_rect = Rect2(float(bfi2 * 32), 0.0, 32.0, 48.0)
-			(bb_l["mask"] as Sprite2D).region_rect = Rect2(float(bfi2 * 32), 48.0, 32.0, 48.0)
+	# Subtle wind-breath sway on the 6 curvature-matched 4-pennant banner swags
+	if _v170_stage_active and _v170_props_tex != null:
+		for ba_l: Dictionary in _banner_sprites_a:
+			var b_sp: Sprite2D = ba_l["base"] as Sprite2D
+			if b_sp.visible:
+				var base_sc: float = float(ba_l.get("base_sc", 0.74))
+				var sy_w: float = base_sc * (1.0 + sin(_elapsed * 2.5 + float(ba_l["phase"])) * 0.026)
+				b_sp.scale = Vector2(base_sc, sy_w)
+				(ba_l["mask"] as Sprite2D).scale = Vector2(base_sc, sy_w)
+		for bb_l: Dictionary in _banner_sprites_b:
+			var b_sp2: Sprite2D = bb_l["base"] as Sprite2D
+			if b_sp2.visible:
+				var base_sc2: float = float(bb_l.get("base_sc", 0.74))
+				var sy_w2: float = base_sc2 * (1.0 + sin(_elapsed * 2.5 + float(bb_l["phase"])) * 0.026)
+				b_sp2.scale = Vector2(base_sc2, sy_w2)
+				(bb_l["mask"] as Sprite2D).scale = Vector2(base_sc2, sy_w2)
+	else:
+		for ba_l: Dictionary in _banner_sprites_a:
+			var b_sp: Sprite2D = ba_l["base"] as Sprite2D
+			if b_sp.visible:
+				var bfi: int = posmod(int(floor(_elapsed * 3.6 + float(ba_l["phase"]))), 4)
+				b_sp.region_rect = Rect2(float(bfi * 32), 0.0, 32.0, 48.0)
+				(ba_l["mask"] as Sprite2D).region_rect = Rect2(float(bfi * 32), 48.0, 32.0, 48.0)
+		for bb_l: Dictionary in _banner_sprites_b:
+			var b_sp2: Sprite2D = bb_l["base"] as Sprite2D
+			if b_sp2.visible:
+				var bfi2: int = posmod(int(floor(_elapsed * 3.6 + float(bb_l["phase"]))), 4)
+				b_sp2.region_rect = Rect2(float(bfi2 * 32), 0.0, 32.0, 48.0)
+				(bb_l["mask"] as Sprite2D).region_rect = Rect2(float(bfi2 * 32), 48.0, 32.0, 48.0)
 
 	if _dust_motes != null and not _fast_forward:
 		_dust_motes.anim_time = _elapsed
@@ -4826,9 +5051,16 @@ func _step_atmosphere(dt: float) -> void:
 		_sd_ring_last_margin = -1.0
 
 	if _portal_active and _portal_sprite != null and _portal_sprite.texture != null:
-		_portal_anim_t += dt * 11.0
-		_portal_frame = posmod(int(floor(_portal_anim_t)), PORTAL_FRAMES)
-		_portal_sprite.region_rect = Rect2(_portal_frame * PORTAL_FW, 0, PORTAL_FW, PORTAL_FH)
+		_portal_anim_t += dt * 7.5
+		if _v170_stage_active and _v170_props_tex != null:
+			_portal_frame = posmod(int(floor(_portal_anim_t)), 4)
+			var prk: String = "demon_portal_%d" % _portal_frame
+			if prects_a.has(prk):
+				var prd: Dictionary = prects_a[prk] as Dictionary
+				_portal_sprite.region_rect = Rect2(float(prd["x"]), float(prd["y"]), float(prd["w"]), float(prd["h"]))
+		else:
+			_portal_frame = posmod(int(floor(_portal_anim_t)), 17)
+			_portal_sprite.region_rect = Rect2(_portal_frame * 96, 0, 96, 56)
 		if _portal_glow != null:
 			_portal_glow.color = Color(0.95, 0.22, 0.18, 0.34 + sin(_elapsed * 9.0) * 0.12)
 
@@ -5302,50 +5534,50 @@ func _update_camera(dt: float) -> void:
 	_cam_zoom_kick = move_toward(_cam_zoom_kick, 0.0, dt * 0.22)
 
 	if _phase == 1:
-		# 4-Beat Movie Intro Camera (expanded bounds: no hard [296, 344] trap!)
+		# 4-Beat Movie Intro Camera over oversized 1024x576 panoramic stage!
 		var u0: Dictionary = _units[0]
 		var u1: Dictionary = _units[1]
 		if _intro_t < 0.80:
-			# Beat 0: Wide establishing amphitheater pan (zoom 0.92 -> 1.00)
+			# Beat 0: Wide establishing amphitheater sweep
 			var u_b0: float = clampf(_intro_t / 0.80, 0.0, 1.0)
-			target_pos = Vector2(OVAL_CX, lerpf(148.0, 180.0, u_b0))
-			target_zoom = lerpf(0.92, 1.00, u_b0) + _wide_aspect_zoom_bias
+			target_pos = Vector2(OVAL_CX, lerpf(154.0, 206.0, u_b0))
+			target_zoom = lerpf(0.76, 0.88, u_b0) + _wide_aspect_zoom_bias * 0.5
 			lerp_spd = 5.5
 		elif _intro_t < 1.75:
-			# Beat 1: Smooth close-up pan on Team A captain (zoom ~1.35)
-			target_pos = Vector2(clampf(float(u0["x"]) + 10.0, 120.0, 520.0), clampf(float(u0["y"]) - 30.0, 110.0, 255.0))
-			target_zoom = 1.35 + _wide_aspect_zoom_bias * 0.5
+			# Beat 1: Close-up pan on Team A captain
+			target_pos = Vector2(clampf(float(u0["x"]) + 14.0, 64.0, 576.0), clampf(float(u0["y"]) - 36.0, 120.0, 286.0))
+			target_zoom = 1.32 + _wide_aspect_zoom_bias * 0.5
 			lerp_spd = 6.5
 		elif _intro_t < 2.70:
-			# Beat 2: Dynamic whip-pan to Team B captain (zoom ~1.35)
-			target_pos = Vector2(clampf(float(u1["x"]) - 10.0, 120.0, 520.0), clampf(float(u1["y"]) - 30.0, 110.0, 255.0))
-			target_zoom = 1.35 + _wide_aspect_zoom_bias * 0.5
+			# Beat 2: Dynamic whip-pan to Team B captain
+			target_pos = Vector2(clampf(float(u1["x"]) - 14.0, 64.0, 576.0), clampf(float(u1["y"]) - 36.0, 120.0, 286.0))
+			target_zoom = 1.32 + _wide_aspect_zoom_bias * 0.5
 			lerp_spd = 9.5
 		else:
-			# Beat 3: Pull back cleanly to combat framing (zoom 1.0)
-			target_pos = Vector2(OVAL_CX, 182.0)
-			target_zoom = 1.00 + _wide_aspect_zoom_bias
+			# Beat 3: Pull back cleanly to wide combat framing
+			target_pos = Vector2(OVAL_CX, 206.0)
+			target_zoom = 0.86 + _wide_aspect_zoom_bias * 0.5
 			lerp_spd = 6.5
-		target_zoom = clampf(target_zoom, 0.84, 1.42)
+		target_zoom = clampf(target_zoom, 0.72, 1.42)
 	elif _phase == 3 and _winner_side >= 0:
-		# 2-Beat Movie Outro Camera: Beat 0 K.O. punch-in (1.32) -> Beat 1 MVP victory pan (1.22 -> 1.04)
+		# 2-Beat Movie Outro Camera: Beat 0 K.O. punch-in -> Beat 1 MVP victory pan
 		var mvp_i: int = _pick_team_mvp(_winner_side)
 		var mvp_x: float = float(_units[mvp_i]["x"])
 		var mvp_y: float = float(_units[mvp_i]["y"])
 		if _outro_t < 1.00:
-			target_pos = Vector2(clampf(_ko_focus_pos.x, 120.0, 520.0), clampf(_ko_focus_pos.y - 26.0, 110.0, 255.0))
-			target_zoom = clampf(1.32 + _cam_zoom_kick * 0.4 + _wide_aspect_zoom_bias * 0.5, 0.90, 1.42)
+			target_pos = Vector2(clampf(_ko_focus_pos.x, 64.0, 576.0), clampf(_ko_focus_pos.y - 30.0, 120.0, 286.0))
+			target_zoom = clampf(1.30 + _cam_zoom_kick * 0.4 + _wide_aspect_zoom_bias * 0.5, 0.76, 1.42)
 			lerp_spd = 8.0
 		else:
 			var out_u: float = clampf((_outro_t - 1.00) / 1.45, 0.0, 1.0)
 			target_pos = Vector2(
-				lerpf(clampf(mvp_x, 130.0, 510.0), OVAL_CX, clampf((out_u - 0.65) / 0.35, 0.0, 1.0)),
-				lerpf(clampf(mvp_y - 28.0, 120.0, 250.0), 182.0, clampf((out_u - 0.65) / 0.35, 0.0, 1.0))
+				lerpf(clampf(mvp_x, 80.0, 560.0), OVAL_CX, clampf((out_u - 0.65) / 0.35, 0.0, 1.0)),
+				lerpf(clampf(mvp_y - 30.0, 120.0, 286.0), 206.0, clampf((out_u - 0.65) / 0.35, 0.0, 1.0))
 			)
-			target_zoom = clampf(lerpf(1.24, 1.00, out_u) + _wide_aspect_zoom_bias * 0.6, 0.86, 1.32)
+			target_zoom = clampf(lerpf(1.22, 0.88, out_u) + _wide_aspect_zoom_bias * 0.5, 0.74, 1.32)
 			lerp_spd = 5.5
 	else:
-		# Combat Camera: tracks action cleanly with adaptive framing
+		# Combat Camera: spacious adaptive pan/zoom strictly inside oversized 1024x576 stage!
 		var sum_x: float = 0.0
 		var sum_y: float = 0.0
 		var min_x: float = 9999.0
@@ -5365,29 +5597,30 @@ func _update_camera(dt: float) -> void:
 		var mid_x: float = (sum_x / float(live_cnt)) if live_cnt > 0 else (float(_units[0]["x"]) + float(_units[1]["x"])) * 0.5
 		var mid_y: float = (sum_y / float(live_cnt)) if live_cnt > 0 else (float(_units[0]["y"]) + float(_units[1]["y"])) * 0.5
 		var sep: float = (max_x - min_x) if live_cnt > 1 else absf(float(_units[0]["x"]) - float(_units[1]["x"]))
-		var base_z: float = clampf(1.01 - (sep / 460.0) * 0.09, 0.90, 1.01) + _wide_aspect_zoom_bias
-		target_zoom = clampf(base_z + _cam_zoom_kick, 0.84, 1.14)
-		target_pos = Vector2(clampf(mid_x, 250.0, 390.0), clampf(182.0 + (mid_y - OVAL_CY) * 0.14, 168.0, 198.0))
+		var base_z: float = clampf(0.96 - (sep / 580.0) * 0.20, 0.76, 0.96) + _wide_aspect_zoom_bias * 0.4
+		target_zoom = clampf(base_z + _cam_zoom_kick, 0.72, 1.14)
+		target_pos = Vector2(clampf(mid_x, 120.0, 520.0), clampf(206.0 + (mid_y - OVAL_CY) * 0.22, 168.0, 240.0))
 
 	var lerp_a: float = clampf(dt * lerp_spd, 0.0, 1.0)
 	_camera.position = _camera.position.lerp(target_pos, lerp_a)
-	var cur_z: float = maxf(lerpf(_camera.zoom.x, target_zoom, lerp_a), 0.88)
+	var cur_z: float = maxf(lerpf(_camera.zoom.x, target_zoom, lerp_a), 0.72)
 	_camera.zoom = Vector2(cur_z, cur_z)
 	var vp_sz: Vector2 = get_viewport_rect().size
 	if vp_sz.x <= 0.0 or vp_sz.y <= 0.0:
 		vp_sz = Vector2(640.0, 360.0)
 	var half_vw: float = (vp_sz.x * 0.5) / cur_z
 	var half_vh: float = (vp_sz.y * 0.5) / cur_z
-	var min_cx: float = -56.0 + half_vw
-	var max_cx: float = 696.0 - half_vw
+	var sr: Rect2 = GameProportions.ARENA_STAGE_RECT
+	var min_cx: float = sr.position.x + half_vw
+	var max_cx: float = sr.end.x - half_vw
 	if min_cx > max_cx:
 		_camera.position.x = OVAL_CX
 	else:
 		_camera.position.x = clampf(_camera.position.x, min_cx, max_cx)
-	var min_cy: float = -24.0 + half_vh
-	var max_cy: float = 374.0 - half_vh
+	var min_cy: float = sr.position.y + half_vh
+	var max_cy: float = sr.end.y - half_vh
 	if min_cy > max_cy:
-		_camera.position.y = 182.0
+		_camera.position.y = 206.0
 	else:
 		_camera.position.y = clampf(_camera.position.y, min_cy, max_cy)
 
@@ -5469,6 +5702,9 @@ func _reset_pools() -> void:
 		_vignette_node.queue_redraw()
 	for dd: Dictionary in _decals:
 		(dd["poly"] as Polygon2D).visible = false
+		var dsp_r: Sprite2D = dd.get("sprite", null) as Sprite2D
+		if dsp_r != null:
+			dsp_r.visible = false
 
 
 func park_arena() -> void:
@@ -5543,6 +5779,14 @@ func cleanup_arena() -> void:
 		ca_sp.texture = null
 	for cb_sp: Sprite2D in _banner_crests_b:
 		cb_sp.texture = null
+	for pc_sp: Sprite2D in _v170_portcullis:
+		pc_sp.texture = null
+	for wt_sp: Sprite2D in _v170_wall_torches:
+		wt_sp.texture = null
+	for rs_sp: Sprite2D in _v170_side_props:
+		rs_sp.texture = null
+	_v170_props_tex = null
+	_v170_stage_active = false
 	_banners_tex = null
 	for ed: Dictionary in _efk_pool:
 		ed["active"] = false

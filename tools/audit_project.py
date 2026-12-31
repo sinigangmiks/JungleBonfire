@@ -611,13 +611,28 @@ def collect_asset_atlas_refs(errors: List[str], warnings: List[str]) -> Tuple[Se
             wtxt = read_text(wp)
             wname = wp.name
 
-            # BUILDING_POOL_BY_RACE and any *_POOL_* building arrays
+            # BUILDING_POOL_BY_RACE and BUILDING_POOL_BY_ARCH (accept atlas keys from v170_civ_buildings.json)
+            v170_bld_keys: Set[str] = set()
+            v170_bj = ROOT / "assets/buildings/v170_civ_buildings.json"
+            if v170_bj.is_file():
+                try:
+                    v170_bld_keys = set(json.loads(read_text(v170_bj)).get("entries", {}).keys())
+                except Exception:
+                    v170_bld_keys = set()
             bpool = extract_gd_const_block(wtxt, "BUILDING_POOL_BY_RACE")
             if bpool:
                 bfiles = [s for s in parse_string_literals(bpool) if s.endswith(".png")]
                 stats["BUILDING_POOL_BY_RACE"] = len(set(bfiles))
                 for bf in sorted(set(bfiles)):
-                    record("buildings/" + bf, f"{wname}:BUILDING_POOL_BY_RACE")
+                    if bf[:-4] not in v170_bld_keys:
+                        record("buildings/" + bf, f"{wname}:BUILDING_POOL_BY_RACE")
+            apool = extract_gd_const_block(wtxt, "BUILDING_POOL_BY_ARCH")
+            if apool:
+                afiles = [s for s in parse_string_literals(apool) if s.endswith(".png")]
+                stats["BUILDING_POOL_BY_ARCH"] = len(set(afiles))
+                for af in sorted(set(afiles)):
+                    if af[:-4] not in v170_bld_keys:
+                        record("buildings/" + af, f"{wname}:BUILDING_POOL_BY_ARCH")
 
             # Any direct "*.png" inside world scripts that points to buildings/ui_frames/etc.
             for raw in wtxt.splitlines():

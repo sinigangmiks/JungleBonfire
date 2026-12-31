@@ -405,6 +405,7 @@ func save_realm_slot(slot_id: String, sim_override: RefCounted = null) -> Dictio
 	if active_camera != null and is_instance_valid(active_camera):
 		sim_data["cam_pos"] = active_camera.position
 		sim_data["cam_zoom"] = active_camera.zoom.x
+		sim_data["cam_iso"] = true
 
 	var envelope: Dictionary = {
 		"magic": SLOT_MAGIC,

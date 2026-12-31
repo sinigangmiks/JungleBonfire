@@ -19,9 +19,9 @@ const CURTAIN_SPLASH_PATH: String = "res://assets/branding/splash_coliseum.png"
 const CURTAIN_FALLBACK_SPLASH_PATH: String = "res://assets/branding/splash_bg.png"
 const STAGE_W: int = 640
 const STAGE_H: int = 360
-const MAX_LOBBY_W: float = 920.0
-const MAX_FALLOUT_W: float = 760.0
-const MAX_DOCK_W: float = 980.0
+const MAX_LOBBY_W: float = 820.0
+const MAX_FALLOUT_W: float = 700.0
+const MAX_DOCK_W: float = 740.0
 const INTERVENTION_COOLDOWN: float = 5.5
 const MAX_STATS_ROWS: int = 10
 
@@ -126,6 +126,8 @@ var _card_a_doctrine_panel: PanelContainer = null
 var _card_a_doctrine_lbl: Label = null
 var _card_a_meta: Label = null
 var _card_a_squad_lbl: Label = null
+var _card_a_emp_lbl: Label = null
+var _card_a_hero_lbl: Label = null
 var _card_b_port: TextureRect = null
 var _card_b_bar: ColorRect = null
 var _card_b_name: Label = null
@@ -134,6 +136,8 @@ var _card_b_doctrine_panel: PanelContainer = null
 var _card_b_doctrine_lbl: Label = null
 var _card_b_meta: Label = null
 var _card_b_squad_lbl: Label = null
+var _card_b_emp_lbl: Label = null
+var _card_b_hero_lbl: Label = null
 var _hero_prev_a: Button = null
 var _hero_next_a: Button = null
 var _hero_prev_b: Button = null
@@ -191,9 +195,11 @@ var _lava_btn: Button = null
 var _beast_btn: Button = null
 var _ticker_panel: PanelContainer = null
 var _ticker_lbl: Label = null
+var _ticker_hide_t: float = 0.0
 
 # Fallout widgets
 var _fallout_title: Label = null
+var _fallout_banner_rect: TextureRect = null
 var _fallout_port: TextureRect = null
 var _fallout_winner_lbl: Label = null
 var _fallout_tag_lbl: Label = null
@@ -273,6 +279,10 @@ func _process(delta: float) -> void:
 		_refresh_arena_hud()
 		_step_hp_damage_trails(maxf(0.0, delta))
 		_refresh_cinematic_card()
+		if _ticker_hide_t > 0.0:
+			_ticker_hide_t = maxf(0.0, _ticker_hide_t - maxf(0.0, delta))
+			if _ticker_hide_t <= 0.0 and _ticker_panel != null:
+				_ticker_panel.visible = false
 	elif _auto_next_active and not _auto_next_paused and _fallout_view != null and _fallout_view.visible:
 		_auto_next_remaining = maxf(0.0, _auto_next_remaining - maxf(0.0, delta))
 		_refresh_countdown_label()
@@ -941,7 +951,7 @@ func _ensure_built() -> void:
 	_fury_fill_max = UITheme.make_bar_fill_tex("fury_fill_blazing")
 	_ladder_box_active = UITheme.make_card_selected(6.0)
 	_ladder_box_idle = UITheme.make_slice_box("inset_card", 8.0, 4.0)
-	_ladder_box_tbd = UITheme.make_compact_panel(8.0, 4.0)
+	_ladder_box_tbd = UITheme.make_mini_pill(8.0, 4.0)
 
 	# Detached ArenaSubViewport (live direct child of ColiseumModal, NOT inside SubViewportContainer)
 	_sub_vp = SubViewport.new()
@@ -1251,21 +1261,21 @@ func _build_arena_view() -> void:
 	_hud_a_hp_lbl = hud_a["hp_lbl"] as Label
 	_hud_a_fury = hud_a["fury_bar"] as ProgressBar
 
-	# Sculpted gilded center Round / Match Clock crest (zero "ROU" truncation)
+	# Slim sculpted center Round / Match Clock badge
 	var mid_box := PanelContainer.new()
 	mid_box.name = "CenterRoundPanel"
-	mid_box.custom_minimum_size = Vector2(152.0, 58.0)
+	mid_box.custom_minimum_size = Vector2(138.0, 50.0)
 	mid_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	mid_box.add_theme_stylebox_override("panel", UITheme.make_bezel_gold(12.0, 5.0))
+	mid_box.add_theme_stylebox_override("panel", UITheme.make_hud_glass(8.0, 3.0))
 	top_bar.add_child(mid_box)
 
 	var mid_v := VBoxContainer.new()
 	mid_v.alignment = BoxContainer.ALIGNMENT_CENTER
 	mid_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	mid_v.add_theme_constant_override("separation", 1)
+	mid_v.add_theme_constant_override("separation", 0)
 	mid_box.add_child(mid_v)
 
-	_round_lbl = _make_heading_label("1v1 DUEL", UITheme.FONT_BADGE, PixelTheme.COL_GOLD, false)
+	_round_lbl = _make_heading_label("1v1 DUEL", 13, PixelTheme.COL_GOLD, false)
 	_round_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_round_lbl.clip_text = false
 	_round_lbl.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
@@ -1276,7 +1286,7 @@ func _build_arena_view() -> void:
 	_timer_lbl.text = "00:00"
 	_timer_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_timer_lbl.add_theme_font_override("font", UITheme.get_ui_font_bold())
-	_timer_lbl.add_theme_font_size_override("font_size", 18)
+	_timer_lbl.add_theme_font_size_override("font_size", 16)
 	_timer_lbl.add_theme_color_override("font_color", UITheme.COL_PARCHMENT)
 	_timer_lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.01, 0.005, 1.0))
 	_timer_lbl.add_theme_constant_override("outline_size", 3)
@@ -1308,13 +1318,13 @@ func _build_arena_view() -> void:
 	_tow_panel = PanelContainer.new()
 	_tow_panel.name = "TugOfWarPanel"
 	_tow_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_tow_panel.add_theme_stylebox_override("panel", UITheme.make_hud_glass(10.0, 4.0))
+	_tow_panel.add_theme_stylebox_override("panel", UITheme.make_mini_pill(8.0, 3.0))
 	_tow_panel.visible = false
 	tow_center.add_child(_tow_panel)
 
 	_tow_wrap = VBoxContainer.new()
 	_tow_wrap.name = "TugOfWarWrap"
-	_tow_wrap.custom_minimum_size = Vector2(210.0, 0.0)
+	_tow_wrap.custom_minimum_size = Vector2(174.0, 0.0)
 	_tow_wrap.add_theme_constant_override("separation", 2)
 	_tow_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_tow_wrap.visible = true
@@ -1325,22 +1335,22 @@ func _build_arena_view() -> void:
 	_tow_wrap.add_child(tow_pips_row)
 	_tow_pips_a = Label.new()
 	_tow_pips_a.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_tow_pips_a.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+	_tow_pips_a.add_theme_font_size_override("font_size", 12)
 	_tow_pips_a.add_theme_color_override("font_color", UITheme.COL_GOLD_TEXT)
 	_tow_pips_a.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tow_pips_row.add_child(_tow_pips_a)
 	_tow_pips_b = Label.new()
 	_tow_pips_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_tow_pips_b.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_tow_pips_b.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+	_tow_pips_b.add_theme_font_size_override("font_size", 12)
 	_tow_pips_b.add_theme_color_override("font_color", PixelTheme.COL_SKY)
 	_tow_pips_b.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tow_pips_row.add_child(_tow_pips_b)
 
 	var tow_bar_bg := PanelContainer.new()
-	tow_bar_bg.custom_minimum_size = Vector2(210.0, 14.0)
+	tow_bar_bg.custom_minimum_size = Vector2(174.0, 10.0)
 	tow_bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tow_bar_bg.add_theme_stylebox_override("panel", UITheme.make_bar_casing())
+	tow_bar_bg.add_theme_stylebox_override("panel", PixelTheme.make_bar_bg())
 	_tow_wrap.add_child(tow_bar_bg)
 
 	var tow_hbox := HBoxContainer.new()
@@ -1374,30 +1384,31 @@ func _build_arena_view() -> void:
 	mid_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.add_child(mid_spacer)
 
-	# Compact translucent live event ticker pill
+	# Auto-quiet transient event ticker pill (hidden during routine combat!)
 	var ticker_center := CenterContainer.new()
 	ticker_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.add_child(ticker_center)
 
 	_ticker_panel = PanelContainer.new()
 	_ticker_panel.name = "TickerPanel"
-	_ticker_panel.custom_minimum_size = Vector2(360.0, 26.0)
+	_ticker_panel.custom_minimum_size = Vector2(240.0, 22.0)
 	_ticker_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_ticker_panel.add_theme_stylebox_override("panel", UITheme.make_hud_glass(14.0, 3.0))
+	_ticker_panel.add_theme_stylebox_override("panel", UITheme.make_hud_glass(10.0, 2.0))
+	_ticker_panel.visible = false
 	ticker_center.add_child(_ticker_panel)
 
 	_ticker_lbl = Label.new()
-	_ticker_lbl.text = "Aim FOES / ALL / ALLY · Tap sand for AoE blast"
+	_ticker_lbl.text = ""
 	_ticker_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_ticker_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_ticker_lbl.add_theme_font_override("font", UITheme.get_ui_font_bold())
-	_ticker_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+	_ticker_lbl.add_theme_font_size_override("font_size", 12)
 	_ticker_lbl.add_theme_color_override("font_color", UITheme.COL_PARCHMENT)
 	_ticker_lbl.clip_text = false
 	_ticker_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_ticker_panel.add_child(_ticker_lbl)
 
-	# Streamlined Two-Cluster Floating Bottom Dock: Powers Cluster (left/center) + Utility Cluster (right, Exit crimson!)
+	# Unified Minimal Single-Bar Floating Bottom Dock (Powers + Utility merged cleanly)
 	var dock_center := CenterContainer.new()
 	dock_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.add_child(dock_center)
@@ -1406,75 +1417,73 @@ func _build_arena_view() -> void:
 	_bottom_dock_wrap.name = "BottomDockRow"
 	_bottom_dock_wrap.alignment = BoxContainer.ALIGNMENT_CENTER
 	_bottom_dock_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_bottom_dock_wrap.add_theme_constant_override("separation", 12)
+	_bottom_dock_wrap.add_theme_constant_override("separation", 4)
 	dock_center.add_child(_bottom_dock_wrap)
 
-	var pwr_cluster := PanelContainer.new()
-	pwr_cluster.name = "PowersCluster"
-	pwr_cluster.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	pwr_cluster.add_theme_stylebox_override("panel", UITheme.make_bezel_gold(8.0, 5.0))
-	_bottom_dock_wrap.add_child(pwr_cluster)
+	var dock_glass := PanelContainer.new()
+	dock_glass.name = "PowersCluster"
+	dock_glass.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	dock_glass.add_theme_stylebox_override("panel", UITheme.make_hud_glass(10.0, 6.0))
+	_bottom_dock_wrap.add_child(dock_glass)
 
-	var pwr_row := HBoxContainer.new()
-	pwr_row.add_theme_constant_override("separation", 5)
-	pwr_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	pwr_cluster.add_child(pwr_row)
+	var dock_row := HBoxContainer.new()
+	dock_row.add_theme_constant_override("separation", 4)
+	dock_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	dock_glass.add_child(dock_row)
 
-	_target_btn = _make_btn("Aim: FOES", 96.0, 46.0, false, UITheme.MIN_BUTTON_FONT)
+	_target_btn = _make_btn("Aim: FOES", 76.0, 38.0, false, 13)
 	_target_btn.icon = PixelTheme.get_hud_icon("target")
+	_target_btn.add_theme_constant_override("icon_max_width", 16)
 	_target_btn.pressed.connect(_on_toggle_target)
-	pwr_row.add_child(_target_btn)
+	dock_row.add_child(_target_btn)
 
-	_bless_btn = _make_btn("Bless", 78.0, 46.0, false, UITheme.MIN_BUTTON_FONT)
+	_bless_btn = _make_btn("Bless", 66.0, 38.0, false, 13)
 	_bless_btn.icon = PixelTheme.get_hud_icon("bless")
-	_bless_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bless_btn.add_theme_constant_override("icon_max_width", 16)
 	_bless_btn.pressed.connect(_on_intervention_pressed.bind("bless"))
-	pwr_row.add_child(_bless_btn)
+	dock_row.add_child(_bless_btn)
 
-	_bolt_btn = _make_btn("Storm", 80.0, 46.0, false, UITheme.MIN_BUTTON_FONT)
+	_bolt_btn = _make_btn("Storm", 68.0, 38.0, false, 13)
 	_bolt_btn.icon = PixelTheme.get_hud_icon("action")
-	_bolt_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bolt_btn.add_theme_constant_override("icon_max_width", 16)
 	_bolt_btn.pressed.connect(_on_intervention_pressed.bind("lightning"))
-	pwr_row.add_child(_bolt_btn)
+	dock_row.add_child(_bolt_btn)
 
-	_lava_btn = _make_btn("Magma", 82.0, 46.0, false, UITheme.MIN_BUTTON_FONT)
+	_lava_btn = _make_btn("Magma", 68.0, 38.0, false, 13)
 	_lava_btn.icon = PixelTheme.get_hud_icon("flame")
-	_lava_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lava_btn.add_theme_constant_override("icon_max_width", 16)
 	_lava_btn.pressed.connect(_on_intervention_pressed.bind("lava_vent"))
-	pwr_row.add_child(_lava_btn)
+	dock_row.add_child(_lava_btn)
 
-	_beast_btn = _make_btn("Beast", 80.0, 46.0, false, UITheme.MIN_BUTTON_FONT)
+	_beast_btn = _make_btn("Beast", 66.0, 38.0, false, 13)
 	_beast_btn.icon = PixelTheme.get_hud_icon("beast")
-	_beast_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_beast_btn.add_theme_constant_override("icon_max_width", 16)
 	_beast_btn.pressed.connect(_on_intervention_pressed.bind("unleash_beast"))
-	pwr_row.add_child(_beast_btn)
+	dock_row.add_child(_beast_btn)
 
-	var util_cluster := PanelContainer.new()
-	util_cluster.name = "UtilityCluster"
-	util_cluster.add_theme_stylebox_override("panel", UITheme.make_hud_strip(8.0, 5.0))
-	_bottom_dock_wrap.add_child(util_cluster)
+	var dock_sep := ColorRect.new()
+	dock_sep.custom_minimum_size = Vector2(1.0, 24.0)
+	dock_sep.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	dock_sep.color = Color(0.76, 0.62, 0.36, 0.35)
+	dock_sep.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dock_row.add_child(dock_sep)
 
-	var util_row := HBoxContainer.new()
-	util_row.add_theme_constant_override("separation", 5)
-	util_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	util_cluster.add_child(util_row)
-
-	_pause_btn = _make_btn("||", 44.0, 46.0, false, UITheme.MIN_BUTTON_FONT)
+	_pause_btn = _make_btn("||", 38.0, 38.0, false, 13)
 	_pause_btn.pressed.connect(_on_toggle_pause)
-	util_row.add_child(_pause_btn)
+	dock_row.add_child(_pause_btn)
 
-	_speed_btn = _make_btn("1x", 48.0, 46.0, false, UITheme.MIN_BUTTON_FONT)
+	_speed_btn = _make_btn("1x", 42.0, 38.0, false, 13)
 	_speed_btn.pressed.connect(_on_toggle_speed)
-	util_row.add_child(_speed_btn)
+	dock_row.add_child(_speed_btn)
 
-	var skip_btn: Button = _make_btn("Skip", 58.0, 46.0, false, UITheme.MIN_BUTTON_FONT)
+	var skip_btn: Button = _make_btn("Skip", 48.0, 38.0, false, 13)
 	skip_btn.pressed.connect(_on_skip_bout)
-	util_row.add_child(skip_btn)
+	dock_row.add_child(skip_btn)
 
-	var exit_btn: Button = _make_btn("Exit", 58.0, 46.0, false, UITheme.MIN_BUTTON_FONT)
-	UITheme.style_button(exit_btn, "destructive", UITheme.MIN_BUTTON_FONT, 46.0)
+	var exit_btn: Button = _make_btn("Exit", 48.0, 38.0, false, 13)
+	UITheme.style_button(exit_btn, "destructive", 13, 38.0)
 	exit_btn.pressed.connect(close_coliseum)
-	util_row.add_child(exit_btn)
+	dock_row.add_child(exit_btn)
 
 	_refresh_hazard_highlights()
 
@@ -1483,20 +1492,20 @@ func _build_fighter_hud(parent: HBoxContainer, is_left: bool) -> Dictionary:
 	var panel := PanelContainer.new()
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	panel.add_theme_stylebox_override("panel", UITheme.make_bezel_gold(10.0, 6.0) if is_left else UITheme.make_hud_strip(10.0, 6.0))
+	panel.add_theme_stylebox_override("panel", UITheme.make_hud_glass(10.0, 5.0))
 	parent.add_child(panel)
 
 	var row := HBoxContainer.new()
 	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_theme_constant_override("separation", 8)
+	row.add_theme_constant_override("separation", 6)
 	panel.add_child(row)
 
 	var port_wrap := PanelContainer.new()
-	port_wrap.custom_minimum_size = Vector2(52.0, 52.0)
+	port_wrap.custom_minimum_size = Vector2(44.0, 44.0)
 	port_wrap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	port_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	port_wrap.add_theme_stylebox_override("panel", UITheme.make_portrait_frame(is_left, 5.0))
+	port_wrap.add_theme_stylebox_override("panel", UITheme.make_portrait_frame(is_left, 4.0))
 
 	var port := TextureRect.new()
 	port.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -1509,23 +1518,23 @@ func _build_fighter_hud(parent: HBoxContainer, is_left: bool) -> Dictionary:
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb.alignment = BoxContainer.ALIGNMENT_CENTER
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vb.add_theme_constant_override("separation", 2)
+	vb.add_theme_constant_override("separation", 1)
 
 	var name_row := HBoxContainer.new()
 	name_row.alignment = BoxContainer.ALIGNMENT_BEGIN if is_left else BoxContainer.ALIGNMENT_END
-	name_row.add_theme_constant_override("separation", 5)
+	name_row.add_theme_constant_override("separation", 4)
 	name_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(name_row)
 
 	var arch_icon := TextureRect.new()
-	arch_icon.custom_minimum_size = Vector2(16.0, 16.0)
+	arch_icon.custom_minimum_size = Vector2(14.0, 14.0)
 	arch_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	arch_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	arch_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	arch_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	arch_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
-	var name_lbl := _make_heading_label("Fighter", UITheme.FONT_BADGE, UITheme.COL_PARCHMENT, false)
+	var name_lbl := _make_heading_label("Fighter", 14, UITheme.COL_PARCHMENT, false)
 	name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if is_left else HORIZONTAL_ALIGNMENT_RIGHT
 	name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1539,7 +1548,7 @@ func _build_fighter_hud(parent: HBoxContainer, is_left: bool) -> Dictionary:
 
 	var empire_lbl := Label.new()
 	empire_lbl.text = "Empire"
-	empire_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+	empire_lbl.add_theme_font_size_override("font_size", 11)
 	empire_lbl.add_theme_color_override("font_color", UITheme.COL_MUTED_SAND)
 	empire_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if is_left else HORIZONTAL_ALIGNMENT_RIGHT
 	empire_lbl.clip_text = true
@@ -1547,12 +1556,12 @@ func _build_fighter_hud(parent: HBoxContainer, is_left: bool) -> Dictionary:
 	empire_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(empire_lbl)
 
-	# Sculpted 3-slice metallic HP bar casing + delayed gold-white damage-drain trail behind live fill!
+	# Crisp dark-stone HP bar casing (mini_pill_dark never crushes 17px fill or 12px text!)
 	var hp_holder := PanelContainer.new()
 	hp_holder.custom_minimum_size = Vector2(0, 21.0)
 	hp_holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hp_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hp_holder.add_theme_stylebox_override("panel", UITheme.make_bar_casing())
+	hp_holder.add_theme_stylebox_override("panel", UITheme.make_mini_pill(3.0, 2.0))
 	vb.add_child(hp_holder)
 
 	var hp_inner := Control.new()
@@ -1591,10 +1600,10 @@ func _build_fighter_hud(parent: HBoxContainer, is_left: bool) -> Dictionary:
 	hp_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hp_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	hp_lbl.add_theme_font_override("font", UITheme.get_ui_font_bold())
-	hp_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+	hp_lbl.add_theme_font_size_override("font_size", 12)
 	hp_lbl.add_theme_color_override("font_color", Color.WHITE)
 	hp_lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.01, 0.005, 1.0))
-	hp_lbl.add_theme_constant_override("outline_size", 4)
+	hp_lbl.add_theme_constant_override("outline_size", 3)
 	hp_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.90))
 	hp_lbl.add_theme_constant_override("shadow_offset_x", 1)
 	hp_lbl.add_theme_constant_override("shadow_offset_y", 1)
@@ -1602,7 +1611,7 @@ func _build_fighter_hud(parent: HBoxContainer, is_left: bool) -> Dictionary:
 	hp_bar.add_child(hp_lbl)
 
 	var fury_bar := ProgressBar.new()
-	fury_bar.custom_minimum_size = Vector2(0, 9.0)
+	fury_bar.custom_minimum_size = Vector2(0, 6.0)
 	fury_bar.show_percentage = false
 	fury_bar.fill_mode = ProgressBar.FILL_BEGIN_TO_END if is_left else ProgressBar.FILL_END_TO_BEGIN
 	fury_bar.min_value = 0.0
@@ -1662,59 +1671,59 @@ func _build_lobby_view() -> void:
 
 	_lobby_panel = PanelContainer.new()
 	_lobby_panel.name = "LobbyPanel"
-	_lobby_panel.add_theme_stylebox_override("panel", PixelTheme.make_9p("frame_panel_9p.png", 20.0, 18.0, 14.0))
+	_lobby_panel.add_theme_stylebox_override("panel", UITheme.make_slice_box("modal_frame", 28.0, 22.0))
 	center.add_child(_lobby_panel)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 8)
+	vb.add_theme_constant_override("separation", 6)
 	_lobby_panel.add_child(vb)
 
 	# Header row with compact Setup / Bracket tab pills
 	var hdr := HBoxContainer.new()
-	hdr.add_theme_constant_override("separation", 8)
+	hdr.add_theme_constant_override("separation", 6)
 	vb.add_child(hdr)
-	var title := _make_heading_label("THE GRAND COLISEUM", UITheme.FONT_TITLE, UITheme.COL_GOLD_TEXT, true)
+	var title := _make_heading_label("THE GRAND COLISEUM", 20, UITheme.COL_GOLD_TEXT, true)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(title)
-	_lobby_tab_setup_btn = _make_btn("Setup", 80.0, UITheme.BTN_MIN_H, true, UITheme.MIN_BUTTON_FONT)
+	_lobby_tab_setup_btn = _make_btn("Setup", 72.0, 36.0, true, 13)
 	_lobby_tab_setup_btn.pressed.connect(func() -> void:
 		_lobby_tab_mode = "setup"
 		_apply_lobby_tab_visibility()
 		_play_sfx("tab")
 	)
 	hdr.add_child(_lobby_tab_setup_btn)
-	_lobby_tab_bracket_btn = _make_btn("Bracket", 88.0, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
+	_lobby_tab_bracket_btn = _make_btn("Bracket", 80.0, 36.0, false, 13)
 	_lobby_tab_bracket_btn.pressed.connect(func() -> void:
 		_lobby_tab_mode = "bracket"
 		_apply_lobby_tab_visibility()
 		_play_sfx("tab")
 	)
 	hdr.add_child(_lobby_tab_bracket_btn)
-	var close_top: Button = _make_btn("Close", 76.0, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
+	var close_top: Button = _make_btn("Close", 68.0, 36.0, false, 13)
 	close_top.pressed.connect(close_coliseum)
 	hdr.add_child(close_top)
 
 	_lobby_setup_section = VBoxContainer.new()
-	_lobby_setup_section.add_theme_constant_override("separation", 8)
+	_lobby_setup_section.add_theme_constant_override("separation", 6)
 	vb.add_child(_lobby_setup_section)
 	var setup_vb: VBoxContainer = _lobby_setup_section
 
-	# 2-Row Lobby Mode Matrix: Row 1 Squad Size, Row 2 Format (replaces 13-button wall)
+	# 2-Row Lobby Mode Matrix: Row 1 Squad Size, Row 2 Format (compact 36px buttons)
 	var mode_matrix_vb := VBoxContainer.new()
 	mode_matrix_vb.name = "LobbyModeMatrix"
-	mode_matrix_vb.add_theme_constant_override("separation", 6)
+	mode_matrix_vb.add_theme_constant_override("separation", 4)
 	setup_vb.add_child(mode_matrix_vb)
 
 	var squad_row := HFlowContainer.new()
 	squad_row.name = "SquadSizeRow"
-	squad_row.add_theme_constant_override("h_separation", 6)
-	squad_row.add_theme_constant_override("v_separation", 6)
+	squad_row.add_theme_constant_override("h_separation", 5)
+	squad_row.add_theme_constant_override("v_separation", 4)
 	squad_row.alignment = FlowContainer.ALIGNMENT_CENTER
 	mode_matrix_vb.add_child(squad_row)
 
-	var squad_lbl := _make_heading_label("SQUAD", UITheme.FONT_BADGE, PixelTheme.COL_MUTED, false)
+	var squad_lbl := _make_heading_label("SQUAD", 12, PixelTheme.COL_MUTED, false)
 	squad_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	squad_lbl.custom_minimum_size = Vector2(68.0, UITheme.BTN_MIN_H)
+	squad_lbl.custom_minimum_size = Vector2(58.0, 36.0)
 	squad_row.add_child(squad_lbl)
 
 	for spair in [
@@ -1725,22 +1734,26 @@ func _build_lobby_view() -> void:
 		["emp_clash", "Emp Clash"],
 	]:
 		var sq_id: String = str(spair[0])
-		var sq_w: float = 114.0 if sq_id == "emp_clash" else 76.0
-		var s_btn: Button = _make_btn(str(spair[1]), sq_w, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
+		var sq_w: float = 110.0 if sq_id == "emp_clash" else 74.0
+		var s_btn: Button = _make_btn(str(spair[1]), sq_w, 36.0, false, 13)
+		var seal_t: AtlasTexture = UITheme.get_mode_seal_tex(sq_id)
+		if seal_t != null:
+			s_btn.icon = seal_t
+			s_btn.add_theme_constant_override("icon_max_width", 18)
 		s_btn.pressed.connect(_on_select_squad.bind(sq_id))
 		squad_row.add_child(s_btn)
 		_squad_btns[sq_id] = s_btn
 
 	var fmt_row := HFlowContainer.new()
 	fmt_row.name = "FormatRow"
-	fmt_row.add_theme_constant_override("h_separation", 6)
-	fmt_row.add_theme_constant_override("v_separation", 6)
+	fmt_row.add_theme_constant_override("h_separation", 5)
+	fmt_row.add_theme_constant_override("v_separation", 4)
 	fmt_row.alignment = FlowContainer.ALIGNMENT_CENTER
 	mode_matrix_vb.add_child(fmt_row)
 
-	var fmt_lbl := _make_heading_label("FORMAT", UITheme.FONT_BADGE, PixelTheme.COL_MUTED, false)
+	var fmt_lbl := _make_heading_label("FORMAT", 12, PixelTheme.COL_MUTED, false)
 	fmt_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	fmt_lbl.custom_minimum_size = Vector2(68.0, UITheme.BTN_MIN_H)
+	fmt_lbl.custom_minimum_size = Vector2(58.0, 36.0)
 	fmt_row.add_child(fmt_lbl)
 
 	for fpair in [
@@ -1749,8 +1762,12 @@ func _build_lobby_view() -> void:
 		["cup8", "8-Team Cup"],
 	]:
 		var fm_id: String = str(fpair[0])
-		var fm_w: float = 116.0 if fm_id == "skirmish" else 132.0
-		var f_btn: Button = _make_btn(str(fpair[1]), fm_w, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
+		var fm_w: float = 108.0 if fm_id == "skirmish" else 124.0
+		var f_btn: Button = _make_btn(str(fpair[1]), fm_w, 36.0, false, 13)
+		var fseal_t: AtlasTexture = UITheme.get_mode_seal_tex("1v1" if fm_id == "skirmish" else "cup")
+		if fseal_t != null:
+			f_btn.icon = fseal_t
+			f_btn.add_theme_constant_override("icon_max_width", 18)
 		f_btn.pressed.connect(_on_select_format.bind(fm_id))
 		fmt_row.add_child(f_btn)
 		_format_btns[fm_id] = f_btn
@@ -1770,6 +1787,8 @@ func _build_lobby_view() -> void:
 	_card_a_doctrine_lbl = card_a["doctrine_lbl"] as Label
 	_card_a_meta = card_a["meta"] as Label
 	_card_a_squad_lbl = card_a["squad_lbl"] as Label
+	_card_a_emp_lbl = card_a["emp_lbl"] as Label
+	_card_a_hero_lbl = card_a["hero_lbl"] as Label
 	_hero_row_a = card_a["hero_row"] as HBoxContainer
 	_hero_prev_a = card_a["hero_prev"] as Button
 	_hero_next_a = card_a["hero_next"] as Button
@@ -1777,13 +1796,13 @@ func _build_lobby_view() -> void:
 	var vs_lbl := Label.new()
 	vs_lbl.text = "VS"
 	vs_lbl.add_theme_font_override("font", UITheme.get_ui_font_bold())
-	vs_lbl.add_theme_font_size_override("font_size", 28)
+	vs_lbl.add_theme_font_size_override("font_size", 22)
 	vs_lbl.add_theme_color_override("font_color", PixelTheme.COL_AMBER)
 	vs_lbl.add_theme_color_override("font_outline_color", Color(0.03, 0.015, 0.008, 1.0))
-	vs_lbl.add_theme_constant_override("outline_size", 4)
+	vs_lbl.add_theme_constant_override("outline_size", 3)
 	vs_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vs_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	vs_lbl.custom_minimum_size = Vector2(48.0, 44.0)
+	vs_lbl.custom_minimum_size = Vector2(36.0, 36.0)
 	vs_lbl.clip_text = false
 	vs_row.add_child(vs_lbl)
 
@@ -1796,19 +1815,21 @@ func _build_lobby_view() -> void:
 	_card_b_doctrine_lbl = card_b["doctrine_lbl"] as Label
 	_card_b_meta = card_b["meta"] as Label
 	_card_b_squad_lbl = card_b["squad_lbl"] as Label
+	_card_b_emp_lbl = card_b["emp_lbl"] as Label
+	_card_b_hero_lbl = card_b["hero_lbl"] as Label
 	_hero_row_b = card_b["hero_row"] as HBoxContainer
 	_hero_prev_b = card_b["hero_prev"] as Button
 	_hero_next_b = card_b["hero_next"] as Button
 
 	_lobby_note_lbl = Label.new()
 	_lobby_note_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_lobby_note_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BODY)
+	_lobby_note_lbl.add_theme_font_size_override("font_size", 13)
 	_lobby_note_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 	_lobby_note_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	setup_vb.add_child(_lobby_note_lbl)
 
 	# 5 Divine Decree stake buttons in wrapping HFlowContainer
-	var stake_hdr := _make_heading_label("DIVINE DECREE STAKE", UITheme.FONT_BADGE, PixelTheme.COL_GOLD_TEXT, false)
+	var stake_hdr := _make_heading_label("DIVINE DECREE STAKE", 12, PixelTheme.COL_GOLD_TEXT, false)
 	stake_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	stake_hdr.clip_text = false
 	setup_vb.add_child(stake_hdr)
@@ -1816,20 +1837,20 @@ func _build_lobby_view() -> void:
 	var stake_row := HFlowContainer.new()
 	stake_row.name = "StakeFlowRow"
 	stake_row.alignment = FlowContainer.ALIGNMENT_CENTER
-	stake_row.add_theme_constant_override("h_separation", 6)
-	stake_row.add_theme_constant_override("v_separation", 6)
+	stake_row.add_theme_constant_override("h_separation", 5)
+	stake_row.add_theme_constant_override("v_separation", 4)
 	setup_vb.add_child(stake_row)
 	for sid: String in ColiseumSystem.get_stake_ids():
 		var sd: Dictionary = ColiseumSystem.get_stake_def(sid)
-		var sbtn: Button = _make_btn(str(sd["label"]), 124.0, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
+		var sbtn: Button = _make_btn(str(sd["label"]), 108.0, 36.0, false, 13)
 		sbtn.pressed.connect(_on_select_stake.bind(sid))
 		stake_row.add_child(sbtn)
 		_stake_btns[sid] = sbtn
 
 	_stake_desc_lbl = Label.new()
 	_stake_desc_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_stake_desc_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BODY)
-	_stake_desc_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
+	_stake_desc_lbl.add_theme_font_size_override("font_size", 13)
+	_stake_desc_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 	_stake_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	setup_vb.add_child(_stake_desc_lbl)
 
@@ -1882,35 +1903,38 @@ func _build_lobby_view() -> void:
 	_pit_history_lbl.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
 	hist_vb.add_child(_pit_history_lbl)
 
-	# Sticky bottom action bar strictly OUTSIDE ScrollContainer — wraps cleanly on narrow phones!
+	# Shrink-centered sticky bottom action bar strictly OUTSIDE ScrollContainer!
+	var sticky_center := CenterContainer.new()
+	sticky_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lobby_outer_vb.add_child(sticky_center)
+
 	_sticky_cta_bar = PanelContainer.new()
 	_sticky_cta_bar.name = "StickyActionBar"
-	_sticky_cta_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_sticky_cta_bar.add_theme_stylebox_override("panel", UITheme.make_bezel_gold(10.0, 7.0))
-	lobby_outer_vb.add_child(_sticky_cta_bar)
+	_sticky_cta_bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_sticky_cta_bar.add_theme_stylebox_override("panel", UITheme.make_hud_glass(10.0, 6.0))
+	sticky_center.add_child(_sticky_cta_bar)
 
-	var cta_row := HFlowContainer.new()
-	cta_row.alignment = FlowContainer.ALIGNMENT_CENTER
-	cta_row.add_theme_constant_override("h_separation", 8)
-	cta_row.add_theme_constant_override("v_separation", 6)
+	var cta_row := HBoxContainer.new()
+	cta_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	cta_row.add_theme_constant_override("separation", 6)
 	_sticky_cta_bar.add_child(cta_row)
 
-	_draft_toggle_btn = _make_btn("Draft: Auto", 118.0, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
+	_draft_toggle_btn = _make_btn("Draft: Auto", 104.0, 38.0, false, 14)
 	_draft_toggle_btn.pressed.connect(_on_toggle_draft_mode)
 	cta_row.add_child(_draft_toggle_btn)
 
-	_reroll_btn = _make_btn("Reroll", 86.0, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
+	_reroll_btn = _make_btn("Reroll", 76.0, 38.0, false, 14)
 	_reroll_btn.pressed.connect(_on_reroll_draft_pressed)
 	cta_row.add_child(_reroll_btn)
 
-	_quick_start_btn = _make_btn("Quick Start", 116.0, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
+	_quick_start_btn = _make_btn("Quick Start", 106.0, 38.0, false, 14)
 	_quick_start_btn.pressed.connect(func() -> void:
 		_play_sfx("tap")
 		quick_start()
 	)
 	cta_row.add_child(_quick_start_btn)
 
-	var enter_btn: Button = _make_btn("ENTER ARENA", 160.0, UITheme.BTN_MIN_H, true, UITheme.MIN_BUTTON_FONT)
+	var enter_btn: Button = _make_btn("ENTER ARENA", 144.0, 38.0, true, 14)
 	enter_btn.pressed.connect(_on_enter_arena_pressed)
 	cta_row.add_child(enter_btn)
 
@@ -1918,11 +1942,12 @@ func _build_lobby_view() -> void:
 func _build_fighter_card(parent: HBoxContainer, side: int) -> Dictionary:
 	var panel := PanelContainer.new()
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	panel.add_theme_stylebox_override("panel", PixelTheme.make_subcard_box())
 	parent.add_child(panel)
 
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 7)
+	vbox.add_theme_constant_override("separation", 5)
 	panel.add_child(vbox)
 
 	var bar := ColorRect.new()
@@ -1970,28 +1995,29 @@ func _build_fighter_card(parent: HBoxContainer, side: int) -> Dictionary:
 	cname_row.add_child(name_lbl)
 
 	var doctrine_panel := PanelContainer.new()
-	doctrine_panel.add_theme_stylebox_override("panel", UITheme.make_compact_panel(8.0, 2.0))
+	doctrine_panel.custom_minimum_size = Vector2(0.0, 22.0)
+	doctrine_panel.add_theme_stylebox_override("panel", UITheme.make_mini_pill(8.0, 3.0))
 	info_box.add_child(doctrine_panel)
 
 	var doctrine_lbl := Label.new()
-	doctrine_lbl.text = "Doctrine: Free Banner"
+	doctrine_lbl.text = "Free Banner"
 	doctrine_lbl.add_theme_font_override("font", UITheme.get_ui_font_bold())
-	doctrine_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
-	doctrine_lbl.add_theme_color_override("font_color", PixelTheme.COL_AMBER)
+	doctrine_lbl.add_theme_font_size_override("font_size", 12)
+	doctrine_lbl.add_theme_color_override("font_color", UITheme.COL_GOLD_TEXT)
 	doctrine_lbl.clip_text = true
 	doctrine_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	doctrine_panel.add_child(doctrine_lbl)
 
 	var meta_lbl := Label.new()
-	meta_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
-	meta_lbl.add_theme_constant_override("line_spacing", 3)
+	meta_lbl.add_theme_font_size_override("font_size", 13)
+	meta_lbl.add_theme_constant_override("line_spacing", 2)
 	meta_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
 	meta_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	meta_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info_box.add_child(meta_lbl)
 
 	var squad_lbl := Label.new()
-	squad_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
+	squad_lbl.add_theme_font_size_override("font_size", 12)
 	squad_lbl.add_theme_constant_override("line_spacing", 2)
 	squad_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT)
 	squad_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -2000,30 +2026,59 @@ func _build_fighter_card(parent: HBoxContainer, side: int) -> Dictionary:
 	vbox.add_child(squad_lbl)
 
 	var emp_row := HBoxContainer.new()
-	emp_row.add_theme_constant_override("separation", 6)
+	emp_row.add_theme_constant_override("separation", 4)
 	vbox.add_child(emp_row)
 
-	var prev_emp: Button = _make_btn("< Prev Empire", 94.0, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
-	prev_emp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var prev_emp: Button = _make_btn("<", 32.0, 30.0, false, 13)
 	prev_emp.pressed.connect(_on_cycle_kingdom.bind(side, -1))
 	emp_row.add_child(prev_emp)
 
-	var next_emp: Button = _make_btn("Next Empire >", 94.0, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
-	next_emp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var emp_pill := PanelContainer.new()
+	emp_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	emp_pill.add_theme_stylebox_override("panel", UITheme.make_mini_pill(8.0, 2.0))
+	emp_row.add_child(emp_pill)
+
+	var emp_lbl := Label.new()
+	emp_lbl.text = "Empire"
+	emp_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	emp_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	emp_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	emp_lbl.clip_text = true
+	emp_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	emp_lbl.add_theme_font_override("font", UITheme.get_ui_font_bold())
+	emp_lbl.add_theme_font_size_override("font_size", 13)
+	emp_lbl.add_theme_color_override("font_color", UITheme.COL_PARCHMENT)
+	emp_pill.add_child(emp_lbl)
+
+	var next_emp: Button = _make_btn(">", 32.0, 30.0, false, 13)
 	next_emp.pressed.connect(_on_cycle_kingdom.bind(side, 1))
 	emp_row.add_child(next_emp)
 
 	var hero_row := HBoxContainer.new()
-	hero_row.add_theme_constant_override("separation", 6)
+	hero_row.add_theme_constant_override("separation", 4)
 	vbox.add_child(hero_row)
 
-	var prev_hero: Button = _make_btn("< Prev Hero", 94.0, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
-	prev_hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var prev_hero: Button = _make_btn("<", 32.0, 30.0, false, 13)
 	prev_hero.pressed.connect(_on_cycle_hero.bind(side, -1))
 	hero_row.add_child(prev_hero)
 
-	var next_hero: Button = _make_btn("Next Hero >", 94.0, UITheme.BTN_MIN_H, false, UITheme.MIN_BUTTON_FONT)
-	next_hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var hero_pill := PanelContainer.new()
+	hero_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hero_pill.add_theme_stylebox_override("panel", UITheme.make_mini_pill(8.0, 2.0))
+	hero_row.add_child(hero_pill)
+
+	var hero_lbl := Label.new()
+	hero_lbl.text = "Hero"
+	hero_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hero_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hero_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	hero_lbl.clip_text = true
+	hero_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	hero_lbl.add_theme_font_size_override("font_size", 12)
+	hero_lbl.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
+	hero_pill.add_child(hero_lbl)
+
+	var next_hero: Button = _make_btn(">", 32.0, 30.0, false, 13)
 	next_hero.pressed.connect(_on_cycle_hero.bind(side, 1))
 	hero_row.add_child(next_hero)
 
@@ -2036,6 +2091,8 @@ func _build_fighter_card(parent: HBoxContainer, side: int) -> Dictionary:
 		"doctrine_lbl": doctrine_lbl,
 		"meta": meta_lbl,
 		"squad_lbl": squad_lbl,
+		"emp_lbl": emp_lbl,
+		"hero_lbl": hero_lbl,
 		"hero_row": hero_row,
 		"hero_prev": prev_hero,
 		"hero_next": next_hero,
@@ -2190,8 +2247,8 @@ func _populate_ladder_widget(pool: Dictionary, bracket: Dictionary) -> void:
 				else:
 					la.text = "Winner R%d-%d" % [ci, si * 2 + 1]
 					lb.text = "Winner R%d-%d" % [ci, si * 2 + 2]
-				la.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
-				lb.add_theme_color_override("font_color", PixelTheme.COL_MUTED)
+				la.add_theme_color_override("font_color", UITheme.COL_MUTED_SAND)
+				lb.add_theme_color_override("font_color", UITheme.COL_MUTED_SAND)
 				box.add_theme_stylebox_override("panel", _ladder_box_tbd)
 
 
@@ -2232,28 +2289,43 @@ func _build_fallout_view() -> void:
 
 	_fallout_panel = PanelContainer.new()
 	_fallout_panel.name = "FalloutPanel"
-	_fallout_panel.add_theme_stylebox_override("panel", PixelTheme.make_9p("frame_panel_9p.png", 20.0, 22.0, 18.0))
+	_fallout_panel.add_theme_stylebox_override("panel", UITheme.make_slice_box("modal_frame", 28.0, 22.0))
 	center.add_child(_fallout_panel)
 
 	var fv := VBoxContainer.new()
-	fv.add_theme_constant_override("separation", 12)
+	fv.add_theme_constant_override("separation", 8)
 	_fallout_panel.add_child(fv)
 
+	# Single integrated Victory/Defeat banner header (title overlaid cleanly inside red ribbon!)
 	var f_title_center := CenterContainer.new()
 	fv.add_child(f_title_center)
-	var f_title_ribbon := PanelContainer.new()
-	f_title_ribbon.add_theme_stylebox_override("panel", UITheme.make_ribbon_header(20.0, 6.0))
-	f_title_center.add_child(f_title_ribbon)
-	_fallout_title = _make_heading_label("BOUT CONCLUDED", 23, PixelTheme.COL_GOLD, true)
+	var f_banner_stack := Control.new()
+	f_banner_stack.custom_minimum_size = Vector2(320.0, 88.0)
+	f_banner_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	f_title_center.add_child(f_banner_stack)
+	var vb_tex: AtlasTexture = UITheme.get_victory_banner_tex()
+	if vb_tex != null:
+		_fallout_banner_rect = TextureRect.new()
+		_fallout_banner_rect.texture = vb_tex
+		_fallout_banner_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_fallout_banner_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		_fallout_banner_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		_fallout_banner_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		_fallout_banner_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		f_banner_stack.add_child(_fallout_banner_rect)
+	_fallout_title = _make_heading_label("BOUT CONCLUDED", 14, UITheme.COL_PARCHMENT, true)
+	_fallout_title.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_fallout_title.offset_top = 4.0
+	_fallout_title.offset_bottom = 0.0
 	_fallout_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_fallout_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_fallout_title.add_theme_color_override("font_outline_color", Color(0.05, 0.02, 0.01, 1.0))
+	_fallout_title.add_theme_constant_override("outline_size", 3)
 	_fallout_title.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_fallout_title.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	_fallout_title.clip_text = false
-	f_title_ribbon.add_child(_fallout_title)
-
-	var f_div_center := CenterContainer.new()
-	fv.add_child(f_div_center)
-	f_div_center.add_child(UITheme.make_divider(240.0))
+	_fallout_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	f_banner_stack.add_child(_fallout_title)
 
 	var card := PanelContainer.new()
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2442,44 +2514,47 @@ func _build_fallout_view() -> void:
 	_fallout_countdown_lbl.add_theme_color_override("font_color", PixelTheme.COL_AMBER)
 	fv.add_child(_fallout_countdown_lbl)
 
-	# Sticky footer strictly OUTSIDE ScrollContainer — wraps cleanly on 960x540 phones!
+	# Shrink-centered sticky footer strictly OUTSIDE ScrollContainer!
+	var f_sticky_center := CenterContainer.new()
+	f_sticky_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fallout_outer_vb.add_child(f_sticky_center)
+
 	_fallout_sticky_bar = PanelContainer.new()
 	_fallout_sticky_bar.name = "FalloutStickyActionBar"
-	_fallout_sticky_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_fallout_sticky_bar.add_theme_stylebox_override("panel", UITheme.make_bezel_gold(10.0, 7.0))
-	fallout_outer_vb.add_child(_fallout_sticky_bar)
+	_fallout_sticky_bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_fallout_sticky_bar.add_theme_stylebox_override("panel", UITheme.make_hud_glass(10.0, 6.0))
+	f_sticky_center.add_child(_fallout_sticky_bar)
 
-	var btn_row := HFlowContainer.new()
-	btn_row.alignment = FlowContainer.ALIGNMENT_CENTER
-	btn_row.add_theme_constant_override("h_separation", 8)
-	btn_row.add_theme_constant_override("v_separation", 6)
+	var btn_row := HBoxContainer.new()
+	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	btn_row.add_theme_constant_override("separation", 6)
 	_fallout_sticky_bar.add_child(btn_row)
 
-	_rematch_btn = _make_btn("Rematch", 104.0, 48.0, true, UITheme.MIN_BUTTON_FONT)
+	_rematch_btn = _make_btn("Rematch", 92.0, 38.0, true, 14)
 	_rematch_btn.name = "RematchBtn"
 	_rematch_btn.pressed.connect(_on_rematch_pressed)
 	btn_row.add_child(_rematch_btn)
 
-	_next_bout_btn = _make_btn("Next Bout Now", 148.0, 48.0, true, UITheme.MIN_BUTTON_FONT)
+	_next_bout_btn = _make_btn("Next Bout", 104.0, 38.0, true, 14)
 	_next_bout_btn.name = "NextBoutBtn"
 	_next_bout_btn.pressed.connect(_on_next_bout_pressed)
 	btn_row.add_child(_next_bout_btn)
 
-	_pause_countdown_btn = _make_btn("Pause Countdown", 164.0, 48.0, false, UITheme.MIN_BUTTON_FONT)
+	_pause_countdown_btn = _make_btn("Pause", 78.0, 38.0, false, 14)
 	_pause_countdown_btn.name = "PauseCountdownBtn"
 	_pause_countdown_btn.pressed.connect(_on_pause_countdown_pressed)
 	btn_row.add_child(_pause_countdown_btn)
 
-	_pause_stats_btn = _make_btn("Fight Stats", 118.0, 48.0, false, UITheme.MIN_BUTTON_FONT)
+	_pause_stats_btn = _make_btn("Stats", 72.0, 38.0, false, 14)
 	_pause_stats_btn.name = "FightStatsBtn"
 	_pause_stats_btn.pressed.connect(_on_pause_stats_pressed)
 	btn_row.add_child(_pause_stats_btn)
 
-	var lobby_btn: Button = _make_btn("Lobby", 84.0, 48.0, false, UITheme.MIN_BUTTON_FONT)
+	var lobby_btn: Button = _make_btn("Lobby", 74.0, 38.0, false, 14)
 	lobby_btn.pressed.connect(open_lobby)
 	btn_row.add_child(lobby_btn)
 
-	var ret_btn: Button = _make_btn("Return to Realm", 152.0, 48.0, false, UITheme.MIN_BUTTON_FONT)
+	var ret_btn: Button = _make_btn("Exit", 68.0, 38.0, false, 14)
 	ret_btn.pressed.connect(close_coliseum)
 	btn_row.add_child(ret_btn)
 	_fallout_view.visible = false
@@ -2758,8 +2833,8 @@ func _refresh_cinematic_card() -> void:
 	if _ticker_panel != null:
 		if show_card:
 			_ticker_panel.visible = false
-		elif _ticker_lbl != null and not _ticker_lbl.text.strip_edges().is_empty():
-			_ticker_panel.visible = true
+		elif _ticker_hide_t <= 0.0:
+			_ticker_panel.visible = false
 	if not show_card:
 		_last_cinematic_key = ""
 		return
@@ -2859,7 +2934,7 @@ func _refresh_lobby() -> void:
 		var sq_id: String = str(sq_id_v)
 		var btn: Button = _squad_btns[sq_id] as Button
 		var active: bool = (sq_id == _selected_squad)
-		UITheme.style_button(btn, "primary" if active else "secondary", UITheme.MIN_BUTTON_FONT, UITheme.BTN_MIN_H)
+		UITheme.style_button(btn, "primary" if active else "secondary", 13, 36.0)
 
 	for fm_id_v in _format_btns.keys():
 		var fm_id: String = str(fm_id_v)
@@ -2867,7 +2942,7 @@ func _refresh_lobby() -> void:
 		var disable_fmt: bool = is_emp_clash and (fm_id != "skirmish")
 		fbtn.disabled = disable_fmt
 		var active_f: bool = (fm_id == _selected_format) and not disable_fmt
-		UITheme.style_button(fbtn, "primary" if active_f else "secondary", UITheme.MIN_BUTTON_FONT, UITheme.BTN_MIN_H)
+		UITheme.style_button(fbtn, "primary" if active_f else "secondary", 13, 36.0)
 
 	for s_id_v in _stake_btns.keys():
 		var s_id: String = str(s_id_v)
@@ -2875,24 +2950,22 @@ func _refresh_lobby() -> void:
 		var active_s: bool = (s_id == _selected_stake)
 		if s_id == "blood_feud":
 			if active_s:
-				UITheme.style_button(sbtn, "destructive", UITheme.MIN_BUTTON_FONT, UITheme.BTN_MIN_H)
+				UITheme.style_button(sbtn, "destructive", 13, 36.0)
 				sbtn.add_theme_color_override("font_color", Color(1.0, 0.90, 0.88, 1.0))
 			else:
-				UITheme.style_button(sbtn, "secondary", UITheme.MIN_BUTTON_FONT, UITheme.BTN_MIN_H)
-				sbtn.add_theme_color_override("font_color", PixelTheme.COL_CRIMSON)
+				UITheme.style_button(sbtn, "secondary", 13, 36.0)
+				sbtn.add_theme_color_override("font_color", Color(0.96, 0.50, 0.46))
 		else:
-			UITheme.style_button(sbtn, "primary" if active_s else "secondary", UITheme.MIN_BUTTON_FONT, UITheme.BTN_MIN_H)
+			UITheme.style_button(sbtn, "primary" if active_s else "secondary", 13, 36.0)
 
 	var stake: Dictionary = ColiseumSystem.get_stake_def(_selected_stake)
 	var is_blood_feud: bool = (_selected_stake == "blood_feud")
 	var tag: String = "LETHAL" if bool(stake["lethal"]) else "Safe"
-	_stake_desc_lbl.text = "%s (%s, %dg wager, %+.0f Devotion, %+.0f Dread): %s" % [
-		str(stake["label"]),
+	_stake_desc_lbl.text = "%s · %dg wager · %+.0f Devotion · %+.0f Dread" % [
 		tag,
 		int(stake["wager_gold"]),
 		float(stake["devotion_delta"]),
 		float(stake["dread_delta"]),
-		str(stake["desc"]),
 	]
 	_stake_desc_lbl.add_theme_color_override("font_color", Color(1.0, 0.64, 0.60, 1.0) if is_blood_feud else PixelTheme.COL_TEXT)
 	if _blood_feud_warn_panel != null:
@@ -2943,23 +3016,27 @@ func _refresh_lobby() -> void:
 		_hero_next_b.disabled = (roster_b.size() <= 1)
 
 	if _selected_mode == "1v1":
-		_lobby_note_lbl.text = "Single duel — the exact champions previewed above enter the sand."
+		_lobby_note_lbl.text = ""
+		_lobby_note_lbl.visible = false
 		if _lobby_ladder_wrap != null:
 			_lobby_ladder_wrap.visible = false
 	elif _selected_mode in ["2v2", "3v3", "4v4", "emp_clash"]:
-		var lbl_m: String = "4v4 Empire vs Empire Clash" if _selected_mode == "emp_clash" else ("%s Squad Skirmish" % _selected_mode.to_upper())
-		_lobby_note_lbl.text = "%s · Exact drafted squads previewed above · Tap Reroll to redraft." % lbl_m
+		_lobby_note_lbl.visible = true
+		var lbl_m: String = "4v4 Empire Clash" if _selected_mode == "emp_clash" else ("%s Skirmish" % _selected_mode.to_upper())
+		_lobby_note_lbl.text = "%s · Tap Reroll to redraft" % lbl_m
 		if _lobby_ladder_wrap != null:
 			_lobby_ladder_wrap.visible = false
 	elif _selected_mode in ["2v2_4", "2v2_8", "3v3_4", "3v3_8", "4v4_4", "4v4_8"]:
+		_lobby_note_lbl.visible = true
 		var mp: PackedStringArray = _selected_mode.split("_")
-		_lobby_note_lbl.text = "%s %s-Team Knockout Cup · Named warbands & living MVP tracking." % [mp[0].to_upper(), mp[1]]
+		_lobby_note_lbl.text = "%s %s-Team Knockout Cup" % [mp[0].to_upper(), mp[1]]
 		_populate_ladder_widget(_lobby_ladder_pool, _drafted_preview_bracket)
 	else:
+		_lobby_note_lbl.visible = true
 		if _selected_mode == "4emp":
-			_lobby_note_lbl.text = "4-Team knockout cup: additional empires join automatically."
+			_lobby_note_lbl.text = "4-Team Knockout Cup"
 		else:
-			_lobby_note_lbl.text = "8-Team grand tournament: 3 rounds to crown the realm's supreme champion."
+			_lobby_note_lbl.text = "8-Team Grand Tournament"
 		_populate_ladder_widget(_lobby_ladder_pool, _drafted_preview_bracket)
 	_update_draft_btn_label()
 	_refresh_pit_history()
@@ -2999,31 +3076,34 @@ func _populate_fighter_card(
 	var doc_accent: Color = doc_info.get("accent", PixelTheme.COL_AMBER) as Color
 	var doc_summary: String = str(doc_info.get("summary", ""))
 	if doctrine_l != null:
-		doctrine_l.text = "Doctrine: %s" % doc_name
-		doctrine_l.add_theme_color_override("font_color", doc_accent)
+		doctrine_l.text = doc_name
+		doctrine_l.add_theme_color_override("font_color", UITheme.COL_GOLD_TEXT.lerp(doc_accent, 0.35))
 		doctrine_l.tooltip_text = doc_summary if not doc_summary.is_empty() else doc_name
 	if doctrine_panel != null:
 		doctrine_panel.tooltip_text = doc_summary if not doc_summary.is_empty() else doc_name
-		var dkey: String = doc_accent.to_html(false)
+		var dkey: String = "dark|" + doc_accent.to_html(false)
 		if not _doctrine_style_cache.has(dkey):
-			var dtint: Color = Color.WHITE.lerp(doc_accent, 0.22)
-			dtint.a = 1.0
-			_doctrine_style_cache[dkey] = UITheme.make_slice_box("panel_compact", 8.0, 2.0, dtint)
+			_doctrine_style_cache[dkey] = UITheme.make_mini_pill(8.0, 3.0)
 		doctrine_panel.add_theme_stylebox_override("panel", _doctrine_style_cache[dkey] as StyleBox)
 
-	var relic_tag: String = " | Relic" if int(ch.get("relic_id", -1)) >= 0 else ""
+	var is_side_a_lbl: bool = (port == _card_a_port)
+	var emp_step_lbl: Label = _card_a_emp_lbl if is_side_a_lbl else _card_b_emp_lbl
+	var hero_step_lbl: Label = _card_a_hero_lbl if is_side_a_lbl else _card_b_hero_lbl
+	if emp_step_lbl != null:
+		emp_step_lbl.text = str(ch.get("kingdom_name", "Empire"))
+	if hero_step_lbl != null:
+		hero_step_lbl.text = ("Hero %d/%d" % [hero_idx + 1, roster_sz]) if roster_sz > 1 else "Champion"
+
+	var relic_tag: String = " · Relic" if int(ch.get("relic_id", -1)) >= 0 else ""
 	var syn_tag: String = " (Stand-in)" if bool(ch.get("is_synthetic", false)) else ""
-	var hero_tag: String = (" · Hero %d/%d" % [hero_idx + 1, roster_sz]) if roster_sz > 1 else ""
 	var q_badge: String = InconvenientPowers.format_badge(str(ch.get("quirk_id", "")))
 	var q_short: String = str(ch.get("quirk_short", ""))
-	var q_line: String = ("\nQuirk [%s]: %s" % [q_badge, q_short]) if not q_badge.is_empty() else ""
-	meta_l.text = "%s%s%s\nLv.%d %s · %s\nHP %.0f · DMG %.0f · %dW-%dL%s%s" % [
-		str(ch.get("kingdom_name", "Empire")),
-		syn_tag,
-		hero_tag,
+	var q_line: String = ("\n[%s] %s" % [q_badge, q_short]) if not q_badge.is_empty() else ""
+	meta_l.text = "Lv.%d %s · %s%s\nHP %.0f · DMG %.0f · %dW-%dL%s%s" % [
 		int(ch.get("level", 1)),
 		str(ch.get("title", "Fighter")),
 		str(ch.get("weapon_id", "sword")).capitalize(),
+		syn_tag,
 		float(ch.get("max_hp", 90.0)),
 		float(ch.get("dmg", 12.0)),
 		int(ch.get("arena_wins", 0)),
@@ -3092,7 +3172,7 @@ func _prepare_arena_hud() -> void:
 	_hud_b_fury_full = false
 	if _pause_btn != null:
 		_pause_btn.text = ">" if _arena_paused else "||"
-		UITheme.style_button(_pause_btn, "primary" if _arena_paused else "secondary", UITheme.MIN_BUTTON_FONT, 46.0)
+		UITheme.style_button(_pause_btn, "primary" if _arena_paused else "secondary", 13, 38.0)
 	_speed_btn.text = "%.0fx" % _speed_mult
 	_update_target_btn_label()
 	_refresh_hazard_highlights()
@@ -3110,7 +3190,7 @@ func _update_target_btn_label() -> void:
 		_target_btn.add_theme_color_override("font_color", UITheme.COL_LANTERN_GOLD)
 	else:
 		_target_btn.text = "Aim: FOES"
-		_target_btn.add_theme_color_override("font_color", PixelTheme.COL_SKY)
+		_target_btn.add_theme_color_override("font_color", Color(0.68, 0.92, 1.0))
 
 
 func _style_god_slot_btn(btn: Button, is_armed: bool, on_cd: bool) -> void:
@@ -3121,7 +3201,7 @@ func _style_god_slot_btn(btn: Button, is_armed: bool, on_cd: bool) -> void:
 	btn.add_theme_stylebox_override("hover", UITheme.make_god_slot("armed" if not on_cd else "cooldown", 8.0, 5.0))
 	btn.add_theme_stylebox_override("pressed", UITheme.make_god_slot("armed", 8.0, 6.0))
 	btn.add_theme_stylebox_override("disabled", UITheme.make_god_slot("cooldown", 8.0, 5.0))
-	btn.add_theme_color_override("font_color", UITheme.COL_DARK_INK if (is_armed and not on_cd) else (UITheme.COL_TEXT_BRIGHT if not on_cd else UITheme.COL_DISABLED_TEXT))
+	btn.add_theme_color_override("font_color", UITheme.COL_LANTERN_GOLD if (is_armed and not on_cd) else (UITheme.COL_TEXT_BRIGHT if not on_cd else UITheme.COL_DISABLED_TEXT))
 
 
 func _is_arena_beast_active() -> bool:
@@ -3279,7 +3359,7 @@ func _refresh_arena_hud() -> void:
 func _build_team_strips(parent: HBoxContainer, is_left: bool, out_arr: Array[Dictionary]) -> VBoxContainer:
 	var vb := VBoxContainer.new()
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vb.custom_minimum_size = Vector2(184.0, 0.0)
+	vb.custom_minimum_size = Vector2(150.0, 0.0)
 	vb.add_theme_constant_override("separation", 2)
 	vb.visible = false
 	parent.add_child(vb)
@@ -3287,8 +3367,9 @@ func _build_team_strips(parent: HBoxContainer, is_left: bool, out_arr: Array[Dic
 	# Only 3 squadmate strips (indices 1..3); slot-0 captain is already displayed in the top Captain HUD card!
 	for _i in range(3):
 		var box := PanelContainer.new()
+		box.custom_minimum_size = Vector2(150.0, 18.0)
 		box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		box.add_theme_stylebox_override("panel", UITheme.make_hud_glass(6.0, 2.0))
+		box.add_theme_stylebox_override("panel", UITheme.make_mini_pill(6.0, 2.0))
 		box.visible = false
 		vb.add_child(box)
 		var row := HBoxContainer.new()
@@ -3296,15 +3377,15 @@ func _build_team_strips(parent: HBoxContainer, is_left: bool, out_arr: Array[Dic
 		row.add_theme_constant_override("separation", 4)
 		box.add_child(row)
 		var nm := Label.new()
-		nm.custom_minimum_size = Vector2(68.0, 0.0)
+		nm.custom_minimum_size = Vector2(58.0, 0.0)
 		nm.clip_text = true
 		nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		nm.add_theme_font_size_override("font_size", 14)
+		nm.add_theme_font_size_override("font_size", 12)
 		nm.add_theme_color_override("font_color", PixelTheme.COL_TEXT)
 		nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if is_left else HORIZONTAL_ALIGNMENT_RIGHT
 		var bar := ProgressBar.new()
 		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		bar.custom_minimum_size = Vector2(76.0, 8.0)
+		bar.custom_minimum_size = Vector2(62.0, 7.0)
 		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		bar.show_percentage = false
 		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3502,7 +3583,8 @@ func _apply_lobby_tab_visibility() -> void:
 	if _lobby_ladder_wrap != null:
 		_lobby_ladder_wrap.visible = show_bracket and has_bracket
 	if _lobby_tab_setup_btn != null:
-		UITheme.style_button(_lobby_tab_setup_btn, "primary" if (not show_bracket) else "secondary", UITheme.MIN_BUTTON_FONT, UITheme.BTN_MIN_H)
+		_lobby_tab_setup_btn.visible = allow_second_tab
+		UITheme.style_button(_lobby_tab_setup_btn, "primary" if (not show_bracket) else "secondary", UITheme.MIN_BUTTON_FONT, 36.0)
 	if _lobby_tab_bracket_btn != null:
 		UITheme.style_button(_lobby_tab_bracket_btn, "primary" if show_bracket else "secondary", UITheme.MIN_BUTTON_FONT, UITheme.BTN_MIN_H)
 
@@ -3554,14 +3636,18 @@ func _on_toggle_pause() -> void:
 	_arena_node.set_live_tick_enabled(not _arena_paused)
 	if _pause_btn != null:
 		_pause_btn.text = ">" if _arena_paused else "||"
-		UITheme.style_button(_pause_btn, "primary" if _arena_paused else "secondary", UITheme.MIN_BUTTON_FONT, 46.0)
+		UITheme.style_button(_pause_btn, "primary" if _arena_paused else "secondary", 13, 40.0)
 	if _ticker_lbl != null:
 		if _arena_paused:
-			_ticker_lbl.text = "Arena Paused — tap > to resume"
+			_ticker_lbl.text = "Paused — tap > to resume"
 			_ticker_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
+			_ticker_hide_t = 999.0
 		else:
-			_ticker_lbl.text = "Combat resumed"
+			_ticker_lbl.text = "Resumed"
 			_ticker_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD_TEXT)
+			_ticker_hide_t = 1.6
+		if _ticker_panel != null:
+			_ticker_panel.visible = true
 	_play_sfx("tap")
 
 
@@ -3678,8 +3764,10 @@ func _on_arena_log_event(text: String, color: Color) -> void:
 	if _ticker_lbl != null:
 		_ticker_lbl.text = text
 		_ticker_lbl.add_theme_color_override("font_color", color)
+	var has_txt: bool = not text.strip_edges().is_empty()
+	_ticker_hide_t = 2.4 if has_txt else 0.0
 	if _ticker_panel != null:
-		_ticker_panel.visible = not text.strip_edges().is_empty()
+		_ticker_panel.visible = has_txt
 
 
 func _on_arena_sfx_event(sfx_key: String, world_x: float, vol_db: float) -> void:
@@ -3785,6 +3873,10 @@ func _populate_fallout_view(summary: Dictionary, payload: Dictionary, result: Di
 	var completed: bool = bool(_bracket.get("completed", true))
 	var is_cup: bool = _is_active_bracket_tournament()
 	var has_more_cup_bouts: bool = is_cup and not completed
+	if _fallout_banner_rect != null:
+		var vbt: AtlasTexture = UITheme.get_victory_banner_tex()
+		var dbt: AtlasTexture = UITheme.get_defeat_banner_tex()
+		_fallout_banner_rect.texture = vbt if (is_cup or int(payload.get("winner_side", 0)) == 0 or dbt == null) else dbt
 	if completed:
 		var champ: Dictionary = _bracket.get("champion", winner) as Dictionary
 		if is_cup:
@@ -3831,9 +3923,9 @@ func _populate_fallout_view(summary: Dictionary, payload: Dictionary, result: Di
 		UITheme.style_button(_next_bout_btn, "primary" if has_more_cup_bouts else "secondary", UITheme.MIN_BUTTON_FONT, 48.0)
 	if _pause_countdown_btn != null:
 		_pause_countdown_btn.visible = has_more_cup_bouts
-		_pause_countdown_btn.text = "Pause Countdown"
+		_pause_countdown_btn.text = "Pause"
 	if _pause_stats_btn != null:
-		_pause_stats_btn.text = "Fight Stats"
+		_pause_stats_btn.text = "Stats"
 	_auto_next_paused = false
 	if has_more_cup_bouts:
 		_auto_next_active = true
@@ -3964,7 +4056,7 @@ func _on_pause_countdown_pressed() -> void:
 	_play_sfx("tap")
 	_auto_next_paused = not _auto_next_paused
 	if _pause_countdown_btn != null:
-		_pause_countdown_btn.text = "Resume Countdown" if _auto_next_paused else "Pause Countdown"
+		_pause_countdown_btn.text = "Resume" if _auto_next_paused else "Pause"
 	_refresh_countdown_label()
 
 
@@ -3973,12 +4065,12 @@ func _on_pause_stats_pressed() -> void:
 	if _auto_next_active and not _auto_next_paused:
 		_auto_next_paused = true
 		if _pause_countdown_btn != null:
-			_pause_countdown_btn.text = "Resume Countdown"
+			_pause_countdown_btn.text = "Resume"
 	_stats_expanded = not _stats_expanded
 	if _fallout_stats_panel != null:
 		_fallout_stats_panel.visible = _stats_expanded
 	if _pause_stats_btn != null:
-		_pause_stats_btn.text = "Hide Stats" if _stats_expanded else "Fight Stats"
+		_pause_stats_btn.text = "Hide" if _stats_expanded else "Stats"
 	_refresh_countdown_label()
 
 

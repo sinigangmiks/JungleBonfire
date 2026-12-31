@@ -1,0 +1,279 @@
+{
+  "page_size": [
+    1888,
+    188
+  ],
+  "banners": {
+    "swag_l2": {
+      "cw": 88,
+      "ch": 76,
+      "frames": 1
+    },
+    "swag_l1": {
+      "cw": 116,
+      "ch": 76,
+      "frames": 1
+    },
+    "swag_c": {
+      "cw": 116,
+      "ch": 54,
+      "frames": 1
+    },
+    "swag_r1": {
+      "cw": 116,
+      "ch": 76,
+      "frames": 1
+    },
+    "swag_r2": {
+      "cw": 88,
+      "ch": 76,
+      "frames": 1
+    }
+  },
+  "crests": [
+    "crest_0",
+    "crest_1",
+    "crest_2",
+    "crest_3",
+    "crest_4",
+    "crest_5",
+    "crest_6",
+    "crest_7"
+  ],
+  "brazier_frames": [
+    "brazier_fire_0",
+    "brazier_fire_1",
+    "brazier_fire_2",
+    "brazier_fire_3"
+  ],
+  "portal_frames": [
+    "demon_portal_0",
+    "demon_portal_1",
+    "demon_portal_2",
+    "demon_portal_3"
+  ],
+  "decals": [
+    "decal_crater",
+    "decal_scorch",
+    "decal_debris",
+    "decal_rune"
+  ],
+  "rects": {
+    "portcullis_left": {
+      "x": 4,
+      "y": 4,
+      "w": 56,
+      "h": 98
+    },
+    "portcullis_right": {
+      "x": 66,
+      "y": 4,
+      "w": 56,
+      "h": 98
+    },
+    "demon_portal_0": {
+      "x": 128,
+      "y": 4,
+      "w": 64,
+      "h": 92
+    },
+    "demon_portal_1": {
+      "x": 198,
+      "y": 4,
+      "w": 64,
+      "h": 92
+    },
+    "demon_portal_2": {
+      "x": 268,
+      "y": 4,
+      "w": 64,
+      "h": 92
+    },
+    "demon_portal_3": {
+      "x": 338,
+      "y": 4,
+      "w": 64,
+      "h": 92
+    },
+    "prop_rack_barrels": {
+      "x": 408,
+      "y": 4,
+      "w": 111,
+      "h": 86
+    },
+    "banner_swag_l1_base": {
+      "x": 525,
+      "y": 4,
+      "w": 116,
+      "h": 76
+    },
+    "banner_swag_l1_mask": {
+      "x": 647,
+      "y": 4,
+      "w": 116,
+      "h": 76
+    },
+    "banner_swag_l2_base": {
+      "x": 769,
+      "y": 4,
+      "w": 88,
+      "h": 76
+    },
+    "banner_swag_l2_mask": {
+      "x": 863,
+      "y": 4,
+      "w": 88,
+      "h": 76
+    },
+    "banner_swag_r1_base": {
+      "x": 957,
+      "y": 4,
+      "w": 116,
+      "h": 76
+    },
+    "banner_swag_r1_mask": {
+      "x": 1079,
+      "y": 4,
+      "w": 116,
+      "h": 76
+    },
+    "banner_swag_r2_base": {
+      "x": 1201,
+      "y": 4,
+      "w": 88,
+      "h": 76
+    },
+    "banner_swag_r2_mask": {
+      "x": 1295,
+      "y": 4,
+      "w": 88,
+      "h": 76
+    },
+    "decal_crater": {
+      "x": 1389,
+      "y": 4,
+      "w": 160,
+      "h": 76
+    },
+    "decal_debris": {
+      "x": 1555,
+      "y": 4,
+      "w": 160,
+      "h": 76
+    },
+    "decal_rune": {
+      "x": 1721,
+      "y": 4,
+      "w": 160,
+      "h": 76
+    },
+    "decal_scorch": {
+      "x": 4,
+      "y": 108,
+      "w": 160,
+      "h": 76
+    },
+    "brazier_fire_0": {
+      "x": 170,
+      "y": 108,
+      "w": 56,
+      "h": 68
+    },
+    "brazier_fire_1": {
+      "x": 232,
+      "y": 108,
+      "w": 56,
+      "h": 68
+    },
+    "brazier_fire_2": {
+      "x": 294,
+      "y": 108,
+      "w": 56,
+      "h": 68
+    },
+    "brazier_fire_3": {
+      "x": 356,
+      "y": 108,
+      "w": 56,
+      "h": 68
+    },
+    "brazier_unlit": {
+      "x": 418,
+      "y": 108,
+      "w": 56,
+      "h": 68
+    },
+    "wall_torch_0": {
+      "x": 480,
+      "y": 108,
+      "w": 32,
+      "h": 68
+    },
+    "wall_torch_1": {
+      "x": 518,
+      "y": 108,
+      "w": 32,
+      "h": 68
+    },
+    "banner_swag_c_base": {
+      "x": 556,
+      "y": 108,
+      "w": 116,
+      "h": 54
+    },
+    "banner_swag_c_mask": {
+      "x": 678,
+      "y": 108,
+      "w": 116,
+      "h": 54
+    },
+    "crest_0": {
+      "x": 800,
+      "y": 108,
+      "w": 48,
+      "h": 48
+    },
+    "crest_1": {
+      "x": 854,
+      "y": 108,
+      "w": 48,
+      "h": 48
+    },
+    "crest_2": {
+      "x": 908,
+      "y": 108,
+      "w": 48,
+      "h": 48
+    },
+    "crest_3": {
+      "x": 962,
+      "y": 108,
+      "w": 48,
+      "h": 48
+    },
+    "crest_4": {
+      "x": 1016,
+      "y": 108,
+      "w": 48,
+      "h": 48
+    },
+    "crest_5": {
+      "x": 1070,
+      "y": 108,
+      "w": 48,
+      "h": 48
+    },
+    "crest_6": {
+      "x": 1124,
+      "y": 108,
+      "w": 48,
+      "h": 48
+    },
+    "crest_7": {
+      "x": 1178,
+      "y": 108,
+      "w": 48,
+      "h": 48
+    }
+  }
+}

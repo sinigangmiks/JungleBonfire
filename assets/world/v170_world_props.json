@@ -1,0 +1,232 @@
+{
+  "page_size": [
+    1964,
+    296
+  ],
+  "entries": {
+    "wonder_obsidian_throne": {
+      "x": 4,
+      "y": 4,
+      "w": 145,
+      "h": 176,
+      "class": "wonder"
+    },
+    "wonder_world_tree": {
+      "x": 155,
+      "y": 4,
+      "w": 176,
+      "h": 175,
+      "class": "wonder"
+    },
+    "volcano_1": {
+      "x": 337,
+      "y": 4,
+      "w": 192,
+      "h": 142,
+      "class": "volcano"
+    },
+    "volcano_2": {
+      "x": 535,
+      "y": 4,
+      "w": 192,
+      "h": 132,
+      "class": "volcano"
+    },
+    "bridge_rope_v": {
+      "x": 733,
+      "y": 4,
+      "w": 72,
+      "h": 128,
+      "class": "prop_tall"
+    },
+    "bridge_stone_v": {
+      "x": 811,
+      "y": 4,
+      "w": 63,
+      "h": 128,
+      "class": "prop_tall"
+    },
+    "bridge_wood_v": {
+      "x": 880,
+      "y": 4,
+      "w": 66,
+      "h": 128,
+      "class": "prop_tall"
+    },
+    "bridge_blight_v": {
+      "x": 952,
+      "y": 4,
+      "w": 72,
+      "h": 119,
+      "class": "prop_tall"
+    },
+    "tree_burned": {
+      "x": 1030,
+      "y": 4,
+      "w": 103,
+      "h": 112,
+      "class": "tree_std"
+    },
+    "tree_oak": {
+      "x": 1139,
+      "y": 4,
+      "w": 110,
+      "h": 112,
+      "class": "tree_std"
+    },
+    "tree_palm": {
+      "x": 1255,
+      "y": 4,
+      "w": 85,
+      "h": 112,
+      "class": "tree_std"
+    },
+    "tree_pine": {
+      "x": 1346,
+      "y": 4,
+      "w": 72,
+      "h": 112,
+      "class": "tree_std"
+    },
+    "tree_shroom": {
+      "x": 1424,
+      "y": 4,
+      "w": 97,
+      "h": 112,
+      "class": "tree_std"
+    },
+    "tree_snow_pine": {
+      "x": 1527,
+      "y": 4,
+      "w": 76,
+      "h": 112,
+      "class": "tree_std"
+    },
+    "tree_sakura": {
+      "x": 1609,
+      "y": 4,
+      "w": 112,
+      "h": 107,
+      "class": "tree_std"
+    },
+    "coastal_dock": {
+      "x": 1727,
+      "y": 4,
+      "w": 120,
+      "h": 106,
+      "class": "bld_dock"
+    },
+    "ship_warship_hull": {
+      "x": 1853,
+      "y": 4,
+      "w": 103,
+      "h": 104,
+      "class": "boat"
+    },
+    "ship_warship_sail": {
+      "x": 4,
+      "y": 186,
+      "w": 103,
+      "h": 104,
+      "class": "boat"
+    },
+    "prop_obsidian_spire": {
+      "x": 113,
+      "y": 186,
+      "w": 84,
+      "h": 96,
+      "class": "prop_tall"
+    },
+    "ship_merchant_hull": {
+      "x": 203,
+      "y": 186,
+      "w": 92,
+      "h": 92,
+      "class": "boat"
+    },
+    "ship_merchant_sail": {
+      "x": 301,
+      "y": 186,
+      "w": 92,
+      "h": 92,
+      "class": "boat"
+    },
+    "ship_pirate_hull": {
+      "x": 399,
+      "y": 186,
+      "w": 96,
+      "h": 92,
+      "class": "boat"
+    },
+    "ship_pirate_sail": {
+      "x": 501,
+      "y": 186,
+      "w": 96,
+      "h": 92,
+      "class": "boat"
+    },
+    "shipwreck": {
+      "x": 603,
+      "y": 186,
+      "w": 112,
+      "h": 87,
+      "class": "shipwreck"
+    },
+    "tree_acacia": {
+      "x": 721,
+      "y": 186,
+      "w": 112,
+      "h": 87,
+      "class": "tree_std"
+    },
+    "prop_desert_cactus_rock": {
+      "x": 839,
+      "y": 186,
+      "w": 88,
+      "h": 78,
+      "class": "rock"
+    },
+    "prop_mossy_boulder": {
+      "x": 933,
+      "y": 186,
+      "w": 88,
+      "h": 72,
+      "class": "rock"
+    },
+    "bridge_stone_h": {
+      "x": 1027,
+      "y": 186,
+      "w": 128,
+      "h": 66,
+      "class": "prop_med"
+    },
+    "prop_farm_scarecrow": {
+      "x": 1161,
+      "y": 186,
+      "w": 88,
+      "h": 63,
+      "class": "prop_med"
+    },
+    "bridge_wood_h": {
+      "x": 1255,
+      "y": 186,
+      "w": 128,
+      "h": 62,
+      "class": "prop_med"
+    },
+    "bridge_blight_h": {
+      "x": 1389,
+      "y": 186,
+      "w": 128,
+      "h": 59,
+      "class": "prop_med"
+    },
+    "bridge_rope_h": {
+      "x": 1523,
+      "y": 186,
+      "w": 128,
+      "h": 53,
+      "class": "prop_med"
+    }
+  }
+}

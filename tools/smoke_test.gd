@@ -1,6 +1,6 @@
 extends SceneTree
 
-## Living Realms v16.5.0 — Headless Smoke Test.
+## Living Realms v17.0.0 — Headless Smoke Test.
 ## Validates version constants, export_presets.cfg & project.godot guardrails, curated
 ## assets/fonts & assets/audio manifests, AudioSystem lifecycle/cooldowns/throttling,
 ## rectangular 2:1 WorldGen Compact/Standard/Grand presets, RealmWorldSim step_budgeted()
@@ -1021,7 +1021,7 @@ func _verify_standalone_splash() -> void:
 
 
 func _run_all() -> void:
-	print("=== Living Realms v16.5.0 Headless Smoke Test ===")
+	print("=== Living Realms v17.0.0 Headless Smoke Test ===")
 
 	# 1. Version & save schema constants
 	var app_ver_var: Variant = _read_script_const("res://src/autoload/GameConstants.gd", "GameConstants", "APP_VERSION")
@@ -1030,8 +1030,8 @@ func _run_all() -> void:
 	var app_ver: String = str(app_ver_var) if app_ver_var != null else ""
 	var app_code: int = int(app_code_var) if app_code_var != null else -1
 	var save_schema: int = int(schema_var) if schema_var != null else -1
-	_check(app_ver == "16.5.0", "GameConstants.APP_VERSION == 16.5.0", "got '%s'" % app_ver)
-	_check(app_code == 160500, "GameConstants.APP_VERSION_CODE == 160500", "got %d" % app_code)
+	_check(app_ver == "17.0.0", "GameConstants.APP_VERSION == 17.0.0", "got '%s'" % app_ver)
+	_check(app_code == 170000, "GameConstants.APP_VERSION_CODE == 170000", "got %d" % app_code)
 	_check(save_schema == 7, "SaveManager.SAVE_SCHEMA_VERSION == 7", "got %d" % save_schema)
 
 	# 1b. v15.2.0 Fonts, Audio assets & AudioSystem lifecycle
@@ -1462,7 +1462,7 @@ func _run_all() -> void:
 	var pg_text: String = pg_file.get_as_text() if pg_file != null else ""
 	if pg_file != null:
 		pg_file.close()
-	_check(pg_text.contains('config/version="16.5.0"'), 'project.godot preserves config/version="16.5.0"')
+	_check(pg_text.contains('config/version="17.0.0"'), 'project.godot preserves config/version="17.0.0"')
 	_check(not pg_text.contains("addons/godot_antigravity_mcp"), "project.godot omits untracked addons/godot_antigravity_mcp entries")
 	_check(pg_text.contains("boot_splash/stretch_mode=4"), "project.godot preserves boot_splash/stretch_mode=4")
 	_check(not pg_text.contains("boot_splash/fullsize"), "project.godot omits boot_splash/fullsize")
@@ -1476,8 +1476,8 @@ func _run_all() -> void:
 	var ep_text: String = ep_file.get_as_text() if ep_file != null else ""
 	if ep_file != null:
 		ep_file.close()
-	_check(ep_text.contains('version/name="16.5.0"'), 'export_presets.cfg has version/name="16.5.0"')
-	_check(ep_text.contains("version/code=160500"), "export_presets.cfg has version/code=160500")
+	_check(ep_text.contains('version/name="17.0.0"'), 'export_presets.cfg has version/name="17.0.0"')
+	_check(ep_text.contains("version/code=170000"), "export_presets.cfg has version/code=170000")
 	_check(ep_text.contains('exclude_filter="addons/*'), 'export_presets.cfg exclude_filter includes "addons/*"')
 	_check(ep_text.contains('include_filter="*.json"'), 'export_presets.cfg has include_filter="*.json"')
 
@@ -1771,9 +1771,9 @@ func _verify_v1533_polish(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 		var py: float = float(sd["y"])
 		var tier: int = int(sd.get("tier", 0))
 		var ts: Dictionary = ColiseumArena.get_crowd_tier_spec(tier)
-		var nx: float = (px - ColiseumArena.OVAL_CX) / float(ts["rx"])
-		var ny: float = (py - float(ts["cy"])) / float(ts["ry"])
-		if absf(sqrt(nx * nx + ny * ny) - 1.0) > 0.08:
+		var dx_n: float = (px - ColiseumArena.OVAL_CX) / 460.0
+		var expect_y: float = float(ts["cy"]) - (dx_n * dx_n) * 12.0
+		if absf(py - expect_y) > 2.5:
 			bad_tier += 1
 		if ColiseumArena.is_point_behind_fg_column(px, py):
 			bad_col += 1
@@ -2484,7 +2484,8 @@ func _verify_v1580(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	_check(
 		GameProportions.get_clip_foot_offset("metal_bladekeeper", "attack2") != 0.0
 		and GameProportions.get_clip_foot_offset("fl_warrior_1", "attack1") != 0.0
-		and GameProportions.get_clip_foot_offset("evil_wizard_2", "attack1") != 0.0
+		and GameProportions.get_clip_foot_offset("evil_wizard_1", "hit") != 0.0
+		and GameProportions.get_clip_foot_offset("hero_knight_2", "attack2") != 0.0
 		and GameProportions.get_clip_foot_offset("bat", "attack1") != 0.0,
 		"v15.8.0 GameProportions.get_clip_foot_offset returns non-zero fixes for drift outliers"
 	)
@@ -3606,8 +3607,8 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	# Camera limits, zero legacy stage nodes, portal hidden at start, crowd behind parapet
 	var cam16: Camera2D = a16.get_node_or_null("ArenaCamera") as Camera2D
 	_check(
-		cam16 != null and cam16.limit_left == -60 and cam16.limit_top == -30 and cam16.limit_right == 700 and cam16.limit_bottom == 376,
-		"v16.1.0 ArenaCamera limits locked inside v161 stage bounds (-60,-30,700,376)",
+		cam16 != null and cam16.limit_left == -192 and cam16.limit_top == -108 and cam16.limit_right == 832 and cam16.limit_bottom == 468,
+		"v17.0.0 ArenaCamera limits unlocked across oversized 1024x576 stage (-192,-108,832,468)",
 		"got (%d,%d,%d,%d)" % [cam16.limit_left, cam16.limit_top, cam16.limit_right, cam16.limit_bottom] if cam16 else "null"
 	)
 	var st_spr: Dictionary = a16.get("_stage_sprites") as Dictionary
@@ -3616,8 +3617,8 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 		if st_spr.has(lk) or a16.find_child(lk, true, false) != null:
 			legacy_found.append(lk)
 	_check(
-		legacy_found.is_empty() and st_spr.has("v160_backdrop") and (st_spr["v160_backdrop"] as Sprite2D).texture != null,
-		"v16.0.0 Unified Coliseum backdrop active with zero legacy church_arch_bg/pc_prop/macro_wall nodes",
+		legacy_found.is_empty() and st_spr.has("v170_stage") and (st_spr["v170_stage"] as Sprite2D).texture != null,
+		"v17.0.0 Unified 1024x576 Coliseum master stage active with zero legacy nodes",
 		"legacy=%s" % str(legacy_found)
 	)
 	var pspr: Sprite2D = a16.get("_portal_sprite") as Sprite2D
@@ -4182,20 +4183,20 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	# Verify v16.5.0 Coliseum banner bay placement & pier-cap iron brazier bowl fix!
 	var br_stands: Array = ar_rw15.get("_brazier_stands") as Array
 	var bad_braz: int = 0
-	for bs_v in br_stands:
-		var bs_sp: Sprite2D = bs_v as Sprite2D
-		if bs_sp == null or bs_sp.region_rect.size.y > 18.0 or (bs_sp.position.y + bs_sp.region_rect.size.y * bs_sp.scale.y) > 172.0:
+	for br_d_v in (ar_rw15.get("_brazier_sprites") as Array):
+		var fsp_b: Sprite2D = (br_d_v as Dictionary)["sprite"] as Sprite2D
+		if fsp_b == null or not fsp_b.visible or fsp_b.position.y < 135.0 or fsp_b.position.y > 165.0:
 			bad_braz += 1
 	var bad_ban: int = 0
 	for ba_v in (ar_rw15.get("_banner_sprites_a") as Array):
 		var b_sp_a: Sprite2D = (ba_v as Dictionary)["base"] as Sprite2D
-		if b_sp_a.position.y < 165.0:
+		if b_sp_a.position.y < 145.0 or b_sp_a.position.y > 170.0:
 			bad_ban += 1
 	for bb_v in (ar_rw15.get("_banner_sprites_b") as Array):
 		var b_sp_b: Sprite2D = (bb_v as Dictionary)["base"] as Sprite2D
-		if b_sp_b.position.y < 165.0:
+		if b_sp_b.position.y < 145.0 or b_sp_b.position.y > 170.0:
 			bad_ban += 1
-	_check(br_stands.size() == 4 and bad_braz == 0 and bad_ban == 0, "v16.5.0 banners sit on brick wall bays & iron brazier bowls sit on pier caps", "bad_braz=%d bad_ban=%d" % [bad_braz, bad_ban])
+	_check(br_stands.size() == 6 and bad_braz == 0 and bad_ban == 0, "v17.0.0 6 curvature banners sit on parapet bays & 6 braziers sit on pier caps", "bad_braz=%d bad_ban=%d" % [bad_braz, bad_ban])
 	ar_rw15.call("_spawn_fighter_signature_vfx", 0, 1)
 	ar_rw15.call("_spawn_fighter_signature_vfx", 3, 2)
 	ar_rw15.call("_spawn_projectile", 220.0, 250.0, 180.0, 0.0, 0, 1, 18.0, "rw_phantom_skull_projectile", false)
@@ -4386,6 +4387,203 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 			if (a00 and a11 and not a10 and not a01) or (a10 and a01 and not a00 and not a11):
 				diag_pinches += 1
 	_check(diag_pinches == 0, "v16.4.0 generated rivers have zero diagonal-only 1-tile pinches", "pinches=%d" % diag_pinches)
+
+	# Verify v16.6.0 All-Direction True-Size Sprite Geometry & World Scale Hierarchy
+	_check(GameProportions.has_true_size_metrics(), "v16.6.0 sprite_true_sizes.json loads cleanly")
+	var ts_counts: Dictionary = GameProportions.get_true_size_counts()
+	_check(int(ts_counts.get("fighters", 0)) == 63, "v16.6.0 true-size JSON covers all 63 fighters", "got=%s" % str(ts_counts))
+	_check(int(ts_counts.get("world", 0)) >= 400, "v16.6.0 true-size JSON covers 400+ world assets", "got=%s" % str(ts_counts))
+	var ts_bad_f: int = 0
+	var ts_bad_oh: int = 0
+	for ts_fid: String in GameProportions.get_all_fighter_ids():
+		var fsp: Dictionary = GameProportions.get_fighter_render_spec(ts_fid)
+		var fsc: float = float(fsp.get("scale_s", 0.0))
+		var frh: float = float(fsp.get("rendered_h", 0.0))
+		var fmin: float = float(fsp.get("min_h", 0.0))
+		var fmax: float = float(fsp.get("max_h", 100.0))
+		if (not is_finite(fsc)) or fsc <= 0.0 or frh < fmin - 0.5 or frh > fmax + 0.5:
+			ts_bad_f += 1
+		var foh: Dictionary = fsp.get("overhang_px", {}) as Dictionary
+		if float(foh.get("l", -1.0)) < 0.0 or float(foh.get("r", -1.0)) < 0.0 or float(foh.get("t", -1.0)) < 0.0 or float(foh.get("b", -1.0)) < 0.0:
+			ts_bad_oh += 1
+		var cry_y: float = float(fsp.get("crystal_y_offset", 0.0))
+		var hov_y: float = float(fsp.get("hover_y", 0.0))
+		if cry_y > frh + hov_y + 25.0:
+			ts_bad_oh += 1
+	_check(ts_bad_f == 0, "v16.6.0 all 63 fighters render core_body inside tier [min_h, max_h]", "bad=%d" % ts_bad_f)
+	_check(ts_bad_oh == 0, "v16.6.0 all 63 fighters expose non-negative 4-way overhangs & tight crystal_y_offset", "bad=%d" % ts_bad_oh)
+	# Explicit regressions for Valkyries, Evil Wizard 2, Spearman Gladiator
+	var sv_sp: Dictionary = GameProportions.get_fighter_render_spec("solar_valkyrie")
+	_check(float(sv_sp["true_vis_h"]) < 46.0 and float(sv_sp["scale_s"]) > 1.05, "v16.6.0 solar_valkyrie core body excludes upright spear", "h=%s sc=%s" % [str(sv_sp["true_vis_h"]), str(sv_sp["scale_s"])])
+	var fv_sp: Dictionary = GameProportions.get_fighter_render_spec("fallen_valkyrie")
+	_check(float(fv_sp["true_vis_h"]) < 36.0 and absf(float(fv_sp["rendered_h"]) - 46.0) < 0.6, "v16.6.0 fallen_valkyrie core body excludes raised wings", "h=%s ren=%s" % [str(fv_sp["true_vis_h"]), str(fv_sp["rendered_h"])])
+	var ew2_sp: Dictionary = GameProportions.get_fighter_render_spec("evil_wizard_2")
+	_check(float(ew2_sp["true_vis_h"]) < 66.0 and float(ew2_sp["scale_s"]) > 0.70, "v16.6.0 evil_wizard_2 excludes overhead spell flame", "h=%s sc=%s" % [str(ew2_sp["true_vis_h"]), str(ew2_sp["scale_s"])])
+	var sg_sp: Dictionary = GameProportions.get_fighter_render_spec("spearman_gladiator")
+	_check(float((sg_sp["overhang_idle"] as Dictionary).get("r", 0.0)) >= 20.0, "v16.6.0 spearman_gladiator captures horizontal spear overhang", "oh=%s" % str(sg_sp["overhang_idle"]))
+	# World Architectural Scale Hierarchy checks
+	var w_cit: Dictionary = GameProportions.get_world_agent_spec("cit_hum_0", "citizen", false, false, false)
+	var w_bull: Dictionary = GameProportions.get_world_agent_spec("farm_bull", "farm", false, false, false)
+	var w_hut: Dictionary = GameProportions.get_world_sprite_spec("buildings/hut.png")
+	var w_cot: Dictionary = GameProportions.get_world_sprite_spec("buildings/paid_cottage_a.png")
+	var w_twr: Dictionary = GameProportions.get_world_sprite_spec("buildings/watchtower.png")
+	var w_syl_twr: Dictionary = GameProportions.get_world_sprite_spec("buildings/v9_syl_canopy_tower.png")
+	var w_keep: Dictionary = GameProportions.get_world_sprite_spec("buildings/v9_hum_keep.png", "", 0.0, true)
+	var w_citadel: Dictionary = GameProportions.get_world_sprite_spec("buildings/v9_irn_citadel.png", "", 0.0, true)
+	var w_cath: Dictionary = GameProportions.get_world_sprite_spec("buildings/v9_hum_cathedral.png", "", 0.0, true)
+	var w_hero: Dictionary = GameProportions.get_world_arena_spec("solar_valkyrie", false, false)
+	_check(float(w_cit["rendered_h"]) >= 13.0 and float(w_cit["rendered_h"]) <= 17.5, "v16.6.0 world citizen height in [13, 17.5]", "h=%.1f" % float(w_cit["rendered_h"]))
+	_check(float(w_bull["rendered_h"]) >= 15.0 and float(w_bull["rendered_h"]) <= 20.0, "v16.6.0 farm_bull height in [15, 20] (no longer 7.6px)", "h=%.1f" % float(w_bull["rendered_h"]))
+	_check(float(w_hut["rendered_h"]) >= 36.0 and float(w_hut["rendered_h"]) >= float(w_cit["rendered_h"]) * 2.3, "v16.6.0 hut towers >=2.3x over citizen", "hut=%.1f cit=%.1f" % [float(w_hut["rendered_h"]), float(w_cit["rendered_h"])])
+	_check(float(w_cot["rendered_h"]) <= 54.0, "v16.6.0 paid_cottage_a normalized <=54px (no longer 63.7px)", "h=%.1f" % float(w_cot["rendered_h"]))
+	_check(float(w_twr["rendered_h"]) >= 56.0 and float(w_syl_twr["rendered_h"]) >= 60.0, "v16.6.0 watchtowers tower >=3x over heroes", "wt=%.1f syl=%.1f hero=%.1f" % [float(w_twr["rendered_h"]), float(w_syl_twr["rendered_h"]), float(w_hero["rendered_h"])])
+	_check(float(w_keep["rendered_h"]) >= 72.0 and float(w_citadel["rendered_h"]) >= 72.0 and float(w_cath["rendered_h"]) >= 78.0, "v16.6.0 keeps/citadels/cathedrals anchor skyline >=72px", "keep=%.1f cit=%.1f cath=%.1f" % [float(w_keep["rendered_h"]), float(w_citadel["rendered_h"]), float(w_cath["rendered_h"])])
+
+	# Verify v16.7.0 True 3/4 Angled-Isometric Diorama Projection & Meshes (dynamic load avoids pre-autoload compile error)
+	var iso_rend_scr: GDScript = load("res://src/world/WorldObserverRenderer.gd") as GDScript
+	var iso_rend: Node2D = iso_rend_scr.new() as Node2D
+	var iso_cam := Camera2D.new()
+	iso_rend.set("sim", v16_sim)
+	iso_rend.set("camera", iso_cam)
+	root.add_child(iso_cam)
+	root.add_child(iso_rend)
+	iso_cam.make_current()
+	iso_rend.call("sync_textures_full")
+	iso_rend.call("render_frame", 0.016, 1.0)
+	var test_pts: Array[Vector2] = [
+		Vector2(0.0, 0.0),
+		Vector2(512.0, 256.0),
+		Vector2(float(v16_sim.world.map_w * RealmWorldGen.TILE_PX) * 0.5, float(v16_sim.world.map_h * RealmWorldGen.TILE_PX) * 0.5),
+		Vector2(float(v16_sim.world.map_w * RealmWorldGen.TILE_PX), float(v16_sim.world.map_h * RealmWorldGen.TILE_PX)),
+	]
+	var iso_rt_bad: int = 0
+	for tp: Vector2 in test_pts:
+		var dp_t: Vector2 = iso_rend.call("sim_to_diorama", tp, false) as Vector2
+		var back_t: Vector2 = iso_rend.call("diorama_to_sim", dp_t) as Vector2
+		if back_t.distance_to(tp) > 0.05:
+			iso_rt_bad += 1
+	_check(iso_rt_bad == 0, "v16.7.0 sim_to_diorama/diorama_to_sim round-trips <0.05px", "bad=%d" % iso_rt_bad)
+	var mid_sp := Vector2(float(v16_sim.world.map_w * RealmWorldGen.TILE_PX) * 0.5, float(v16_sim.world.map_h * RealmWorldGen.TILE_PX) * 0.5)
+	var dp_flat: Vector2 = iso_rend.call("sim_to_diorama", mid_sp, false) as Vector2
+	var dp_elev: Vector2 = iso_rend.call("sim_to_diorama", mid_sp, true) as Vector2
+	_check(dp_elev.y <= dp_flat.y + 0.001, "v16.7.0 elevation lift only raises terrain upward (y<=flat)", "flat=%.2f elev=%.2f" % [dp_flat.y, dp_elev.y])
+	var db_iso: Rect2 = iso_rend.call("get_diorama_bounds") as Rect2
+	var db_aspect: float = db_iso.size.x / maxf(db_iso.size.y, 1.0)
+	_check(db_aspect >= 1.75 and db_aspect <= 2.10, "v16.7.0 diamond diorama bounds maintain ~1.92:1 landscape aspect", "aspect=%.3f size=%s" % [db_aspect, str(db_iso.size)])
+	var chunk_meshes_n: int = 0
+	var chunk_root_n: Node = iso_rend.get_node_or_null("TerrainChunks")
+	if chunk_root_n != null:
+		for ch in chunk_root_n.get_children():
+			if ch is MeshInstance2D:
+				chunk_meshes_n += 1
+	var max_chunks_pool: int = int(iso_rend_scr.get_script_constant_map().get("MAX_CHUNKS_POOL", 144))
+	_check(chunk_meshes_n == max_chunks_pool, "v16.7.0 TerrainChunks pool uses MeshInstance2D", "count=%d" % chunk_meshes_n)
+	_check(iso_rend.get_node_or_null("DioramaSlabBase") != null, "v16.7.0 DioramaSlabBase geological plinth attached")
+	var pick_center_sp: Vector2 = root.get_visible_rect().size * 0.5
+	iso_cam.position = iso_rend.call("sim_to_diorama", mid_sp, false) as Vector2
+	iso_cam.zoom = Vector2(1.0, 1.0)
+	var picked_mid: Vector2 = iso_rend.call("screen_to_world", pick_center_sp) as Vector2
+	_check(picked_mid.distance_to(mid_sp) < 96.0, "v16.7.0 screen_to_world picks center near camera anchor", "err=%.1f" % picked_mid.distance_to(mid_sp))
+	iso_rend.call("release_world_textures")
+	root.remove_child(iso_rend)
+	iso_rend.free()
+	root.remove_child(iso_cam)
+	iso_cam.free()
+
+	# --- v17.0.0 Grand Visual Overhaul Assertions ---
+	var v17_atlas: AssetAtlas = v16_sim.atlas
+	var v17_missing_blds: int = 0
+	for arch_s: String in RealmWorldSim.ARCH_STYLES:
+		var apool: Array = RealmWorldSim.BUILDING_POOL_BY_ARCH.get(arch_s, []) as Array
+		if apool.size() != 6:
+			v17_missing_blds += 1
+		for bf_v in apool:
+			if v17_atlas.get_building_tex(str(bf_v)) == null:
+				v17_missing_blds += 1
+	_check(RealmWorldSim.ARCH_STYLES.size() == 12 and v17_missing_blds == 0, "v17.0.0 all 12 empire arch_styles (72 buildings) resolve non-null", "missing=%d" % v17_missing_blds)
+
+	var v17_legacy_ok: int = 0
+	for old_fn: String in ["v9_hum_keep.png", "v9_syl_great_tree.png", "v9_ash_blood_spire.png", "v9_irn_citadel.png", "v9_blt_spore_hive.png", "v9_orc_warhall.png", "v9_bio_sakura_teahouse.png"]:
+		if v17_atlas.get_building_tex(old_fn) != null:
+			v17_legacy_ok += 1
+	_check(v17_legacy_ok == 7, "v17.0.0 legacy v9_* save building aliases resolve cleanly", "ok=%d/7" % v17_legacy_ok)
+
+	var v17_extra_blds_ok: bool = true
+	for eb: String in ["v170_bio_tundra_lodge.png", "v170_bio_tundra_hall.png", "v170_bio_tundra_tower.png", "v170_bio_desert_adobe.png", "v170_bio_desert_bazaar.png", "v170_bio_desert_minaret.png", "v170_bio_volc_shrine.png", "v170_bio_volc_forge.png", "v170_bio_sakura_pagoda.png", "v170_ruin_castle.png", "v170_ruin_house.png", "v170_rural_barn_well.png"]:
+		if v17_atlas.get_building_tex(eb) == null:
+			v17_extra_blds_ok = false
+	_check(v17_extra_blds_ok, "v17.0.0 all 12 biome/ruin/rural buildings resolve non-null")
+
+	var v17_world_ladder_ok: bool = (
+		float(GameProportions.get_world_sprite_spec("v170_bld/v170_hum_market")["rendered_h"]) >= 48.0
+		and float(GameProportions.get_world_sprite_spec("v170_bld/v170_hum_keep")["rendered_h"]) >= 76.0
+		and float(GameProportions.get_world_sprite_spec("v170_prop/wonder_world_tree")["rendered_h"]) >= 96.0
+		and float(GameProportions.get_world_sprite_spec("v170_prop/volcano_1")["rendered_h"]) >= 92.0
+		and float(GameProportions.get_world_sprite_spec("v170_prop/tree_oak")["rendered_h"]) >= 36.0
+	)
+	_check(v17_world_ladder_ok, "v17.0.0 world architectural hierarchy (tree < house < keep < wonder/volcano)")
+
+	var v17_valk_ok: bool = true
+	for vk: String in ["solar_valkyrie", "fallen_valkyrie", "imperial_war_general", "spearman_gladiator", "evil_wizard_2"]:
+		var vs: Dictionary = GameProportions.get_fighter_render_spec(vk)
+		var vh: float = float(vs["rendered_h"])
+		if vh < 42.0 or vh > 50.0:
+			v17_valk_ok = false
+	_check(v17_valk_ok, "v17.0.0 long-weapon/wing fighters stay strictly in [42..50px] core height")
+
+	var v17_ui_ok: bool = (
+		UITheme.get_victory_banner_tex() != null
+		and UITheme.get_defeat_banner_tex() != null
+		and UITheme.get_mode_seal_tex("1v1") != null
+		and UITheme.get_mode_seal_tex("squad") != null
+		and UITheme.get_mode_seal_tex("cup") != null
+		and UITheme.get_mode_seal_tex("empire") != null
+		and UITheme.get_royal_crest_tex() != null
+		and UITheme.get_compass_rose_tex() != null
+		and UITheme.has_slice("tow_bar_casing")
+		and UITheme.has_slice("loading_bar_casing")
+	)
+	_check(v17_ui_ok, "v17.0.0 all new 2A/2B Royal UI banners, mode seals, bar casings & emblems load non-null")
+
+	var v17_ic_ok: int = 0
+	for ik_t: String in ["meteor_shower", "lightning", "quake", "storm", "tornado", "erupt", "blight_seed", "apex_raid", "golden_age", "bloom", "festival", "spawn_champion", "raise_city", "spark_war", "spawn_herd", "grasp", "sword", "bow", "staff", "axe", "shield", "armor", "daggers", "potion", "trap", "skull", "crown", "coliseum", "boots", "lock", "key", "star", "play", "pause", "fast_forward", "gear", "audio", "shake", "map", "update", "book", "scroll", "gold", "gem", "heart", "pop", "build", "close"]:
+		if v17_atlas.get_v170_icon(ik_t) != null:
+			v17_ic_ok += 1
+	_check(v17_ic_ok == 48, "v17.0.0 all 48 unified icons load non-null", "ok=%d/48" % v17_ic_ok)
+
+	var v17_branding_ok: bool = true
+	for bp: String in [
+		"res://assets/branding/splash_bg.png",
+		"res://assets/branding/splash_coliseum.png",
+		"res://assets/branding/splash_worldgen.png",
+		"res://assets/branding/splash_voyage.png",
+		"res://assets/branding/splash_war_realm.png",
+		"res://assets/branding/icon_192.png",
+		"res://assets/branding/icon_adaptive_bg.png",
+		"res://assets/branding/icon_adaptive_fg.png",
+	]:
+		if not ResourceLoader.exists(bp):
+			v17_branding_ok = false
+	_check(v17_branding_ok, "v17.0.0 all 5 splashes & Android adaptive icons exist")
+
+	var v17_ship_ok: bool = (
+		not v17_atlas.get_v170_ship_textures("merchant").is_empty()
+		and not v17_atlas.get_v170_ship_textures("pirate").is_empty()
+		and not v17_atlas.get_v170_ship_textures("warship").is_empty()
+		and v17_atlas.get_ocean_tex("coastal_dock") != null
+		and v17_atlas.get_ocean_tex("shipwreck") != null
+		and v17_atlas.get_bridge_tex("stone", "h") != null
+		and v17_atlas.get_bridge_tex("blight", "v") != null
+	)
+	_check(v17_ship_ok, "v17.0.0 ships, coastal dock, shipwreck & H/V bridges load non-null")
+
+	_check(
+		v17_atlas.get_v170_coliseum_stage_tex() != null
+		and v17_atlas.get_v170_coliseum_props_tex() != null
+		and v17_atlas.get_v170_coliseum_crowd_tex() != null
+		and GameProportions.ARENA_STAGE_RECT.size == Vector2(1024.0, 576.0),
+		"v17.0.0 oversized 1024x576 Coliseum stage/props/crowd atlases load cleanly"
+	)
 
 	v16_sim.release_world_memory()
 	await process_frame

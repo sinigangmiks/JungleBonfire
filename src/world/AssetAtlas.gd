@@ -70,6 +70,20 @@ var _v159_efk_loaded: bool = false
 var _v159_efk_tex: Texture2D = null
 var _v159_efk_meta: Dictionary = {}
 var _v159_efk_frames_cache: Dictionary = {} # clip_name -> Array[AtlasTexture]
+var _v170_coliseum_stage_tex: Texture2D = null
+var _v170_coliseum_props_tex: Texture2D = null
+var _v170_coliseum_props_meta: Dictionary = {}
+var _v170_coliseum_prop_cache: Dictionary = {}
+var _v170_coliseum_crowd_tex: Texture2D = null
+var _v170_coliseum_crowd_meta: Dictionary = {}
+var _v170_icons_tex: Texture2D = null
+var _v170_icons_cache: Dictionary = {}
+var _v170_bld_pages: Array[Texture2D] = []
+var _v170_bld_meta: Dictionary = {}
+var _v170_world_props_tex: Texture2D = null
+var _v170_world_props_meta: Dictionary = {}
+var _v170_world_prop_cache: Dictionary = {}
+var _v170_ship_cache: Dictionary = {}
 const _EMPTY_VFX_FRAMES: Array = []
 
 var crown_tex: ImageTexture = null
@@ -458,6 +472,7 @@ func bake_all() -> void:
 	_prewarm_v9_buildings()
 	_load_v153_atlases()
 	_load_v1531_atlases()
+	_load_v170_atlases()
 
 
 func _load_tex(rel: String) -> Texture2D:
@@ -994,9 +1009,15 @@ func get_tuft_image(idx: int) -> Image:
 
 func get_bridge_tex(style: String, dir: String) -> Texture2D:
 	var key: String = "%s_%s" % [style, dir]
+	var v170_b: Texture2D = get_v170_world_prop_tex("bridge_" + key)
+	if v170_b != null:
+		return v170_b
 	if _bridge_cache.has(key):
 		return _bridge_cache[key] as Texture2D
 	var fb: String = "wood_%s" % ("v" if dir == "v" else "h")
+	var v170_fb: Texture2D = get_v170_world_prop_tex("bridge_" + fb)
+	if v170_fb != null:
+		return v170_fb
 	if _bridge_cache.has(fb):
 		return _bridge_cache[fb] as Texture2D
 	return null
@@ -1033,6 +1054,9 @@ func get_power_tex(key: String) -> Texture2D:
 
 
 func get_power_icon(power_id: String) -> Texture2D:
+	var v170_p: Texture2D = get_v170_icon(power_id)
+	if v170_p != null:
+		return v170_p
 	if _power_icon_cache.has(power_id):
 		return _power_icon_cache[power_id] as Texture2D
 	if POWER_ICON_FALLBACKS.has(power_id):
@@ -1062,6 +1086,9 @@ func get_prop_tex(pid: int) -> Texture2D:
 
 
 func get_volcano_tex(variant: int) -> Texture2D:
+	var v170_v: Texture2D = get_v170_world_prop_tex("volcano_1" if (variant & 1) == 0 else "volcano_2")
+	if v170_v != null:
+		return v170_v
 	return get_prop_tex(75 if (variant & 1) == 0 else 76)
 
 
@@ -1078,6 +1105,10 @@ func get_rock_tex(idx: int) -> Texture2D:
 
 
 func get_ocean_tex(key: String) -> Texture2D:
+	if key == "shipwreck" or key == "coastal_dock":
+		var v170_o: Texture2D = get_v170_world_prop_tex(key)
+		if v170_o != null:
+			return v170_o
 	if _ocean_cache.has(key):
 		return _ocean_cache[key] as Texture2D
 	if _ruin_cache.has(key):
@@ -1097,6 +1128,9 @@ func get_building_tex(filename: String) -> Texture2D:
 
 
 func get_ui_icon(key: String) -> Texture2D:
+	var v170_i: Texture2D = get_v170_icon(key)
+	if v170_i != null:
+		return v170_i
 	if _ui_icons.has(key):
 		return _ui_icons[key] as Texture2D
 	return null
@@ -1862,6 +1896,9 @@ func get_v154_banner_rect(key: String) -> Rect2:
 
 
 func get_v154_crest_tex(crest_idx: int) -> Texture2D:
+	var v170_c: Texture2D = get_v170_coliseum_prop_tex("crest_%d" % posmod(crest_idx, 8))
+	if v170_c != null:
+		return v170_c
 	var tex: Texture2D = get_v154_banners_tex()
 	if tex == null:
 		return null
@@ -1953,24 +1990,51 @@ func get_archetype_icon(arch_id: String) -> Texture2D:
 		"berserker":
 			icon_key = "axe"
 		"cleric_knight", "support_mage":
-			icon_key = "large_full_flask"
+			icon_key = "potion"
 		"shadow_lurker", "tiny_swarman":
-			return PixelTheme.get_hud_icon("dagger")
+			var dt: Texture2D = PixelTheme.get_hud_icon("dagger")
+			if dt != null:
+				return dt
+			icon_key = "daggers"
 		"warden":
-			icon_key = "wooden_shield"
+			icon_key = "shield"
 		"tank_mage":
-			icon_key = "iron_armor"
+			icon_key = "armor"
 		"melee_mage", "spellblade":
 			icon_key = "sword"
 		"trap_controller":
-			icon_key = "nails"
+			icon_key = "trap"
 		"necro_summoner":
-			icon_key = "torch"
+			icon_key = "skull"
+	var v170_a: Texture2D = get_v170_icon(icon_key)
+	if v170_a != null:
+		return v170_a
 	return get_rpg_icon(icon_key)
 
 
 func get_chronicle_rpg_icon(icon_key: String) -> Texture2D:
-	match icon_key.to_lower():
+	var lk: String = icon_key.to_lower()
+	var v170_map: Dictionary = {
+		"book": "book", "chronicle": "book", "era": "crown", "age": "crown",
+		"relic": "gem", "treasure": "gold", "loot": "gold",
+		"sword": "sword", "war": "spark_war", "battle": "sword",
+		"bow": "bow", "raid": "apex_raid",
+		"shield": "shield", "defense": "shield", "alliance": "shield", "peace": "star",
+		"armor": "armor", "iron": "armor", "forge": "build",
+		"helm": "spawn_champion", "king": "crown", "leader": "crown", "hero": "spawn_champion",
+		"mine": "build", "ore": "gem", "quarry": "build",
+		"build": "build", "city": "raise_city", "wonder": "star",
+		"food": "festival", "feast": "festival", "harvest": "bloom",
+		"wood": "bloom", "lumber": "bloom", "forest": "bloom",
+		"magic": "staff", "spell": "lightning", "curse": "skull",
+		"fire": "erupt", "flame": "erupt", "eruption": "erupt", "plague": "blight_seed",
+		"axe": "axe",
+	}
+	if v170_map.has(lk):
+		var vt: Texture2D = get_v170_icon(str(v170_map[lk]))
+		if vt != null:
+			return vt
+	match lk:
 		"book", "chronicle", "era", "age":
 			return get_rpg_icon("book")
 		"relic", "treasure", "loot":
@@ -2001,6 +2065,221 @@ func get_chronicle_rpg_icon(icon_key: String) -> Texture2D:
 			return get_rpg_icon("axe")
 		_:
 			return get_rpg_icon(icon_key)
+
+
+# --- v17.0.0 Grand Visual Overhaul Atlas Loaders & Accessors ---
+
+const V9_TO_V170_BUILDING_ALIASES: Dictionary = {
+	"v9_hum_keep.png": "v170_hum_keep", "v9_hum_cathedral.png": "v170_hum_cathedral",
+	"v9_hum_windmill.png": "v170_hum_windmill", "v9_hum_manor.png": "v170_hum_manor",
+	"v9_hum_watchtower.png": "v170_hum_watchtower", "v9_hum_market.png": "v170_hum_market",
+	"v9_syl_great_tree.png": "v170_syl_great_tree", "v9_syl_leaf_hut.png": "v170_syl_leaf_hut",
+	"v9_syl_canopy_tower.png": "v170_syl_canopy_tower", "v9_syl_conservatory.png": "v170_syl_conservatory",
+	"v9_syl_root_shrine.png": "v170_syl_root_shrine", "v9_syl_grove_hall.png": "v170_syl_grove_hall",
+	"v9_ash_blood_spire.png": "v170_ash_blood_spire", "v9_ash_mausoleum.png": "v170_ash_mausoleum",
+	"v9_ash_belfry.png": "v170_ash_belfry", "v9_ash_observatory.png": "v170_ash_observatory",
+	"v9_ash_velvet_manor.png": "v170_ash_velvet_manor", "v9_ash_lantern_gate.png": "v170_ash_lantern_gate",
+	"v9_irn_citadel.png": "v170_irn_citadel", "v9_irn_foundry.png": "v170_irn_foundry",
+	"v9_irn_stone_hall.png": "v170_irn_stone_hall", "v9_irn_clocktower.png": "v170_irn_clocktower",
+	"v9_irn_bastion.png": "v170_irn_bastion", "v9_irn_smelter.png": "v170_irn_smelter",
+	"v9_blt_spore_hive.png": "v170_blt_spore_hive", "v9_blt_bulb_dome.png": "v170_blt_bulb_dome",
+	"v9_blt_chitin_spire.png": "v170_blt_chitin_spire", "v9_blt_pustule_nest.png": "v170_blt_pustule_nest",
+	"v9_blt_acid_pit.png": "v170_blt_acid_pit", "v9_blt_mycel_gate.png": "v170_blt_mycel_gate",
+	"v9_orc_warhall.png": "v170_orc_warhall", "v9_orc_skull_tent.png": "v170_orc_skull_tent",
+	"v9_orc_longhouse.png": "v170_orc_longhouse", "v9_orc_bone_forge.png": "v170_orc_bone_forge",
+	"v9_orc_palisade_tower.png": "v170_orc_palisade_tower", "v9_orc_war_pit.png": "v170_orc_war_pit",
+	"v9_bio_tundra_lodge.png": "v170_bio_tundra_lodge", "v9_bio_tundra_hall.png": "v170_bio_tundra_hall",
+	"v9_bio_desert_adobe.png": "v170_bio_desert_adobe", "v9_bio_desert_bazaar.png": "v170_bio_desert_bazaar",
+	"v9_bio_volc_shrine.png": "v170_bio_volc_shrine", "v9_bio_volc_forge.png": "v170_bio_volc_forge",
+	"v9_bio_sakura_pagoda.png": "v170_bio_sakura_pagoda", "v9_bio_sakura_teahouse.png": "v170_sho_teahouse",
+}
+
+
+func _load_v170_atlases() -> void:
+	# 1. Unified 48 icons
+	if _v170_icons_tex == null and FileAccess.file_exists("res://assets/ui/v170_icons_48.json"):
+		_v170_icons_tex = _load_tex("ui/v170_icons_48.png")
+		if _v170_icons_tex != null:
+			var idata: Dictionary = _read_json_dict("res://assets/ui/v170_icons_48.json")
+			var ients: Dictionary = idata.get("entries", {}) as Dictionary
+			for ik_v in ients.keys():
+				var ik: String = str(ik_v)
+				var ied: Dictionary = ients[ik_v] as Dictionary
+				var iat := AtlasTexture.new()
+				iat.atlas = _v170_icons_tex
+				iat.region = Rect2(float(ied["x"]), float(ied["y"]), float(ied["w"]), float(ied["h"]))
+				iat.filter_clip = true
+				_v170_icons_cache[ik] = iat
+
+	# 2. 12-Civilization buildings atlas (84 structures + v9_* save aliases!)
+	if _v170_bld_pages.is_empty() and FileAccess.file_exists("res://assets/buildings/v170_civ_buildings.json"):
+		_v170_bld_meta = _read_json_dict("res://assets/buildings/v170_civ_buildings.json")
+		for pg_v in (_v170_bld_meta.get("pages", []) as Array):
+			_v170_bld_pages.append(_load_tex("buildings/" + str(pg_v)))
+		var bents: Dictionary = _v170_bld_meta.get("entries", {}) as Dictionary
+		for bk_v in bents.keys():
+			var bk: String = str(bk_v)
+			var bed: Dictionary = bents[bk_v] as Dictionary
+			var pidx: int = int(bed.get("page", 0))
+			if pidx < 0 or pidx >= _v170_bld_pages.size() or _v170_bld_pages[pidx] == null:
+				continue
+			var bat := AtlasTexture.new()
+			bat.atlas = _v170_bld_pages[pidx]
+			bat.region = Rect2(float(bed["x"]), float(bed["y"]), float(bed["w"]), float(bed["h"]))
+			bat.filter_clip = true
+			_bld_cache[bk] = bat
+			_bld_cache[bk + ".png"] = bat
+		for old_k_v in V9_TO_V170_BUILDING_ALIASES.keys():
+			var old_k: String = str(old_k_v)
+			var new_k: String = str(V9_TO_V170_BUILDING_ALIASES[old_k_v])
+			if _bld_cache.has(new_k):
+				_bld_cache[old_k] = _bld_cache[new_k]
+
+	# 3. World props, ships, dock, shipwreck, bridges, wonders, volcanoes & 8 biome trees
+	if _v170_world_props_tex == null and FileAccess.file_exists("res://assets/world/v170_world_props.json"):
+		_v170_world_props_tex = _load_tex("world/v170_world_props.png")
+		if _v170_world_props_tex != null:
+			_v170_world_props_meta = _read_json_dict("res://assets/world/v170_world_props.json")
+			var wents: Dictionary = _v170_world_props_meta.get("entries", {}) as Dictionary
+			for wk_v in wents.keys():
+				var wk: String = str(wk_v)
+				var wed: Dictionary = wents[wk_v] as Dictionary
+				var wat := AtlasTexture.new()
+				wat.atlas = _v170_world_props_tex
+				wat.region = Rect2(float(wed["x"]), float(wed["y"]), float(wed["w"]), float(wed["h"]))
+				wat.filter_clip = true
+				_v170_world_prop_cache[wk] = wat
+			_apply_v170_world_prop_overrides()
+
+
+func _apply_v170_world_prop_overrides() -> void:
+	# Upgrade core biome tree slots in _tree_cache + _tree_img_cache stamps seamlessly!
+	var tree_groups: Dictionary = {
+		"tree_oak": [1, 2, 3, 4, 5, 6, 45, 46, 47, 48, 51, 55, 56, 57],
+		"tree_pine": [9, 10, 58, 59, 60, 61],
+		"tree_snow_pine": [11, 12, 65, 66],
+		"tree_palm": [7, 8, 43, 44, 69],
+		"tree_acacia": [67],
+		"tree_sakura": [70, 71],
+		"tree_burned": [13, 14, 24],
+		"tree_shroom": [17, 18],
+		"prop_obsidian_spire": [72],
+	}
+	for pkey_v in tree_groups.keys():
+		var pkey: String = str(pkey_v)
+		var tex: Texture2D = _v170_world_prop_cache.get(pkey, null) as Texture2D
+		if tex == null:
+			continue
+		var stamp_im: Image = _ensure_rgba8(tex.get_image())
+		if stamp_im != null:
+			var maxd: int = maxi(stamp_im.get_width(), stamp_im.get_height())
+			if maxd > 16:
+				var nw: int = maxi(4, int(round(float(stamp_im.get_width()) * 16.0 / float(maxd))))
+				var nh: int = maxi(4, int(round(float(stamp_im.get_height()) * 16.0 / float(maxd))))
+				stamp_im.resize(nw, nh, Image.INTERPOLATE_NEAREST)
+		for pid_i in (tree_groups[pkey_v] as Array):
+			_tree_cache[int(pid_i)] = tex
+			if stamp_im != null:
+				_tree_img_cache[int(pid_i)] = stamp_im
+
+	var sc_tex: Texture2D = _v170_world_prop_cache.get("prop_farm_scarecrow", null) as Texture2D
+	if sc_tex != null:
+		_extra_prop_cache["v11_farm_scarecrow"] = sc_tex
+	var rk0: Texture2D = _v170_world_prop_cache.get("prop_mossy_boulder", null) as Texture2D
+	var rk1: Texture2D = _v170_world_prop_cache.get("prop_desert_cactus_rock", null) as Texture2D
+	if rk0 != null and _rock_cache.size() >= 1:
+		_rock_cache[0] = rk0
+	if rk1 != null and _rock_cache.size() >= 2:
+		_rock_cache[1] = rk1
+
+
+func get_v170_icon(key: String) -> Texture2D:
+	if _v170_icons_tex == null:
+		_load_v170_atlases()
+	return _v170_icons_cache.get(key, null) as Texture2D
+
+
+func get_v170_world_prop_tex(key: String) -> Texture2D:
+	if _v170_world_props_tex == null:
+		_load_v170_atlases()
+	return _v170_world_prop_cache.get(key, null) as Texture2D
+
+
+func get_v170_ship_textures(role: String) -> Dictionary:
+	if _v170_world_props_tex == null:
+		_load_v170_atlases()
+	if _v170_ship_cache.has(role):
+		return _v170_ship_cache[role] as Dictionary
+	var htex: Texture2D = _v170_world_prop_cache.get("ship_%s_hull" % role, null) as Texture2D
+	var stex: Texture2D = _v170_world_prop_cache.get("ship_%s_sail" % role, null) as Texture2D
+	if htex == null:
+		return {}
+	var pair: Dictionary = {"hull": htex, "sail": stex}
+	_v170_ship_cache[role] = pair
+	return pair
+
+
+func get_v170_wonder_tex(anim_key: String) -> Texture2D:
+	if anim_key.begins_with("cursed_tree"):
+		return get_v170_world_prop_tex("wonder_world_tree")
+	if anim_key.begins_with("throne_lord"):
+		return get_v170_world_prop_tex("wonder_obsidian_throne")
+	return null
+
+
+func get_v170_coliseum_stage_tex() -> Texture2D:
+	if _v170_coliseum_stage_tex == null:
+		_v170_coliseum_stage_tex = _load_tex("arena_kitbash/v170_coliseum_stage.png")
+	return _v170_coliseum_stage_tex
+
+
+func get_v170_coliseum_props_tex() -> Texture2D:
+	if _v170_coliseum_props_tex == null and FileAccess.file_exists("res://assets/arena_kitbash/v170_coliseum_props.json"):
+		_v170_coliseum_props_tex = _load_tex("arena_kitbash/v170_coliseum_props.png")
+		_v170_coliseum_props_meta = _read_json_dict("res://assets/arena_kitbash/v170_coliseum_props.json")
+	return _v170_coliseum_props_tex
+
+
+func get_v170_coliseum_props_meta() -> Dictionary:
+	if _v170_coliseum_props_meta.is_empty():
+		get_v170_coliseum_props_tex()
+	return _v170_coliseum_props_meta
+
+
+func get_v170_coliseum_prop_rect(key: String) -> Rect2:
+	var rects: Dictionary = get_v170_coliseum_props_meta().get("rects", {}) as Dictionary
+	if not rects.has(key):
+		return Rect2()
+	var d: Dictionary = rects[key] as Dictionary
+	return Rect2(float(d["x"]), float(d["y"]), float(d["w"]), float(d["h"]))
+
+
+func get_v170_coliseum_prop_tex(key: String) -> Texture2D:
+	if _v170_coliseum_prop_cache.has(key):
+		return _v170_coliseum_prop_cache[key] as Texture2D
+	var ptex: Texture2D = get_v170_coliseum_props_tex()
+	var r: Rect2 = get_v170_coliseum_prop_rect(key)
+	if ptex == null or r.size.x <= 0.0:
+		return null
+	var at := AtlasTexture.new()
+	at.atlas = ptex
+	at.region = r
+	at.filter_clip = true
+	_v170_coliseum_prop_cache[key] = at
+	return at
+
+
+func get_v170_coliseum_crowd_tex() -> Texture2D:
+	if _v170_coliseum_crowd_tex == null and FileAccess.file_exists("res://assets/arena_kitbash/v170_coliseum_crowd.json"):
+		_v170_coliseum_crowd_tex = _load_tex("arena_kitbash/v170_coliseum_crowd.png")
+		_v170_coliseum_crowd_meta = _read_json_dict("res://assets/arena_kitbash/v170_coliseum_crowd.json")
+	return _v170_coliseum_crowd_tex
+
+
+func get_v170_coliseum_crowd_meta() -> Dictionary:
+	if _v170_coliseum_crowd_meta.is_empty():
+		get_v170_coliseum_crowd_tex()
+	return _v170_coliseum_crowd_meta
 
 
 func release_arena_cache() -> void:

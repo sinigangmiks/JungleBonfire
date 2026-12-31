@@ -244,14 +244,20 @@ static func make_card_box(pad: float = CARD_PAD) -> StyleBox:
 	return make_slice_box("inset_card", pad, pad)
 
 
-static func make_hud_glass(px: float = 10.0, py: float = 5.0) -> StyleBox:
+static func make_hud_glass(px: float = 10.0, py: float = 5.0, modulate: Color = Color(1.0, 1.0, 1.0, 0.90)) -> StyleBox:
 	if has_slice("hud_glass"):
-		return make_slice_box("hud_glass", px, py)
-	return make_slice_box("hud_strip", px, py)
+		return make_slice_box("hud_glass", px, py, modulate)
+	return make_slice_box("hud_strip", px, py, modulate)
 
 
 static func make_hud_strip(px: float = 10.0, py: float = 5.0) -> StyleBox:
 	return make_slice_box("hud_strip", px, py)
+
+
+static func make_mini_pill(px: float = 6.0, py: float = 2.0, modulate: Color = Color(1.0, 1.0, 1.0, 0.94)) -> StyleBox:
+	if has_slice("mini_pill_dark"):
+		return make_slice_box("mini_pill_dark", px, py, modulate)
+	return make_hud_glass(px, py, modulate)
 
 
 static func make_compact_panel(px: float = 8.0, py: float = 4.0) -> StyleBox:
@@ -266,6 +272,47 @@ static func make_bar_casing() -> StyleBox:
 	return make_slice_box("bar_casing", 4.0, 3.0)
 
 
+static func make_tow_bar_casing() -> StyleBox:
+	if has_slice("tow_bar_casing"):
+		return make_slice_box("tow_bar_casing", 8.0, 5.0)
+	return make_bar_casing()
+
+
+static func make_loading_bar_casing() -> StyleBox:
+	if has_slice("loading_bar_casing"):
+		return make_slice_box("loading_bar_casing", 34.0, 14.0)
+	return make_bar_casing()
+
+
+static func get_victory_banner_tex() -> AtlasTexture:
+	return get_slice_tex("victory_banner")
+
+
+static func get_defeat_banner_tex() -> AtlasTexture:
+	return get_slice_tex("defeat_banner")
+
+
+static func get_mode_seal_tex(mode_key: String) -> AtlasTexture:
+	match mode_key.strip_edges().to_lower():
+		"1v1", "duel":
+			return get_slice_tex("seal_1v1")
+		"squad", "2v2", "3v3", "4v4":
+			return get_slice_tex("seal_squad")
+		"cup", "cup4", "cup8", "tournament":
+			return get_slice_tex("seal_cup")
+		"empire", "emp_clash":
+			return get_slice_tex("seal_empire")
+	return get_slice_tex("seal_1v1")
+
+
+static func get_royal_crest_tex() -> AtlasTexture:
+	return get_slice_tex("royal_emblem_crest")
+
+
+static func get_compass_rose_tex() -> AtlasTexture:
+	return get_slice_tex("brass_compass_rose")
+
+
 static func make_fury_casing() -> StyleBox:
 	if has_slice("fury_casing"):
 		return make_slice_box("fury_casing", 4.0, 3.0)
@@ -275,7 +322,14 @@ static func make_fury_casing() -> StyleBox:
 static func make_portrait_frame(is_gold: bool = false, pad: float = 5.0) -> StyleBox:
 	var sk: String = "portrait_frame_gold" if is_gold else "portrait_frame"
 	if has_slice(sk):
-		return make_slice_box(sk, pad, pad)
+		var cache_key: String = "%s|port|%.1f" % [sk, pad]
+		if _style_cache.has(cache_key):
+			return _style_cache[cache_key] as StyleBox
+		var sb_p: StyleBox = make_slice_box(sk, pad, pad).duplicate() as StyleBox
+		if is_gold and sb_p is StyleBoxTexture:
+			(sb_p as StyleBoxTexture).content_margin_top = maxf(pad, 12.0)
+		_style_cache[cache_key] = sb_p
+		return sb_p
 	return make_card_box(pad)
 
 

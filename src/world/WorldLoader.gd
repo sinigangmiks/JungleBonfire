@@ -254,7 +254,10 @@ func _exec_load_slot(slot_id: String, fallback_to_new: bool) -> void:
 			if ldata.has("cam_pos") and _camera != null and is_instance_valid(_camera):
 				var cp_var: Variant = ldata["cam_pos"]
 				if cp_var is Vector2 and is_finite((cp_var as Vector2).x) and is_finite((cp_var as Vector2).y):
-					_camera.position = cp_var as Vector2
+					var cp_vec: Vector2 = cp_var as Vector2
+					if not bool(ldata.get("cam_iso", false)) and _renderer != null and _renderer.has_method("sim_to_diorama"):
+						cp_vec = _renderer.call("sim_to_diorama", cp_vec, false) as Vector2
+					_camera.position = cp_vec
 					has_saved_cam = true
 				var cz: float = float(ldata.get("cam_zoom", 0.72))
 				if is_finite(cz) and cz > 0.05:

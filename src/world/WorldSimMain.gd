@@ -20,12 +20,12 @@ const AUDIO_MIX_INTERVAL: float = 0.25
 const VOLUME_STEPS: Array[float] = [0.0, 0.25, 0.50, 0.75, 1.0]
 const HOVER_QUERY_INTERVAL: float = 0.083
 const POWER_HOLD_MAX_SEC: float = 2.0
-const CHRONICLE_TICKER_CAP: int = 3
+const CHRONICLE_TICKER_CAP: int = 2
 const CHRONICLE_SEARCH_POOL_MAX: int = 40
 const DIPLO_POOL_PREALLOC: int = 32
 const HUD_EDGE_PAD: float = 10.0
 const HUD_TOP_Y: float = 8.0
-const HUD_TOP_H: float = 60.0
+const HUD_TOP_H: float = 56.0
 const HUD_CUTOUT_PAD: float = 6.0
 const SCROLL_TAP_DELTA_MAX: float = 8.0
 const PREFS_PATH: String = "user://prefs.cfg"
@@ -500,6 +500,7 @@ func _ready() -> void:
 	)
 
 	_minimap.camera = _camera
+	_minimap.renderer = _renderer
 	_minimap.jump_requested.connect(func(wp: Vector2) -> void:
 		if _is_busy() or _coliseum_open:
 			return
@@ -1308,21 +1309,21 @@ func _apply_safe_area() -> void:
 	var avail_right: float = vp_size.x - (safe_right if _hud_edge_mode == "safe" else HUD_EDGE_PAD)
 	var avail_cx: float = (avail_left + avail_right) * 0.5
 
-	var tr_min: Vector2 = _top_right_pill.get_combined_minimum_size() if _top_right_pill != null else Vector2(268.0, HUD_TOP_H)
-	var tr_w: float = maxf(236.0, tr_min.x)
+	var tr_min: Vector2 = _top_right_pill.get_combined_minimum_size() if _top_right_pill != null else Vector2(244.0, HUD_TOP_H)
+	var tr_w: float = maxf(224.0, tr_min.x)
 	var tr_base := Rect2(vp_size.x - HUD_EDGE_PAD - tr_w, top_y, tr_w, HUD_TOP_H)
 	var tr_end: float = _compute_right_edge(tr_base, cutouts, vp_size, safe_right)
 	var tr_x: float = tr_end - tr_w
 
-	var tc_min: Vector2 = _top_center_pill.get_combined_minimum_size() if _top_center_pill != null else Vector2(264.0, HUD_TOP_H)
-	var tc_w: float = maxf(248.0, tc_min.x)
-	var rr_w_target: float = 368.0
+	var tc_min: Vector2 = _top_center_pill.get_combined_minimum_size() if _top_center_pill != null else Vector2(228.0, HUD_TOP_H)
+	var tc_w: float = maxf(216.0, tc_min.x)
+	var rr_w_target: float = 324.0
 	var rr_base := Rect2(HUD_EDGE_PAD, top_y, rr_w_target, HUD_TOP_H)
 	var rr_x: float = _compute_left_shift(rr_base, cutouts, vp_size, safe_left)
-	var tc_min_x: float = rr_x + 220.0 + 10.0
+	var tc_min_x: float = rr_x + 210.0 + 10.0
 	var tc_max_x: float = maxf(tc_min_x, tr_x - tc_w - 10.0)
 	var tc_x: float = roundf(clampf(avail_cx - tc_w * 0.5, tc_min_x, tc_max_x))
-	var rr_w: float = minf(rr_w_target, maxf(220.0, tc_x - rr_x - 10.0))
+	var rr_w: float = minf(rr_w_target, maxf(210.0, tc_x - rr_x - 10.0))
 
 	_set_ctrl_rect(_realm_ribbon, rr_x, top_y, rr_w, HUD_TOP_H)
 	_set_ctrl_rect(_top_center_pill, tc_x, top_y, tc_w, HUD_TOP_H)
@@ -1344,12 +1345,12 @@ func _apply_safe_area() -> void:
 	_set_ctrl_rect(_armed_pill, ap_x, _top_bar_bottom + 6.0, ap_w, 48.0)
 	_layout_toast_pill()
 
-	# Bottom-left cluster (Minimap + LensPill), adapting dynamically to minimap aspect ratio (e.g. 2:1)
-	var mm_sz: Vector2 = _minimap.custom_minimum_size if _minimap != null else Vector2(172.0, 172.0)
-	var lp_min: Vector2 = _lens_pill.get_combined_minimum_size() if _lens_pill != null else Vector2(172.0, 46.0)
-	var bl_w: float = maxf(172.0, maxf(mm_sz.x, lp_min.x))
-	var mm_h: float = mm_sz.y if mm_sz.y > 0.0 else 172.0
-	var lp_h: float = maxf(46.0, lp_min.y)
+	# Bottom-left cluster (2:1 Minimap + sleek LensPill)
+	var mm_sz: Vector2 = _minimap.custom_minimum_size if _minimap != null else Vector2(168.0, 88.0)
+	var lp_min: Vector2 = _lens_pill.get_combined_minimum_size() if _lens_pill != null else Vector2(168.0, 36.0)
+	var bl_w: float = maxf(168.0, maxf(mm_sz.x, lp_min.x))
+	var mm_h: float = mm_sz.y if mm_sz.y > 0.0 else 88.0
+	var lp_h: float = maxf(36.0, lp_min.y)
 	var bl_sep: float = float(_bottom_left_cluster.get_theme_constant("separation")) if _bottom_left_cluster != null else 4.0
 	var bl_h: float = mm_h + bl_sep + lp_h
 	var bl_y: float = vp_size.y - bot_pad - bl_h
@@ -1357,25 +1358,25 @@ func _apply_safe_area() -> void:
 	var bl_x: float = _compute_left_shift(bl_base, cutouts, vp_size, safe_left)
 	_set_ctrl_rect(_bottom_left_cluster, bl_x, bl_y, bl_w, bl_h)
 
-	# Bottom-center thumb action pill (>= 48px button height), measured from combined min size & safe-clamped
-	var ba_min: Vector2 = _bottom_action_pill.get_combined_minimum_size() if _bottom_action_pill != null else Vector2(340.0, 56.0)
-	var ba_w: float = maxf(340.0, ba_min.x)
-	var ba_h: float = maxf(56.0, ba_min.y)
+	# Bottom-center slim thumb action pill
+	var ba_min: Vector2 = _bottom_action_pill.get_combined_minimum_size() if _bottom_action_pill != null else Vector2(308.0, 50.0)
+	var ba_w: float = maxf(308.0, ba_min.x)
+	var ba_h: float = maxf(50.0, ba_min.y)
 	var ba_y: float = vp_size.y - bot_pad - ba_h
-	var cb_base_end: float = _compute_right_edge(Rect2(vp_size.x - HUD_EDGE_PAD - 320.0, vp_size.y - bot_pad - 202.0, 320.0, 202.0), cutouts, vp_size, safe_right)
+	var cb_base_end: float = _compute_right_edge(Rect2(vp_size.x - HUD_EDGE_PAD - 268.0, vp_size.y - bot_pad - 136.0, 268.0, 136.0), cutouts, vp_size, safe_right)
 	var ba_min_x: float = bl_x + bl_w + 10.0
-	var ba_max_x: float = maxf(ba_min_x, cb_base_end - 190.0 - ba_w)
+	var ba_max_x: float = maxf(ba_min_x, cb_base_end - 180.0 - ba_w)
 	var ba_x: float = roundf(clampf(avail_cx - ba_w * 0.5, ba_min_x, ba_max_x))
 	_set_ctrl_rect(_bottom_action_pill, ba_x, ba_y, ba_w, ba_h)
 
-	# Bottom-right ChronicleBox adapts cleanly to remaining horizontal span so ZERO overlap with BottomActionPill or PowersDock
+	# Bottom-right slim ChronicleBox (compact 2-row feed + sleek Chronicle button)
 	var pd_min: Vector2 = _powers_dock.get_combined_minimum_size() if _powers_dock != null else Vector2(360.0, 152.0)
 	var min_pd_x: float = bl_x + bl_w + 10.0
-	var cb_min_allowed: float = 180.0
+	var cb_min_allowed: float = 172.0
 	var cb_max_for_ba: float = maxf(cb_min_allowed, cb_base_end - (ba_x + ba_w + 10.0))
 	var cb_max_for_pd: float = maxf(cb_min_allowed, cb_base_end - (min_pd_x + pd_min.x + 10.0))
-	var cb_w: float = minf(320.0, minf(cb_max_for_ba, cb_max_for_pd))
-	var cb_h: float = 202.0
+	var cb_w: float = minf(268.0, minf(cb_max_for_ba, cb_max_for_pd))
+	var cb_h: float = 136.0
 	var cb_y: float = vp_size.y - bot_pad - cb_h
 	var cb_x: float = cb_base_end - cb_w
 	_set_ctrl_rect(_chronicle_box, cb_x, cb_y, cb_w, cb_h)
@@ -1405,7 +1406,7 @@ func _apply_safe_area() -> void:
 	var avail_h: float = vp_size.y - bot_pad - dr_top
 	var mp_w: float = minf(760.0, avail_right - avail_left)
 	var mp_max_h: float = maxf(280.0, ba_y - dr_top - 14.0) if not _title_overlay.visible else avail_h
-	var mp_h: float = minf(476.0, minf(avail_h, mp_max_h))
+	var mp_h: float = minf(420.0, minf(avail_h, mp_max_h))
 	var mp_y: float = maxf(dr_top, roundf(dr_top + (mp_max_h - mp_h) * 0.5))
 	_set_ctrl_rect(_menu_panel, roundf(avail_cx - mp_w * 0.5), mp_y, mp_w, mp_h)
 	if _saves_panel != null:
@@ -1582,6 +1583,7 @@ func _on_loader_finished(ok: bool, msg: String, was_load: bool) -> void:
 
 	_minimap.sim = sim
 	_minimap.camera = _camera
+	_minimap.renderer = _renderer
 	if _minimap.has_method("invalidate"):
 		_minimap.invalidate()
 	if _world_canvas != null:
@@ -1916,22 +1918,22 @@ func _apply_v13_styling() -> void:
 	var body_semi: Font = PixelTheme.get_body_font_semi()
 
 	# Unified Royal Obsidian & Burnished Gold breathable glass chrome via UITheme.gd
-	var bar_sb: StyleBox = UITheme.make_hud_glass(8.0, 2.0)
-	var bottom_bar_sb: StyleBox = UITheme.make_hud_glass(8.0, 2.0)
+	var bar_sb: StyleBox = UITheme.make_hud_glass(10.0, 5.0)
+	var bottom_bar_sb: StyleBox = UITheme.make_hud_glass(10.0, 5.0)
 	var sub_sb: StyleBox = UITheme.make_card_box(10.0)
-	var date_sb: StyleBox = UITheme.make_slice_box("inset_card", 6.0, 1.0)
+	var date_sb: StyleBox = UITheme.make_mini_pill(6.0, 1.0)
 
 	_realm_ribbon.add_theme_stylebox_override("panel", bar_sb)
 	_top_center_pill.add_theme_stylebox_override("panel", bar_sb)
 	_top_right_pill.add_theme_stylebox_override("panel", bar_sb)
 	_bottom_action_pill.add_theme_stylebox_override("panel", bottom_bar_sb)
-	_era_popover.add_theme_stylebox_override("panel", UITheme.make_slice_box("modal_frame", 12.0, 10.0))
+	_era_popover.add_theme_stylebox_override("panel", UITheme.make_slice_box("modal_frame", 24.0, 18.0))
 	_date_pill.add_theme_stylebox_override("panel", date_sb)
-	_lens_pill.add_theme_stylebox_override("panel", UITheme.make_slice_box("inset_card", 4.0, 2.0))
+	_lens_pill.add_theme_stylebox_override("panel", UITheme.make_mini_pill(4.0, 3.0))
 	_powers_dock.add_theme_stylebox_override("panel", UITheme.make_obsidian_panel(0.0))
 	_inspector_panel.add_theme_stylebox_override("panel", UITheme.make_obsidian_panel(0.0))
-	_diplo_drawer.add_theme_stylebox_override("panel", UITheme.make_slice_box("modal_frame", 12.0, 10.0))
-	_chronicle_drawer.add_theme_stylebox_override("panel", UITheme.make_slice_box("modal_frame", 12.0, 10.0))
+	_diplo_drawer.add_theme_stylebox_override("panel", UITheme.make_slice_box("modal_frame", 24.0, 18.0))
+	_chronicle_drawer.add_theme_stylebox_override("panel", UITheme.make_slice_box("modal_frame", 24.0, 18.0))
 	_menu_panel.add_theme_stylebox_override("panel", UITheme.make_obsidian_panel(0.0))
 	_insp_body_card.add_theme_stylebox_override("panel", sub_sb)
 	_world_col.add_theme_stylebox_override("panel", sub_sb)
@@ -2066,7 +2068,8 @@ func _apply_v13_styling() -> void:
 	# Title screen scrims & hero (aligned to #181C11 Obsidian)
 	_top_scrim.texture = _make_vertical_scrim(Color(0.06, 0.07, 0.04, 0.62), Color(0.06, 0.07, 0.04, 0.0))
 	_bottom_scrim.texture = _make_vertical_scrim(Color(0.06, 0.07, 0.04, 0.0), Color(0.06, 0.07, 0.04, 0.92))
-	_title_crest.texture = PixelTheme.get_ui_frame_tex("emblem_crest.png")
+	var rcrest: Texture2D = UITheme.get_royal_crest_tex()
+	_title_crest.texture = rcrest if rcrest != null else PixelTheme.get_ui_frame_tex("emblem_crest.png")
 	_title_lbl.add_theme_font_override("font", disp_bold)
 	_title_lbl.add_theme_color_override("font_color", PixelTheme.COL_GOLD)
 	_title_lbl.add_theme_color_override("font_shadow_color", Color(0.02, 0.02, 0.03, 0.88))
@@ -2772,10 +2775,10 @@ func _build_studio_overlays() -> void:
 	var sm := MarginContainer.new()
 	sm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sm.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	sm.add_theme_constant_override("margin_left", 16)
-	sm.add_theme_constant_override("margin_top", 10)
-	sm.add_theme_constant_override("margin_right", 16)
-	sm.add_theme_constant_override("margin_bottom", 10)
+	sm.add_theme_constant_override("margin_left", 24)
+	sm.add_theme_constant_override("margin_top", 18)
+	sm.add_theme_constant_override("margin_right", 24)
+	sm.add_theme_constant_override("margin_bottom", 18)
 	var sv := VBoxContainer.new()
 	sv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sv.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -3946,7 +3949,7 @@ func _build_speed_buttons() -> void:
 		if i == 0:
 			btn.icon = PixelTheme.get_hud_icon("pause")
 			btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		btn.custom_minimum_size = Vector2(44, 40)
+		btn.custom_minimum_size = Vector2(38, 34)
 		btn.add_theme_constant_override("icon_max_width", 16)
 		btn.add_theme_font_override("font", PixelTheme.get_body_font_semi())
 		btn.add_theme_font_size_override("font_size", 14)
@@ -3970,7 +3973,7 @@ func _build_lens_buttons() -> void:
 		btn.text = str(d[0])
 		btn.icon = PixelTheme.get_hud_icon(str(d[1]))
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.custom_minimum_size = Vector2(52, 40)
+		btn.custom_minimum_size = Vector2(46, 30)
 		btn.add_theme_constant_override("icon_max_width", 15)
 		btn.add_theme_font_override("font", PixelTheme.get_body_font_semi())
 		btn.add_theme_font_size_override("font_size", 14)

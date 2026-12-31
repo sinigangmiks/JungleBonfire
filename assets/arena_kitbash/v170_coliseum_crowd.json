@@ -1,0 +1,162 @@
+{
+  "page_size": [
+    952,
+    140
+  ],
+  "roles": [
+    {
+      "base": "role_0_base",
+      "mask": "role_0_mask",
+      "cw": 38,
+      "ch": 40,
+      "frames": 4
+    },
+    {
+      "base": "role_1_base",
+      "mask": "role_1_mask",
+      "cw": 38,
+      "ch": 40,
+      "frames": 4
+    },
+    {
+      "base": "role_2_base",
+      "mask": "role_2_mask",
+      "cw": 38,
+      "ch": 40,
+      "frames": 4
+    },
+    {
+      "base": "role_3_base",
+      "mask": "role_3_mask",
+      "cw": 38,
+      "ch": 40,
+      "frames": 4
+    },
+    {
+      "base": "role_4_base",
+      "mask": "role_4_mask",
+      "cw": 38,
+      "ch": 40,
+      "frames": 4
+    },
+    {
+      "base": "role_5_base",
+      "mask": "role_5_mask",
+      "cw": 38,
+      "ch": 40,
+      "frames": 4
+    },
+    {
+      "base": "role_6_base",
+      "mask": "role_6_mask",
+      "cw": 38,
+      "ch": 40,
+      "frames": 4
+    },
+    {
+      "base": "role_7_base",
+      "mask": "role_7_mask",
+      "cw": 38,
+      "ch": 40,
+      "frames": 4
+    }
+  ],
+  "entries": {
+    "role_0_base": {
+      "x": 4,
+      "y": 4,
+      "w": 152,
+      "h": 40
+    },
+    "role_0_mask": {
+      "x": 162,
+      "y": 4,
+      "w": 152,
+      "h": 40
+    },
+    "role_1_base": {
+      "x": 320,
+      "y": 4,
+      "w": 152,
+      "h": 40
+    },
+    "role_1_mask": {
+      "x": 478,
+      "y": 4,
+      "w": 152,
+      "h": 40
+    },
+    "role_2_base": {
+      "x": 636,
+      "y": 4,
+      "w": 152,
+      "h": 40
+    },
+    "role_2_mask": {
+      "x": 794,
+      "y": 4,
+      "w": 152,
+      "h": 40
+    },
+    "role_3_base": {
+      "x": 4,
+      "y": 50,
+      "w": 152,
+      "h": 40
+    },
+    "role_3_mask": {
+      "x": 162,
+      "y": 50,
+      "w": 152,
+      "h": 40
+    },
+    "role_4_base": {
+      "x": 320,
+      "y": 50,
+      "w": 152,
+      "h": 40
+    },
+    "role_4_mask": {
+      "x": 478,
+      "y": 50,
+      "w": 152,
+      "h": 40
+    },
+    "role_5_base": {
+      "x": 636,
+      "y": 50,
+      "w": 152,
+      "h": 40
+    },
+    "role_5_mask": {
+      "x": 794,
+      "y": 50,
+      "w": 152,
+      "h": 40
+    },
+    "role_6_base": {
+      "x": 4,
+      "y": 96,
+      "w": 152,
+      "h": 40
+    },
+    "role_6_mask": {
+      "x": 162,
+      "y": 96,
+      "w": 152,
+      "h": 40
+    },
+    "role_7_base": {
+      "x": 320,
+      "y": 96,
+      "w": 152,
+      "h": 40
+    },
+    "role_7_mask": {
+      "x": 478,
+      "y": 96,
+      "w": 152,
+      "h": 40
+    }
+  }
+}

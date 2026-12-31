@@ -2412,7 +2412,7 @@ func _place_landmarks(rng: RandomNumberGenerator) -> void:
 	var lm_margin: int = maxi(8, int(round(12.0 * sc)))
 	var w_margin: int = maxi(10, int(round(16.0 * sc)))
 	var max_wrecks: int = maxi(5, int(round(10.0 * sc)))
-	var max_mermaid: int = maxi(4, int(round(8.0 * sc)))
+	var max_mermaid: int = maxi(2, int(round(3.0 * sc)))
 	var max_boats: int = maxi(6, int(round(12.0 * sc)))
 	var max_reefs: int = maxi(24, int(round(54.0 * sc)))
 	var max_deep_reefs: int = maxi(32, int(round(70.0 * sc)))

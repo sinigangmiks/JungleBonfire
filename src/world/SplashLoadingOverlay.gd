@@ -21,10 +21,10 @@ const WARMUP_HIDDEN_FRAMES: int = 3
 const WARMUP_SMOOTH_FRAMES: int = 2
 const WARMUP_SMOOTH_MAX_DT: float = 0.035
 const WARMUP_MAX_WAIT_SEC: float = 0.55
-const REVEAL_DURATION_SEC: float = 0.22
+const REVEAL_DURATION_SEC: float = 0.24
 const CURTAIN_IN_DURATION_SEC: float = 0.22
-const REVEAL_END_SCALE: float = 1.032
-const EMBER_COUNT: int = 24
+const REVEAL_END_SCALE: float = 1.0
+const EMBER_COUNT: int = 18
 
 const GAMEPLAY_TIPS: Array[String] = [
 	"The Chronicler sharpens the quill as new borders are inked...",
@@ -93,9 +93,10 @@ class _EmberField extends Control:
 		for p: Dictionary in particles:
 			var y_f: float = float(p["y"])
 			var ph: float = float(p["phase"])
-			var x_f: float = clampf(float(p["x"]) + sin(elapsed * 0.8 + ph) * float(p["sway"]), 0.0, 1.0)
-			var fade: float = clampf(sin(clampf(y_f, 0.0, 1.0) * PI), 0.0, 1.0) * (0.45 + 0.30 * sin(elapsed * 2.1 + ph))
-			var col := Color(0.86, 0.69, 0.42, fade * 0.68)
+			# Calm steady diagonal drift with gentle alpha fade (zero jitter wobble!)
+			var x_f: float = fposmod(float(p["x"]) + (1.0 - y_f) * 0.04, 1.0)
+			var fade: float = clampf(sin(clampf(y_f, 0.0, 1.0) * PI), 0.0, 1.0) * 0.62
+			var col := Color(0.90, 0.72, 0.42, fade * 0.54)
 			var r: float = float(p["r"])
 			draw_circle(Vector2(x_f * w, y_f * h), r, col)
 
@@ -106,7 +107,7 @@ var _crest: TextureRect = null
 var _stack: VBoxContainer = null
 var _bar_case: PanelContainer = null
 var _info_row: HBoxContainer = null
-var _fill_bar: ColorRect = null
+var _fill_bar: TextureRect = null
 var _bar_inner: Control = null
 var _status_lbl: Label = null
 var _tip_lbl: Label = null
@@ -205,8 +206,8 @@ func _ready() -> void:
 	stack.anchor_bottom = 1.0
 	stack.offset_left = -310.0
 	stack.offset_right = 310.0
-	stack.offset_top = -278.0
-	stack.offset_bottom = -28.0
+	stack.offset_top = -348.0
+	stack.offset_bottom = -36.0
 	stack.alignment = BoxContainer.ALIGNMENT_END
 	stack.add_theme_constant_override("separation", 10)
 	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -240,14 +241,25 @@ func _ready() -> void:
 	div.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	stack.add_child(div)
 
-	# Beveled 9-slice progress bar casing
+	# Crafted gilded lower reading plate wrapping the loading progress & chronicler lore
+	var plate := PanelContainer.new()
+	plate.add_theme_stylebox_override("panel", UITheme.make_bezel_gold(20.0, 11.0))
+	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(plate)
+
+	var plate_vb := VBoxContainer.new()
+	plate_vb.add_theme_constant_override("separation", 8)
+	plate_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	plate.add_child(plate_vb)
+
+	# Beveled 9-slice progress bar casing with textured gold enamel fill
 	var bar_case := PanelContainer.new()
-	bar_case.custom_minimum_size = Vector2(440, 14)
+	bar_case.custom_minimum_size = Vector2(440, 16)
 	bar_case.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	bar_case.add_theme_stylebox_override("panel", UITheme.make_bar_casing())
 	bar_case.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_bar_case = bar_case
-	stack.add_child(bar_case)
+	plate_vb.add_child(bar_case)
 
 	_bar_inner = Control.new()
 	_bar_inner.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -255,12 +267,14 @@ func _ready() -> void:
 	_bar_inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar_case.add_child(_bar_inner)
 
-	_fill_bar = ColorRect.new()
+	_fill_bar = TextureRect.new()
 	_fill_bar.anchor_left = 0.0
 	_fill_bar.anchor_top = 0.0
 	_fill_bar.anchor_bottom = 1.0
 	_fill_bar.anchor_right = 0.03
-	_fill_bar.color = UITheme.COL_LANTERN_GOLD
+	_fill_bar.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_fill_bar.stretch_mode = TextureRect.STRETCH_SCALE
+	_fill_bar.texture = UITheme.get_slice_tex("fury_fill_gold")
 	_fill_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_bar_inner.add_child(_fill_bar)
 
@@ -269,7 +283,7 @@ func _ready() -> void:
 	info_row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	info_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_info_row = info_row
-	stack.add_child(info_row)
+	plate_vb.add_child(info_row)
 
 	_status_lbl = Label.new()
 	_status_lbl.text = "Awakening the Realm..."
@@ -298,7 +312,7 @@ func _ready() -> void:
 	_tip_lbl.add_theme_font_size_override("font_size", UITheme.FONT_BADGE)
 	_tip_lbl.add_theme_color_override("font_color", UITheme.COL_MUTED_SAND)
 	_tip_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stack.add_child(_tip_lbl)
+	plate_vb.add_child(_tip_lbl)
 
 	_slow_hint_lbl = Label.new()
 	_slow_hint_lbl.text = "This can take a few seconds on first launch"
@@ -308,7 +322,7 @@ func _ready() -> void:
 	_slow_hint_lbl.add_theme_color_override("font_color", Color(0.73, 0.68, 0.57, 0.72))
 	_slow_hint_lbl.modulate.a = 0.0
 	_slow_hint_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stack.add_child(_slow_hint_lbl)
+	plate_vb.add_child(_slow_hint_lbl)
 
 	var ver := Label.new()
 	ver.text = "v" + GameConstants.APP_VERSION
@@ -615,11 +629,9 @@ func _start_reveal_tween() -> void:
 		var bg_sz: Vector2 = _root.size if (_root != null and _root.size.x > 1.0 and _root.size.y > 1.0) else _bg_rect.size
 		if bg_sz.x > 1.0 and bg_sz.y > 1.0:
 			_bg_rect.pivot_offset = bg_sz * 0.5
-	_fade_tw = create_tween().set_parallel(true).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	_fade_tw = create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
 	_fade_tw.tween_property(_root, "modulate:a", 0.0, REVEAL_DURATION_SEC)
-	if _bg_rect != null:
-		_fade_tw.tween_property(_bg_rect, "scale", Vector2(REVEAL_END_SCALE, REVEAL_END_SCALE), REVEAL_DURATION_SEC)
-	_fade_tw.chain().tween_callback(func() -> void:
+	_fade_tw.tween_callback(func() -> void:
 		_fade_tw = null
 		_revealing = false
 		if _bg_rect != null:
@@ -638,13 +650,12 @@ func _process(delta: float) -> void:
 		return
 	var dt: float = minf(delta, 0.05)
 	_elapsed += dt
-	# Subtle slow breathing drift on splash art & rotating brass crest
-	if _bg_rect != null and not _revealing and _root != null:
-		_bg_rect.pivot_offset = _root.size * 0.5
-		var s: float = 1.0 + 0.018 * (0.5 - 0.5 * cos(_elapsed * 0.35))
-		_bg_rect.scale = Vector2(s, s)
+	# Serene steady painted backdrop & royal crest (zero scale wobble or rotation!)
+	if _bg_rect != null:
+		_bg_rect.scale = Vector2.ONE
 	if _crest != null:
-		_crest.rotation = _elapsed * 0.14
+		_crest.rotation = 0.0
+		_crest.modulate.a = 0.88 + 0.12 * (0.5 + 0.5 * sin(_elapsed * 1.4))
 	if _embers != null:
 		_embers.step(dt)
 	if _slow_hint_lbl != null and _elapsed >= SLOW_HINT_DELAY:

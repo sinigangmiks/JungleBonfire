@@ -14,7 +14,7 @@ const ARENA_VP_W: int = 640
 const ARENA_VP_H: int = 360
 
 # Walkable sand pit geometry (strictly BELOW the low front stone retaining wall!)
-const ARENA_WALL_BASE_Y: float = 186.0
+const ARENA_WALL_BASE_Y: float = 204.0
 const ARENA_OVAL_CX: float = 320.0
 const ARENA_OVAL_CY: float = 266.0
 const ARENA_OVAL_RX: float = 248.0
@@ -66,6 +66,10 @@ const STANCE_RING_R: Dictionary = {
 	"sun_flagellant": 16.0, "clockwork_arbalester": 9.0, "thorn_dryad": 11.8, "stag_lancer": 16.8,
 	"mirror_duelist": 15.1, "lantern_chronomancer": 14.5, "steam_bastion": 23.5, "rune_sapper": 9.0,
 	"spore_alchemist": 15.2, "carrion_matriarch": 18.5, "dune_dervish": 11.8, "frost_tusk_titan": 18.5,
+	# v16.4.0 Genuine Multi-Frame Fighters (12)
+	"vamp_count": 11.0, "vamp_reaver": 13.0, "vamp_lord": 19.5, "orc_grunt": 15.0,
+	"orc_berserker": 16.0, "orc_warlord": 21.0, "frost_slime": 13.5, "magma_slime": 14.0,
+	"frost_jarl": 20.5, "crimson_duelist": 9.5, "war_lion": 22.0, "plague_rat": 14.0,
 }
 
 # Median per-clip vertical foot-anchor offsets (px relative to idle frame 0 foot_y) to prevent float/sink drift
@@ -136,6 +140,19 @@ const FIGHTER_TRUE_BOUNDS: Dictionary = {
 	"carrion_matriarch":    [59.0, 85.0, 66.0, 69.0, 0.0, false, "large"],
 	"dune_dervish":         [48.0, 74.0, 47.8, 56.0, 0.0, false, "medium"],
 	"frost_tusk_titan":     [66.5, 94.0, 80.4, 80.0, 0.0, false, "colossus"],
+	# v16.4.0 Genuine Multi-Frame Fighters (12 — exact measured idle bounds from v164_fighters_0.png)
+	"vamp_count":           [39.0, 66.0, 32.0, 48.0, 0.0, false, "medium"],
+	"vamp_reaver":          [40.5, 66.0, 35.0, 52.0, 0.0, false, "medium"],
+	"vamp_lord":            [43.5, 70.0, 55.0, 53.0, 0.0, true,  "large"],
+	"orc_grunt":            [48.0, 70.0, 36.0, 53.0, 0.0, false, "medium"],
+	"orc_berserker":        [49.0, 74.0, 42.0, 60.0, 0.0, false, "large"],
+	"orc_warlord":          [48.0, 74.0, 52.0, 70.0, 0.0, false, "colossus"],
+	"frost_slime":          [29.5, 54.0, 33.0, 35.0, 0.0, true,  "swarm"],
+	"magma_slime":          [29.5, 54.0, 33.0, 41.0, 0.0, true,  "swarm"],
+	"frost_jarl":           [56.0, 90.0, 62.0, 75.0, 0.0, false, "colossus"],
+	"crimson_duelist":      [42.5, 70.0, 25.0, 51.0, 0.0, false, "medium"],
+	"war_lion":             [47.5, 66.0, 63.0, 40.0, 0.0, false, "medium"],
+	"plague_rat":           [41.5, 50.0, 53.0, 27.0, 0.0, false, "swarm"],
 }
 
 # ------------------------------------------------------------------------------
@@ -153,16 +170,20 @@ const BRAZIER_H_RATIO: float = 0.56           # ~26px pier/corner braziers
 # ------------------------------------------------------------------------------
 const WORLD_BASE_RATIOS: Dictionary = {
 	"tile_px": 8.0,
-	"npc_h_px": 14.0,
-	"tree_h_px": 34.0,
-	"house_h_px": 36.0,
-	"dock_w_px": 80.0,
-	"dock_h_px": 80.0,
-	"shipwreck_w_px": 128.0,   # Matches current assets/ocean/shipwreck.png (128x56)
-	"shipwreck_h_px": 56.0,
-	"ship_merchant_w_px": 96.0,
-	"ship_warship_w_px": 136.0, # Exceeds shipwreck silhouette for clear naval hierarchy
-	"ship_pirate_w_px": 112.0,
+	"npc_h_px": 17.0,
+	"decor_tiny_h_px": 12.0,
+	"decor_med_h_px": 18.0,
+	"rock_h_px": 20.0,
+	"tree_h_px": 38.0,
+	"great_tree_h_px": 54.0,
+	"house_h_px": 46.0,
+	"keep_h_px": 68.0,
+	"dock_w_px": 64.0,
+	"dock_h_px": 64.0,
+	"shipwreck_h_px": 28.0,
+	"ship_merchant_w_px": 30.0,
+	"ship_pirate_w_px": 36.0,
+	"ship_warship_w_px": 44.0,
 	"cliff_relief_px": 24.0,
 	"mountain_peak_h_px": 64.0,
 }
@@ -195,6 +216,7 @@ static func get_fighter_render_spec(fid: String) -> Dictionary:
 	var ratio: float = rendered_h / MEDIUM_REF_H
 	var crystal_gap: float = CRYSTAL_GAP_BASE + (1.5 if tier_id == "colossus" else (0.0 if tier_id == "medium" else (-1.0 if tier_id == "swarm" else 0.5)))
 	var crystal_r: float = float(tspec["crystal_r"])
+	var gr_r: float = float(STANCE_RING_R.get(fid, clampf(rendered_w * 0.34, 10.0, 17.5)))
 	return {
 		"fighter_id": fid,
 		"tier_id": tier_id,
@@ -212,11 +234,12 @@ static func get_fighter_render_spec(fid: String) -> Dictionary:
 		"rendered_w": rendered_w,
 		"ratio": ratio,
 		"hurtbox_r": maxf(10.0, rendered_h * 0.34),
-		"body_r": maxf(9.0, clampf(rendered_w * 0.36, 9.0, 28.0)),
-		"ground_ring_r": float(STANCE_RING_R.get(fid, clampf(rendered_w * 0.34, 10.0, 17.5))),
+		# Derive body collision & contact shadow from foot stance ring (never weapon/wing overhang!)
+		"body_r": clampf(gr_r * 0.92, 9.0, 24.0),
+		"ground_ring_r": gr_r,
 		"weapon_reach": maxf(36.0, rendered_h * 1.15),
-		"shadow_rx": clampf(rendered_w * 0.42, 9.0, 30.0),
-		"shadow_ry": clampf(rendered_w * 0.16, 4.0, 11.0),
+		"shadow_rx": clampf(gr_r * 1.05, 9.0, 26.0),
+		"shadow_ry": clampf(gr_r * 0.40, 4.0, 10.5),
 		"mass": clampf(ratio * ratio, 0.45, 2.40),
 		"poise": clampf((ratio - 0.55) * 0.80, 0.05, 0.72),
 		"crystal_gap": crystal_gap,
@@ -246,14 +269,18 @@ const FIGHTER_FRAME_H: Dictionary = {
 	"sun_flagellant": 76.0, "clockwork_arbalester": 68.0, "thorn_dryad": 76.0, "stag_lancer": 88.0,
 	"mirror_duelist": 76.0, "lantern_chronomancer": 68.0, "steam_bastion": 96.0, "rune_sapper": 56.0,
 	"spore_alchemist": 76.0, "carrion_matriarch": 88.0, "dune_dervish": 76.0, "frost_tusk_titan": 96.0,
+	# v16.4.0 Genuine Multi-Frame Fighters (12)
+	"vamp_count": 68.0, "vamp_reaver": 68.0, "vamp_lord": 72.0, "orc_grunt": 72.0,
+	"orc_berserker": 76.0, "orc_warlord": 76.0, "frost_slime": 56.0, "magma_slime": 56.0,
+	"frost_jarl": 92.0, "crimson_duelist": 72.0, "war_lion": 68.0, "plague_rat": 52.0,
 }
 
 const WORLD_ARENA_TIER_H: Dictionary = {
-	"swarm": 20.0,
-	"small": 24.0,
-	"medium": 28.0,
-	"large": 34.0,
-	"colossus": 40.0,
+	"swarm": 16.0,
+	"small": 19.0,
+	"medium": 22.0,
+	"large": 27.0,
+	"colossus": 32.0,
 }
 
 

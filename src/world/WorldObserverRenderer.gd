@@ -334,8 +334,8 @@ var _city_label_pool: Array[Label] = []
 var _last_lbl_text: Array[String] = []
 var _last_lbl_col: Array[Color] = []
 var _last_lbl_cap: PackedByteArray = PackedByteArray()
-var _cap_ribbon_sb: StyleBoxFlat = null
-var _town_ribbon_sb: StyleBoxFlat = null
+var _cap_ribbon_sb: StyleBox = null
+var _town_ribbon_sb: StyleBox = null
 var _display_font: Font = null
 var _display_font_bold: Font = null
 var _body_font: Font = null
@@ -454,25 +454,8 @@ func _init_label_styles() -> void:
 	_display_font_bold = PixelTheme.get_display_font_bold()
 	_body_font = PixelTheme.get_body_font()
 
-	_cap_ribbon_sb = StyleBoxFlat.new()
-	_cap_ribbon_sb.bg_color = Color(0.082, 0.068, 0.058, 0.88)
-	_cap_ribbon_sb.border_color = Color(0.84, 0.66, 0.30, 0.94)
-	_cap_ribbon_sb.set_border_width_all(1)
-	_cap_ribbon_sb.set_corner_radius_all(4)
-	_cap_ribbon_sb.content_margin_left = 8.0
-	_cap_ribbon_sb.content_margin_right = 8.0
-	_cap_ribbon_sb.content_margin_top = 2.0
-	_cap_ribbon_sb.content_margin_bottom = 2.0
-
-	_town_ribbon_sb = StyleBoxFlat.new()
-	_town_ribbon_sb.bg_color = Color(0.082, 0.068, 0.058, 0.78)
-	_town_ribbon_sb.border_color = Color(0.72, 0.56, 0.30, 0.74)
-	_town_ribbon_sb.set_border_width_all(1)
-	_town_ribbon_sb.set_corner_radius_all(3)
-	_town_ribbon_sb.content_margin_left = 6.0
-	_town_ribbon_sb.content_margin_right = 6.0
-	_town_ribbon_sb.content_margin_top = 1.0
-	_town_ribbon_sb.content_margin_bottom = 1.0
+	_cap_ribbon_sb = UITheme.make_bezel_gold(8.0, 2.0)
+	_town_ribbon_sb = UITheme.make_compact_panel(6.0, 2.0)
 
 
 func _build_layers() -> void:
@@ -1921,7 +1904,10 @@ func _bake_ship_textures() -> void:
 		_ship_hull_tex[r_id] = htex
 		_ship_sail_tex[r_id] = pair["sail"]
 		if htex != null:
-			_ship_tex_dims[r_id] = Vector2(float(htex.get_width()), float(htex.get_height()))
+			var tgt_w: float = float(GameProportions.WORLD_BASE_RATIOS["ship_warship_w_px"]) if r_id == "warship" else (float(GameProportions.WORLD_BASE_RATIOS["ship_pirate_w_px"]) if r_id == "pirate" else float(GameProportions.WORLD_BASE_RATIOS["ship_merchant_w_px"]))
+			var hw: float = maxf(float(htex.get_width()), 1.0)
+			var hh: float = maxf(float(htex.get_height()), 1.0)
+			_ship_tex_dims[r_id] = Vector2(tgt_w, tgt_w * (hh / hw))
 
 
 func get_last_shake_offset() -> Vector2:
@@ -4463,10 +4449,10 @@ func _update_bridges(vp: Rect2) -> void:
 		var span_px: float = (span_tiles + 0.55) * tile_px
 		var sc: Vector2
 		if dir == "h":
-			var target_h: float = clampf(span_px * (th / tw), 22.0, 46.0)
+			var target_h: float = clampf(span_px * (th / tw), 14.0, minf(span_px * 0.95, 28.0))
 			sc = Vector2(span_px / tw, target_h / th)
 		else:
-			var target_w: float = clampf(span_px * (tw / th), 22.0, 44.0)
+			var target_w: float = clampf(span_px * (tw / th), 14.0, minf(span_px * 0.95, 28.0))
 			sc = Vector2(target_w / tw, span_px / th)
 		_apply_sp(_bridge_pool[idx], tex, center_wp, sc, Vector2.ZERO)
 		idx += 1
@@ -4543,7 +4529,10 @@ func _rebuild_landmark_spec_cache() -> void:
 			target_px = 62.0
 			glow_kind = "amber"; glow_off_y = -16.0; glow_diam = 108.0; glow_base = 0.34; glow_amp = 0.10; glow_freq = 2.2; glow_min_dusk = 0.62
 			parallax_h = 12.0
-		elif kind == "shipwreck" or kind == "mermaid_house" or kind == "dragon_bones" or kind == "mega_tree":
+		elif kind == "shipwreck":
+			target_px = float(GameProportions.WORLD_BASE_RATIOS["shipwreck_h_px"])
+			has_shadow = false
+		elif kind == "mermaid_house" or kind == "dragon_bones" or kind == "mega_tree":
 			target_px = 48.0
 			has_shadow = (kind == "mega_tree" or kind == "mermaid_house")
 			if kind == "mega_tree":
@@ -4781,7 +4770,7 @@ func _update_buildings_and_smoke(vp: Rect2, z: float, sh_idx: int) -> int:
 				tex = _atlas.get_building_tex(spr_name)
 			if tex == null:
 				continue
-			var target_px: float = 64.0 if is_c else 48.0
+			var target_px: float = float(GameProportions.WORLD_BASE_RATIOS["keep_h_px"]) if is_c else float(GameProportions.WORLD_BASE_RATIOS["house_h_px"])
 			var tw: float = maxf(float(tex.get_width()), 1.0)
 			var th: float = maxf(float(tex.get_height()), 1.0)
 			var sc_f: float = target_px / tw
@@ -4950,8 +4939,13 @@ func _update_props(vp: Rect2, z: float) -> void:
 				var th: float = maxf(float(tex.get_height()), 1.0)
 				var h_var: float = 0.88 + float((tx * 31 + ty * 17) & 7) * 0.04
 				var is_great_tree: bool = (pid >= 55 and pid <= 57) or (pid == 72 or pid == 73)
-				var base_h: float = 22.0 if pid >= 100 else (60.0 if (pid >= 55 and pid <= 57) else (52.0 if (pid == 72 or pid == 73) else (28.0 if pid == 74 else 48.0)))
-				var sc_f: float = clampf((base_h * h_var) / th, 0.24, 1.35)
+				var base_h: float = float(GameProportions.WORLD_BASE_RATIOS["rock_h_px"]) if pid >= 100 else (
+					float(GameProportions.WORLD_BASE_RATIOS["great_tree_h_px"]) if (pid >= 55 and pid <= 57) else (
+					48.0 if (pid == 72 or pid == 73) else (
+					24.0 if pid == 74 else (
+					float(GameProportions.WORLD_BASE_RATIOS["decor_tiny_h_px"]) if (pid in [77, 78, 79, 80, 81, 82, 85, 86, 90, 91, 95, 97]) else (
+					float(GameProportions.WORLD_BASE_RATIOS["decor_med_h_px"]) if (pid >= 77 and pid <= 99) else float(GameProportions.WORLD_BASE_RATIOS["tree_h_px"]))))))
+				var sc_f: float = clampf((base_h * h_var) / th, 0.18, 1.35)
 				var p_wp: Vector2 = w_ref.tile_to_world(tx, ty)
 				var draw_p: Vector2 = p_wp + Vector2(0.0, _tile_elev_lift(p_wp))
 				if is_great_tree:
@@ -5174,7 +5168,7 @@ func _update_tree_accents(vp: Rect2, z: float, delta: float) -> void:
 			if tex == null:
 				continue
 			var th: float = maxf(float(tex.get_height()), 1.0)
-			sc_f = clampf(30.0 / th, 0.72, 1.35)
+			sc_f = clampf(34.0 / th, 0.72, 1.35)
 			off_y = -th * 0.36
 		if tex == null:
 			continue
@@ -5328,7 +5322,7 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int, gl_idx: int)
 					var clip_foot_off: float = GameProportions.get_clip_foot_offset(afid, clip_name)
 					sc_f = float(wspec["scale"]) * sc_mult
 					if z < AGENT_SPRITE_ZOOM and (is_hero or is_sel or is_king or is_boss):
-						sc_f *= 1.35
+						sc_f *= 1.18
 					off = Vector2(0.0, float(wspec["foot_offset_y"]) - clip_foot_off)
 					flp = facing.x < -0.1
 					use_arena_shadow = true
@@ -5338,6 +5332,20 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int, gl_idx: int)
 						_visible_king_crown_pos.append(epos + Vector2(0.0, -(float(wspec["target_h"]) * sc_mult + 6.0)))
 					if state == "attack":
 						draw_pos = epos + facing.normalized() * 3.0
+
+			if tex == null and (role == "citizen" or role == "builder"):
+				var npc_skin: String = str(a.get("npc_skin", ""))
+				if not npc_skin.is_empty():
+					var npc_tex: Texture2D = _atlas.get_world_npc_frame(npc_skin, state == "walk", _anim_time, aid)
+					if npc_tex != null:
+						tex = npc_tex
+						var n_th: float = maxf(float(npc_tex.get_height()), 1.0)
+						var n_tgt_h: float = float(GameProportions.WORLD_BASE_RATIOS["npc_h_px"]) * sc_mult
+						if z < AGENT_SPRITE_ZOOM and is_sel:
+							n_tgt_h *= 1.18
+						sc_f = clampf(n_tgt_h / n_th, 0.35, 1.35)
+						off = Vector2(0.0, -n_th * 0.44)
+						flp = facing.x < -0.1
 
 			if tex == null:
 				tex = _resolve_agent_tex(sp_id, state, facing, aid, a)
@@ -5391,7 +5399,7 @@ func _update_agents(vp: Rect2, alpha: float, z: float, sh_idx: int, gl_idx: int)
 						target_h = 18.0
 					target_h *= sc_mult
 					if z < AGENT_SPRITE_ZOOM and (is_hero or is_sel or is_king or is_boss):
-						target_h *= 1.35
+						target_h *= 1.18
 					sc_f = clampf(target_h / th, 0.25, 1.72)
 					off = Vector2(0.0, off_y)
 					flp = (not _is_4dir_sheet(sp_id)) and facing.x < -0.1

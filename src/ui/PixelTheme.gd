@@ -304,46 +304,37 @@ static func build_atlas_theme() -> Theme:
 
 
 static func make_glass_panel(
-	radius: int = 8,
+	_radius: int = 8,
 	bg: Color = COL_GLASS,
 	border: Color = COL_BORDER_GLASS,
-	shadow_size: int = 8,
+	_shadow_size: int = 8,
 	pad_x: float = 10.0,
 	pad_y: float = 8.0
-) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.border_color = border
-	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(radius)
-	if shadow_size > 0:
-		sb.shadow_color = COL_SHADOW
-		sb.shadow_size = shadow_size
-		sb.shadow_offset = Vector2(0, 3)
-	sb.content_margin_left = pad_x
-	sb.content_margin_right = pad_x
-	sb.content_margin_top = pad_y
-	sb.content_margin_bottom = pad_y
-	return sb
+) -> StyleBox:
+	# Always route to textured v164_royal_ui.png slices (zero flat solid-color panels!)
+	if bg.r > bg.g * 1.6 and bg.r > 0.16:
+		return UITheme.make_slice_box("btn_crimson_normal", pad_x, pad_y)
+	if border.r > 0.80 and border.g > 0.65 and border.b < 0.48:
+		return UITheme.make_bezel_gold(pad_x, pad_y)
+	if bg.a < 0.82:
+		return UITheme.make_hud_glass(pad_x, pad_y)
+	var tint: Color = Color.WHITE.lerp(border, 0.16)
+	tint.a = 1.0
+	return UITheme.make_slice_box("inset_card", pad_x, pad_y, tint)
 
 
 static func make_flat_btn(
 	bg: Color,
-	border: Color,
-	radius: int = 6,
+	_border: Color,
+	_radius: int = 6,
 	pad_x: float = 10.0,
 	pad_y: float = 6.0
-) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.border_color = border
-	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(radius)
-	sb.content_margin_left = pad_x
-	sb.content_margin_right = pad_x
-	sb.content_margin_top = pad_y
-	sb.content_margin_bottom = pad_y
-	return sb
+) -> StyleBox:
+	if bg.r > bg.g * 1.6 and bg.r > 0.18:
+		return UITheme.make_destructive_btn(pad_x, pad_y)
+	if bg.r > 0.55 and bg.g > 0.45 and bg.b < 0.35:
+		return UITheme.make_primary_btn(pad_x, pad_y)
+	return UITheme.make_secondary_btn(pad_x, pad_y)
 
 
 static func make_pill_box(_bg: Color = COL_GLASS, _border: Color = COL_BORDER_GLASS) -> StyleBox:
@@ -388,7 +379,7 @@ static func make_ghost_btn_box() -> StyleBox:
 	return UITheme.make_secondary_btn(12.0, 6.0)
 
 
-static func make_bar_fill(col: Color) -> StyleBoxFlat:
+static func make_bar_fill(col: Color) -> StyleBox:
 	return UITheme.make_bar_fill(col)
 
 

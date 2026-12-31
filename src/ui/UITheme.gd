@@ -1,13 +1,13 @@
 class_name UITheme
 extends RefCounted
 
-## Living Realms v16.1.0 — Unified Royal Obsidian & Burnished Gold Theme.
+## Living Realms v16.4.0 — Unified Royal Obsidian & Burnished Gold Theme.
 ## Single cached Theme shared by UITheme.build_shared_theme() and PixelTheme.build_atlas_theme()
-## so WorldSimMain, ColiseumModal, UpdateModal, and DebugHUD share identical specular 9-slice/3-slice
-## frames, colors, icon sizing, and typography with zero per-frame allocations.
+## backed by assets/ui/v164_royal_ui.png (45 textured 9-slice/3-slice assets: frames, cards,
+## portrait bezels, god slots, scrollbars, metallic bar casings & shaded enamel fills).
 
-const ATLAS_PNG_PATH: String = "res://assets/ui/v161_cinematic_ui.png"
-const ATLAS_JSON_PATH: String = "res://assets/ui/v161_cinematic_ui.json"
+const ATLAS_PNG_PATH: String = "res://assets/ui/v164_royal_ui.png"
+const ATLAS_JSON_PATH: String = "res://assets/ui/v164_royal_ui.json"
 const PATH_FONT_DISPLAY: String = "res://assets/fonts/display_bold.ttf"
 const PATH_FONT_COMBAT: String = "res://assets/fonts/pixel_combat.ttf"
 
@@ -263,49 +263,87 @@ static func make_ribbon_header(px: float = 20.0, py: float = 5.0) -> StyleBox:
 
 
 static func make_bar_casing() -> StyleBox:
-	return make_slice_box("bar_casing", 3.0, 3.0)
+	return make_slice_box("bar_casing", 4.0, 3.0)
 
 
-static func make_bar_fill(col: Color) -> StyleBoxFlat:
+static func make_fury_casing() -> StyleBox:
+	if has_slice("fury_casing"):
+		return make_slice_box("fury_casing", 4.0, 3.0)
+	return make_bar_casing()
+
+
+static func make_portrait_frame(is_gold: bool = false, pad: float = 5.0) -> StyleBox:
+	var sk: String = "portrait_frame_gold" if is_gold else "portrait_frame"
+	if has_slice(sk):
+		return make_slice_box(sk, pad, pad)
+	return make_card_box(pad)
+
+
+static func make_god_slot(state: String = "normal", px: float = 6.0, py: float = 5.0) -> StyleBox:
+	var sk: String = "god_slot_normal"
+	match state:
+		"armed":
+			sk = "god_slot_armed"
+		"cooldown":
+			sk = "god_slot_cooldown"
+	if has_slice(sk):
+		return make_slice_box(sk, px, py)
+	return make_secondary_btn(px, py)
+
+
+static func make_bezel_gold(px: float = 10.0, py: float = 6.0) -> StyleBox:
+	if has_slice("hud_bezel_gold"):
+		return make_slice_box("hud_bezel_gold", px, py)
+	return make_hud_strip(px, py)
+
+
+static func make_card_selected(pad: float = CARD_PAD) -> StyleBox:
+	if has_slice("inset_card_selected"):
+		return make_slice_box("inset_card_selected", pad, pad)
+	return make_card_box(pad)
+
+
+static func make_parchment_card(px: float = 12.0, py: float = 8.0) -> StyleBox:
+	if has_slice("parchment_card"):
+		return make_slice_box("parchment_card", px, py)
+	return make_card_box(px)
+
+
+static func make_bar_fill_tex(slice_key: String, modulate: Color = Color.WHITE) -> StyleBox:
+	if has_slice(slice_key):
+		return make_slice_box(slice_key, 0.0, 0.0, modulate)
+	return _make_flat(COL_GOLD_PRIMARY.lerp(modulate, 0.5), COL_BRASS_BORDER, 0, 2, 0.0, 0.0)
+
+
+static func make_bar_fill(col: Color) -> StyleBox:
 	return make_bar_fill_glossy(col)
 
 
-static func make_bar_fill_glossy(col: Color) -> StyleBoxFlat:
-	var sf := StyleBoxFlat.new()
-	sf.bg_color = col
-	sf.border_width_top = 2
-	sf.border_width_bottom = 2
-	sf.border_width_left = 0
-	sf.border_width_right = 0
-	sf.border_color = col.lightened(0.32)
-	sf.set_corner_radius_all(2)
-	sf.shadow_color = Color(0.0, 0.0, 0.0, 0.0)
-	return sf
+static func make_bar_fill_glossy(col: Color) -> StyleBox:
+	# Map semantic bar colors onto shaded metallic enamel fills in v164_royal_ui.png
+	if col.r > 0.72 and col.g < 0.45:
+		return make_bar_fill_tex("hp_fill_crimson", Color.WHITE)
+	if col.r > 0.85 and col.g > 0.78 and col.b > 0.35:
+		return make_bar_fill_tex("fury_fill_blazing", Color.WHITE)
+	if col.r > 0.78 and col.g > 0.55 and col.b < 0.40:
+		return make_bar_fill_tex("fury_fill_gold", Color.WHITE)
+	if col.g > 0.52 and col.r < 0.48:
+		return make_bar_fill_tex("hp_fill_emerald", Color.WHITE)
+	if col.r > 0.70 and col.g > 0.50:
+		return make_bar_fill_tex("hp_fill_amber", Color.WHITE)
+	return make_bar_fill_tex("trail_fill_cream", col)
 
 
 static func make_pill_badge(px: float = 8.0, py: float = 3.0) -> StyleBox:
-	return make_slice_box("inset_card", px, py)
+	return make_slice_box("panel_compact", px, py)
 
 
-static func make_accent_card(accent_color: Color, px: float = 10.0, py: float = 6.0) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = COL_CARD_BG
-	sb.border_width_left = 4
-	sb.border_width_top = 1
-	sb.border_width_right = 1
-	sb.border_width_bottom = 1
-	var bl: Color = accent_color
-	bl.a = 0.96
-	sb.border_color = bl
-	sb.set_corner_radius_all(6)
-	sb.shadow_color = Color(0.03, 0.03, 0.02, 0.50)
-	sb.shadow_size = 4
-	sb.shadow_offset = Vector2(0, 2)
-	sb.content_margin_left = px
-	sb.content_margin_right = px
-	sb.content_margin_top = py
-	sb.content_margin_bottom = py
-	return sb
+static func make_accent_card(accent_color: Color, px: float = 10.0, py: float = 6.0) -> StyleBox:
+	var tint: Color = Color.WHITE.lerp(accent_color, 0.14)
+	tint.a = 1.0
+	if has_slice("inset_card"):
+		return make_slice_box("inset_card", px, py, tint)
+	return make_card_box(px)
 
 
 static func make_primary_btn(px: float = 14.0, py: float = 6.0) -> StyleBox:
@@ -448,7 +486,7 @@ static func build_shared_theme() -> Theme:
 	var btn_h: StyleBox = make_secondary_hover()
 	var btn_p: StyleBox = make_secondary_pressed()
 	var btn_d: StyleBox = make_disabled_btn()
-	var btn_f: StyleBoxFlat = _make_flat(Color(0, 0, 0, 0), COL_GOLD_PRIMARY, 2, 4, 12.0, 6.0)
+	var btn_f: StyleBox = make_bezel_gold(12.0, 6.0) if has_slice("hud_bezel_gold") else _make_flat(Color(0, 0, 0, 0), COL_GOLD_PRIMARY, 2, 4, 12.0, 6.0)
 
 	t.set_font("font", "Button", ui_b)
 	t.set_font_size("font_size", "Button", FONT_BUTTON)
@@ -498,34 +536,19 @@ static func build_shared_theme() -> Theme:
 	t.set_color("font_hovered_color", "TabContainer", COL_GOLD_TEXT)
 	t.set_constant("side_margin", "TabContainer", 6)
 
-	# Slim warm-brass ScrollBars
-	var sc_track := StyleBoxFlat.new()
-	sc_track.bg_color = Color(0.06, 0.07, 0.04, 0.72)
-	sc_track.set_corner_radius_all(3)
-	sc_track.content_margin_left = 3.0
-	sc_track.content_margin_right = 3.0
-	sc_track.content_margin_top = 2.0
-	sc_track.content_margin_bottom = 2.0
-	var sc_grab := StyleBoxFlat.new()
-	sc_grab.bg_color = Color(0.690, 0.557, 0.384, 0.88)
-	sc_grab.border_color = Color(0.776, 0.643, 0.463, 0.50)
-	sc_grab.set_border_width_all(1)
-	sc_grab.set_corner_radius_all(3)
-	var sc_grab_h := StyleBoxFlat.new()
-	sc_grab_h.bg_color = COL_GOLD_PRIMARY
-	sc_grab_h.set_corner_radius_all(3)
+	# Textured brass ScrollBars (v164_royal_ui.png)
+	var sc_track: StyleBox = make_slice_box("scroll_track", 2.0, 2.0) if has_slice("scroll_track") else _make_flat(Color(0.06, 0.07, 0.04, 0.72), COL_BRASS_SUBTLE, 1, 3, 2.0, 2.0)
+	var sc_grab: StyleBox = make_slice_box("scroll_grabber", 2.0, 2.0) if has_slice("scroll_grabber") else _make_flat(COL_WARM_BRASS, COL_LANTERN_GOLD, 1, 3, 2.0, 2.0)
+	var sc_grab_h: StyleBox = make_slice_box("scroll_grabber_hover", 2.0, 2.0) if has_slice("scroll_grabber_hover") else _make_flat(COL_GOLD_PRIMARY, COL_GOLD_HOVER, 1, 3, 2.0, 2.0)
 	for sb_cls: String in ["VScrollBar", "HScrollBar"]:
 		t.set_stylebox("scroll", sb_cls, sc_track)
 		t.set_stylebox("grabber", sb_cls, sc_grab)
 		t.set_stylebox("grabber_highlight", sb_cls, sc_grab_h)
 		t.set_stylebox("grabber_pressed", sb_cls, sc_grab_h)
 
-	# Framed metallic ProgressBar casing
+	# Framed metallic ProgressBar casing & textured gold fill
 	t.set_stylebox("background", "ProgressBar", make_bar_casing())
-	var bar_fill := StyleBoxFlat.new()
-	bar_fill.bg_color = COL_GOLD_PRIMARY
-	bar_fill.set_corner_radius_all(2)
-	t.set_stylebox("fill", "ProgressBar", bar_fill)
+	t.set_stylebox("fill", "ProgressBar", make_bar_fill_tex("fury_fill_gold"))
 
 	# LineEdit (recessed stone inset)
 	var le_n: StyleBox = make_slice_box("inset_card", 10.0, 6.0)

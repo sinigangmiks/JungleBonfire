@@ -1,6 +1,6 @@
 extends SceneTree
 
-## Living Realms v16.3.0 — Headless Smoke Test.
+## Living Realms v16.4.0 — Headless Smoke Test.
 ## Validates version constants, export_presets.cfg & project.godot guardrails, curated
 ## assets/fonts & assets/audio manifests, AudioSystem lifecycle/cooldowns/throttling,
 ## rectangular 2:1 WorldGen Compact/Standard/Grand presets, RealmWorldSim step_budgeted()
@@ -1021,7 +1021,7 @@ func _verify_standalone_splash() -> void:
 
 
 func _run_all() -> void:
-	print("=== Living Realms v16.3.0 Headless Smoke Test ===")
+	print("=== Living Realms v16.4.0 Headless Smoke Test ===")
 
 	# 1. Version & save schema constants
 	var app_ver_var: Variant = _read_script_const("res://src/autoload/GameConstants.gd", "GameConstants", "APP_VERSION")
@@ -1030,8 +1030,8 @@ func _run_all() -> void:
 	var app_ver: String = str(app_ver_var) if app_ver_var != null else ""
 	var app_code: int = int(app_code_var) if app_code_var != null else -1
 	var save_schema: int = int(schema_var) if schema_var != null else -1
-	_check(app_ver == "16.3.0", "GameConstants.APP_VERSION == 16.3.0", "got '%s'" % app_ver)
-	_check(app_code == 160300, "GameConstants.APP_VERSION_CODE == 160300", "got %d" % app_code)
+	_check(app_ver == "16.4.0", "GameConstants.APP_VERSION == 16.4.0", "got '%s'" % app_ver)
+	_check(app_code == 160400, "GameConstants.APP_VERSION_CODE == 160400", "got %d" % app_code)
 	_check(save_schema == 7, "SaveManager.SAVE_SCHEMA_VERSION == 7", "got %d" % save_schema)
 
 	# 1b. v15.2.0 Fonts, Audio assets & AudioSystem lifecycle
@@ -1462,7 +1462,7 @@ func _run_all() -> void:
 	var pg_text: String = pg_file.get_as_text() if pg_file != null else ""
 	if pg_file != null:
 		pg_file.close()
-	_check(pg_text.contains('config/version="16.3.0"'), 'project.godot preserves config/version="16.3.0"')
+	_check(pg_text.contains('config/version="16.4.0"'), 'project.godot preserves config/version="16.4.0"')
 	_check(not pg_text.contains("addons/godot_antigravity_mcp"), "project.godot omits untracked addons/godot_antigravity_mcp entries")
 	_check(pg_text.contains("boot_splash/stretch_mode=4"), "project.godot preserves boot_splash/stretch_mode=4")
 	_check(not pg_text.contains("boot_splash/fullsize"), "project.godot omits boot_splash/fullsize")
@@ -1476,8 +1476,8 @@ func _run_all() -> void:
 	var ep_text: String = ep_file.get_as_text() if ep_file != null else ""
 	if ep_file != null:
 		ep_file.close()
-	_check(ep_text.contains('version/name="16.3.0"'), 'export_presets.cfg has version/name="16.3.0"')
-	_check(ep_text.contains("version/code=160300"), "export_presets.cfg has version/code=160300")
+	_check(ep_text.contains('version/name="16.4.0"'), 'export_presets.cfg has version/name="16.4.0"')
+	_check(ep_text.contains("version/code=160400"), "export_presets.cfg has version/code=160400")
 	_check(ep_text.contains('exclude_filter="addons/*'), 'export_presets.cfg exclude_filter includes "addons/*"')
 	_check(ep_text.contains('include_filter="*.json"'), 'export_presets.cfg has include_filter="*.json"')
 
@@ -2217,7 +2217,7 @@ func _verify_v1560(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 func _verify_v1570(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	# 1. Master Proportion Contract: EVERY spawnable fighter renders inside tier band & crystal sits cleanly above head
 	var all_fids: Array[String] = GameProportions.get_all_fighter_ids()
-	_check(all_fids.size() == 44, "v16.3.0 GameProportions tracks all 44 spawnable fighters", "count=%d" % all_fids.size())
+	_check(all_fids.size() == 56, "v16.4.0 GameProportions tracks all 56 spawnable fighters", "count=%d" % all_fids.size())
 	var bad_h: int = 0
 	var bad_cry: int = 0
 	print("V157_FIGHTER_TABLE:")
@@ -2234,7 +2234,7 @@ func _verify_v1570(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 		if gap < 4.0:
 			bad_cry += 1
 		print("  %-18s tier=%-8s raw_h=%4.1f -> ren_h=%4.1f [%4.0f..%4.0f] cry_gap=%4.1fpx" % [fid, str(sp["tier_id"]), float(sp["true_vis_h"]), rh, min_h, max_h, gap])
-	_check(bad_h == 0, "v16.3.0 all 44 fighters render inside canonical tier height bands", "bad=%d" % bad_h)
+	_check(bad_h == 0, "v16.4.0 all 56 fighters render inside canonical tier height bands", "bad=%d" % bad_h)
 	_check(bad_cry == 0, "v15.7.0 all 32 overhead crystals clear head_y cleanly (>=4px gap)", "bad=%d" % bad_cry)
 
 	# 2. Z-layer contract & zero mid-crowd pillars
@@ -3369,7 +3369,7 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	var reachable: Dictionary = {}
 	for did: String in doc_ids:
 		for role_s: String in ["hero", "captain", "king", "boss"]:
-			for seed_i in range(80):
+			for seed_i in range(180):
 				var fid_p: String = EmpireDoctrine.pick_doctrine_fighter(did, role_s, "", seed_i * 7 + 3, seed_i % 6)
 				if not fid_p.is_empty():
 					reachable[fid_p] = true
@@ -3378,8 +3378,8 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 		if not reachable.has(fid32):
 			unreachable.append(fid32)
 	_check(
-		EmpireDoctrine.ALL_32_FIGHTERS.size() == 44 and unreachable.is_empty(),
-		"v16.3.0 EmpireDoctrine reaches all 44 fighters",
+		EmpireDoctrine.ALL_32_FIGHTERS.size() == 56 and unreachable.is_empty(),
+		"v16.4.0 EmpireDoctrine reaches all 56 fighters",
 		"total=%d missing=%s" % [EmpireDoctrine.ALL_32_FIGHTERS.size(), str(unreachable)]
 	)
 
@@ -4081,7 +4081,7 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 		"mirror_duelist", "lantern_chronomancer", "steam_bastion", "rune_sapper",
 		"spore_alchemist", "carrion_matriarch", "dune_dervish", "frost_tusk_titan",
 	]
-	_check(ColiseumSystem.ALL_FIGHTER_IDS.size() == 44, "v16.3.0 ColiseumSystem.ALL_FIGHTER_IDS has 44 fighters", "got %d" % ColiseumSystem.ALL_FIGHTER_IDS.size())
+	_check(ColiseumSystem.ALL_FIGHTER_IDS.size() == 56, "v16.4.0 ColiseumSystem.ALL_FIGHTER_IDS has 56 fighters", "got %d" % ColiseumSystem.ALL_FIGHTER_IDS.size())
 	var bad_v163_tex: Array[String] = []
 	var at163: AssetAtlas = v16_sim.atlas
 	var man163: Dictionary = at163.get_arena_manifest()
@@ -4177,6 +4177,133 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	v16_sim.step_budgeted(0.016, 6.5)
 	var ms_b: float = float(Time.get_ticks_usec() - t_b0) / 1000.0
 	_check(ms_b <= 8.0, "v16.3.0 WorldSim.step_budgeted() stays within 8.0ms budget", "ms=%.2f" % ms_b)
+
+	# --- v16.4.0 Royal UI, Serene Loading, 56 Fighters, 11 VFX, 20 NPCs, ALL-Strike God Powers, Tactical Roles & 4-Connected Rivers ---
+	_check(UITheme.ATLAS_PNG_PATH.ends_with("v164_royal_ui.png"), "v16.4.0 UITheme points to v164_royal_ui.png")
+	_check(UITheme.make_bezel_gold(8.0, 2.0) is StyleBoxTexture, "v16.4.0 UITheme bezel gold is textured StyleBoxTexture")
+	_check(UITheme.make_god_slot("normal") is StyleBoxTexture and UITheme.make_portrait_frame(true) is StyleBoxTexture, "v16.4.0 UITheme god slot & portrait frame are textured")
+	var splash164 := SplashLoadingOverlay.new()
+	root.add_child(splash164)
+	splash164.snap_visible("Test", "title")
+	splash164.set_progress(0.4, "Test")
+	for _sf in range(12):
+		splash164._process(0.05)
+	var sp_bg_n: Control = splash164.get("_bg_rect") as Control
+	var sp_cr_n: Control = splash164.get("_crest") as Control
+	_check(
+		(sp_bg_n == null or (sp_bg_n.scale.is_equal_approx(Vector2.ONE) and absf(sp_bg_n.rotation) < 0.001))
+		and (sp_cr_n == null or (sp_cr_n.scale.is_equal_approx(Vector2.ONE) and absf(sp_cr_n.rotation) < 0.001)),
+		"v16.4.0 SplashLoadingOverlay has zero wobble scale/rotation across frames"
+	)
+	root.remove_child(splash164)
+	splash164.free()
+
+	# 12 new v16.4.0 fighters + 11 v164_vfx_supp clips + 20 v164_world_npcs frames
+	var new164: Array[String] = [
+		"vamp_count", "vamp_reaver", "vamp_lord", "orc_grunt", "orc_berserker", "orc_warlord",
+		"frost_slime", "magma_slime", "frost_jarl", "crimson_duelist", "war_lion", "plague_rat",
+	]
+	var bad_164_f: Array[String] = []
+	for fid64: String in new164:
+		if not man163.has(fid64) or at163.get_arena_portrait_tex(fid64) == null:
+			bad_164_f.append(fid64 + ":port")
+			continue
+		for cn64: String in ["idle", "run", "attack1", "hit", "death"]:
+			if at163.get_arena_clip_tex(fid64, cn64) == null:
+				bad_164_f.append(fid64 + ":" + cn64)
+	_check(bad_164_f.is_empty(), "v16.4.0 all 12 new fighters have valid portraits & 5 clips", str(bad_164_f))
+
+	var supp_vfx_keys: Array[String] = [
+		"god_bolt_pillar", "god_magma_burst", "bomb_proj", "magma_burst", "heal_burst",
+		"block_spark", "ward_shield", "taunt_ring", "eye_proj", "mush_proj", "dash_dust",
+	]
+	var bad_vfx64: Array[String] = []
+	for vk64: String in supp_vfx_keys:
+		if at163.get_v164_vfx_clip_tex(vk64) == null:
+			bad_vfx64.append(vk64)
+	_check(bad_vfx64.is_empty(), "v16.4.0 all 11 v164_vfx_supp clips load non-null", str(bad_vfx64))
+
+	var npc_roles64: Array[String] = at163.get_v164_world_npc_roles()
+	var bad_npc64: Array[String] = []
+	for nr64: String in npc_roles64:
+		if at163.get_world_npc_frame(nr64, false, 0.0, 1) == null or at163.get_world_npc_frame(nr64, true, 0.25, 2) == null:
+			bad_npc64.append(nr64)
+	_check(npc_roles64.size() == 20 and bad_npc64.is_empty(), "v16.4.0 all 20 Tradefolk world NPCs render idle & walk frames", "cnt=%d bad=%s" % [npc_roles64.size(), str(bad_npc64)])
+
+	# Multi-target ALL-strike God Powers, lava_pool hazard & TacticalRoleSystem taunt + support spot-heal
+	var ar164 := (load("res://src/world/ColiseumArena.tscn") as PackedScene).instantiate() as ColiseumArena
+	root.add_child(ar164)
+	var m164 := {
+		"match_id": 16401,
+		"team_size": 4,
+		"fighter_a": {"id": 301, "name": "Jarl", "fighter_id": "frost_jarl", "max_hp": 580, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
+		"fighter_b": {"id": 401, "name": "Warlord", "fighter_id": "orc_warlord", "max_hp": 600, "dmg": 18, "kingdom_id": 1, "color": Color.RED},
+		"team_a": [
+			{"id": 301, "name": "Jarl", "fighter_id": "frost_jarl", "max_hp": 580, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
+			{"id": 302, "name": "Slime", "fighter_id": "frost_slime", "max_hp": 360, "dmg": 14, "kingdom_id": 0, "color": Color.GOLD},
+			{"id": 303, "name": "Count", "fighter_id": "vamp_count", "max_hp": 420, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
+			{"id": 304, "name": "Duelist", "fighter_id": "crimson_duelist", "max_hp": 380, "dmg": 16, "kingdom_id": 0, "color": Color.GOLD},
+		],
+		"team_b": [
+			{"id": 401, "name": "Warlord", "fighter_id": "orc_warlord", "max_hp": 600, "dmg": 18, "kingdom_id": 1, "color": Color.RED},
+			{"id": 402, "name": "Lord", "fighter_id": "vamp_lord", "max_hp": 500, "dmg": 18, "kingdom_id": 1, "color": Color.RED},
+			{"id": 403, "name": "Lion", "fighter_id": "war_lion", "max_hp": 440, "dmg": 18, "kingdom_id": 1, "color": Color.RED},
+			{"id": 404, "name": "Rat", "fighter_id": "plague_rat", "max_hp": 300, "dmg": 15, "kingdom_id": 1, "color": Color.RED},
+		],
+	}
+	ar164.setup_match(m164, at163, "relic_trophy")
+	ar164.skip_walkout()
+	var hp_before_b: Array[float] = []
+	for u_b in (ar164.get("_units") as Array):
+		if bool(u_b["active"]) and int(u_b["team"]) == 1:
+			hp_before_b.append(float(u_b["hp"]))
+	var struck_b: bool = ar164.trigger_intervention("lightning", 1)
+	var b_damaged: int = 0
+	var bi_ck: int = 0
+	for u_b2 in (ar164.get("_units") as Array):
+		if bool(u_b2["active"]) and int(u_b2["team"]) == 1:
+			if float(u_b2["hp"]) < hp_before_b[bi_ck]:
+				b_damaged += 1
+			bi_ck += 1
+	_check(struck_b and b_damaged >= 4, "v16.4.0 Storm FOES strikes ALL 4 enemies simultaneously", "damaged=%d" % b_damaged)
+	var struck_all: bool = ar164.trigger_intervention("lava_vent", -2)
+	var dbg_lava: Dictionary = ar164.get_debug_info()
+	_check(struck_all and int(dbg_lava.get("active_hazards", 0)) >= 1, "v16.4.0 Magma ALL spawns persistent lava_pool hazard", "hz=%s" % str(dbg_lava.get("active_hazards")))
+	# Taunt lock override check
+	var u164: Array = ar164.get("_units") as Array
+	(u164[1] as Dictionary)["taunt_t"] = 3.0
+	(u164[1] as Dictionary)["taunted_by"] = 0
+	_check(int(ar164.call("_pick_target", 1)) == 0, "v16.4.0 TacticalRoleSystem hard taunt locks enemy target onto Tank")
+	# Verify Support heals wounded ally independently of Fury=100!
+	(u164[0] as Dictionary)["hp"] = 200.0
+	(u164[3] as Dictionary)["dead"] = false
+	(u164[3] as Dictionary)["stagger_t"] = 0.0
+	(u164[3] as Dictionary)["telegraph_t"] = 0.0
+	(u164[3] as Dictionary)["clip"] = "idle"
+	(u164[3] as Dictionary)["tac_role"] = TacticalRoleSystem.ROLE_SUPPORT
+	(u164[3] as Dictionary)["support_cd"] = 0.0
+	(u164[3] as Dictionary)["fury"] = 0.0
+	(u164[3] as Dictionary)["x"] = float((u164[0] as Dictionary)["x"]) - 40.0
+	(u164[3] as Dictionary)["y"] = float((u164[0] as Dictionary)["y"])
+	ar164.call("_step_combat_ai", 3, 0.05)
+	_check(float((u164[0] as Dictionary)["hp"]) > 200.0, "v16.4.0 Support spot-heals wounded ally without needing Fury=100")
+	ar164.park_arena()
+	ar164.cleanup_arena()
+	root.remove_child(ar164)
+	ar164.free()
+
+	# Verify 0 diagonal-only checkerboard river pairs on generated standard map!
+	var wg_r: RealmWorldGen = v16_sim.world
+	var diag_pinches: int = 0
+	for ry in range(1, wg_r.map_h - 2):
+		for rx in range(1, wg_r.map_w - 2):
+			var a00: bool = wg_r.biomes[ry * wg_r.map_w + rx] == RealmWorldGen.Biome.RIVER
+			var a10: bool = wg_r.biomes[ry * wg_r.map_w + rx + 1] == RealmWorldGen.Biome.RIVER
+			var a01: bool = wg_r.biomes[(ry + 1) * wg_r.map_w + rx] == RealmWorldGen.Biome.RIVER
+			var a11: bool = wg_r.biomes[(ry + 1) * wg_r.map_w + rx + 1] == RealmWorldGen.Biome.RIVER
+			if (a00 and a11 and not a10 and not a01) or (a10 and a01 and not a00 and not a11):
+				diag_pinches += 1
+	_check(diag_pinches == 0, "v16.4.0 generated rivers have zero diagonal-only 1-tile pinches", "pinches=%d" % diag_pinches)
 
 	v16_sim.release_world_memory()
 	await process_frame

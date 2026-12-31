@@ -22,7 +22,7 @@ var _mini_img: Image = null
 var _mini_tex: ImageTexture = null
 var _mini_img_w: int = MINI_W
 var _mini_img_h: int = MINI_H
-var _frame_sb: StyleBoxFlat = null
+var _frame_sb: StyleBox = null
 var _last_border_ver: int = -1
 var _last_seed: int = -1
 var _last_map_w: int = -1
@@ -49,7 +49,7 @@ func set_input_blocked(blocked: bool) -> void:
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	custom_minimum_size = Vector2(FRAME_W, FRAME_H)
-	_frame_sb = PixelTheme.make_glass_panel(6, PixelTheme.COL_GLASS_DEEP, PixelTheme.COL_BORDER_GLASS, 6, 0.0, 0.0)
+	_frame_sb = UITheme.make_slice_box("inset_card", 0.0, 0.0)
 	_mini_img_w = MINI_W
 	_mini_img_h = MINI_H
 	_mini_img = Image.create(_mini_img_w, _mini_img_h, false, Image.FORMAT_RGBA8)

@@ -1,0 +1,1071 @@
+{
+  "pages": [
+    "v164_fighters_0.png"
+  ],
+  "page_sizes": [
+    [
+      2028,
+      1532
+    ]
+  ],
+  "rects": {
+    "frost_jarl_attack1": {
+      "page": 0,
+      "x": 2,
+      "y": 2,
+      "w": 560,
+      "h": 92
+    },
+    "frost_jarl_attack2": {
+      "page": 0,
+      "x": 564,
+      "y": 2,
+      "w": 560,
+      "h": 92
+    },
+    "frost_jarl_death": {
+      "page": 0,
+      "x": 1126,
+      "y": 2,
+      "w": 448,
+      "h": 92
+    },
+    "frost_jarl_idle": {
+      "page": 0,
+      "x": 1576,
+      "y": 2,
+      "w": 448,
+      "h": 92
+    },
+    "frost_jarl_run": {
+      "page": 0,
+      "x": 2,
+      "y": 96,
+      "w": 448,
+      "h": 92
+    },
+    "frost_jarl_hit": {
+      "page": 0,
+      "x": 452,
+      "y": 96,
+      "w": 224,
+      "h": 92
+    },
+    "orc_berserker_attack1": {
+      "page": 0,
+      "x": 678,
+      "y": 96,
+      "w": 768,
+      "h": 76
+    },
+    "orc_berserker_attack2": {
+      "page": 0,
+      "x": 2,
+      "y": 190,
+      "w": 768,
+      "h": 76
+    },
+    "orc_berserker_death": {
+      "page": 0,
+      "x": 772,
+      "y": 190,
+      "w": 768,
+      "h": 76
+    },
+    "orc_berserker_run": {
+      "page": 0,
+      "x": 2,
+      "y": 268,
+      "w": 768,
+      "h": 76
+    },
+    "orc_warlord_attack1": {
+      "page": 0,
+      "x": 772,
+      "y": 268,
+      "w": 768,
+      "h": 76
+    },
+    "orc_warlord_attack2": {
+      "page": 0,
+      "x": 2,
+      "y": 346,
+      "w": 768,
+      "h": 76
+    },
+    "orc_warlord_death": {
+      "page": 0,
+      "x": 772,
+      "y": 346,
+      "w": 768,
+      "h": 76
+    },
+    "orc_warlord_run": {
+      "page": 0,
+      "x": 2,
+      "y": 424,
+      "w": 768,
+      "h": 76
+    },
+    "orc_berserker_hit": {
+      "page": 0,
+      "x": 772,
+      "y": 424,
+      "w": 384,
+      "h": 76
+    },
+    "orc_berserker_idle": {
+      "page": 0,
+      "x": 1158,
+      "y": 424,
+      "w": 384,
+      "h": 76
+    },
+    "orc_warlord_hit": {
+      "page": 0,
+      "x": 1544,
+      "y": 424,
+      "w": 384,
+      "h": 76
+    },
+    "orc_warlord_idle": {
+      "page": 0,
+      "x": 2,
+      "y": 502,
+      "w": 384,
+      "h": 76
+    },
+    "orc_grunt_attack1": {
+      "page": 0,
+      "x": 388,
+      "y": 502,
+      "w": 720,
+      "h": 72
+    },
+    "orc_grunt_attack2": {
+      "page": 0,
+      "x": 1110,
+      "y": 502,
+      "w": 720,
+      "h": 72
+    },
+    "orc_grunt_death": {
+      "page": 0,
+      "x": 2,
+      "y": 580,
+      "w": 720,
+      "h": 72
+    },
+    "orc_grunt_run": {
+      "page": 0,
+      "x": 724,
+      "y": 580,
+      "w": 720,
+      "h": 72
+    },
+    "crimson_duelist_attack1": {
+      "page": 0,
+      "x": 2,
+      "y": 654,
+      "w": 704,
+      "h": 72
+    },
+    "crimson_duelist_attack2": {
+      "page": 0,
+      "x": 708,
+      "y": 654,
+      "w": 704,
+      "h": 72
+    },
+    "crimson_duelist_run": {
+      "page": 0,
+      "x": 2,
+      "y": 728,
+      "w": 704,
+      "h": 72
+    },
+    "vamp_lord_attack1": {
+      "page": 0,
+      "x": 708,
+      "y": 728,
+      "w": 704,
+      "h": 72
+    },
+    "vamp_lord_death": {
+      "page": 0,
+      "x": 2,
+      "y": 802,
+      "w": 704,
+      "h": 72
+    },
+    "vamp_lord_run": {
+      "page": 0,
+      "x": 708,
+      "y": 802,
+      "w": 704,
+      "h": 72
+    },
+    "crimson_duelist_idle": {
+      "page": 0,
+      "x": 1414,
+      "y": 802,
+      "w": 528,
+      "h": 72
+    },
+    "orc_grunt_hit": {
+      "page": 0,
+      "x": 2,
+      "y": 876,
+      "w": 360,
+      "h": 72
+    },
+    "orc_grunt_idle": {
+      "page": 0,
+      "x": 364,
+      "y": 876,
+      "w": 360,
+      "h": 72
+    },
+    "crimson_duelist_death": {
+      "page": 0,
+      "x": 726,
+      "y": 876,
+      "w": 352,
+      "h": 72
+    },
+    "vamp_lord_attack2": {
+      "page": 0,
+      "x": 1080,
+      "y": 876,
+      "w": 352,
+      "h": 72
+    },
+    "vamp_lord_hit": {
+      "page": 0,
+      "x": 1434,
+      "y": 876,
+      "w": 352,
+      "h": 72
+    },
+    "vamp_lord_idle": {
+      "page": 0,
+      "x": 2,
+      "y": 950,
+      "w": 352,
+      "h": 72
+    },
+    "crimson_duelist_hit": {
+      "page": 0,
+      "x": 356,
+      "y": 950,
+      "w": 176,
+      "h": 72
+    },
+    "vamp_reaver_attack1": {
+      "page": 0,
+      "x": 534,
+      "y": 950,
+      "w": 624,
+      "h": 68
+    },
+    "vamp_reaver_death": {
+      "page": 0,
+      "x": 1160,
+      "y": 950,
+      "w": 624,
+      "h": 68
+    },
+    "vamp_reaver_run": {
+      "page": 0,
+      "x": 2,
+      "y": 1024,
+      "w": 624,
+      "h": 68
+    },
+    "vamp_count_attack1": {
+      "page": 0,
+      "x": 628,
+      "y": 1024,
+      "w": 608,
+      "h": 68
+    },
+    "vamp_count_death": {
+      "page": 0,
+      "x": 1238,
+      "y": 1024,
+      "w": 608,
+      "h": 68
+    },
+    "vamp_count_run": {
+      "page": 0,
+      "x": 2,
+      "y": 1094,
+      "w": 608,
+      "h": 68
+    },
+    "war_lion_attack1": {
+      "page": 0,
+      "x": 612,
+      "y": 1094,
+      "w": 480,
+      "h": 68
+    },
+    "war_lion_attack2": {
+      "page": 0,
+      "x": 1094,
+      "y": 1094,
+      "w": 384,
+      "h": 68
+    },
+    "war_lion_death": {
+      "page": 0,
+      "x": 1480,
+      "y": 1094,
+      "w": 384,
+      "h": 68
+    },
+    "war_lion_idle": {
+      "page": 0,
+      "x": 2,
+      "y": 1164,
+      "w": 384,
+      "h": 68
+    },
+    "war_lion_run": {
+      "page": 0,
+      "x": 388,
+      "y": 1164,
+      "w": 384,
+      "h": 68
+    },
+    "vamp_reaver_attack2": {
+      "page": 0,
+      "x": 774,
+      "y": 1164,
+      "w": 312,
+      "h": 68
+    },
+    "vamp_reaver_hit": {
+      "page": 0,
+      "x": 1088,
+      "y": 1164,
+      "w": 312,
+      "h": 68
+    },
+    "vamp_reaver_idle": {
+      "page": 0,
+      "x": 1402,
+      "y": 1164,
+      "w": 312,
+      "h": 68
+    },
+    "vamp_count_attack2": {
+      "page": 0,
+      "x": 1716,
+      "y": 1164,
+      "w": 304,
+      "h": 68
+    },
+    "vamp_count_hit": {
+      "page": 0,
+      "x": 2,
+      "y": 1234,
+      "w": 304,
+      "h": 68
+    },
+    "vamp_count_idle": {
+      "page": 0,
+      "x": 308,
+      "y": 1234,
+      "w": 304,
+      "h": 68
+    },
+    "war_lion_hit": {
+      "page": 0,
+      "x": 614,
+      "y": 1234,
+      "w": 192,
+      "h": 68
+    },
+    "crimson_duelist_portrait": {
+      "page": 0,
+      "x": 808,
+      "y": 1234,
+      "w": 64,
+      "h": 64
+    },
+    "frost_jarl_portrait": {
+      "page": 0,
+      "x": 874,
+      "y": 1234,
+      "w": 64,
+      "h": 64
+    },
+    "frost_slime_portrait": {
+      "page": 0,
+      "x": 940,
+      "y": 1234,
+      "w": 64,
+      "h": 64
+    },
+    "magma_slime_portrait": {
+      "page": 0,
+      "x": 1006,
+      "y": 1234,
+      "w": 64,
+      "h": 64
+    },
+    "orc_berserker_portrait": {
+      "page": 0,
+      "x": 1072,
+      "y": 1234,
+      "w": 64,
+      "h": 64
+    },
+    "orc_grunt_portrait": {
+      "page": 0,
+      "x": 1138,
+      "y": 1234,
+      "w": 64,
+      "h": 64
+    },
+    "orc_warlord_portrait": {
+      "page": 0,
+      "x": 1204,
+      "y": 1234,
+      "w": 64,
+      "h": 64
+    },
+    "plague_rat_portrait": {
+      "page": 0,
+      "x": 1270,
+      "y": 1234,
+      "w": 64,
+      "h": 64
+    },
+    "vamp_count_portrait": {
+      "page": 0,
+      "x": 1336,
+      "y": 1234,
+      "w": 64,
+      "h": 64
+    },
+    "vamp_lord_portrait": {
+      "page": 0,
+      "x": 1402,
+      "y": 1234,
+      "w": 64,
+      "h": 64
+    },
+    "vamp_reaver_portrait": {
+      "page": 0,
+      "x": 1468,
+      "y": 1234,
+      "w": 64,
+      "h": 64
+    },
+    "war_lion_portrait": {
+      "page": 0,
+      "x": 1534,
+      "y": 1234,
+      "w": 64,
+      "h": 64
+    },
+    "frost_slime_attack1": {
+      "page": 0,
+      "x": 2,
+      "y": 1304,
+      "w": 512,
+      "h": 56
+    },
+    "frost_slime_death": {
+      "page": 0,
+      "x": 516,
+      "y": 1304,
+      "w": 512,
+      "h": 56
+    },
+    "frost_slime_run": {
+      "page": 0,
+      "x": 1030,
+      "y": 1304,
+      "w": 512,
+      "h": 56
+    },
+    "magma_slime_attack1": {
+      "page": 0,
+      "x": 2,
+      "y": 1362,
+      "w": 512,
+      "h": 56
+    },
+    "magma_slime_death": {
+      "page": 0,
+      "x": 516,
+      "y": 1362,
+      "w": 512,
+      "h": 56
+    },
+    "magma_slime_run": {
+      "page": 0,
+      "x": 1030,
+      "y": 1362,
+      "w": 512,
+      "h": 56
+    },
+    "frost_slime_idle": {
+      "page": 0,
+      "x": 1544,
+      "y": 1362,
+      "w": 384,
+      "h": 56
+    },
+    "magma_slime_idle": {
+      "page": 0,
+      "x": 2,
+      "y": 1420,
+      "w": 384,
+      "h": 56
+    },
+    "frost_slime_attack2": {
+      "page": 0,
+      "x": 388,
+      "y": 1420,
+      "w": 256,
+      "h": 56
+    },
+    "frost_slime_hit": {
+      "page": 0,
+      "x": 646,
+      "y": 1420,
+      "w": 256,
+      "h": 56
+    },
+    "magma_slime_attack2": {
+      "page": 0,
+      "x": 904,
+      "y": 1420,
+      "w": 256,
+      "h": 56
+    },
+    "magma_slime_hit": {
+      "page": 0,
+      "x": 1162,
+      "y": 1420,
+      "w": 256,
+      "h": 56
+    },
+    "plague_rat_attack1": {
+      "page": 0,
+      "x": 1420,
+      "y": 1420,
+      "w": 544,
+      "h": 52
+    },
+    "plague_rat_run": {
+      "page": 0,
+      "x": 2,
+      "y": 1478,
+      "w": 544,
+      "h": 52
+    },
+    "plague_rat_attack2": {
+      "page": 0,
+      "x": 548,
+      "y": 1478,
+      "w": 408,
+      "h": 52
+    },
+    "plague_rat_death": {
+      "page": 0,
+      "x": 958,
+      "y": 1478,
+      "w": 408,
+      "h": 52
+    },
+    "plague_rat_idle": {
+      "page": 0,
+      "x": 1368,
+      "y": 1478,
+      "w": 408,
+      "h": 52
+    },
+    "plague_rat_hit": {
+      "page": 0,
+      "x": 1778,
+      "y": 1478,
+      "w": 204,
+      "h": 52
+    }
+  },
+  "fighters": {
+    "vamp_count": {
+      "cell_w": 76,
+      "cell_h": 68,
+      "foot_x": 38,
+      "foot_y": 66,
+      "clips": {
+        "idle": {
+          "key": "vamp_count_idle",
+          "frames": 4,
+          "fps": 6
+        },
+        "run": {
+          "key": "vamp_count_run",
+          "frames": 8,
+          "fps": 10
+        },
+        "attack1": {
+          "key": "vamp_count_attack1",
+          "frames": 8,
+          "fps": 12
+        },
+        "attack2": {
+          "key": "vamp_count_attack2",
+          "frames": 4,
+          "fps": 12
+        },
+        "hit": {
+          "key": "vamp_count_hit",
+          "frames": 4,
+          "fps": 10
+        },
+        "death": {
+          "key": "vamp_count_death",
+          "frames": 8,
+          "fps": 8
+        }
+      },
+      "portrait_key": "vamp_count_portrait"
+    },
+    "vamp_reaver": {
+      "cell_w": 78,
+      "cell_h": 68,
+      "foot_x": 39,
+      "foot_y": 66,
+      "clips": {
+        "idle": {
+          "key": "vamp_reaver_idle",
+          "frames": 4,
+          "fps": 6
+        },
+        "run": {
+          "key": "vamp_reaver_run",
+          "frames": 8,
+          "fps": 10
+        },
+        "attack1": {
+          "key": "vamp_reaver_attack1",
+          "frames": 8,
+          "fps": 12
+        },
+        "attack2": {
+          "key": "vamp_reaver_attack2",
+          "frames": 4,
+          "fps": 12
+        },
+        "hit": {
+          "key": "vamp_reaver_hit",
+          "frames": 4,
+          "fps": 10
+        },
+        "death": {
+          "key": "vamp_reaver_death",
+          "frames": 8,
+          "fps": 8
+        }
+      },
+      "portrait_key": "vamp_reaver_portrait"
+    },
+    "vamp_lord": {
+      "cell_w": 88,
+      "cell_h": 72,
+      "foot_x": 44,
+      "foot_y": 70,
+      "clips": {
+        "idle": {
+          "key": "vamp_lord_idle",
+          "frames": 4,
+          "fps": 6
+        },
+        "run": {
+          "key": "vamp_lord_run",
+          "frames": 8,
+          "fps": 10
+        },
+        "attack1": {
+          "key": "vamp_lord_attack1",
+          "frames": 8,
+          "fps": 12
+        },
+        "attack2": {
+          "key": "vamp_lord_attack2",
+          "frames": 4,
+          "fps": 12
+        },
+        "hit": {
+          "key": "vamp_lord_hit",
+          "frames": 4,
+          "fps": 10
+        },
+        "death": {
+          "key": "vamp_lord_death",
+          "frames": 8,
+          "fps": 8
+        }
+      },
+      "portrait_key": "vamp_lord_portrait"
+    },
+    "orc_grunt": {
+      "cell_w": 90,
+      "cell_h": 72,
+      "foot_x": 45,
+      "foot_y": 70,
+      "clips": {
+        "idle": {
+          "key": "orc_grunt_idle",
+          "frames": 4,
+          "fps": 6
+        },
+        "run": {
+          "key": "orc_grunt_run",
+          "frames": 8,
+          "fps": 10
+        },
+        "attack1": {
+          "key": "orc_grunt_attack1",
+          "frames": 8,
+          "fps": 12
+        },
+        "attack2": {
+          "key": "orc_grunt_attack2",
+          "frames": 8,
+          "fps": 12
+        },
+        "hit": {
+          "key": "orc_grunt_hit",
+          "frames": 4,
+          "fps": 10
+        },
+        "death": {
+          "key": "orc_grunt_death",
+          "frames": 8,
+          "fps": 8
+        }
+      },
+      "portrait_key": "orc_grunt_portrait"
+    },
+    "orc_berserker": {
+      "cell_w": 96,
+      "cell_h": 76,
+      "foot_x": 48,
+      "foot_y": 74,
+      "clips": {
+        "idle": {
+          "key": "orc_berserker_idle",
+          "frames": 4,
+          "fps": 6
+        },
+        "run": {
+          "key": "orc_berserker_run",
+          "frames": 8,
+          "fps": 10
+        },
+        "attack1": {
+          "key": "orc_berserker_attack1",
+          "frames": 8,
+          "fps": 12
+        },
+        "attack2": {
+          "key": "orc_berserker_attack2",
+          "frames": 8,
+          "fps": 12
+        },
+        "hit": {
+          "key": "orc_berserker_hit",
+          "frames": 4,
+          "fps": 10
+        },
+        "death": {
+          "key": "orc_berserker_death",
+          "frames": 8,
+          "fps": 8
+        }
+      },
+      "portrait_key": "orc_berserker_portrait"
+    },
+    "orc_warlord": {
+      "cell_w": 96,
+      "cell_h": 76,
+      "foot_x": 48,
+      "foot_y": 74,
+      "clips": {
+        "idle": {
+          "key": "orc_warlord_idle",
+          "frames": 4,
+          "fps": 6
+        },
+        "run": {
+          "key": "orc_warlord_run",
+          "frames": 8,
+          "fps": 10
+        },
+        "attack1": {
+          "key": "orc_warlord_attack1",
+          "frames": 8,
+          "fps": 12
+        },
+        "attack2": {
+          "key": "orc_warlord_attack2",
+          "frames": 8,
+          "fps": 12
+        },
+        "hit": {
+          "key": "orc_warlord_hit",
+          "frames": 4,
+          "fps": 10
+        },
+        "death": {
+          "key": "orc_warlord_death",
+          "frames": 8,
+          "fps": 8
+        }
+      },
+      "portrait_key": "orc_warlord_portrait"
+    },
+    "frost_slime": {
+      "cell_w": 64,
+      "cell_h": 56,
+      "foot_x": 32,
+      "foot_y": 54,
+      "clips": {
+        "idle": {
+          "key": "frost_slime_idle",
+          "frames": 6,
+          "fps": 6
+        },
+        "run": {
+          "key": "frost_slime_run",
+          "frames": 8,
+          "fps": 10
+        },
+        "attack1": {
+          "key": "frost_slime_attack1",
+          "frames": 8,
+          "fps": 12
+        },
+        "attack2": {
+          "key": "frost_slime_attack2",
+          "frames": 4,
+          "fps": 12
+        },
+        "hit": {
+          "key": "frost_slime_hit",
+          "frames": 4,
+          "fps": 10
+        },
+        "death": {
+          "key": "frost_slime_death",
+          "frames": 8,
+          "fps": 8
+        }
+      },
+      "portrait_key": "frost_slime_portrait"
+    },
+    "magma_slime": {
+      "cell_w": 64,
+      "cell_h": 56,
+      "foot_x": 32,
+      "foot_y": 54,
+      "clips": {
+        "idle": {
+          "key": "magma_slime_idle",
+          "frames": 6,
+          "fps": 6
+        },
+        "run": {
+          "key": "magma_slime_run",
+          "frames": 8,
+          "fps": 10
+        },
+        "attack1": {
+          "key": "magma_slime_attack1",
+          "frames": 8,
+          "fps": 12
+        },
+        "attack2": {
+          "key": "magma_slime_attack2",
+          "frames": 4,
+          "fps": 12
+        },
+        "hit": {
+          "key": "magma_slime_hit",
+          "frames": 4,
+          "fps": 10
+        },
+        "death": {
+          "key": "magma_slime_death",
+          "frames": 8,
+          "fps": 8
+        }
+      },
+      "portrait_key": "magma_slime_portrait"
+    },
+    "frost_jarl": {
+      "cell_w": 112,
+      "cell_h": 92,
+      "foot_x": 56,
+      "foot_y": 90,
+      "clips": {
+        "idle": {
+          "key": "frost_jarl_idle",
+          "frames": 4,
+          "fps": 5
+        },
+        "run": {
+          "key": "frost_jarl_run",
+          "frames": 4,
+          "fps": 10
+        },
+        "attack1": {
+          "key": "frost_jarl_attack1",
+          "frames": 5,
+          "fps": 11
+        },
+        "attack2": {
+          "key": "frost_jarl_attack2",
+          "frames": 5,
+          "fps": 11
+        },
+        "hit": {
+          "key": "frost_jarl_hit",
+          "frames": 2,
+          "fps": 10
+        },
+        "death": {
+          "key": "frost_jarl_death",
+          "frames": 4,
+          "fps": 7
+        }
+      },
+      "portrait_key": "frost_jarl_portrait"
+    },
+    "crimson_duelist": {
+      "cell_w": 88,
+      "cell_h": 72,
+      "foot_x": 44,
+      "foot_y": 70,
+      "clips": {
+        "idle": {
+          "key": "crimson_duelist_idle",
+          "frames": 6,
+          "fps": 7
+        },
+        "run": {
+          "key": "crimson_duelist_run",
+          "frames": 8,
+          "fps": 11
+        },
+        "attack1": {
+          "key": "crimson_duelist_attack1",
+          "frames": 8,
+          "fps": 13
+        },
+        "attack2": {
+          "key": "crimson_duelist_attack2",
+          "frames": 8,
+          "fps": 13
+        },
+        "hit": {
+          "key": "crimson_duelist_hit",
+          "frames": 2,
+          "fps": 10
+        },
+        "death": {
+          "key": "crimson_duelist_death",
+          "frames": 4,
+          "fps": 7
+        }
+      },
+      "portrait_key": "crimson_duelist_portrait"
+    },
+    "war_lion": {
+      "cell_w": 96,
+      "cell_h": 68,
+      "foot_x": 48,
+      "foot_y": 66,
+      "clips": {
+        "idle": {
+          "key": "war_lion_idle",
+          "frames": 4,
+          "fps": 5
+        },
+        "run": {
+          "key": "war_lion_run",
+          "frames": 4,
+          "fps": 9
+        },
+        "attack1": {
+          "key": "war_lion_attack1",
+          "frames": 5,
+          "fps": 11
+        },
+        "attack2": {
+          "key": "war_lion_attack2",
+          "frames": 4,
+          "fps": 10
+        },
+        "hit": {
+          "key": "war_lion_hit",
+          "frames": 2,
+          "fps": 10
+        },
+        "death": {
+          "key": "war_lion_death",
+          "frames": 4,
+          "fps": 7
+        }
+      },
+      "portrait_key": "war_lion_portrait"
+    },
+    "plague_rat": {
+      "cell_w": 68,
+      "cell_h": 52,
+      "foot_x": 34,
+      "foot_y": 50,
+      "clips": {
+        "idle": {
+          "key": "plague_rat_idle",
+          "frames": 6,
+          "fps": 8
+        },
+        "run": {
+          "key": "plague_rat_run",
+          "frames": 8,
+          "fps": 12
+        },
+        "attack1": {
+          "key": "plague_rat_attack1",
+          "frames": 8,
+          "fps": 13
+        },
+        "attack2": {
+          "key": "plague_rat_attack2",
+          "frames": 6,
+          "fps": 12
+        },
+        "hit": {
+          "key": "plague_rat_hit",
+          "frames": 3,
+          "fps": 10
+        },
+        "death": {
+          "key": "plague_rat_death",
+          "frames": 6,
+          "fps": 8
+        }
+      },
+      "portrait_key": "plague_rat_portrait"
+    }
+  }
+}

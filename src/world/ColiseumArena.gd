@@ -272,6 +272,19 @@ class ArenaHazardsNode extends Node2D:
 				draw_colored_polygon(_ring_pts, Color(0.56, 0.86, 1.0, 0.24 * fa))
 				draw_polyline(_ring_pts, Color(0.84, 0.96, 1.0, 0.58 * fa), 0.045, true)
 				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			elif kind == "lava_pool":
+				var la: float = clampf(minf(life, 1.1) / 1.1, 0.0, 1.0)
+				var lp: float = 0.72 + 0.28 * sin(arena._elapsed * 11.0 + hx * 0.2)
+				draw_set_transform(Vector2(hx, hy), 0.0, Vector2(rad, rad * 0.40))
+				draw_colored_polygon(_ring_pts, Color(0.42, 0.08, 0.04, 0.46 * la))
+				draw_set_transform(Vector2(hx, hy), 0.0, Vector2(rad * 0.78, rad * 0.30))
+				draw_colored_polygon(_ring_pts, Color(0.96, 0.34, 0.08, 0.52 * la * lp))
+				draw_set_transform(Vector2(hx, hy), 0.0, Vector2(rad, rad * 0.40))
+				draw_polyline(_ring_pts, Color(1.0, 0.68, 0.20, 0.78 * la * lp), 0.045, true)
+				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+				var emb: float = sin(arena._elapsed * 9.0 + hy) * 2.0
+				draw_circle(Vector2(hx - rad * 0.32, hy - 2.0 + emb), 2.2, Color(1.0, 0.84, 0.30, 0.80 * la))
+				draw_circle(Vector2(hx + rad * 0.26, hy - 1.0 - emb), 1.8, Color(1.0, 0.54, 0.16, 0.76 * la))
 
 
 ## Precomputed ground contact shadow batch drawn strictly at Z_SHADOWS (48).
@@ -485,11 +498,12 @@ var _vfx_clips: Dictionary = {}
 var _vfx_entries: Dictionary = {}
 var _v157_vfx_tex: Texture2D = null
 var _v157_vfx_clips: Dictionary = {}
+var _v164_vfx_tex: Texture2D = null
+var _v164_vfx_clips: Dictionary = {}
 var _banners_tex: Texture2D = null
 var _banners_meta: Dictionary = {}
 var _banner_crests_a: Array[Sprite2D] = []
 var _banner_crests_b: Array[Sprite2D] = []
-var _gate_flags: Array[Dictionary] = []
 var _snares: Array[Dictionary] = []
 var _hazards: Array[Dictionary] = []
 var _hazards_node: ArenaHazardsNode = null
@@ -976,8 +990,8 @@ func _build_amphitheater_backdrop() -> void:
 	# sandstone arches + lower curved lantern-lit colonnade positioned cleanly above the curved bowl!
 	var bg_sp := Sprite2D.new()
 	bg_sp.name = "V160ArenaBackdrop"
-	bg_sp.position = Vector2(OVAL_CX, 38.0)
-	bg_sp.scale = Vector2(1.0, 0.48)
+	bg_sp.position = Vector2(OVAL_CX, 54.0)
+	bg_sp.scale = Vector2(1.0, 0.68)
 	bg_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	bg_sp.z_index = GameProportions.Z_SKY
 	bg_sp.z_as_relative = false
@@ -1083,41 +1097,6 @@ func _build_amphitheater_backdrop() -> void:
 	_backdrop_layer.add_child(wall_face)
 	_fallback_stage_nodes.append(wall_face)
 
-	# Waving swallowtail pole flags perched cleanly on the two recessed portcullis gate piers
-	_gate_flags.clear()
-	for gi in range(2):
-		var gx: float = 46.0 if gi == 0 else 594.0
-		var is_left: bool = (gi == 0)
-		var pole := ColorRect.new()
-		pole.size = Vector2(2.0, 28.0)
-		pole.position = Vector2(gx - 1.0, 152.0)
-		pole.color = Color(0.28, 0.21, 0.14)
-		pole.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		pole.z_index = GameProportions.Z_PARAPET + 1
-		pole.z_as_relative = false
-		pole.visible = false
-		_backdrop_layer.add_child(pole)
-
-		var finial := Polygon2D.new()
-		finial.polygon = _make_ellipse_pts(2.8, 2.8, 8)
-		finial.position = Vector2(gx, 151.0)
-		finial.color = Color(0.95, 0.82, 0.42)
-		finial.z_index = GameProportions.Z_PARAPET + 2
-		finial.z_as_relative = false
-		finial.visible = false
-		_backdrop_layer.add_child(finial)
-
-		var gflag := Sprite2D.new()
-		gflag.position = Vector2(gx + (15.0 if is_left else -15.0), 163.0)
-		gflag.scale = Vector2(1.05 if is_left else -1.05, 1.05)
-		gflag.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		gflag.region_enabled = true
-		gflag.z_index = GameProportions.Z_PARAPET + 2
-		gflag.z_as_relative = false
-		gflag.visible = false
-		_backdrop_layer.add_child(gflag)
-		_gate_flags.append({"sprite": gflag, "side": gi, "clip": "swallowtail_tintable", "phase": float(gi) * 1.9})
-
 	# Demon portal archway (back center — strictly hidden until Beast Summon intervention!)
 	_portal_glow = Polygon2D.new()
 	_portal_glow.polygon = _make_ellipse_pts(36.0, 26.0, 20)
@@ -1156,10 +1135,12 @@ func _build_amphitheater_backdrop() -> void:
 		var bx: float = pier_coords[bx_i].x
 		var by: float = pier_coords[bx_i].y
 
-		# Animated pleated cloth base + dye-mask sprites (v161_arena_banners.png)
+		# Animated pleated cloth base + dye-mask sprites scaled cleanly to GameProportions.BANNER_H_RATIO (0.81)
+		var ban_sc: float = (GameProportions.MEDIUM_REF_H * GameProportions.BANNER_H_RATIO) / 48.0
 		var base_sp := Sprite2D.new()
 		base_sp.centered = false
-		base_sp.position = Vector2(bx - 16.0, by)
+		base_sp.position = Vector2(bx - 16.0 * ban_sc, by)
+		base_sp.scale = Vector2(ban_sc, ban_sc)
 		base_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		base_sp.region_enabled = true
 		base_sp.region_rect = Rect2(0, 0, 32, 48)
@@ -1170,7 +1151,8 @@ func _build_amphitheater_backdrop() -> void:
 
 		var mask_sp := Sprite2D.new()
 		mask_sp.centered = false
-		mask_sp.position = Vector2(bx - 16.0, by)
+		mask_sp.position = Vector2(bx - 16.0 * ban_sc, by)
+		mask_sp.scale = Vector2(ban_sc, ban_sc)
 		mask_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		mask_sp.region_enabled = true
 		mask_sp.region_rect = Rect2(0, 48, 32, 48)
@@ -1184,6 +1166,7 @@ func _build_amphitheater_backdrop() -> void:
 		var bp := Polygon2D.new()
 		bp.polygon = PackedVector2Array([Vector2(-12, 0), Vector2(12, 0), Vector2(12, 26), Vector2(0, 34), Vector2(-12, 26)])
 		bp.position = Vector2(bx, by)
+		bp.scale = Vector2(ban_sc, ban_sc)
 		bp.color = Color(0.82, 0.22, 0.18) if bx < OVAL_CX else Color(0.22, 0.56, 0.90)
 		bp.z_index = GameProportions.Z_PARAPET + 1
 		bp.z_as_relative = false
@@ -1192,8 +1175,8 @@ func _build_amphitheater_backdrop() -> void:
 
 		# Centered empire crest overlaid cleanly IN FRONT of the pleated cloth
 		var crest_sp := Sprite2D.new()
-		crest_sp.position = Vector2(bx, by + 17.0)
-		crest_sp.scale = Vector2(0.68, 0.68)
+		crest_sp.position = Vector2(bx, by + 17.0 * ban_sc)
+		crest_sp.scale = Vector2(0.60, 0.60)
 		crest_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		crest_sp.z_index = GameProportions.Z_PARAPET + 2
 		crest_sp.z_as_relative = false
@@ -1222,9 +1205,11 @@ func _build_amphitheater_backdrop() -> void:
 	for bi in range(4):
 		var br_x: float = brazier_coords[bi].x
 		var br_y: float = brazier_coords[bi].y
+		var br_sc: float = 0.62
 		var stand_sp := Sprite2D.new()
 		stand_sp.centered = false
-		stand_sp.position = Vector2(br_x - 16.0, br_y - 44.0)
+		stand_sp.position = Vector2(br_x - 16.0 * br_sc, br_y - 44.0 * br_sc)
+		stand_sp.scale = Vector2(br_sc, br_sc)
 		stand_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		stand_sp.region_enabled = true
 		stand_sp.region_rect = Rect2(128, 0, 32, 48)
@@ -1237,16 +1222,16 @@ func _build_amphitheater_backdrop() -> void:
 		var halo_sp := Sprite2D.new()
 		halo_sp.texture = _glow_tex
 		halo_sp.material = add_mat
-		halo_sp.position = Vector2(br_x, br_y - 30.0)
-		halo_sp.scale = Vector2(1.45, 0.92)
+		halo_sp.position = Vector2(br_x, br_y - 24.0)
+		halo_sp.scale = Vector2(1.18, 0.72)
 		halo_sp.modulate = Color(1.0, 0.62, 0.18, 0.34)
 		halo_sp.z_index = GameProportions.Z_PARAPET + 1
 		halo_sp.z_as_relative = false
 		_backdrop_layer.add_child(halo_sp)
 
 		var fsp := Sprite2D.new()
-		fsp.position = Vector2(br_x, br_y - 38.5)
-		fsp.scale = Vector2(1.32, 1.35)
+		fsp.position = Vector2(br_x, br_y - 27.5)
+		fsp.scale = Vector2(0.95, 0.95)
 		fsp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		fsp.region_enabled = true
 		fsp.z_index = GameProportions.Z_PARAPET + 2
@@ -1380,7 +1365,7 @@ func _populate_crowd_specs() -> void:
 					"phase": float(seat_idx) * 0.53,
 					"shade": shade,
 					"neutral_mix": float(seat_idx % 5) * 0.10,
-					"sc": 0.92 + float(tier) * 0.05,
+					"sc": 1.04 + float(tier) * 0.04,
 					"flip": (bx > OVAL_CX),
 					"bx": float(b_ent.get("x", 0)),
 					"by": float(b_ent.get("y", 0)),
@@ -1472,18 +1457,9 @@ func _apply_stage_atlas() -> void:
 		_portal_sprite.visible = false
 	if _portal_glow != null:
 		_portal_glow.visible = false
-	# Bind animated waving swallowtail flags on left/right gate piers
+	# Load banner/crest atlas handle cleanly for pier crests
 	_banners_tex = _atlas.get_v154_banners_tex()
 	_banners_meta = _atlas.get_v154_banners_meta()
-	if _banners_tex != null:
-		var bp_rects: Dictionary = _banners_meta.get("rects", {}) as Dictionary
-		var bp_clips: Dictionary = _banners_meta.get("clips", {}) as Dictionary
-		for gf: Dictionary in _gate_flags:
-			var gsp: Sprite2D = gf["sprite"] as Sprite2D
-			var gk: String = str(gf["clip"])
-			if bp_rects.has(gk) and bp_clips.has(gk):
-				gsp.texture = _banners_tex
-				gsp.visible = false
 	_stage_atlas_bound = (v160_bg != null or v161_bowl != null or _vfx_tex != null)
 
 
@@ -1514,12 +1490,12 @@ func _build_units() -> void:
 		_fighter_layer.add_child(root)
 
 		var aura := Polygon2D.new()
-		aura.polygon = _make_ellipse_pts(20.0, 7.0, 16)
+		aura.polygon = _make_ellipse_pts(20.0, 8.0, 16)
 		aura.color = Color(1.0, 0.88, 0.36, 0.0)
 		root.add_child(aura)
 
 		var tele_ring := Line2D.new()
-		var tpts: PackedVector2Array = _make_ellipse_pts(22.0, 8.0, 20)
+		var tpts: PackedVector2Array = _make_ellipse_pts(22.0, 8.8, 20)
 		tpts.append(tpts[0])
 		tele_ring.points = tpts
 		tele_ring.width = 2.0
@@ -1555,6 +1531,7 @@ func _build_units() -> void:
 			"side": i, "team": def_team, "is_summon": (i >= 9), "summon_life": 0.0, "spawn_gen": 0,
 			"active": false, "data": {}, "fighter_id": "hero_knight_1",
 			"name": "Fighter", "color": Color.WHITE, "arch_id": "warden", "arch_label": "WARDEN",
+			"tac_role": "BRUISER", "taunt_t": 0.0, "taunted_by": -1, "taunt_cd": 0.0, "support_cd": 0.0, "guardian_aura_t": 0.0,
 			"doctrine_id": "", "doctrine_name": "", "doctrine_ai": {},
 			"quirk_id": "", "quirk_shots": 0, "overheat_t": 0.0, "bloom_sleep_t": 0.0, "bloom_cd": 0.0,
 			"dizzy_t": 0.0, "vertigo_t": 0.0, "brittle_t": 0.0, "shell_up": false, "shell_hp": 0.0, "shell_reform_t": 0.0,
@@ -1687,14 +1664,14 @@ func _build_fx_pools() -> void:
 	_vents.clear()
 	for _i in range(2):
 		var vp := Polygon2D.new()
-		vp.polygon = PackedVector2Array([Vector2(-20, 0), Vector2(-12, -88), Vector2(0, -124), Vector2(12, -88), Vector2(20, 0)])
+		vp.polygon = PackedVector2Array([Vector2(-24, 2), Vector2(-16, -24), Vector2(0, -38), Vector2(16, -24), Vector2(24, 2)])
 		vp.visible = false
-		vp.color = Color(1.0, 0.44, 0.12, 0.90)
+		vp.color = Color(1.0, 0.42, 0.12, 0.56)
 		_fx_layer.add_child(vp)
 		var vcore := Polygon2D.new()
-		vcore.polygon = PackedVector2Array([Vector2(-9, 0), Vector2(-5, -74), Vector2(0, -100), Vector2(5, -74), Vector2(9, 0)])
+		vcore.polygon = PackedVector2Array([Vector2(-12, 1), Vector2(-7, -16), Vector2(0, -24), Vector2(7, -16), Vector2(12, 1)])
 		vcore.visible = false
-		vcore.color = Color(1.0, 0.92, 0.48, 0.95)
+		vcore.color = Color(1.0, 0.90, 0.46, 0.72)
 		_fx_layer.add_child(vcore)
 		_vents.append({"outer": vp, "core": vcore, "life": 0.0, "max_life": 0.72})
 
@@ -1954,8 +1931,13 @@ func setup_match(match_data: Dictionary, atlas: AssetAtlas, stake_id: String) ->
 		team_a_arr = [fa]
 	if team_b_arr.is_empty():
 		team_b_arr = [fb]
+	# Role-sorted formation: Tanks front-center, Assassins flank, Ranged/Supports backline!
+	team_a_arr = TacticalRoleSystem.sort_team_formation(team_a_arr)
+	team_b_arr = TacticalRoleSystem.sort_team_formation(team_b_arr)
 	_team_size = clampi(maxi(team_a_arr.size(), team_b_arr.size()), 1, 4)
 
+	var syn_buff_a: Dictionary = TacticalRoleSystem.get_synergy_buffs(str(_match_data.get("synergy_a", _match_data.get("team_a_synergy", ""))))
+	var syn_buff_b: Dictionary = TacticalRoleSystem.get_synergy_buffs(str(_match_data.get("synergy_b", _match_data.get("team_b_synergy", ""))))
 	var a_slots: Array[int] = [0, 3, 4, 5]
 	var b_slots: Array[int] = [1, 6, 7, 8]
 	var y_offsets: Array[float] = [0.0, -24.0, 24.0, -10.0]
@@ -1968,6 +1950,12 @@ func setup_match(match_data: Dictionary, atlas: AssetAtlas, stake_id: String) ->
 		var x_st: float = 104.0 - float(ti) * 14.0
 		var x_gl: float = 188.0 - float(ti) * 18.0
 		_setup_unit(u_idx, fd, x_st, OVAL_CY + y_off, 1.0, x_gl, OVAL_CY + y_off, 0)
+		var su_a: Dictionary = _units[u_idx]
+		su_a["dmg"] = float(su_a["dmg"]) * (1.0 + float(syn_buff_a.get("dmg_bonus", 0.0)))
+		su_a["poise"] = clampf(float(su_a["poise"]) + float(syn_buff_a.get("poise_bonus", 0.0)), 0.0, 0.85)
+		su_a["move_speed"] = float(su_a["move_speed"]) * (1.0 + float(syn_buff_a.get("spd_bonus", 0.0)))
+		su_a["max_hp"] = roundf(float(su_a["max_hp"]) * (1.0 + float(syn_buff_a.get("mitigation", 0.0))))
+		su_a["hp"] = float(su_a["max_hp"])
 	for ti in range(mini(team_b_arr.size(), 4)):
 		var u_idx: int = b_slots[ti]
 		var fd: Dictionary = team_b_arr[ti] as Dictionary
@@ -1975,6 +1963,12 @@ func setup_match(match_data: Dictionary, atlas: AssetAtlas, stake_id: String) ->
 		var x_st: float = 536.0 + float(ti) * 14.0
 		var x_gl: float = 452.0 + float(ti) * 18.0
 		_setup_unit(u_idx, fd, x_st, OVAL_CY + y_off, -1.0, x_gl, OVAL_CY + y_off, 1)
+		var su_b: Dictionary = _units[u_idx]
+		su_b["dmg"] = float(su_b["dmg"]) * (1.0 + float(syn_buff_b.get("dmg_bonus", 0.0)))
+		su_b["poise"] = clampf(float(su_b["poise"]) + float(syn_buff_b.get("poise_bonus", 0.0)), 0.0, 0.85)
+		su_b["move_speed"] = float(su_b["move_speed"]) * (1.0 + float(syn_buff_b.get("spd_bonus", 0.0)))
+		su_b["max_hp"] = roundf(float(su_b["max_hp"]) * (1.0 + float(syn_buff_b.get("mitigation", 0.0))))
+		su_b["hp"] = float(su_b["max_hp"])
 
 	var col_a: Color = _units[0]["color"] as Color
 	var col_b: Color = _units[1]["color"] as Color
@@ -1997,10 +1991,6 @@ func setup_match(match_data: Dictionary, atlas: AssetAtlas, stake_id: String) ->
 		for cb_sp: Sprite2D in _banner_crests_b:
 			cb_sp.texture = ctb
 			cb_sp.visible = (ctb != null)
-	for gf: Dictionary in _gate_flags:
-		var gsp: Sprite2D = gf["sprite"] as Sprite2D
-		var gside: int = int(gf["side"])
-		gsp.modulate = (col_a if gside == 0 else col_b).lightened(0.18)
 	if _crowd_canvas != null:
 		_crowd_canvas.col_a = col_a
 		_crowd_canvas.col_b = col_b
@@ -2213,6 +2203,12 @@ func _setup_unit(side: int, data: Dictionary, start_x: float, start_y: float, fa
 	u["color"] = col
 	u["arch_id"] = arch_id_s
 	u["arch_label"] = str(arch["label"])
+	u["tac_role"] = TacticalRoleSystem.resolve_arena_role(fid, arch_id_s)
+	u["taunt_t"] = 0.0
+	u["taunted_by"] = -1
+	u["taunt_cd"] = 1.6 + _randf() * 1.2
+	u["support_cd"] = 2.0 + _randf() * 1.0
+	u["guardian_aura_t"] = 0.0
 	u["doctrine_id"] = str(doc_info["id"])
 	u["doctrine_name"] = str(doc_info["name"])
 	u["doctrine_ai"] = doc_info["ai"] as Dictionary
@@ -2483,95 +2479,131 @@ func trigger_intervention(kind: String, target_side: int = 0, target_pos: Vector
 		return false
 	var norm_k: String = kind.strip_edges().to_lower()
 	var use_custom: bool = (target_pos.x >= 0.0)
+	var is_all_strike: bool = (not use_custom) and (target_side == -2)
 	var req_team: int = 0 if target_side <= 0 else 1
-	var side: int = -1
-	if use_custom:
-		var best_d2: float = 9999999.0
+	var fx_pos: Vector2 = _clamp_to_oval(target_pos.x, target_pos.y) if use_custom else Vector2(OVAL_CX, OVAL_CY)
+	var targets: Array[int] = []
+	var ao_r: float = 115.0
+
+	if is_all_strike:
 		for si in range(MAX_UNITS):
-			var cand: Dictionary = _units[si]
-			if not bool(cand["active"]) or bool(cand["dead"]) or bool(cand["is_summon"]):
+			var cand_all: Dictionary = _units[si]
+			if bool(cand_all["active"]) and not bool(cand_all["dead"]) and not bool(cand_all["is_summon"]):
+				targets.append(si)
+	elif use_custom:
+		for si in range(MAX_UNITS):
+			var cand_c: Dictionary = _units[si]
+			if not bool(cand_c["active"]) or bool(cand_c["dead"]) or bool(cand_c["is_summon"]):
 				continue
-			var d2: float = Vector2(float(cand["x"]) - target_pos.x, float(cand["y"]) - target_pos.y).length_squared()
-			if d2 < best_d2:
-				best_d2 = d2
-				side = si
+			var d_c: float = Vector2(float(cand_c["x"]) - fx_pos.x, (float(cand_c["y"]) - fx_pos.y) * 1.6).length()
+			if d_c <= ao_r:
+				targets.append(si)
+		# If sand-tapped Bless caught both teams, favor allied team when present
+		if norm_k == "bless" and targets.size() > 1:
+			var ally_hits: Array[int] = []
+			for ti_h in targets:
+				if int(_units[ti_h]["team"]) == req_team:
+					ally_hits.append(ti_h)
+			if not ally_hits.is_empty():
+				targets = ally_hits
 	else:
-		# Smart Bless: auto-target the lowest-HP living ally on req_team instead of only captain slot-0!
-		if norm_k == "bless":
-			side = _pick_lowest_hp_ally(req_team)
-		else:
-			# Prefer requested team captain if living; otherwise pick first living non-summon ally on that team
-			var cap_idx: int = req_team
-			if cap_idx < _units.size() and bool(_units[cap_idx]["active"]) and not bool(_units[cap_idx]["dead"]):
-				side = cap_idx
-			else:
-				for si in range(MAX_UNITS):
-					var cand2: Dictionary = _units[si]
-					if bool(cand2["active"]) and not bool(cand2["dead"]) and not bool(cand2["is_summon"]) and int(cand2["team"]) == req_team:
-						side = si
-						break
+		# Team-wide strike: ALL living non-summon fighters on req_team!
+		for si in range(MAX_UNITS):
+			var cand_t: Dictionary = _units[si]
+			if bool(cand_t["active"]) and not bool(cand_t["dead"]) and not bool(cand_t["is_summon"]) and int(cand_t["team"]) == req_team:
+				targets.append(si)
+
 	if norm_k != "beast" and norm_k != "unleash_beast":
-		if side < 0:
+		if targets.is_empty() and not (use_custom and (norm_k == "bolt" or norm_k == "lightning" or norm_k == "lava" or norm_k == "lava_vent")):
 			return false
-	elif side < 0:
-		side = req_team
 	if _phase == 1:
-		# Casting a divine intervention during walkout dramatically kicks off combat immediately!
 		skip_walkout()
-	var u: Dictionary = _units[side]
-	var fx_pos: Vector2 = _clamp_to_oval(target_pos.x, target_pos.y) if use_custom else Vector2(float(u["x"]), float(u["y"]))
 	_interventions_used += 1
+	var primary_side: int = targets[0] if not targets.is_empty() else req_team
+	var primary_u: Dictionary = _units[primary_side]
+	if not use_custom and not targets.is_empty():
+		fx_pos = Vector2(float(primary_u["x"]), float(primary_u["y"]))
 
 	match norm_k:
 		"bless":
-			var heal_amt: float = clampf(float(u["max_hp"]) * 0.22, 75.0, 145.0)
-			u["hp"] = minf(float(u["max_hp"]), float(u["hp"]) + heal_amt)
-			u["fury"] = minf(100.0, float(u["fury"]) + 38.0)
-			u["stamina"] = minf(float(u["max_stamina"]), float(u["stamina"]) + 45.0)
-			u["bless_t"] = 4.6
-			if not _spawn_effekseer_vfx("holy_shield", float(u["x"]), _unit_hit_y(u), 1.45, Color(1.0, 0.94, 0.62)):
-				_spawn_vfx("heal_ring", float(u["x"]), float(u["y"]) - 10.0, 1.25, Color(1.0, 0.90, 0.42))
-			else:
-				_spawn_vfx("heal_ring", float(u["x"]), float(u["y"]) - 10.0, 1.15, Color(1.0, 0.90, 0.42))
-			_spawn_popup(float(u["x"]), _unit_popup_y(u), "BLESSED!", Color(1.0, 0.88, 0.34))
+			var hit_cnt_b: int = 0
+			for si_b in targets:
+				var ub: Dictionary = _units[si_b]
+				var heal_amt: float = clampf(float(ub["max_hp"]) * 0.22, 72.0, 145.0)
+				ub["hp"] = minf(float(ub["max_hp"]), float(ub["hp"]) + heal_amt)
+				ub["fury"] = minf(100.0, float(ub["fury"]) + 38.0)
+				ub["stamina"] = minf(float(ub["max_stamina"]), float(ub["stamina"]) + 45.0)
+				ub["bless_t"] = 4.6
+				_spawn_vfx("heal_burst", float(ub["x"]), _unit_hit_y(ub), 1.15, Color(1.0, 0.94, 0.56))
+				_spawn_effekseer_vfx("holy_shield", float(ub["x"]), _unit_hit_y(ub), 1.32, Color(1.0, 0.94, 0.62))
+				_spawn_popup(float(ub["x"]), _unit_popup_y(ub), "BLESSED!", Color(1.0, 0.88, 0.34))
+				hit_cnt_b += 1
+			if use_custom:
+				_trigger_reticle(fx_pos.x, fx_pos.y, Color(1.0, 0.88, 0.38))
 			_pulse_vignette(Color(1.0, 0.82, 0.24), 0.28, "bless")
-			_emit_sfx("bless", float(u["x"]), -3.0)
-			_set_crowd_reaction(1, 0.65, 1.2, int(u["team"]))
-			intervention_triggered.emit("bless", {"side": side})
+			_emit_sfx("bless", fx_pos.x, -3.0)
+			_set_crowd_reaction(1, 0.65, 1.2, -1 if is_all_strike else int(primary_u["team"]))
+			intervention_triggered.emit("bless", {"side": primary_side, "count": hit_cnt_b})
 			return true
 		"bolt", "lightning":
+			var dmg_bolt: float = 52.0 if targets.size() >= 3 else 68.0
+			var bolt_pos: Vector2 = fx_pos if use_custom else Vector2(float(primary_u["x"]), float(primary_u["y"]))
 			if _bolt_line != null:
 				var pts := PackedVector2Array()
 				for i in range(7):
 					var t: float = float(i) / 6.0
-					pts.append(Vector2(fx_pos.x + (_rand_range(-16.0, 16.0) if (i > 0 and i < 6) else 0.0), lerpf(16.0, fx_pos.y - 20.0, t)))
+					pts.append(Vector2(bolt_pos.x + (_rand_range(-16.0, 16.0) if (i > 0 and i < 6) else 0.0), lerpf(16.0, bolt_pos.y - 20.0, t)))
 				_bolt_line.points = pts
 				_bolt_line.visible = true
 				_bolt_t = 0.24
-			_trigger_reticle(fx_pos.x, fx_pos.y, Color(0.54, 0.90, 1.0))
-			_spawn_vfx("critical_star", fx_pos.x, fx_pos.y - 20.0, 1.3, Color(0.75, 0.95, 1.0))
+			_trigger_reticle(bolt_pos.x, bolt_pos.y, Color(0.54, 0.90, 1.0))
+			if targets.is_empty():
+				_spawn_vfx("god_bolt_pillar", bolt_pos.x, bolt_pos.y - 48.0, 0.92, Color(0.75, 0.95, 1.0))
+				_trigger_shockwave(bolt_pos.x, bolt_pos.y, Color(0.56, 0.92, 1.0, 0.92))
+			else:
+				for si_l in targets:
+					var ul: Dictionary = _units[si_l]
+					_spawn_vfx("god_bolt_pillar", float(ul["x"]), float(ul["y"]) - 52.0, 0.88, Color(0.80, 0.96, 1.0))
+					_spawn_vfx("critical_star", float(ul["x"]), _unit_hit_y(ul), 1.15, Color(0.75, 0.95, 1.0))
+					_apply_damage(si_l, -1, dmg_bolt, "SMITE! -%d" % int(dmg_bolt), Color(0.56, 0.92, 1.0), Vector2(0.0, 0.0), 0.05, true)
 			_flash_alpha = 0.26
 			_flash_color = Color(0.75, 0.92, 1.0)
-			_shake_mag = maxf(_shake_mag, 7.0)
-			_apply_damage(side, -1, 68.0, "SMITE! -68", Color(0.56, 0.92, 1.0), Vector2(0.0, 0.0), 0.06, true)
-			_emit_sfx("lightning", fx_pos.x, -2.5)
-			intervention_triggered.emit("bolt", {"side": side})
+			_shake_mag = maxf(_shake_mag, 7.2)
+			_emit_sfx("lightning", bolt_pos.x, -2.5)
+			intervention_triggered.emit("bolt", {"side": primary_side, "count": targets.size()})
 			return true
 		"lava", "lava_vent":
-			for vd: Dictionary in _vents:
-				var o: Polygon2D = vd["outer"] as Polygon2D
-				var c: Polygon2D = vd["core"] as Polygon2D
-				o.position = fx_pos
-				c.position = fx_pos
-				o.visible = true
-				c.visible = true
-				vd["life"] = 0.65
-			_spawn_vfx("fire_explosion", fx_pos.x, fx_pos.y - 14.0, 1.35, Color(1.0, 0.78, 0.44))
-			_spawn_effekseer_vfx("fire_burst", fx_pos.x, fx_pos.y - 18.0, 1.4, Color(1.0, 0.88, 0.64))
-			_shake_mag = maxf(_shake_mag, 6.0)
-			_apply_damage(side, -1, 56.0, "LAVA! -56", Color(1.0, 0.50, 0.16), Vector2(-float(u["facing"]) * 0.7, -0.35), 0.05, true)
+			var dmg_lava: float = 44.0 if targets.size() >= 3 else 56.0
+			var vent_idx: int = 0
+			if targets.is_empty():
+				_spawn_vfx("god_magma_burst", fx_pos.x, fx_pos.y - 22.0, 1.15, Color(1.0, 0.84, 0.56))
+				_spawn_hazard("lava_pool", -2, -1, fx_pos.x, fx_pos.y, 48.0, 5.5, 14.0)
+				_trigger_shockwave(fx_pos.x, fx_pos.y, Color(1.0, 0.48, 0.16, 0.92))
+			else:
+				if use_custom:
+					_spawn_hazard("lava_pool", -2, -1, fx_pos.x, fx_pos.y, 52.0, 5.5, 14.0)
+					_spawn_vfx("god_magma_burst", fx_pos.x, fx_pos.y - 24.0, 1.25, Color(1.0, 0.86, 0.58))
+				for si_v in targets:
+					var uv: Dictionary = _units[si_v]
+					var vp := Vector2(float(uv["x"]), float(uv["y"]))
+					if vent_idx < _vents.size():
+						var vd: Dictionary = _vents[vent_idx]
+						var o: Polygon2D = vd["outer"] as Polygon2D
+						var c: Polygon2D = vd["core"] as Polygon2D
+						o.position = vp
+						c.position = vp
+						o.visible = true
+						c.visible = true
+						vd["life"] = 0.65
+						vent_idx += 1
+					_spawn_vfx("god_magma_burst", vp.x, vp.y - 20.0, 0.98, Color(1.0, 0.82, 0.48))
+					_spawn_effekseer_vfx("fire_burst", vp.x, vp.y - 16.0, 1.25, Color(1.0, 0.88, 0.64))
+					if not use_custom and vent_idx <= 2:
+						_spawn_hazard("lava_pool", -2, -1, vp.x, vp.y, 44.0, 5.0, 13.0)
+					_apply_damage(si_v, -1, dmg_lava, "LAVA! -%d" % int(dmg_lava), Color(1.0, 0.50, 0.16), Vector2(-float(uv["facing"]) * 0.7, -0.32), 0.04, true)
+			_shake_mag = maxf(_shake_mag, 6.4)
 			_emit_sfx("lava_vent", fx_pos.x, -3.0)
-			intervention_triggered.emit("lava", {"side": side})
+			intervention_triggered.emit("lava", {"side": primary_side, "count": targets.size()})
 			return true
 		"beast", "unleash_beast":
 			_beast_spawned = true
@@ -2583,7 +2615,7 @@ func trigger_intervention(kind: String, target_side: int = 0, target_pos: Vector
 			var b_fid: String = ColiseumSystem.BEAST_IDS[_beast_toggle % ColiseumSystem.BEAST_IDS.size()]
 			_beast_toggle += 1
 			var b_data := {"id": 9000 + _beast_toggle, "name": b_fid.replace("_", " ").capitalize(), "fighter_id": b_fid, "color": Color(0.96, 0.28, 0.22), "max_hp": 140.0, "stats": {"str": 17, "agi": 12}}
-			_setup_unit(2, b_data, PORTAL_X, OVAL_CY - 28.0, -1.0 if side == 0 else 1.0, PORTAL_X, OVAL_CY - 8.0)
+			_setup_unit(2, b_data, PORTAL_X, OVAL_CY - 28.0, -1.0 if primary_side == 0 else 1.0, PORTAL_X, OVAL_CY - 8.0)
 			_spawn_vfx("summon_portal", PORTAL_X, OVAL_CY - 32.0, 1.5, Color(1.0, 0.44, 0.34))
 			_emit_sfx("crowd_gasp", OVAL_CX, -2.5)
 			_set_crowd_reaction(2, 0.90, 1.8)
@@ -2668,17 +2700,39 @@ func _spawn_vfx(clip: String, wx: float, wy: float, sc: float = 1.0, col: Color 
 			vfx_alias = "smoke_dash"
 		"dark_curse":
 			vfx_alias = "summon_portal"
+	if _v164_vfx_tex == null and _atlas != null:
+		_v164_vfx_tex = _atlas.get_v164_vfx_tex()
+		_v164_vfx_clips = _atlas.get_v164_vfx_meta().get("clips", {}) as Dictionary
+	var use_v164: bool = (_v164_vfx_tex != null and _v164_vfx_clips.has(clip))
 	if _v157_vfx_tex == null and _atlas != null:
 		_v157_vfx_tex = _atlas.get_v157_vfx_tex()
 		_v157_vfx_clips = _atlas.get_v157_vfx_meta().get("clips", {}) as Dictionary
-	var use_v157: bool = (_v157_vfx_tex != null and _v157_vfx_clips.has(vfx_alias))
-	if (not use_v157) and (_vfx_tex == null or not _vfx_clips.has(clip)):
+	var use_v157: bool = (not use_v164) and (_v157_vfx_tex != null and _v157_vfx_clips.has(vfx_alias))
+	if (not use_v164) and (not use_v157) and (_vfx_tex == null or not _vfx_clips.has(clip)):
 		return
 	if _vfx_pool.is_empty():
 		return
 	var vd: Dictionary = _vfx_pool[_vfx_cursor]
 	_vfx_cursor = (_vfx_cursor + 1) % _vfx_pool.size()
 	var sp: Sprite2D = vd["sprite"] as Sprite2D
+	if use_v164:
+		var c164: Dictionary = _v164_vfx_clips[clip] as Dictionary
+		sp.texture = _v164_vfx_tex
+		sp.position = Vector2(roundf(wx), roundf(wy))
+		sp.scale = Vector2(-sc if flip_x else sc, sc)
+		sp.modulate = col
+		sp.region_rect = Rect2(float(c164["x"]), float(c164["y"]), float(c164["cw"]), float(c164["ch"]))
+		sp.visible = true
+		vd["active"] = true
+		vd["clip"] = clip
+		vd["t"] = 0.0
+		vd["fps"] = float(c164.get("fps", 14.0))
+		vd["frames"] = maxi(1, int(c164.get("frames", 1)))
+		vd["cw"] = float(c164["cw"])
+		vd["ch"] = float(c164["ch"])
+		vd["ex"] = float(c164["x"])
+		vd["ey"] = float(c164["y"])
+		return
 	if use_v157:
 		var c157: Dictionary = _v157_vfx_clips[vfx_alias] as Dictionary
 		sp.texture = _v157_vfx_tex
@@ -2925,6 +2979,12 @@ func _step_combat_ai(side: int, dt: float) -> void:
 	u["root_t"] = maxf(0.0, float(u["root_t"]) - dt)
 	u["panic_t"] = maxf(0.0, float(u["panic_t"]) - dt)
 	u["rage_t"] = maxf(0.0, float(u["rage_t"]) - dt)
+	u["taunt_t"] = maxf(0.0, float(u["taunt_t"]) - dt)
+	u["taunt_cd"] = maxf(0.0, float(u["taunt_cd"]) - dt)
+	u["support_cd"] = maxf(0.0, float(u["support_cd"]) - dt)
+	u["guardian_aura_t"] = maxf(0.0, float(u["guardian_aura_t"]) - dt)
+	if float(u["taunt_t"]) <= 0.0:
+		u["taunted_by"] = -1
 	u["overheat_t"] = maxf(0.0, float(u["overheat_t"]) - dt)
 	u["bloom_cd"] = maxf(0.0, float(u["bloom_cd"]) - dt)
 	u["dizzy_t"] = maxf(0.0, float(u["dizzy_t"]) - dt)
@@ -3013,6 +3073,41 @@ func _step_combat_ai(side: int, dt: float) -> void:
 	var q_id: String = str(u.get("quirk_id", ""))
 	var is_ranged: bool = bool(u["is_ranged"])
 	var cur_clip: String = str(u["clip"])
+	# v16.4.0 Dedicated Tactical Role AI (run proactive Support triage & Tank taunt BEFORE hazard-dodge early return!)
+	var tac_role: String = str(u.get("tac_role", TacticalRoleSystem.ROLE_BRUISER))
+	if not bool(u["is_summon"]) and int(u["team"]) < 2 and float(u["telegraph_t"]) <= 0.0 and float(u["stagger_t"]) <= 0.0 and cur_clip != "attack1" and cur_clip != "attack2" and cur_clip != "hit":
+		if tac_role == TacticalRoleSystem.ROLE_SUPPORT and float(u["support_cd"]) <= 0.0:
+			var sup_g: Dictionary = TacticalRoleSystem.compute_arena_support_goal(side, _units)
+			var h_idx: int = int(sup_g["heal_idx"])
+			if h_idx >= 0 and h_idx < _units.size():
+				var ha: Dictionary = _units[h_idx]
+				var h_amt: float = clampf(float(ha["max_hp"]) * 0.12, 36.0, 72.0)
+				ha["hp"] = minf(float(ha["max_hp"]), float(ha["hp"]) + h_amt)
+				ha["ward_t"] = maxf(float(ha["ward_t"]), 2.6)
+				u["support_cd"] = TacticalRoleSystem.SUPPORT_TRIAGE_COOLDOWN
+				u["stat_heals"] = float(u["stat_heals"]) + h_amt
+				_spawn_vfx("heal_burst", float(ha["x"]), _unit_hit_y(ha), 1.05, Color(0.56, 0.96, 0.86))
+				_spawn_vfx("ward_shield", float(ha["x"]), _unit_hit_y(ha), 0.95, Color(0.62, 0.94, 1.0, 0.82))
+				_spawn_popup(float(ha["x"]), _unit_popup_y(ha), "+%d WARD" % int(roundf(h_amt)), Color(0.52, 0.96, 0.84))
+				_emit_sfx("bless", float(ha["x"]), -6.0)
+		elif tac_role == TacticalRoleSystem.ROLE_TANK and float(u["taunt_cd"]) <= 0.0:
+			var tk_g: Dictionary = TacticalRoleSystem.compute_arena_tank_goal(side, _units, tgt_side)
+			if bool(tk_g["should_taunt"]):
+				u["taunt_cd"] = TacticalRoleSystem.TANK_TAUNT_COOLDOWN
+				u["guardian_aura_t"] = 3.8
+				_spawn_vfx("taunt_ring", float(u["x"]), float(u["y"]) - 4.0, 1.18, Color(1.0, 0.84, 0.36, 0.90))
+				_spawn_popup(float(u["x"]), _unit_popup_y(u), "TAUNT!", Color(1.0, 0.86, 0.36))
+				for tei in range(MAX_UNITS):
+					var teu: Dictionary = _units[tei]
+					if not bool(teu["active"]) or bool(teu["dead"]) or int(teu["team"]) == int(u["team"]):
+						continue
+					var tdv := Vector2(float(teu["x"]) - float(u["x"]), float(teu["y"]) - float(u["y"]))
+					if tdv.length() <= TacticalRoleSystem.TANK_TAUNT_RADIUS:
+						teu["taunt_t"] = TacticalRoleSystem.TANK_TAUNT_DURATION
+						teu["taunted_by"] = side
+						if tdv.length() < 64.0:
+							var pdir: Vector2 = tdv.normalized() if tdv.length_squared() > 0.01 else Vector2(float(u["facing"]), 0.0)
+							teu["vx"] = float(teu["vx"]) + pdir.x * 72.0
 
 	# v16.3.0 Clever AI: Urgent Hazard & Telegraph Evasion (sidestep time_mortar/rune_keg/toxic_cloud!)
 	var haz_avoid: Vector2 = _compute_hazard_avoidance(side)
@@ -3288,6 +3383,29 @@ func _step_combat_ai(side: int, dt: float) -> void:
 							var kdir: Vector2 = edv.normalized() if edv.length_squared() > 0.01 else Vector2(float(u["facing"]), 0.0)
 							var ndmg: float = roundf(float(u["dmg"]) * 1.50)
 							_apply_damage(ei, side, ndmg, "SOUL NOVA! -%d" % int(ndmg), Color(0.82, 0.54, 1.0), kdir * 1.35, 0.07, true)
+			elif arch_id == "warden":
+				# Signature Aegis Taunt: shields self, pulses taunt_ring, locks nearby foes onto the Tank!
+				u["pending_special"] = false
+				_play_clip(side, "attack1", true)
+				u["ward_t"] = 3.6
+				u["guardian_aura_t"] = 4.5
+				u["taunt_cd"] = TacticalRoleSystem.TANK_TAUNT_COOLDOWN
+				_spawn_vfx("taunt_ring", float(u["x"]), float(u["y"]) - 4.0, 1.35, Color(1.0, 0.84, 0.36))
+				_spawn_vfx("ward_shield", float(u["x"]), _unit_hit_y(u), 1.20, Color(0.95, 0.86, 0.56))
+				_trigger_shockwave(float(u["x"]), float(u["y"]), Color(1.0, 0.82, 0.34, 0.90))
+				_spawn_popup(float(u["x"]), _unit_popup_y(u), "AEGIS TAUNT!", Color(1.0, 0.86, 0.34))
+				_emit_sfx("heavy_hit", float(u["x"]), -2.5)
+				for ei in range(MAX_UNITS):
+					var eu: Dictionary = _units[ei]
+					if not bool(eu["active"]) or bool(eu["dead"]) or int(eu["team"]) == my_team:
+						continue
+					var edv := Vector2(float(eu["x"]) - float(u["x"]), float(eu["y"]) - float(u["y"]))
+					if edv.length() <= TacticalRoleSystem.TANK_TAUNT_RADIUS:
+						eu["taunt_t"] = TacticalRoleSystem.TANK_TAUNT_DURATION
+						eu["taunted_by"] = side
+						var kdir: Vector2 = edv.normalized() if edv.length_squared() > 0.01 else Vector2(float(u["facing"]), 0.0)
+						var wdmg_t: float = roundf(float(u["dmg"]) * 1.15)
+						_apply_damage(ei, side, wdmg_t, "TAUNT! -%d" % int(wdmg_t), Color(1.0, 0.86, 0.36), kdir * 1.25, 0.05, true)
 			else:
 				u["pending_special"] = true
 				_play_clip(side, "attack2", true)
@@ -3380,13 +3498,14 @@ func _step_combat_ai(side: int, dt: float) -> void:
 		_step_unit_anim(side, dt)
 		return
 
-	# Ranged spacing & kiting (with cornered fallback so archers/mages never pin against oval edge!)
+	# Ranged spacing & tank-screened kiting (with cornered fallback so archers/mages never pin solo!)
 	if is_ranged:
 		var eff_m: float = get_active_oval_margin()
 		var cornered_x: bool = absf(float(u["x"]) - OVAL_CX) >= maxf(48.0, OVAL_RX - eff_m) - 8.0
 		if dist_x < min_r and not cornered_x:
-			var kv := Vector2(-signf(dx if dx != 0.0 else 1.0) * 0.92, float(u["strafe_dir"]) * 0.65).normalized()
-			var kp: Vector2 = _clamp_to_oval(float(u["x"]) + kv.x * spd * 0.88 * dt, float(u["y"]) + kv.y * spd * 0.66 * dt)
+			var scr_dir: Vector2 = TacticalRoleSystem.compute_arena_ranged_screen_dir(side, _units, tgt)
+			var kv := Vector2(-signf(dx if dx != 0.0 else 1.0) * 0.60 + scr_dir.x * 0.45, float(u["strafe_dir"]) * 0.40 + scr_dir.y * 0.45).normalized()
+			var kp: Vector2 = _clamp_to_oval(float(u["x"]) + kv.x * spd * 0.90 * dt, float(u["y"]) + kv.y * spd * 0.68 * dt)
 			u["x"] = kp.x
 			u["y"] = kp.y
 			_play_clip(side, "run")
@@ -3405,25 +3524,46 @@ func _step_combat_ai(side: int, dt: float) -> void:
 			u["stamina"] = maxf(0.0, float(u["stamina"]) - 6.0)
 			u["attack_cd"] = maxf(0.76, (1.20 * cd_scale) / bless_spd)
 		else:
-			# Cautious oval strafe while waiting to shoot
+			# Cautious oval strafe tethered gently behind allied Tank when Support
 			var sy_v: float = float(u["strafe_dir"]) * spd * 0.42 * dt
-			var sp_r: Vector2 = _clamp_to_oval(float(u["x"]), float(u["y"]) + sy_v)
+			var sx_v: float = 0.0
+			if tac_role == TacticalRoleSystem.ROLE_SUPPORT:
+				var sg_pos: Dictionary = TacticalRoleSystem.compute_arena_support_goal(side, _units)
+				if bool(sg_pos["has_tether"]):
+					var tv: Vector2 = (sg_pos["tether_pos"] as Vector2) - Vector2(float(u["x"]), float(u["y"]))
+					if tv.length() > 18.0:
+						tv = tv.normalized()
+						sx_v = tv.x * spd * 0.55 * dt
+						sy_v = tv.y * spd * 0.45 * dt
+			var sp_r: Vector2 = _clamp_to_oval(float(u["x"]) + sx_v, float(u["y"]) + sy_v)
+			u["x"] = sp_r.x
 			u["y"] = sp_r.y
 			_play_clip(side, "idle")
 		_step_unit_anim(side, dt)
 		return
 
-	# Melee cautious tactical pacing & doctrine-weighted oval flanking
+	# Melee cautious tactical pacing, Tank interpose & Assassin flank burst
 	var in_strike_lane: bool = (dist_x <= float(u["attack_range"]) and dist_y <= 24.0)
 	if not in_strike_lane:
-		var flank_off: float = lerpf(12.0, 32.0, ai_flank)
-		var goal_y: float = float(tgt["y"]) + (float(u["strafe_dir"]) * flank_off if dist_x > float(u["attack_range"]) * 0.9 else 0.0)
-		var mv := Vector2(signf(dx) * (1.0 if dist_x > 16.0 else 0.0), clampf((goal_y - float(u["y"])) / 26.0, -0.78, 0.78))
+		var mv := Vector2.ZERO
+		if tac_role == TacticalRoleSystem.ROLE_TANK and not bool(u["is_summon"]):
+			var tk_mv: Dictionary = TacticalRoleSystem.compute_arena_tank_goal(side, _units, tgt_side)
+			if bool(tk_mv["has_goal"]):
+				var gv: Vector2 = (tk_mv["goal_pos"] as Vector2) - Vector2(float(u["x"]), float(u["y"]))
+				if gv.length() > 14.0:
+					mv = gv.normalized()
+		if mv.length_squared() < 0.01:
+			var flank_off: float = lerpf(12.0, 32.0, ai_flank)
+			var goal_y: float = float(tgt["y"]) + (float(u["strafe_dir"]) * flank_off if dist_x > float(u["attack_range"]) * 0.9 else 0.0)
+			mv = Vector2(signf(dx) * (1.0 if dist_x > 16.0 else 0.0), clampf((goal_y - float(u["y"])) / 26.0, -0.78, 0.78))
 		if mv.length_squared() > 0.01:
 			mv = mv.normalized()
 			var mp: Vector2 = _clamp_to_oval(float(u["x"]) + mv.x * spd * dt, float(u["y"]) + mv.y * spd * 0.64 * dt)
 			u["x"] = mp.x
 			u["y"] = mp.y
+		if tac_role == TacticalRoleSystem.ROLE_ASSASSIN and dist_oval > 100.0 and float(u["afterimg_emit_t"]) <= 0.0:
+			u["afterimg_emit_t"] = 0.42
+			_spawn_vfx("dash_dust", float(u["x"]), float(u["y"]), 0.92, Color(0.95, 0.88, 0.72, 0.78), float(u["facing"]) < 0.0)
 		_play_clip(side, "run")
 	elif float(u["attack_cd"]) <= 0.0:
 		var atk_clip: String = "attack2" if bool(u["alt_swing"]) else "attack1"
@@ -3494,12 +3634,19 @@ func _spawn_afterimage(side: int) -> void:
 
 
 func _pick_target(side: int) -> int:
-	var my_team: int = int(_units[side]["team"])
-	var my_x: float = float(_units[side]["x"])
-	var my_y: float = float(_units[side]["y"])
-	var arch_id: String = str(_units[side]["arch_id"])
-	var doc_ai: Dictionary = _units[side].get("doctrine_ai", {}) as Dictionary
+	# Hard taunt enforcement: taunted foes MUST attack their taunter while alive!
+	var me_u: Dictionary = _units[side]
+	if float(me_u.get("taunt_t", 0.0)) > 0.0:
+		var tb: int = int(me_u.get("taunted_by", -1))
+		if tb >= 0 and tb < _units.size() and bool(_units[tb]["active"]) and not bool(_units[tb]["dead"]):
+			return tb
+	var my_team: int = int(me_u["team"])
+	var my_x: float = float(me_u["x"])
+	var my_y: float = float(me_u["y"])
+	var arch_id: String = str(me_u["arch_id"])
+	var doc_ai: Dictionary = me_u.get("doctrine_ai", {}) as Dictionary
 	var focus_low: float = float(doc_ai.get("focus_low_hp", 0.50))
+	var team_focus: int = TacticalRoleSystem.compute_arena_team_focus(_units, my_team) if my_team < 2 else -1
 	# Check whether any non-stealthed enemy is alive; if so, skip stealthed Shadow Lurkers!
 	var any_visible_enemy: bool = false
 	for vi in range(MAX_UNITS):
@@ -3557,6 +3704,8 @@ func _pick_target(side: int) -> int:
 			sc *= 0.46
 		if ci == peel_target:
 			sc *= 0.44 # Peel divers off allied support/sleeping dryad!
+		if ci == team_focus:
+			sc *= 0.78 # Coordinated team focus-fire target!
 		# Disciplined / swarmer fighters prioritize exposed backline supports & casters!
 		var c_arch: String = str(cu["arch_id"])
 		if (arch_id == "tiny_swarman" or arch_id == "shadow_lurker" or arch_id == "marksman") and (c_arch == "support_mage" or c_arch == "arcanist"):
@@ -3779,6 +3928,24 @@ func _step_hazards(dt: float) -> void:
 					continue
 				if Vector2(float(eu["x"]) - hx, (float(eu["y"]) - hy) * 1.9).length() <= rad:
 					eu["root_t"] = maxf(float(eu["root_t"]), 0.25)
+		elif kind == "lava_pool":
+			var ltcd: float = float(hd["tick_cd"]) - dt
+			if ltcd <= 0.0:
+				hd["tick_cd"] = 0.60
+				for ui in range(MAX_UNITS):
+					var eu: Dictionary = _units[ui]
+					if not bool(eu["active"]) or bool(eu["dead"]):
+						continue
+					if h_team >= 0 and int(eu["team"]) == h_team:
+						continue
+					if Vector2(float(eu["x"]) - hx, (float(eu["y"]) - hy) * 1.9).length() <= rad:
+						var burn_d: float = float(hd["dmg"])
+						eu["hp"] = maxf(1.0, float(eu["hp"]) - burn_d)
+						eu["flash_t"] = 0.05
+						_spawn_spark_burst(float(eu["x"]), _unit_hit_y(eu), 4, Color(1.0, 0.56, 0.16), -70.0, 180.0)
+						_spawn_popup(float(eu["x"]), _unit_popup_y(eu), "-%d BURN" % int(roundf(burn_d)), Color(1.0, 0.52, 0.16))
+			else:
+				hd["tick_cd"] = ltcd
 	if any_active and _hazards_node != null:
 		_hazards_node.queue_redraw()
 
@@ -3897,11 +4064,11 @@ func _trigger_team_morale_shift(fallen_team: int) -> void:
 			continue
 		if str(_units[ui]["arch_id"]) == "berserker":
 			_units[ui]["rage_t"] = 2.4
-			_spawn_popup(float(_units[ui]["x"]), float(_units[ui]["y"]) - 56.0, "ENRAGED!", Color(1.0, 0.36, 0.24))
+			_spawn_popup(float(_units[ui]["x"]), _unit_popup_y(_units[ui]), "ENRAGED!", Color(1.0, 0.36, 0.24))
 		else:
 			_units[ui]["panic_t"] = 1.6
 			_morale_panics += 1
-			_spawn_popup(float(_units[ui]["x"]), float(_units[ui]["y"]) - 56.0, "SHAKEN!", Color(0.92, 0.80, 0.42))
+			_spawn_popup(float(_units[ui]["x"]), _unit_popup_y(_units[ui]), "SHAKEN!", Color(0.92, 0.80, 0.42))
 
 
 func _apply_all_body_blocking(dt: float) -> void:
@@ -4196,6 +4363,29 @@ func _apply_damage(target_side: int, attacker_side: int, amount: float, label_te
 				continue
 			if Vector2(float(_units[ki_k]["x"]) - float(tgt["x"]), float(_units[ki_k]["y"]) - float(tgt["y"])).length() <= 58.0:
 				_units[ki_k]["hp"] = maxf(1.0, float(_units[ki_k]["hp"]) - 26.0)
+	# v16.4.0 Guardian Aura: living allied Tank within TANK_GUARDIAN_RADIUS absorbs 20% of damage!
+	if str(tgt.get("tac_role", "")) != TacticalRoleSystem.ROLE_TANK and not bool(tgt["is_summon"]) and int(tgt["team"]) < 2 and eff_amt > 1.0:
+		var guard_idx: int = -1
+		var best_gd: float = TacticalRoleSystem.TANK_GUARDIAN_RADIUS
+		for gi in range(MAX_UNITS):
+			if gi == target_side:
+				continue
+			var gu: Dictionary = _units[gi]
+			if not bool(gu["active"]) or bool(gu["dead"]) or bool(gu["is_summon"]):
+				continue
+			if int(gu["team"]) != int(tgt["team"]) or str(gu.get("tac_role", "")) != TacticalRoleSystem.ROLE_TANK:
+				continue
+			var gd: float = Vector2(float(gu["x"]) - float(tgt["x"]), float(gu["y"]) - float(tgt["y"])).length()
+			if gd <= best_gd:
+				best_gd = gd
+				guard_idx = gi
+		if guard_idx >= 0:
+			var share: float = eff_amt * TacticalRoleSystem.TANK_GUARDIAN_SHARE
+			eff_amt -= share
+			var tank_u: Dictionary = _units[guard_idx]
+			tank_u["hp"] = maxf(1.0, float(tank_u["hp"]) - share)
+			tank_u["flash_t"] = 0.04
+			_spawn_vfx("block_spark", float(tank_u["x"]), _unit_hit_y(tank_u), 0.72, Color(0.96, 0.88, 0.56))
 	tgt["hp"] = maxf(0.0, float(tgt["hp"]) - eff_amt)
 	if attacker_side >= 0 and attacker_side < _units.size():
 		var au_ls: Dictionary = _units[attacker_side]
@@ -4562,18 +4752,6 @@ func _step_atmosphere(dt: float) -> void:
 		_hazards_node.queue_redraw()
 	if _overhead_markers_node != null:
 		_overhead_markers_node.queue_redraw()
-
-	if _banners_tex != null:
-		var bp_rects: Dictionary = _banners_meta.get("rects", {}) as Dictionary
-		var bp_clips: Dictionary = _banners_meta.get("clips", {}) as Dictionary
-		for gf: Dictionary in _gate_flags:
-			var gsp: Sprite2D = gf["sprite"] as Sprite2D
-			var gk: String = str(gf["clip"])
-			if gsp.visible and bp_rects.has(gk) and bp_clips.has(gk):
-				var gr: Dictionary = bp_rects[gk] as Dictionary
-				var gc: Dictionary = bp_clips[gk] as Dictionary
-				var gfi: int = posmod(int(floor(_elapsed * float(gc["fps"]) + float(gf["phase"]) * 2.0)), maxi(1, int(gc["frames"])))
-				gsp.region_rect = Rect2(float(gr["x"]) + float(gfi) * float(gc["cw"]), float(gr["y"]), float(gc["cw"]), float(gc["ch"]))
 
 	if _sudden_death and _phase == 2:
 		if _vignette_node != null:
@@ -5179,8 +5357,6 @@ func cleanup_arena() -> void:
 		ca_sp.texture = null
 	for cb_sp: Sprite2D in _banner_crests_b:
 		cb_sp.texture = null
-	for gf: Dictionary in _gate_flags:
-		(gf["sprite"] as Sprite2D).texture = null
 	_banners_tex = null
 	for ed: Dictionary in _efk_pool:
 		ed["active"] = false

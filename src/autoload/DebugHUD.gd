@@ -428,17 +428,10 @@ func _apply_layout() -> void:
 		_strip_panel.size = Vector2(sw, 24.0)
 
 
-func _make_box_style(bg: Color, border: Color) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.border_color = border
-	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(3)
-	sb.content_margin_left = 6.0
-	sb.content_margin_right = 6.0
-	sb.content_margin_top = 2.0
-	sb.content_margin_bottom = 2.0
-	return sb
+func _make_box_style(bg: Color, _border: Color) -> StyleBox:
+	if bg.r > bg.g * 1.6 and bg.r > 0.22:
+		return UITheme.make_destructive_btn(6.0, 2.0)
+	return UITheme.make_compact_panel(6.0, 2.0)
 
 
 func _build_ui() -> void:

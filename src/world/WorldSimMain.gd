@@ -177,9 +177,9 @@ var _bounce_tweens: Dictionary = {}
 var _title_fade_tw: Tween = null
 var _title_action_tw: Tween = null
 var _insp_bar: ProgressBar = null
-var _insp_bar_fill: StyleBoxFlat = null
+var _insp_bar_fill: StyleBox = null
 var _insp_mor_bar: ProgressBar = null
-var _insp_mor_fill: StyleBoxFlat = null
+var _insp_mor_fill: StyleBox = null
 var _insp_goal_pill: PanelContainer = null
 var _insp_goal_lbl: Label = null
 var _insp_wpn_pill: PanelContainer = null
@@ -3476,7 +3476,10 @@ func _open_coliseum_for(kid: int, agent_id: int = -1) -> void:
 func _on_coliseum_opened() -> void:
 	_coliseum_open = true
 	if _splash != null and _splash.visible:
-		_splash.visible = false
+		if _splash.has_method("dismiss"):
+			_splash.dismiss()
+		else:
+			_splash.visible = false
 	_pending_coliseum_toast = ""
 	_disarm_power()
 	_cancel_divine_grasp()
@@ -4390,7 +4393,7 @@ func _process(delta: float) -> void:
 	if _is_busy() or _coliseum_open:
 		return
 	if _armed_pill.visible:
-		_armed_pill.modulate.a = 0.88 + 0.12 * sin(_diplo_elapsed * 5.0)
+		_armed_pill.modulate.a = 0.92 + 0.08 * sin(_diplo_elapsed * 1.8)
 	if _charging_power_slot >= 0 and _charging_power_slot < _power_btn_pool.size():
 		_power_hold_sec = minf(_power_hold_sec + delta, POWER_HOLD_MAX_SEC)
 		var cpid: String = str(_power_btn_pool[_charging_power_slot]["power_id"])
@@ -4447,15 +4450,13 @@ func _process(delta: float) -> void:
 
 	if _title_overlay.visible:
 		_title_orbit_t += delta
+		# Serene rock-steady title framing: zero pixel-snapped scale wobble or crest spinning!
 		if _title_bg_art != null:
-			_title_bg_art.pivot_offset = _title_overlay.size * 0.5
-			var s_t: float = 1.0 + 0.022 * (0.5 - 0.5 * cos(_title_orbit_t * 0.28))
-			_title_bg_art.scale = Vector2(s_t, s_t)
+			_title_bg_art.scale = Vector2.ONE
 		if _title_crest != null:
-			_title_crest.pivot_offset = _title_crest.size * 0.5
-			_title_crest.rotation = _title_orbit_t * 0.10
+			_title_crest.rotation = 0.0
 		if _tap_prompt_lbl != null and _tap_prompt_lbl.visible:
-			_tap_prompt_lbl.modulate.a = 0.62 + 0.38 * (0.5 + 0.5 * sin(_title_orbit_t * 2.4))
+			_tap_prompt_lbl.modulate.a = 0.72 + 0.28 * (0.5 + 0.5 * sin(_title_orbit_t * 1.6))
 		if _title_ember_node != null and _title_ember_node.has_method("step"):
 			_title_ember_node.call("step", minf(delta, 0.05))
 		return
@@ -4696,7 +4697,7 @@ func _build_chronicle_pool() -> void:
 		var card := PanelContainer.new()
 		card.visible = false
 		card.custom_minimum_size = Vector2(0, 42)
-		var sb: StyleBoxFlat = UITheme.make_accent_card(UITheme.COL_LANTERN_GOLD, 10.0, 6.0)
+		var sb: StyleBox = UITheme.make_accent_card(UITheme.COL_LANTERN_GOLD, 10.0, 6.0)
 		card.add_theme_stylebox_override("panel", sb)
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
@@ -4755,7 +4756,7 @@ func _ensure_chronicle_search_slot(idx: int) -> Dictionary:
 		card.visible = false
 		card.mouse_filter = Control.MOUSE_FILTER_PASS
 		card.custom_minimum_size = Vector2(0, 44)
-		var sb: StyleBoxFlat = UITheme.make_accent_card(UITheme.COL_LANTERN_GOLD, 10.0, 6.0)
+		var sb: StyleBox = UITheme.make_accent_card(UITheme.COL_LANTERN_GOLD, 10.0, 6.0)
 		card.add_theme_stylebox_override("panel", sb)
 		var row := HBoxContainer.new()
 		row.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -4859,7 +4860,10 @@ func _refresh_chronicle_search() -> void:
 			itex = sim.atlas.get_chronicle_rpg_icon(icon_key)
 		if itex == null and sim.atlas != null:
 			itex = sim.atlas.get_ui_icon(icon_key)
-		(slot["sb"] as StyleBoxFlat).border_color = accent
+		var card_c: PanelContainer = slot["card"] as PanelContainer
+		var sb_a: StyleBox = UITheme.make_accent_card(accent, 10.0, 6.0)
+		slot["sb"] = sb_a
+		card_c.add_theme_stylebox_override("panel", sb_a)
 		var badge: TextureRect = slot["badge"] as TextureRect
 		badge.visible = (itex != null)
 		badge.texture = itex
@@ -4937,7 +4941,9 @@ func _on_chronicle_added(entry: Dictionary) -> void:
 			itex = sim.atlas.get_chronicle_rpg_icon(e_icon)
 		if itex == null and sim.atlas != null:
 			itex = sim.atlas.get_ui_icon(e_icon)
-		(slot["sb"] as StyleBoxFlat).border_color = e_acc
+		var sb_e: StyleBox = UITheme.make_accent_card(e_acc, 10.0, 6.0)
+		slot["sb"] = sb_e
+		(card as PanelContainer).add_theme_stylebox_override("panel", sb_e)
 		var badge: TextureRect = slot["badge"] as TextureRect
 		badge.visible = (itex != null)
 		badge.texture = itex
@@ -5248,13 +5254,17 @@ func _render_kingdom_city_inspector(kid: int, near_city: Dictionary) -> void:
 	var exh_v: int = int(round(float(k.get("war_exhaustion", 0.0))))
 	var tech_s: String = RealmWorldSim.TECH_ROMAN[clampi(int(k["tech"]), 0, 3)]
 
-	if _insp_bar != null and _insp_bar_fill != null:
+	if _insp_bar != null:
 		_insp_bar.value = stab_v
-		_insp_bar_fill.bg_color = PixelTheme.COL_EMERALD if stab_v >= 60.0 else (UITheme.COL_LANTERN_GOLD if stab_v >= 35.0 else PixelTheme.COL_CRIMSON)
-	if _insp_mor_bar != null and _insp_mor_fill != null:
+		var st_col: Color = PixelTheme.COL_EMERALD if stab_v >= 60.0 else (UITheme.COL_LANTERN_GOLD if stab_v >= 35.0 else PixelTheme.COL_CRIMSON)
+		_insp_bar_fill = UITheme.make_bar_fill(st_col)
+		_insp_bar.add_theme_stylebox_override("fill", _insp_bar_fill)
+	if _insp_mor_bar != null:
 		_insp_mor_bar.visible = true
 		_insp_mor_bar.value = loy_v
-		_insp_mor_fill.bg_color = UITheme.COL_LANTERN_GOLD if loy_v >= 65.0 else (PixelTheme.COL_SKY if loy_v >= 35.0 else PixelTheme.COL_CRIMSON)
+		var ly_col: Color = UITheme.COL_LANTERN_GOLD if loy_v >= 65.0 else (PixelTheme.COL_SKY if loy_v >= 35.0 else PixelTheme.COL_CRIMSON)
+		_insp_mor_fill = UITheme.make_bar_fill(ly_col)
+		_insp_mor_bar.add_theme_stylebox_override("fill", _insp_mor_fill)
 
 	if _insp_doctrine_pill != null:
 		_insp_doctrine_pill.visible = true
@@ -5437,9 +5447,11 @@ func _render_agent_inspector(a: Dictionary) -> void:
 	var deeds_block: String = ("\n" + "\n".join(deed_lines)) if not deed_lines.is_empty() else "\n• No notable deeds yet"
 
 	var hp_ratio: float = clampf(float(a["hp"]) / maxf(float(a["max_hp"]), 1.0), 0.0, 1.0)
-	if _insp_bar != null and _insp_bar_fill != null:
+	if _insp_bar != null:
 		_insp_bar.value = hp_ratio * 100.0
-		_insp_bar_fill.bg_color = PixelTheme.COL_EMERALD if hp_ratio >= 0.60 else (PixelTheme.COL_GOLD if hp_ratio >= 0.30 else PixelTheme.COL_CRIMSON)
+		var hp_c: Color = PixelTheme.COL_EMERALD if hp_ratio >= 0.60 else (PixelTheme.COL_GOLD if hp_ratio >= 0.30 else PixelTheme.COL_CRIMSON)
+		_insp_bar_fill = UITheme.make_bar_fill(hp_c)
+		_insp_bar.add_theme_stylebox_override("fill", _insp_bar_fill)
 	var gear_idx: int = clampi(int(a.get("gear_tier", 0)), 0, RealmWorldSim.GEAR_NAMES.size() - 1)
 	var gear_s: String = RealmWorldSim.GEAR_NAMES[gear_idx]
 	var wpn_id: String = str(a.get("weapon_id", "sword"))
@@ -5456,10 +5468,12 @@ func _render_agent_inspector(a: Dictionary) -> void:
 		_insp_goal_pill.visible = true
 		_insp_goal_lbl.text = "%s · %s" % [str(RealmWorldSim.GOAL_LABELS.get(g_key, g_key)), g_lbl]
 	var mor_v: float = clampf(float(a.get("morale", 75.0)), 0.0, 100.0)
-	if _insp_mor_bar != null and _insp_mor_fill != null:
+	if _insp_mor_bar != null:
 		_insp_mor_bar.visible = true
 		_insp_mor_bar.value = mor_v
-		_insp_mor_fill.bg_color = PixelTheme.COL_GOLD if mor_v >= 65.0 else (PixelTheme.COL_SKY if mor_v >= 35.0 else PixelTheme.COL_CRIMSON)
+		var mor_c: Color = PixelTheme.COL_GOLD if mor_v >= 65.0 else (PixelTheme.COL_SKY if mor_v >= 35.0 else PixelTheme.COL_CRIMSON)
+		_insp_mor_fill = UITheme.make_bar_fill(mor_c)
+		_insp_mor_bar.add_theme_stylebox_override("fill", _insp_mor_fill)
 	if _insp_stats_row != null and _insp_stat_vals.size() == 5:
 		var sd: Dictionary = a.get("stats", {}) as Dictionary
 		_insp_stat_vals[0].text = str(int(sd.get("str", 10)))

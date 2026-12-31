@@ -47,7 +47,7 @@ const ALL_32_FIGHTERS: Array[String] = [
 	"undead_exec",
 	"cthulu",
 	"spirit_wisp",
-	# v16.3.0 Diverse Race Fighters (12 — total 44)
+	# v16.3.0 Diverse Race Fighters (12)
 	"sun_flagellant",
 	"clockwork_arbalester",
 	"thorn_dryad",
@@ -60,6 +60,19 @@ const ALL_32_FIGHTERS: Array[String] = [
 	"carrion_matriarch",
 	"dune_dervish",
 	"frost_tusk_titan",
+	# v16.4.0 Genuine Multi-Frame Fighters (12 — total 56)
+	"vamp_count",
+	"vamp_reaver",
+	"vamp_lord",
+	"orc_grunt",
+	"orc_berserker",
+	"orc_warlord",
+	"frost_slime",
+	"magma_slime",
+	"frost_jarl",
+	"crimson_duelist",
+	"war_lion",
+	"plague_rat",
 ]
 
 const DOCTRINES: Dictionary = {
@@ -78,6 +91,8 @@ const DOCTRINES: Dictionary = {
 			"duelist": 0.24,
 		},
 		"preferred_fighters": [
+			"crimson_duelist",
+			"vamp_reaver",
 			"mirror_duelist",
 			"lantern_chronomancer",
 			"wind_hashashin",
@@ -142,6 +157,7 @@ const DOCTRINES: Dictionary = {
 			"colossus": 0.18,
 		},
 		"preferred_fighters": [
+			"frost_jarl",
 			"steam_bastion",
 			"clockwork_arbalester",
 			"rune_sapper",
@@ -208,6 +224,7 @@ const DOCTRINES: Dictionary = {
 			"champion": 0.22,
 		},
 		"preferred_fighters": [
+			"magma_slime",
 			"sun_flagellant",
 			"lantern_chronomancer",
 			"fire_knight",
@@ -271,6 +288,8 @@ const DOCTRINES: Dictionary = {
 			"warden": 0.26,
 		},
 		"preferred_fighters": [
+			"frost_slime",
+			"war_lion",
 			"thorn_dryad",
 			"stag_lancer",
 			"water_priestess",
@@ -334,6 +353,10 @@ const DOCTRINES: Dictionary = {
 			"raider": 0.18,
 		},
 		"preferred_fighters": [
+			"orc_warlord",
+			"orc_berserker",
+			"orc_grunt",
+			"war_lion",
 			"dune_dervish",
 			"frost_tusk_titan",
 			"demon_axe_red",
@@ -397,6 +420,9 @@ const DOCTRINES: Dictionary = {
 			"swarm": 0.24,
 		},
 		"preferred_fighters": [
+			"vamp_lord",
+			"vamp_count",
+			"plague_rat",
 			"spore_alchemist",
 			"carrion_matriarch",
 			"evil_wizard_1",

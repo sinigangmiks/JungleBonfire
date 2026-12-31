@@ -1643,6 +1643,8 @@ func _spawn_agent(kingdom_id: int, city_id: int, race: int, role: String, wpos: 
 		"flash": 0.0,
 	}
 	_init_agent_rpg_brain(a, traits, role, race, is_hero or is_king, is_captain, sp_id, aid)
+	a["npc_skin"] = _pick_npc_skin(role, voc, aid)
+	a["tactical_role"] = TacticalRoleSystem.resolve_world_role(a)
 	if not cult_stat_mods.is_empty():
 		var st_d: Dictionary = a["stats"] as Dictionary
 		st_d["str"] = clampi(int(st_d.get("str", 10)) + int(cult_stat_mods.get("str_bonus", 0)), 3, 40)
@@ -1653,39 +1655,98 @@ func _spawn_agent(kingdom_id: int, city_id: int, race: int, role: String, wpos: 
 	return a
 
 
+func _pick_npc_skin(role: String, voc: String, aid: int) -> String:
+	if role == "wildlife" or role == "farm":
+		return ""
+	if role == "soldier" or role == "captain":
+		return "guard"
+	if role == "builder":
+		return "carpenter" if ((aid & 1) == 0) else "miner"
+	var vl: String = voc.to_lower()
+	if vl.contains("farm") or vl.contains("crop") or vl.contains("shepherd"):
+		return "farmer"
+	if vl.contains("fish") or vl.contains("sailor") or vl.contains("angler"):
+		return "fisher"
+	if vl.contains("smith") or vl.contains("forge") or vl.contains("armorer"):
+		return "blacksmith"
+	if vl.contains("bake"):
+		return "baker"
+	if vl.contains("cook") or vl.contains("chef") or vl.contains("butcher"):
+		return "cook"
+	if vl.contains("merch") or vl.contains("trad") or vl.contains("peddler"):
+		return "merchant"
+	if vl.contains("priest") or vl.contains("cleric") or vl.contains("monk"):
+		return "priest"
+	if vl.contains("herb") or vl.contains("apothec") or vl.contains("heal"):
+		return "herbalist"
+	if vl.contains("wood") or vl.contains("lumber") or vl.contains("logger"):
+		return "woodcutter"
+	if vl.contains("mill"):
+		return "miller"
+	if vl.contains("mine") or vl.contains("quarry"):
+		return "miner"
+	if vl.contains("inn") or vl.contains("tavern") or vl.contains("brew"):
+		return "innkeeper"
+	if vl.contains("bard") or vl.contains("mus"):
+		return "bard"
+	if vl.contains("scribe") or vl.contains("schol") or vl.contains("clerk"):
+		return "scribe"
+	if vl.contains("tailor") or vl.contains("weav") or vl.contains("cloth"):
+		return "tailor"
+	if vl.contains("bee"):
+		return "beekeeper"
+	if vl.contains("lamp"):
+		return "lamplighter"
+	if vl.contains("courier") or vl.contains("scout") or vl.contains("runner"):
+		return "courier"
+	const ROLES_20: Array[String] = [
+		"baker", "bard", "beekeeper", "blacksmith", "carpenter",
+		"cook", "courier", "farmer", "fisher", "guard",
+		"herbalist", "innkeeper", "lamplighter", "merchant", "miller",
+		"miner", "priest", "scribe", "tailor", "woodcutter",
+	]
+	return ROLES_20[posmod(aid * 13, ROLES_20.size())]
+
+
 func _assign_arena_fighter_id(doc_id: String, role: String, is_hero: bool, is_captain: bool, sp_id: String, aid: int, race: int) -> String:
 	var is_boss_sp: bool = (sp_id == "apex_alpha" or sp_id == "armored_ape")
 	var sig_pool: Array[String] = []
 	match posmod(race, 6):
 		Race.HUMANS:
-			sig_pool = ["sun_flagellant", "clockwork_arbalester"]
+			sig_pool = ["sun_flagellant", "clockwork_arbalester", "crimson_duelist", "hero_knight_1", "fire_knight"]
 		Race.SYLVAN:
-			sig_pool = ["thorn_dryad", "stag_lancer"]
+			sig_pool = ["thorn_dryad", "stag_lancer", "leaf_ranger", "war_lion", "wind_hashashin"]
 		Race.ASHVEIL:
-			sig_pool = ["mirror_duelist", "lantern_chronomancer"]
+			sig_pool = ["mirror_duelist", "lantern_chronomancer", "vamp_count", "vamp_reaver", "vamp_lord"]
 		Race.IRONKIN:
-			sig_pool = ["steam_bastion", "rune_sapper"]
+			sig_pool = ["steam_bastion", "rune_sapper", "frost_jarl", "mecha_golem", "crystal_mauler"]
 		Race.BLIGHT:
-			sig_pool = ["spore_alchemist", "carrion_matriarch"]
+			sig_pool = ["spore_alchemist", "carrion_matriarch", "plague_rat", "frost_slime", "magma_slime"]
 		Race.ORCS:
-			sig_pool = ["dune_dervish", "frost_tusk_titan"]
+			sig_pool = ["dune_dervish", "frost_tusk_titan", "orc_grunt", "orc_berserker", "orc_warlord"]
+	var r_bucket: int = posmod(aid * 17 + race * 7, 100)
 	if role == "king":
-		if not sig_pool.is_empty() and posmod(aid, 3) == 0:
-			return sig_pool[0] if (posmod(aid, 2) == 0) else sig_pool[1]
-		return _Doctrine.pick_doctrine_fighter(doc_id, "king", "", aid, race)
+		if r_bucket < 50 and not sig_pool.is_empty():
+			return sig_pool[posmod(aid, sig_pool.size())]
+		if r_bucket < 85:
+			return _Doctrine.pick_doctrine_fighter(doc_id, "king", "", aid, race)
+		return ColiseumSystem.ALL_FIGHTER_IDS[posmod(aid * 11, ColiseumSystem.ALL_FIGHTER_IDS.size() - 1)]
 	if is_boss_sp:
-		if not sig_pool.is_empty() and posmod(aid, 2) == 0:
-			return sig_pool[1]
+		if r_bucket < 55 and not sig_pool.is_empty():
+			return sig_pool[posmod(aid, sig_pool.size())]
 		return _Doctrine.pick_doctrine_fighter("blight_dominion" if doc_id.is_empty() else doc_id, "boss", "colossus", aid, race)
 	if is_hero or role == "hero":
-		if not sig_pool.is_empty() and posmod(aid * 7, 10) < 4:
+		if r_bucket < 50 and not sig_pool.is_empty():
 			return sig_pool[posmod(aid, sig_pool.size())]
-		return _Doctrine.pick_doctrine_fighter(doc_id, "hero", "", aid, race)
+		if r_bucket < 85:
+			return _Doctrine.pick_doctrine_fighter(doc_id, "hero", "", aid, race)
+		var fid_any: String = ColiseumSystem.ALL_FIGHTER_IDS[posmod(aid * 23, ColiseumSystem.ALL_FIGHTER_IDS.size())]
+		return "hero_knight_1" if fid_any == ColiseumSystem.SUMMON_FIGHTER_ID else fid_any
 	if is_captain or role == "captain":
-		if not sig_pool.is_empty() and posmod(aid * 11, 10) < 4:
+		if r_bucket < 55 and not sig_pool.is_empty():
 			return sig_pool[posmod(aid, sig_pool.size())]
 		return _Doctrine.pick_doctrine_fighter(doc_id, "captain", "", aid, race)
-	if role == "soldier" and not sig_pool.is_empty() and posmod(aid * 13 + race, 10) < 5:
+	if role == "soldier" and not sig_pool.is_empty() and posmod(aid * 13 + race, 10) < 6:
 		return sig_pool[posmod(aid, sig_pool.size())]
 	return ""
 
@@ -1893,6 +1954,10 @@ func _ensure_agent_brain_fields(ad: Dictionary) -> void:
 			ad["cultural_trait"] = {}
 	if not ad.has("arena_fighter_id") or str(ad.get("arena_fighter_id", "")).is_empty():
 		ad["arena_fighter_id"] = _assign_arena_fighter_id(doc_b, role, is_hero, is_cap, sp_id, aid, race)
+	if not ad.has("npc_skin") or str(ad.get("npc_skin", "")).is_empty():
+		ad["npc_skin"] = _pick_npc_skin(role, str(ad.get("vocation", "")), aid)
+	if not ad.has("tactical_role") or str(ad.get("tactical_role", "")).is_empty():
+		ad["tactical_role"] = TacticalRoleSystem.resolve_world_role(ad)
 	if not ad.has("quirk_id"):
 		var q_seed_b: int = aid if (is_hero or is_cap or role == "king" or role == "hero") else 0
 		ad["quirk_id"] = InconvenientPowers.resolve_for_fighter(str(ad.get("arena_fighter_id", "")), "", q_seed_b) if (role != "wildlife" and role != "farm") else ""
@@ -5310,7 +5375,7 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 				var pk_p: Dictionary = get_kingdom(my_kid)
 				if not pk_p.is_empty():
 					pk_p["food"] = float(pk_p["food"]) + 1.5
-			if traits.has("HEALER") and my_kid >= 0:
+			if (traits.has("HEALER") or str(a.get("tactical_role", "")) == TacticalRoleSystem.ROLE_SUPPORT) and my_kid >= 0:
 				var hcx: int = clampi(int(pos.x / HASH_CELL_PX), 0, HASH_W - 1)
 				var hcy: int = clampi(int(pos.y / HASH_CELL_PX), 0, HASH_W - 1)
 				var h_bucket: Array = _hash_buckets[hcy * HASH_W + hcx]
@@ -5489,6 +5554,8 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 										score += 2000.0
 									if is_protector_like and my_kid >= 0 and o_pos.distance_squared_to(my_cap_p) <= 140.0 * 140.0:
 										score += 2600.0
+									if str(other.get("tactical_role", "")) == TacticalRoleSystem.ROLE_TANK and int(other.get("combat_target_id", -1)) >= 0:
+										score += 1600.0 # Frontline Tank taunt aggro pull!
 									if float(other.get("stagger_t", 0.0)) > 0.0:
 										score += 1800.0
 									if score > best_score:
@@ -5697,6 +5764,27 @@ func _execute_weapon_attack(a: Dictionary, foe: Dictionary, wpn: Dictionary, wpn
 				a["hp"] = maxf(1.0, float(a["hp"]) - 10.0)
 	var dealt: float = float(a["dmg"]) * float(wpn.get("dmg_mult", 1.0)) * tech_mult * clampf(stat_mult, 0.85, 1.85) * crit_mult * era_dmg_mult * q_dmg_mult * (1.20 if bool(a["is_hero"]) else 1.0) * (1.0 - armor_mit)
 	dealt = maxf(2.0, dealt)
+	# v16.4.0 O(bucket) Tank Guardian Damage Share (20% redirected to nearest living allied Tank within 64px)
+	var foe_kid_t: int = int(foe.get("kingdom_id", -1))
+	if foe_kid_t >= 0 and str(foe.get("tactical_role", "")) != TacticalRoleSystem.ROLE_TANK and foe_role != "farm" and foe_role != "wildlife":
+		var gcx: int = clampi(int(foe_pos.x / HASH_CELL_PX), 0, HASH_W - 1)
+		var gcy: int = clampi(int(foe_pos.y / HASH_CELL_PX), 0, HASH_W - 1)
+		var g_bkt: Array = _hash_buckets[gcy * HASH_W + gcx]
+		for gj_v in g_bkt:
+			var gj: int = int(gj_v)
+			if gj < 0 or gj >= agent_count:
+				continue
+			var guard_a: Dictionary = agents[gj]
+			if int(guard_a["kingdom_id"]) != foe_kid_t or float(guard_a["hp"]) <= 1.0:
+				continue
+			if str(guard_a.get("tactical_role", "")) != TacticalRoleSystem.ROLE_TANK:
+				continue
+			if foe_pos.distance_squared_to(guard_a["pos"] as Vector2) <= 64.0 * 64.0:
+				var g_share: float = dealt * TacticalRoleSystem.TANK_GUARDIAN_SHARE
+				dealt -= g_share
+				guard_a["hp"] = maxf(1.0, float(guard_a["hp"]) - g_share)
+				guard_a["flash"] = 0.45
+				break
 	var foe_was_alive: bool = float(foe["hp"]) > 0.0
 	foe["hp"] = float(foe["hp"]) - dealt
 	foe["flash"] = 1.0
@@ -6018,6 +6106,13 @@ func _evaluate_agent_goal(a: Dictionary, pos: Vector2, role: String, my_kid: int
 			a["goal"] = "DEFEND_CITY"
 			a["goal_label"] = "Reinforcing %s" % str(sister_siege["name"])
 			a["target"] = world.tile_to_world(ss_t.x, ss_t.y) + Vector2(rng.randf_range(-36.0, 36.0), rng.randf_range(-36.0, 36.0))
+			return
+		# Dedicated Garrison Hold: keep ~40% of Tanks and ~20% of Bruisers guarding homeland keeps!
+		if not hc.is_empty() and TacticalRoleSystem.should_hold_world_garrison(a, false):
+			var gct: Vector2i = hc["tile"] as Vector2i
+			a["goal"] = "DEFEND_CITY"
+			a["goal_label"] = "Garrisoning %s" % str(hc["name"])
+			a["target"] = world.tile_to_world(gct.x, gct.y) + Vector2(rng.randf_range(-34.0, 34.0), rng.randf_range(-34.0, 34.0))
 			return
 
 	# 3. Vengeance hunt against live nemesis

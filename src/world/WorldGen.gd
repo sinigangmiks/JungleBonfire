@@ -765,6 +765,7 @@ func generate_terrain_passes() -> void:
 		rivers_spawned += 1
 		_carve_smooth_river(rx, ry, r_max_steps, rivers_spawned, sc)
 
+	_ensure_rivers_4_connected()
 	_last_rivers_spawned = rivers_spawned
 	# Pass 4: random active Volcanoes (scaled proportionally to map_size)
 	_place_volcanoes(rng)
@@ -1118,6 +1119,7 @@ func _generate_terrain_passes_async(progress: Callable) -> void:
 		rivers_spawned += 1
 		_carve_smooth_river(rx, ry, r_max_steps, rivers_spawned, sc)
 		await _slice_yield()
+	_ensure_rivers_4_connected()
 	_last_rivers_spawned = rivers_spawned
 
 	_emit_progress(progress, 0.34, "Raising volcanoes & oases...")
@@ -1179,12 +1181,14 @@ func _generate_terrain_passes_async(progress: Callable) -> void:
 
 func _carve_smooth_river(start_x: int, start_y: int, r_max_steps: int, river_idx: int, sc: float) -> void:
 	# Smooth downhill gradient descent + continuous low-frequency perpendicular meander.
-	# Prevents axis-biased zigzags, blocky loops, and discontinuous delta jump forks.
+	# Separates centerline from widened banks and carves 4-connected orthogonal elbows on
+	# every diagonal step so no 1-tile checkerboard pinch rivers can ever form!
 	var rx: int = start_x
 	var ry: int = start_y
 	var flow_x: float = 0.0
 	var flow_y: float = 0.0
 	var visited: Dictionary = {}
+	var centerline: Array[Vector2i] = []
 	var phase: float = float(river_idx) * 2.317
 	var dirs: Array[Vector2i] = [
 		Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
@@ -1198,7 +1202,7 @@ func _carve_smooth_river(start_x: int, start_y: int, r_max_steps: int, river_idx
 			break
 		biomes[ci] = Biome.RIVER
 		visited[ci] = true
-		var cd_r: int = coast_dist[ci]
+		centerline.append(Vector2i(rx, ry))
 		var ev_r: float = elevation[ci]
 
 		# Low-frequency continuous perpendicular meander vector
@@ -1243,29 +1247,96 @@ func _carve_smooth_river(start_x: int, start_y: int, r_max_steps: int, river_idx
 				best_x = nx
 				best_y = ny
 
-		# Gentle rounded widening near mouth (strict radius 1, never boxy ±2 jump forks)
-		if cd_r <= maxi(4, int(round(7.0 * sc))) and ev_r < 0.38 and step_i > 12:
-			for oy_r in range(-1, 2):
-				for ox_r in range(-1, 2):
-					if ox_r * ox_r + oy_r * oy_r <= 1:
-						var wx_d: int = rx + ox_r
-						var wy_d: int = ry + oy_r
-						if in_bounds(wx_d, wy_d):
-							var ri_w: int = wy_d * map_w + wx_d
-							var b_w: int = biomes[ri_w]
-							if b_w != Biome.DEEP_OCEAN and b_w != Biome.SHALLOW_WATER and b_w != Biome.MOUNTAIN and b_w != Biome.SNOW_PEAK and b_w != Biome.VOLCANO_LAVA and elevation[ri_w] < 0.44:
-								biomes[ri_w] = Biome.RIVER
-
 		if best_x == rx and best_y == ry:
 			break
 		var step_dx: float = float(best_x - rx)
 		var step_dy: float = float(best_y - ry)
+		# ALWAYS carve the lower-elevation orthogonal elbow on every diagonal step!
+		if best_x != rx and best_y != ry:
+			var ea_i: int = ry * map_w + best_x
+			var eb_i: int = best_y * map_w + rx
+			var use_a: bool = elevation[ea_i] <= elevation[eb_i]
+			var ex: int = best_x if use_a else rx
+			var ey: int = ry if use_a else best_y
+			var ei_el: int = ey * map_w + ex
+			var eb_b: int = biomes[ei_el]
+			if eb_b != Biome.DEEP_OCEAN and eb_b != Biome.SHALLOW_WATER and eb_b != Biome.MOUNTAIN and eb_b != Biome.SNOW_PEAK and eb_b != Biome.VOLCANO_LAVA:
+				biomes[ei_el] = Biome.RIVER
+				visited[ei_el] = true
+				centerline.append(Vector2i(ex, ey))
+			else:
+				var alt_x: int = rx if use_a else best_x
+				var alt_y: int = best_y if use_a else ry
+				var alt_i: int = alt_y * map_w + alt_x
+				var alt_b: int = biomes[alt_i]
+				if alt_b != Biome.DEEP_OCEAN and alt_b != Biome.SHALLOW_WATER and alt_b != Biome.MOUNTAIN and alt_b != Biome.SNOW_PEAK and alt_b != Biome.VOLCANO_LAVA:
+					biomes[alt_i] = Biome.RIVER
+					visited[alt_i] = true
+					centerline.append(Vector2i(alt_x, alt_y))
 		flow_x = flow_x * 0.65 + step_dx * 0.35
 		flow_y = flow_y * 0.65 + step_dy * 0.35
 		rx = best_x
 		ry = best_y
 		if biomes[ry * map_w + rx] == Biome.DEEP_OCEAN or biomes[ry * map_w + rx] == Biome.SHALLOW_WATER:
 			break
+
+	# Post-pass progressive widening: gentle 2-tile banks along mid-course lowlands & estuary mouth
+	var mouth_cd: int = maxi(4, int(round(7.0 * sc)))
+	var cl_n: int = centerline.size()
+	for ci_w in range(cl_n):
+		var pt: Vector2i = centerline[ci_w]
+		var w_idx: int = pt.y * map_w + pt.x
+		var is_mouth: bool = (coast_dist[w_idx] <= mouth_cd and elevation[w_idx] < 0.38 and ci_w > 12)
+		var is_mid: bool = (ci_w > int(cl_n * 0.38) and elevation[w_idx] < 0.44 and (ci_w % 2 == 0))
+		if is_mouth:
+			for oy_r in range(-1, 2):
+				for ox_r in range(-1, 2):
+					if ox_r * ox_r + oy_r * oy_r <= 1:
+						var wx_d: int = pt.x + ox_r
+						var wy_d: int = pt.y + oy_r
+						if in_bounds(wx_d, wy_d):
+							var ri_w: int = wy_d * map_w + wx_d
+							var b_w: int = biomes[ri_w]
+							if b_w != Biome.DEEP_OCEAN and b_w != Biome.SHALLOW_WATER and b_w != Biome.MOUNTAIN and b_w != Biome.SNOW_PEAK and b_w != Biome.VOLCANO_LAVA and elevation[ri_w] < 0.44:
+								biomes[ri_w] = Biome.RIVER
+		elif is_mid:
+			# Carve 1 orthogonal bank tile toward the lower adjacent elevation for graceful 2-tile breadth
+			var ox_m: int = 1 if (pt.x + 1 < map_w and elevation[pt.y * map_w + pt.x + 1] < elevation[pt.y * map_w + maxi(0, pt.x - 1)]) else -1
+			var oy_m: int = 1 if (pt.y + 1 < map_h and elevation[(pt.y + 1) * map_w + pt.x] < elevation[maxi(0, pt.y - 1) * map_w + pt.x]) else -1
+			var mx: int = pt.x + ox_m
+			var my: int = pt.y
+			if absf(elevation[pt.y * map_w + clampi(mx, 0, map_w - 1)] - elevation[w_idx]) > absf(elevation[clampi(pt.y + oy_m, 0, map_h - 1) * map_w + pt.x] - elevation[w_idx]):
+				mx = pt.x
+				my = pt.y + oy_m
+			if in_bounds(mx, my):
+				var mi_w: int = my * map_w + mx
+				var bm_w: int = biomes[mi_w]
+				if bm_w != Biome.DEEP_OCEAN and bm_w != Biome.SHALLOW_WATER and bm_w != Biome.MOUNTAIN and bm_w != Biome.SNOW_PEAK and bm_w != Biome.VOLCANO_LAVA and elevation[mi_w] < 0.46:
+					biomes[mi_w] = Biome.RIVER
+
+
+func _ensure_rivers_4_connected() -> void:
+	# Guarantee zero 2x2 diagonal-only checkerboard river pairs anywhere on the map!
+	for y in range(1, map_h - 2):
+		var row0: int = y * map_w
+		var row1: int = (y + 1) * map_w
+		for x in range(1, map_w - 2):
+			var r00: bool = (biomes[row0 + x] == Biome.RIVER)
+			var r10: bool = (biomes[row0 + x + 1] == Biome.RIVER)
+			var r01: bool = (biomes[row1 + x] == Biome.RIVER)
+			var r11: bool = (biomes[row1 + x + 1] == Biome.RIVER)
+			if r00 and r11 and not r10 and not r01:
+				var ea: int = row0 + x + 1
+				var eb: int = row1 + x
+				var pick: int = ea if elevation[ea] <= elevation[eb] else eb
+				if biomes[pick] != Biome.DEEP_OCEAN and biomes[pick] != Biome.SHALLOW_WATER and biomes[pick] != Biome.VOLCANO_LAVA:
+					biomes[pick] = Biome.RIVER
+			elif r10 and r01 and not r00 and not r11:
+				var ec: int = row0 + x
+				var ed: int = row1 + x + 1
+				var pick2: int = ec if elevation[ec] <= elevation[ed] else ed
+				if biomes[pick2] != Biome.DEEP_OCEAN and biomes[pick2] != Biome.SHALLOW_WATER and biomes[pick2] != Biome.VOLCANO_LAVA:
+					biomes[pick2] = Biome.RIVER
 
 
 func _is_protected_smooth_biome(b: int) -> bool:
@@ -3572,27 +3643,37 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 					pg *= 0.85
 					pb *= 0.89
 
-			# Smooth 2-edge convex land-to-water corner rounding (softens raw 8px coastal staircases)
+			# Smooth 2px diagonal river-bank bevel & convex land-to-water corner rounding
 			if not is_w and b != Biome.VOLCANO_LAVA:
 				var w_n: bool = (b_n == Biome.DEEP_OCEAN or b_n == Biome.SHALLOW_WATER or b_n == Biome.RIVER)
 				var w_w: bool = (b_w == Biome.DEEP_OCEAN or b_w == Biome.SHALLOW_WATER or b_w == Biome.RIVER)
 				var w_e: bool = (b_e == Biome.DEEP_OCEAN or b_e == Biome.SHALLOW_WATER or b_e == Biome.RIVER)
-				if px == 0 and py == 0 and w_n and w_w:
-					pr = pr * 0.45 + wr * 0.55
-					pg = pg * 0.45 + wg * 0.55
-					pb = pb * 0.45 + wb * 0.55
-				elif px == TEX_SCALE - 1 and py == 0 and w_n and w_e:
-					pr = pr * 0.45 + er * 0.55
-					pg = pg * 0.45 + eg * 0.55
-					pb = pb * 0.45 + eb_c * 0.55
-				elif px == 0 and py == TEX_SCALE - 1 and s_is_water and w_w:
-					pr = pr * 0.45 + wr * 0.55
-					pg = pg * 0.45 + wg * 0.55
-					pb = pb * 0.45 + wb * 0.55
-				elif px == TEX_SCALE - 1 and py == TEX_SCALE - 1 and s_is_water and w_e:
-					pr = pr * 0.45 + er * 0.55
-					pg = pg * 0.45 + eg * 0.55
-					pb = pb * 0.45 + eb_c * 0.55
+				var r_n: bool = (b_n == Biome.RIVER)
+				var r_w: bool = (b_w == Biome.RIVER)
+				var r_e: bool = (b_e == Biome.RIVER)
+				var r_s: bool = (b_s == Biome.RIVER)
+				var inv_x: int = (TEX_SCALE - 1) - px
+				var inv_y: int = (TEX_SCALE - 1) - py
+				if (px + py <= 1 if (r_n and r_w) else (px == 0 and py == 0)) and w_n and w_w:
+					var m_nw: float = 0.62 if (px == 0 and py == 0) else 0.38
+					pr = pr * (1.0 - m_nw) + wr * m_nw
+					pg = pg * (1.0 - m_nw) + wg * m_nw
+					pb = pb * (1.0 - m_nw) + wb * m_nw
+				elif (inv_x + py <= 1 if (r_n and r_e) else (px == TEX_SCALE - 1 and py == 0)) and w_n and w_e:
+					var m_ne: float = 0.62 if (px == TEX_SCALE - 1 and py == 0) else 0.38
+					pr = pr * (1.0 - m_ne) + er * m_ne
+					pg = pg * (1.0 - m_ne) + eg * m_ne
+					pb = pb * (1.0 - m_ne) + eb_c * m_ne
+				elif (px + inv_y <= 1 if (r_s and r_w) else (px == 0 and py == TEX_SCALE - 1)) and s_is_water and w_w:
+					var m_sw: float = 0.62 if (px == 0 and py == TEX_SCALE - 1) else 0.38
+					pr = pr * (1.0 - m_sw) + wr * m_sw
+					pg = pg * (1.0 - m_sw) + wg * m_sw
+					pb = pb * (1.0 - m_sw) + wb * m_sw
+				elif (inv_x + inv_y <= 1 if (r_s and r_e) else (px == TEX_SCALE - 1 and py == TEX_SCALE - 1)) and s_is_water and w_e:
+					var m_se: float = 0.62 if (px == TEX_SCALE - 1 and py == TEX_SCALE - 1) else 0.38
+					pr = pr * (1.0 - m_se) + er * m_se
+					pg = pg * (1.0 - m_se) + eg * m_se
+					pb = pb * (1.0 - m_se) + eb_c * m_se
 
 			# Multi-pixel south-facing cliff face skirt + soft upper plateau ledge lip
 			if cliff_skirt_h > 0:
@@ -3645,13 +3726,9 @@ func _write_tile_to_buf(buf: PackedByteArray, ox: int, oy: int, tx: int, ty: int
 				pb = lerpf(pb * ov_shade, ncf_b * ov_shade * 1.22, 0.70) * rib_ov
 			elif river_north_inset:
 				if py == 0:
-					pr *= 0.54
-					pg *= 0.59
-					pb *= 0.68
-				elif py == 1:
-					pr *= 0.76
-					pg *= 0.80
-					pb *= 0.86
+					pr *= 0.72
+					pg *= 0.75
+					pb *= 0.82
 			elif n_has_cliff:
 				if py == n_skirt_overhang:
 					# Crisp ambient-occlusion rim shadow crease right at the cliff foot

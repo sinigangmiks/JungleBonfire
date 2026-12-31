@@ -6,7 +6,7 @@ extends RefCounted
 
 const EMPIRE_DOCTRINE_PATH: String = "res://src/world/EmpireDoctrine.gd"
 
-## Full 44-fighter Coliseum roster: 21 v15_arena + 11 v154_fighters_0 + 12 v163_fighters_0.
+## Full 56-fighter Coliseum roster: 21 v15_arena + 11 v154_fighters_0 + 12 v163_fighters_0 + 12 v164_fighters_0.
 const ALL_FIGHTER_IDS: Array[String] = [
 	# v15_arena (21)
 	"hero_knight_1",
@@ -55,6 +55,19 @@ const ALL_FIGHTER_IDS: Array[String] = [
 	"carrion_matriarch",
 	"dune_dervish",
 	"frost_tusk_titan",
+	# v164_fighters_0 (12 expanded animated fighters)
+	"vamp_count",
+	"vamp_reaver",
+	"vamp_lord",
+	"orc_grunt",
+	"orc_berserker",
+	"orc_warlord",
+	"frost_slime",
+	"magma_slime",
+	"frost_jarl",
+	"crimson_duelist",
+	"war_lion",
+	"plague_rat",
 ]
 
 const SUMMON_FIGHTER_ID: String = "spirit_wisp"
@@ -153,9 +166,22 @@ const FIGHTER_SIZE_TIER: Dictionary = {
 	"carrion_matriarch": "large",
 	"steam_bastion": "colossus",
 	"frost_tusk_titan": "colossus",
+	# v16.4.0 Expanded Animated Fighters (12)
+	"plague_rat": "tiny",
+	"frost_slime": "tiny",
+	"magma_slime": "tiny",
+	"crimson_duelist": "small",
+	"vamp_count": "medium",
+	"vamp_reaver": "medium",
+	"orc_grunt": "medium",
+	"war_lion": "medium",
+	"vamp_lord": "large",
+	"orc_berserker": "large",
+	"frost_jarl": "large",
+	"orc_warlord": "colossus",
 }
 
-## Canonical combat role for ALL 32 fighters (tank / bruiser / assassin / ranged / caster / support / summoner).
+## Canonical combat role for ALL 56 fighters (tank / bruiser / assassin / ranged / caster / support / summoner).
 const FIGHTER_ROLES: Dictionary = {
 	# Tank
 	"mecha_golem": "tank",
@@ -209,6 +235,19 @@ const FIGHTER_ROLES: Dictionary = {
 	"carrion_matriarch": "tank",
 	"dune_dervish": "assassin",
 	"frost_tusk_titan": "bruiser",
+	# v16.4.0 Expanded Animated Fighters (12)
+	"vamp_count": "assassin",
+	"vamp_reaver": "bruiser",
+	"vamp_lord": "summoner",
+	"orc_grunt": "tank",
+	"orc_berserker": "bruiser",
+	"orc_warlord": "tank",
+	"frost_slime": "support",
+	"magma_slime": "caster",
+	"frost_jarl": "tank",
+	"crimson_duelist": "assassin",
+	"war_lion": "bruiser",
+	"plague_rat": "assassin",
 }
 
 ## Cached handle to res://src/world/EmpireDoctrine.gd (loaded lazily via ResourceLoader so parsing never depends on it).
@@ -218,19 +257,19 @@ static var _doctrine_script_cache: Script = null
 const MARTIAL_TRADITIONS: Dictionary = {
 	"arcane_conclave": {
 		"id": "arcane_conclave", "label": "Arcane Conclave",
-		"fighters": ["sun_flagellant", "lantern_chronomancer", "spore_alchemist", "fire_knight", "water_priestess", "wizard", "evil_wizard_2", "crystal_mauler"],
+		"fighters": ["sun_flagellant", "lantern_chronomancer", "spore_alchemist", "fire_knight", "water_priestess", "wizard", "evil_wizard_2", "crystal_mauler", "vamp_count", "vamp_lord", "frost_slime", "magma_slime"],
 	},
 	"iron_bastion": {
 		"id": "iron_bastion", "label": "Iron Bastion",
-		"fighters": ["steam_bastion", "clockwork_arbalester", "rune_sapper", "mecha_golem", "crystal_mauler", "undead_exec", "hero_knight_1", "ground_monk", "medieval_king_1"],
+		"fighters": ["steam_bastion", "clockwork_arbalester", "rune_sapper", "mecha_golem", "crystal_mauler", "undead_exec", "hero_knight_1", "ground_monk", "medieval_king_1", "frost_jarl", "orc_grunt", "orc_warlord"],
 	},
 	"verdant_nomad": {
 		"id": "verdant_nomad", "label": "Verdant Nomad",
-		"fighters": ["thorn_dryad", "stag_lancer", "mirror_duelist", "wind_hashashin", "metal_bladekeeper", "leaf_ranger", "huntress_2", "gh_archer_green"],
+		"fighters": ["thorn_dryad", "stag_lancer", "mirror_duelist", "wind_hashashin", "metal_bladekeeper", "leaf_ranger", "huntress_2", "gh_archer_green", "crimson_duelist", "war_lion", "plague_rat"],
 	},
 	"ashen_warband": {
 		"id": "ashen_warband", "label": "Ashen Warband",
-		"fighters": ["dune_dervish", "frost_tusk_titan", "carrion_matriarch", "fire_knight", "demon_axe_red", "cthulu", "imp_red", "martial_hero_3", "fl_warrior_1"],
+		"fighters": ["dune_dervish", "frost_tusk_titan", "carrion_matriarch", "fire_knight", "demon_axe_red", "cthulu", "imp_red", "martial_hero_3", "fl_warrior_1", "vamp_reaver", "orc_berserker", "orc_warlord", "magma_slime"],
 	},
 }
 
@@ -848,6 +887,104 @@ static func pick_archetype(data: Dictionary) -> Dictionary:
 	var aid: int = abs(int(data.get("id", 1)))
 	var traits: Array = data.get("traits", []) as Array
 
+	# v16.4.0 Expanded Animated Fighters (12)
+	if fid == "vamp_count":
+		return {
+			"id": "shadow_lurker", "label": "BLOOD COUNT", "lane": "flank", "chaos": 0.44,
+			"tint": Color(0.96, 0.86, 0.90), "aura": Color(0.76, 0.16, 0.28, 0.36),
+			"ranged": false, "pref_range": 60.0, "min_range": 20.0,
+			"dodge_bonus": 0.14, "parry_bonus": 0.06, "crit_bonus": 0.16,
+			"special_name": "CRIMSON SIPHON", "vfx_slash": "dark_slash", "vfx_proj": "dark_curse",
+		}
+	if fid == "vamp_reaver":
+		return {
+			"id": "melee_mage", "label": "VAMP REAVER", "lane": "flank", "chaos": 0.50,
+			"tint": Color(0.98, 0.86, 0.88), "aura": Color(0.86, 0.20, 0.26, 0.34),
+			"ranged": false, "pref_range": 66.0, "min_range": 22.0,
+			"dodge_bonus": 0.10, "parry_bonus": 0.08, "crit_bonus": 0.14,
+			"special_name": "BLOOD LANCE", "vfx_slash": "fire_slash", "vfx_proj": "dark_curse",
+		}
+	if fid == "vamp_lord":
+		return {
+			"id": "necro_summoner", "label": "NIGHT LORD", "lane": "center", "chaos": 0.38,
+			"tint": Color(0.94, 0.84, 0.96), "aura": Color(0.68, 0.18, 0.56, 0.40),
+			"ranged": false, "pref_range": 78.0, "min_range": 26.0,
+			"dodge_bonus": 0.08, "parry_bonus": 0.10, "crit_bonus": 0.12,
+			"special_name": "COVEN SUMMON", "vfx_slash": "dark_slash", "vfx_proj": "dark_curse",
+		}
+	if fid == "orc_grunt":
+		return {
+			"id": "warden", "label": "ORC SHIELD", "lane": "center", "chaos": 0.24,
+			"tint": Color(0.90, 0.98, 0.86), "aura": Color(0.46, 0.72, 0.32, 0.32),
+			"ranged": false, "pref_range": 62.0, "min_range": 24.0,
+			"dodge_bonus": 0.02, "parry_bonus": 0.16, "crit_bonus": 0.06,
+			"special_name": "IRON TAUNT", "vfx_slash": "fire_slash", "vfx_proj": "energy_bolt",
+		}
+	if fid == "orc_berserker":
+		return {
+			"id": "berserker", "label": "ORC BERSERKER", "lane": "center", "chaos": 0.62,
+			"tint": Color(1.0, 0.86, 0.80), "aura": Color(0.92, 0.30, 0.18, 0.38),
+			"ranged": false, "pref_range": 68.0, "min_range": 24.0,
+			"dodge_bonus": 0.04, "parry_bonus": 0.04, "crit_bonus": 0.16,
+			"special_name": "BLOOD WHIRLWIND", "vfx_slash": "fire_slash", "vfx_proj": "energy_bolt",
+		}
+	if fid == "orc_warlord":
+		return {
+			"id": "tank_mage", "label": "ORC WARLORD", "lane": "center", "chaos": 0.28,
+			"tint": Color(0.98, 0.92, 0.84), "aura": Color(0.88, 0.42, 0.18, 0.40),
+			"ranged": false, "pref_range": 78.0, "min_range": 28.0,
+			"dodge_bonus": 0.02, "parry_bonus": 0.18, "crit_bonus": 0.10,
+			"special_name": "WARHORN RALLY", "vfx_slash": "fire_slash", "vfx_proj": "energy_bolt",
+		}
+	if fid == "frost_slime":
+		return {
+			"id": "support_mage", "label": "FROST SLIME", "lane": "back", "chaos": 0.30,
+			"tint": Color(0.84, 0.96, 1.0), "aura": Color(0.38, 0.86, 1.0, 0.34),
+			"ranged": true, "pref_range": 124.0, "min_range": 68.0,
+			"dodge_bonus": 0.10, "parry_bonus": 0.02, "crit_bonus": 0.04,
+			"special_name": "RIME MEND", "vfx_slash": "dark_slash", "vfx_proj": "magic_missile",
+		}
+	if fid == "magma_slime":
+		return {
+			"id": "arcanist", "label": "MAGMA SLIME", "lane": "back", "chaos": 0.56,
+			"tint": Color(1.0, 0.88, 0.78), "aura": Color(1.0, 0.42, 0.14, 0.36),
+			"ranged": true, "pref_range": 122.0, "min_range": 66.0,
+			"dodge_bonus": 0.06, "parry_bonus": 0.0, "crit_bonus": 0.10,
+			"special_name": "MAGMA GLOB", "vfx_slash": "fire_slash", "vfx_proj": "energy_bolt",
+		}
+	if fid == "frost_jarl":
+		return {
+			"id": "warden", "label": "FROST JARL", "lane": "center", "chaos": 0.18,
+			"tint": Color(0.88, 0.96, 1.0), "aura": Color(0.46, 0.82, 0.98, 0.38),
+			"ranged": false, "pref_range": 74.0, "min_range": 26.0,
+			"dodge_bonus": 0.04, "parry_bonus": 0.20, "crit_bonus": 0.08,
+			"special_name": "GLACIER AEGIS", "vfx_slash": "katana_draw", "vfx_proj": "energy_bolt",
+		}
+	if fid == "crimson_duelist":
+		return {
+			"id": "shadow_lurker", "label": "CRIMSON DUELIST", "lane": "flank", "chaos": 0.36,
+			"tint": Color(1.0, 0.88, 0.88), "aura": Color(0.90, 0.22, 0.30, 0.34),
+			"ranged": false, "pref_range": 58.0, "min_range": 20.0,
+			"dodge_bonus": 0.18, "parry_bonus": 0.10, "crit_bonus": 0.18,
+			"special_name": "SCARLET LUNGE", "vfx_slash": "katana_draw", "vfx_proj": "magick_arrow",
+		}
+	if fid == "war_lion":
+		return {
+			"id": "berserker", "label": "WAR LION", "lane": "flank", "chaos": 0.58,
+			"tint": Color(1.0, 0.94, 0.82), "aura": Color(0.96, 0.68, 0.22, 0.34),
+			"ranged": false, "pref_range": 66.0, "min_range": 22.0,
+			"dodge_bonus": 0.10, "parry_bonus": 0.04, "crit_bonus": 0.16,
+			"special_name": "SAVAGE POUNCE", "vfx_slash": "fire_slash", "vfx_proj": "arrow_trail",
+		}
+	if fid == "plague_rat":
+		return {
+			"id": "tiny_swarman", "label": "PLAGUE RAT", "lane": "flank", "chaos": 0.78,
+			"tint": Color(0.92, 0.94, 0.82), "aura": Color(0.60, 0.78, 0.22, 0.32),
+			"ranged": false, "pref_range": 44.0, "min_range": 14.0,
+			"dodge_bonus": 0.20, "parry_bonus": 0.0, "crit_bonus": 0.14,
+			"special_name": "BLIGHT BITE", "vfx_slash": "dark_slash", "vfx_proj": "dark_curse",
+		}
+
 	# v16.3.0 Diverse Race Signature Archetypes (12)
 	if fid == "sun_flagellant":
 		return {
@@ -1022,7 +1159,7 @@ static func pick_archetype(data: Dictionary) -> Dictionary:
 
 	if fid == "wizard" or fid == "evil_wizard_1" or fid == "evil_wizard_2" or wpn == "staff":
 		return {
-			"id": "arcanist", "label": "ARCANIST",
+			"id": "arcanist", "label": "ARCANIST", "lane": "back", "chaos": 0.22,
 			"tint": Color(0.68, 0.82, 1.0), "aura": Color(0.46, 0.72, 1.0, 0.34),
 			"ranged": true, "pref_range": 148.0, "min_range": 88.0,
 			"dodge_bonus": 0.10, "parry_bonus": 0.0, "crit_bonus": 0.06,
@@ -1030,7 +1167,7 @@ static func pick_archetype(data: Dictionary) -> Dictionary:
 		}
 	if fid == "huntress_1" or fid == "huntress_2" or fid == "gh_archer_green" or wpn == "bow" or wpn == "crossbow":
 		return {
-			"id": "marksman", "label": "MARKSMAN",
+			"id": "marksman", "label": "MARKSMAN", "lane": "back", "chaos": 0.16,
 			"tint": Color(0.84, 1.0, 0.82), "aura": Color(0.48, 0.94, 0.56, 0.28),
 			"ranged": true, "pref_range": 156.0, "min_range": 96.0,
 			"dodge_bonus": 0.12, "parry_bonus": 0.02, "crit_bonus": 0.10,
@@ -1038,7 +1175,7 @@ static func pick_archetype(data: Dictionary) -> Dictionary:
 		}
 	if traits.has("BERSERKER") or fid == "demon_axe_red" or wpn == "axe":
 		return {
-			"id": "berserker", "label": "BERSERKER",
+			"id": "berserker", "label": "BERSERKER", "lane": "center", "chaos": 0.58,
 			"tint": Color(1.0, 0.78, 0.74), "aura": Color(0.98, 0.32, 0.22, 0.34),
 			"ranged": false, "pref_range": 52.0, "min_range": 22.0,
 			"dodge_bonus": 0.02, "parry_bonus": 0.0, "crit_bonus": 0.14,
@@ -1046,7 +1183,7 @@ static func pick_archetype(data: Dictionary) -> Dictionary:
 		}
 	if traits.has("HEALER") or traits.has("BLESSED") or (race == 0 and (fid == "medieval_king_1" or fid == "medieval_king_2")):
 		return {
-			"id": "cleric_knight", "label": "CLERIC-KNIGHT",
+			"id": "cleric_knight", "label": "CLERIC-KNIGHT", "lane": "back", "chaos": 0.14,
 			"tint": Color(1.0, 0.96, 0.82), "aura": Color(1.0, 0.86, 0.36, 0.34),
 			"ranged": false, "pref_range": 58.0, "min_range": 24.0,
 			"dodge_bonus": 0.04, "parry_bonus": 0.12, "crit_bonus": 0.04,
@@ -1055,14 +1192,14 @@ static func pick_archetype(data: Dictionary) -> Dictionary:
 	if fid == "fl_warrior_1" or fid == "martial_hero_3" or (aid % 5 == 0 and race in [1, 2]):
 		if (aid + race) % 2 == 0:
 			return {
-				"id": "shadow_lurker", "label": "SHADOW LURKER",
+				"id": "shadow_lurker", "label": "SHADOW LURKER", "lane": "flank", "chaos": 0.36,
 				"tint": Color(0.76, 0.72, 0.92), "aura": Color(0.42, 0.24, 0.68, 0.38),
 				"ranged": false, "pref_range": 56.0, "min_range": 20.0,
 				"dodge_bonus": 0.14, "parry_bonus": 0.04, "crit_bonus": 0.18,
 				"special_name": "SHADOW AMBUSH", "vfx_slash": "dark_slash", "vfx_proj": "dark_curse",
 			}
 		return {
-			"id": "spellblade", "label": "SPELLBLADE",
+			"id": "spellblade", "label": "SPELLBLADE", "lane": "flank", "chaos": 0.30,
 			"tint": Color(0.84, 0.92, 1.0), "aura": Color(0.38, 0.78, 1.0, 0.34),
 			"ranged": false, "pref_range": 74.0, "min_range": 26.0,
 			"dodge_bonus": 0.08, "parry_bonus": 0.06, "crit_bonus": 0.08,
@@ -1070,14 +1207,14 @@ static func pick_archetype(data: Dictionary) -> Dictionary:
 		}
 	if fid == "hero_knight_2" or fid == "hero_knight_1" or fid == "medieval_warrior_2":
 		return {
-			"id": "warden", "label": "WARDEN",
+			"id": "warden", "label": "WARDEN", "lane": "center", "chaos": 0.14,
 			"tint": Color(0.92, 0.95, 1.0), "aura": Color(0.72, 0.84, 0.98, 0.28),
 			"ranged": false, "pref_range": 60.0, "min_range": 26.0,
 			"dodge_bonus": 0.04, "parry_bonus": 0.16, "crit_bonus": 0.05,
 			"special_name": "IRON RIPOSTE", "vfx_slash": "katana_draw", "vfx_proj": "energy_bolt",
 		}
 	return {
-		"id": "spellblade", "label": "SPELLBLADE",
+		"id": "spellblade", "label": "SPELLBLADE", "lane": "flank", "chaos": 0.32,
 		"tint": Color(0.92, 0.94, 1.0), "aura": Color(0.42, 0.80, 1.0, 0.30),
 		"ranged": false, "pref_range": 68.0, "min_range": 26.0,
 		"dodge_bonus": 0.07, "parry_bonus": 0.06, "crit_bonus": 0.08,

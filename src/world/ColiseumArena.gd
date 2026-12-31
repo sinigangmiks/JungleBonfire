@@ -76,6 +76,7 @@ const CONFETTI_POOL_SIZE: int = 64
 const MAX_UNITS: int = 13           # 0=A0, 1=B0, 2=wild_beast, 3..5=A1..A3, 6..8=B1..B3, 9..10=sumA, 11..12=sumB
 const MAX_SUMMONS_PER_TEAM: int = 2
 const MAX_SNARES: int = 4
+const MAX_HAZARDS: int = 6
 
 const COMBAT_FONT_PATH: String = "res://assets/fonts/pixel_combat.ttf"
 const DISPLAY_FONT_PATH: String = "res://assets/fonts/display_bold.ttf"
@@ -209,6 +210,68 @@ class ConfettiNode extends Node2D:
 			var w: float = float(cd["w"])
 			var h: float = float(cd["h"])
 			draw_rect(Rect2(cx - w * 0.5, cy - h * 0.5, w, h), col, true)
+
+
+## Pooled ground-plane hazards (toxic_cloud, time_mortar, rune_keg, frost_slick) — single _draw() batch at Z_RINGS + 1.
+class ArenaHazardsNode extends Node2D:
+	var arena: ColiseumArena = null
+	var _ring_pts := PackedVector2Array()
+
+	func _init() -> void:
+		for k in range(21):
+			var ang: float = (float(k) / 20.0) * TAU
+			_ring_pts.append(Vector2(cos(ang), sin(ang)))
+
+	func _draw() -> void:
+		if arena == null or not arena._active:
+			return
+		var hazards: Array = arena._hazards
+		for hd: Dictionary in hazards:
+			if not bool(hd.get("active", false)):
+				continue
+			var kind: String = str(hd.get("kind", ""))
+			var hx: float = float(hd.get("x", 0.0))
+			var hy: float = float(hd.get("y", 0.0))
+			var rad: float = maxf(18.0, float(hd.get("radius", 36.0)))
+			var ry: float = rad * 0.42
+			var life: float = maxf(0.0, float(hd.get("life", 0.0)))
+			var max_life: float = maxf(0.1, float(hd.get("max_life", 1.0)))
+			var prog: float = clampf(1.0 - (life / max_life), 0.0, 1.0)
+			if kind == "toxic_cloud":
+				var ta: float = clampf(minf(life, 0.8) / 0.8, 0.0, 1.0)
+				draw_set_transform(Vector2(hx, hy), 0.0, Vector2(rad, ry))
+				draw_colored_polygon(_ring_pts, Color(0.46, 0.78, 0.14, 0.24 * ta))
+				draw_polyline(_ring_pts, Color(0.68, 0.96, 0.26, 0.56 * ta), 1.4 / maxf(1.0, rad * 0.04), true)
+				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+				var bub: float = sin(arena._elapsed * 7.0 + hx) * 2.5
+				draw_circle(Vector2(hx - rad * 0.28, hy - 2.0 + bub), 2.2, Color(0.76, 1.0, 0.36, 0.62 * ta))
+				draw_circle(Vector2(hx + rad * 0.32, hy - 1.0 - bub), 1.8, Color(0.62, 0.94, 0.24, 0.55 * ta))
+			elif kind == "time_mortar":
+				var pulse: float = 0.65 + 0.35 * sin(arena._elapsed * 20.0)
+				draw_set_transform(Vector2(hx, hy), 0.0, Vector2(rad, ry))
+				draw_colored_polygon(_ring_pts, Color(0.96, 0.70, 0.22, 0.14 + prog * 0.24))
+				draw_polyline(_ring_pts, Color(1.0, 0.82, 0.30, 0.82 * pulse), 0.06, true)
+				var inner_r: float = maxf(0.10, 1.0 - prog)
+				draw_set_transform(Vector2(hx, hy), 0.0, Vector2(rad * inner_r, ry * inner_r))
+				draw_polyline(_ring_pts, Color(0.84, 0.56, 1.0, 0.90), 0.07, true)
+				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			elif kind == "rune_keg":
+				var kp: float = 0.60 + 0.40 * sin(arena._elapsed * 16.0 + hx)
+				draw_set_transform(Vector2(hx, hy), 0.0, Vector2(rad, ry))
+				draw_colored_polygon(_ring_pts, Color(1.0, 0.46, 0.12, 0.12 + prog * 0.16))
+				draw_polyline(_ring_pts, Color(1.0, 0.58, 0.18, 0.72 * kp), 0.055, true)
+				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+				# Crisp miniature pixel keg barrel sitting on ground
+				draw_rect(Rect2(hx - 6.0, hy - 11.0, 12.0, 11.0), Color(0.46, 0.28, 0.14, 1.0), true)
+				draw_rect(Rect2(hx - 6.0, hy - 9.0, 12.0, 2.0), Color(0.24, 0.20, 0.18, 1.0), true)
+				draw_rect(Rect2(hx - 6.0, hy - 4.0, 12.0, 2.0), Color(0.24, 0.20, 0.18, 1.0), true)
+				draw_circle(Vector2(hx, hy - 6.0), 2.0, Color(1.0, 0.78, 0.28, 0.95))
+			elif kind == "frost_slick":
+				var fa: float = clampf(minf(life, 0.9) / 0.9, 0.0, 1.0)
+				draw_set_transform(Vector2(hx, hy), 0.0, Vector2(rad, ry))
+				draw_colored_polygon(_ring_pts, Color(0.56, 0.86, 1.0, 0.24 * fa))
+				draw_polyline(_ring_pts, Color(0.84, 0.96, 1.0, 0.58 * fa), 0.045, true)
+				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 ## Precomputed ground contact shadow batch drawn strictly at Z_SHADOWS (48).
@@ -428,6 +491,8 @@ var _banner_crests_a: Array[Sprite2D] = []
 var _banner_crests_b: Array[Sprite2D] = []
 var _gate_flags: Array[Dictionary] = []
 var _snares: Array[Dictionary] = []
+var _hazards: Array[Dictionary] = []
+var _hazards_node: ArenaHazardsNode = null
 var _team_size: int = 1
 var _friendly_friction_hits: int = 0
 var _morale_panics: int = 0
@@ -496,12 +561,17 @@ func get_debug_info() -> Dictionary:
 			vfx_cnt += 1
 	if _bolt_line != null and _bolt_line.visible:
 		vfx_cnt += 1
+	var hz_cnt: int = 0
+	for hd: Dictionary in _hazards:
+		if bool(hd.get("active", false)):
+			hz_cnt += 1
 	var pnames: Array[String] = ["IDLE", "WALK", "FIGHT", "OUTRO", "DONE"]
 	return {
 		"phase": _phase,
 		"phase_name": pnames[clampi(_phase, 0, pnames.size() - 1)],
 		"frame": _live_frame_count,
 		"vfx": vfx_cnt,
+		"active_hazards": hz_cnt,
 		"sfx_blocked": _sfx_blocked_count,
 		"sudden_death": _sudden_death,
 		"team_size": _team_size,
@@ -570,6 +640,8 @@ func fast_forward_to_finish(max_steps: int = 4000) -> void:
 		_shadows_node.queue_redraw()
 	if _team_rings_node != null:
 		_team_rings_node.queue_redraw()
+	if _hazards_node != null:
+		_hazards_node.queue_redraw()
 	if _overhead_markers_node != null:
 		_overhead_markers_node.queue_redraw()
 
@@ -619,6 +691,7 @@ func get_unit_state(side: int) -> Dictionary:
 		"max_hp": float(u["max_hp"]),
 		"is_ranged": bool(u["is_ranged"]),
 		"archetype": str(u["arch_id"]),
+		"quirk_id": str(u.get("quirk_id", "")),
 		"stealth_t": float(u["stealth_t"]),
 		"dodges": int(u["stat_dodges"]),
 		"pref_range": float(u["pref_range"]),
@@ -1483,6 +1556,9 @@ func _build_units() -> void:
 			"active": false, "data": {}, "fighter_id": "hero_knight_1",
 			"name": "Fighter", "color": Color.WHITE, "arch_id": "warden", "arch_label": "WARDEN",
 			"doctrine_id": "", "doctrine_name": "", "doctrine_ai": {},
+			"quirk_id": "", "quirk_shots": 0, "overheat_t": 0.0, "bloom_sleep_t": 0.0, "bloom_cd": 0.0,
+			"dizzy_t": 0.0, "vertigo_t": 0.0, "brittle_t": 0.0, "shell_up": false, "shell_hp": 0.0, "shell_reform_t": 0.0,
+			"keg_cd": 0.0, "trail_cd": 0.0, "mortar_cd": 0.0, "blood_paused": false,
 			"lane": "center", "chaos": 0.2, "size_tier": "medium",
 			"rendered_h": 46.0, "shadow_rx": 15.0, "shadow_ry": 5.0,
 			"hurtbox_r": 18.0, "body_r": 14.0, "mass": 1.0, "poise": 0.45, "reach_mult": 1.0,
@@ -1528,6 +1604,13 @@ func _build_fx_pools() -> void:
 		dp.visible = false
 		_decal_layer.add_child(dp)
 		_decals.append({"poly": dp})
+
+	_hazards.clear()
+	for _hi in range(MAX_HAZARDS):
+		_hazards.append({
+			"active": false, "kind": "", "team": 0, "owner_side": -1,
+			"x": 0.0, "y": 0.0, "radius": 36.0, "life": 0.0, "max_life": 1.0, "tick_cd": 0.0, "dmg": 0.0,
+		})
 
 	_snares.clear()
 	for _si in range(MAX_SNARES):
@@ -1653,6 +1736,13 @@ func _build_fx_pools() -> void:
 	_team_rings_node.z_index = GameProportions.Z_RINGS
 	_team_rings_node.z_as_relative = false
 	_decal_layer.add_child(_team_rings_node)
+
+	_hazards_node = ArenaHazardsNode.new()
+	_hazards_node.name = "ArenaHazardsBatch"
+	_hazards_node.arena = self
+	_hazards_node.z_index = GameProportions.Z_RINGS + 1
+	_hazards_node.z_as_relative = false
+	_decal_layer.add_child(_hazards_node)
 
 	_overhead_markers_node = OverheadMarkersNode.new()
 	_overhead_markers_node.name = "TeamOverheadMarkers"
@@ -1957,6 +2047,10 @@ func setup_match(match_data: Dictionary, atlas: AssetAtlas, stake_id: String) ->
 		sn["active"] = false
 		(sn["node"] as Line2D).visible = false
 		(sn["sprite"] as Sprite2D).visible = false
+	for hd_c: Dictionary in _hazards:
+		hd_c["active"] = false
+	if _hazards_node != null:
+		_hazards_node.queue_redraw()
 	if _sd_ring != null:
 		_sd_ring.visible = false
 	for si in range(9, _units.size()):
@@ -2091,8 +2185,24 @@ func _setup_unit(side: int, data: Dictionary, start_x: float, start_y: float, fa
 	var col: Color = (col_raw as Color) if (col_raw is Color) else Color.GOLD
 	var doc_info: Dictionary = _resolve_doctrine_info(data)
 	var max_poise_val: float = clampf(44.0 + float(sz_prof["poise"]) * 92.0 + (16.0 if role_hp_mult >= 1.10 else 0.0), 44.0, 128.0)
+	var quirk_id_u: String = InconvenientPowers.resolve_for_fighter(fid, str(data.get("quirk_id", "")), int(data.get("id", side + 1))) if (not is_sum and side != 2) else ""
 
 	u["active"] = true
+	u["quirk_id"] = quirk_id_u
+	u["quirk_shots"] = 0
+	u["overheat_t"] = 0.0
+	u["bloom_sleep_t"] = 0.0
+	u["bloom_cd"] = 2.0
+	u["dizzy_t"] = 0.0
+	u["vertigo_t"] = 0.0
+	u["brittle_t"] = 0.0
+	u["shell_up"] = (quirk_id_u == "glass_aegis")
+	u["shell_hp"] = 115.0 if (quirk_id_u == "glass_aegis") else 0.0
+	u["shell_reform_t"] = 0.0
+	u["keg_cd"] = 2.6
+	u["trail_cd"] = 1.6
+	u["mortar_cd"] = 2.4
+	u["blood_paused"] = false
 	u["spawn_gen"] = int(u.get("spawn_gen", 0)) + 1
 	u["team"] = team_id
 	u["is_summon"] = is_sum
@@ -2703,6 +2813,7 @@ func step_sim(dt: float) -> void:
 			_set_letterbox_px(0.0)
 	elif _phase == 2:
 		_step_snares(s_dt)
+		_step_hazards(s_dt)
 		if _portal_active and not is_beast_active():
 			_portal_active = false
 			if _portal_sprite != null:
@@ -2814,6 +2925,37 @@ func _step_combat_ai(side: int, dt: float) -> void:
 	u["root_t"] = maxf(0.0, float(u["root_t"]) - dt)
 	u["panic_t"] = maxf(0.0, float(u["panic_t"]) - dt)
 	u["rage_t"] = maxf(0.0, float(u["rage_t"]) - dt)
+	u["overheat_t"] = maxf(0.0, float(u["overheat_t"]) - dt)
+	u["bloom_cd"] = maxf(0.0, float(u["bloom_cd"]) - dt)
+	u["dizzy_t"] = maxf(0.0, float(u["dizzy_t"]) - dt)
+	u["vertigo_t"] = maxf(0.0, float(u["vertigo_t"]) - dt)
+	u["brittle_t"] = maxf(0.0, float(u["brittle_t"]) - dt)
+	u["keg_cd"] = maxf(0.0, float(u["keg_cd"]) - dt)
+	u["trail_cd"] = maxf(0.0, float(u["trail_cd"]) - dt)
+	u["mortar_cd"] = maxf(0.0, float(u["mortar_cd"]) - dt)
+	if str(u.get("quirk_id", "")) == "glass_aegis" and not bool(u["shell_up"]):
+		u["shell_reform_t"] = float(u["shell_reform_t"]) - dt
+		if float(u["shell_reform_t"]) <= 0.0 and float(u["brittle_t"]) <= 0.0:
+			u["shell_up"] = true
+			u["shell_hp"] = 115.0
+			_spawn_vfx("ward_dome", float(u["x"]), _unit_hit_y(u), 1.05, Color(0.76, 0.90, 0.50, 0.80))
+			_spawn_popup(float(u["x"]), _unit_popup_y(u), "SHELL REFORM!", Color(0.76, 0.94, 0.48))
+	if float(u["bloom_sleep_t"]) > 0.0:
+		u["bloom_sleep_t"] = maxf(0.0, float(u["bloom_sleep_t"]) - dt)
+		u["hp"] = minf(float(u["max_hp"]), float(u["hp"]) + float(u["max_hp"]) * 0.11 * dt)
+		for bi in range(MAX_UNITS):
+			var bu: Dictionary = _units[bi]
+			if bool(bu["active"]) and not bool(bu["dead"]) and int(bu["team"]) == int(u["team"]) and bi != side:
+				if Vector2(float(bu["x"]) - float(u["x"]), float(bu["y"]) - float(u["y"])).length() <= 96.0:
+					bu["hp"] = minf(float(bu["max_hp"]), float(bu["hp"]) + float(bu["max_hp"]) * 0.045 * dt)
+		_play_clip(side, "idle")
+		_step_unit_anim(side, dt)
+		return
+	if float(u["overheat_t"]) > 0.0 or float(u["dizzy_t"]) > 0.0:
+		u["vx"] = move_toward(float(u["vx"]), 0.0, 260.0 * dt)
+		_play_clip(side, "idle")
+		_step_unit_anim(side, dt)
+		return
 	u["flash_t"] = maxf(0.0, float(u["flash_t"]) - dt)
 	u["stagger_t"] = maxf(0.0, float(u["stagger_t"]) - dt)
 	u["attack_cd"] = maxf(0.0, float(u["attack_cd"]) - dt)
@@ -2868,17 +3010,69 @@ func _step_combat_ai(side: int, dt: float) -> void:
 	var dist_y: float = absf(dy)
 	var dist_oval: float = Vector2(dx, dy * 1.9).length()
 	var arch_id: String = str(u["arch_id"])
+	var q_id: String = str(u.get("quirk_id", ""))
 	var is_ranged: bool = bool(u["is_ranged"])
 	var cur_clip: String = str(u["clip"])
+
+	# v16.3.0 Clever AI: Urgent Hazard & Telegraph Evasion (sidestep time_mortar/rune_keg/toxic_cloud!)
+	var haz_avoid: Vector2 = _compute_hazard_avoidance(side)
+	if haz_avoid.length_squared() > 0.01 and float(u["telegraph_t"]) <= 0.0 and cur_clip != "attack1" and cur_clip != "attack2":
+		var av_spd: float = float(u["move_speed"]) * 1.18
+		var av_p: Vector2 = _clamp_to_oval(float(u["x"]) + haz_avoid.x * av_spd * dt, float(u["y"]) + haz_avoid.y * av_spd * 0.72 * dt)
+		u["x"] = av_p.x
+		u["y"] = av_p.y
+		u["facing"] = 1.0 if dx >= 0.0 else -1.0
+		_play_clip(side, "run")
+		_step_unit_anim(side, dt)
+		return
+
+	# v16.3.0 Inconvenient Powers self-management hooks
+	if q_id == "blood_covenant":
+		var hp_r_bc: float = float(u["hp"]) / maxf(1.0, float(u["max_hp"]))
+		var far_from_foe: bool = (dist_oval > float(u["attack_range"]) + 38.0)
+		u["blood_paused"] = (hp_r_bc < 0.22 and far_from_foe)
+		if not bool(u["blood_paused"]):
+			u["hp"] = maxf(1.0, float(u["hp"]) - float(u["max_hp"]) * 0.022 * dt)
+	elif q_id == "hibernation_bloom" and float(u["bloom_cd"]) <= 0.0 and (float(u["hp"]) / maxf(1.0, float(u["max_hp"]))) < 0.58 and float(u["telegraph_t"]) <= 0.0:
+		# Clever Dryad: retreat slightly away from nearby foe before slumbering!
+		if dist_oval < 78.0 and absf(float(u["x"]) - OVAL_CX) < OVAL_RX - 52.0:
+			var ret_x: float = float(u["x"]) - signf(dx if dx != 0.0 else 1.0) * float(u["move_speed"]) * 1.05 * dt
+			var rp_d: Vector2 = _clamp_to_oval(ret_x, float(u["y"]) + float(u["strafe_dir"]) * 34.0 * dt)
+			u["x"] = rp_d.x
+			u["y"] = rp_d.y
+		else:
+			u["bloom_sleep_t"] = 2.0
+			u["bloom_cd"] = 9.5
+			_spawn_vfx("heal_ring", float(u["x"]), float(u["y"]) - 8.0, 1.25, Color(0.46, 0.96, 0.52))
+			_spawn_popup(float(u["x"]), _unit_popup_y(u), "BLOOM SLEEP!", Color(0.48, 0.96, 0.56))
+			_play_clip(side, "idle")
+			_step_unit_anim(side, dt)
+			return
+	elif q_id == "volatile_keg" and float(u["keg_cd"]) <= 0.0 and dist_oval < 110.0:
+		u["keg_cd"] = 5.4
+		_spawn_hazard("rune_keg", int(u["team"]), side, float(u["x"]) + float(u["facing"]) * 18.0, float(u["y"]), 38.0, 2.2, roundf(float(u["dmg"]) * 1.65))
+		_spawn_popup(float(u["x"]), _unit_popup_y(u), "RUNE KEG!", Color(1.0, 0.62, 0.22))
+	elif q_id == "toxic_trail" and float(u["trail_cd"]) <= 0.0 and cur_clip == "run":
+		u["trail_cd"] = 2.8
+		_spawn_hazard("toxic_cloud", int(u["team"]), side, float(u["x"]), float(u["y"]) + 2.0, 34.0, 4.4, 9.0)
+	elif q_id == "delayed_mortar" and float(u["mortar_cd"]) <= 0.0 and dist_oval < 210.0:
+		u["mortar_cd"] = 4.6
+		# Clever Chronomancer: predict target movement when dropping 1.35s delayed chrono mortar!
+		var pred_m: Vector2 = _clamp_to_oval(float(tgt["x"]) + float(tgt["vx"]) * 0.42, float(tgt["y"]) + float(tgt["vy"]) * 0.25)
+		_spawn_hazard("time_mortar", int(u["team"]), side, pred_m.x, pred_m.y, 44.0, 1.35, roundf(float(u["dmg"]) * 2.15))
+		_spawn_popup(pred_m.x, pred_m.y - 26.0, "CHRONO RIFT!", Color(0.96, 0.78, 0.34))
+		_emit_sfx("spell_cast", float(u["x"]), -4.5)
 
 	u["strafe_t"] = float(u["strafe_t"]) - dt
 	if float(u["strafe_t"]) <= 0.0:
 		u["strafe_dir"] = -float(u["strafe_dir"])
 		u["strafe_t"] = 0.95 + _randf() * 1.15
 
-	# Active sidestep dodge against telegraphed specials (ALL non-summon fighters in 2v2..4v4!)
-	if (not bool(u["is_summon"])) and float(tgt["telegraph_t"]) > 0.0 and dist_oval < 145.0 and float(u["dodge_cd"]) <= 0.0 and float(u["iframe_t"]) <= 0.0 and float(u["stamina"]) >= 18.0:
-		var dodge_prob: float = (0.24 + float(u["dodge_bonus"]) + (ai_kite - 0.5) * 0.14) * dt * 4.5
+	# Active sidestep dodge against telegraphed specials (smarter stamina discipline!)
+	var low_hp_d: bool = (float(u["hp"]) / maxf(1.0, float(u["max_hp"]))) < 0.36
+	var stam_req: float = 16.0 if (low_hp_d or float(tgt["telegraph_t"]) > 0.0) else 26.0
+	if (not bool(u["is_summon"])) and float(tgt["telegraph_t"]) > 0.0 and dist_oval < 145.0 and float(u["dodge_cd"]) <= 0.0 and float(u["iframe_t"]) <= 0.0 and float(u["stamina"]) >= stam_req:
+		var dodge_prob: float = (0.30 + float(u["dodge_bonus"]) + (ai_kite - 0.5) * 0.14) * dt * 4.8
 		if _randf() < dodge_prob:
 			_perform_dodge(side, -signf(dx) if is_ranged else 0.0)
 
@@ -3019,7 +3213,24 @@ func _step_combat_ai(side: int, dt: float) -> void:
 				_play_clip(side, "attack1", true)
 				u["ward_t"] = 3.5
 				var face_s: float = float(u["facing"])
-				if str(u["fighter_id"]) == "mecha_golem":
+				if str(u["fighter_id"]) == "steam_bastion":
+					# Smart Magnetic Overdrive: step slightly forward away from fragile allies before pulling!
+					var step_sb: Vector2 = _clamp_to_oval(float(u["x"]) + face_s * 24.0, float(u["y"]))
+					u["x"] = step_sb.x
+					u["y"] = step_sb.y
+					_spawn_vfx("gravity_vortex", float(u["x"]), _unit_hit_y(u), 1.45, Color(0.96, 0.72, 0.30))
+					_trigger_shockwave(float(u["x"]), float(u["y"]), Color(0.96, 0.72, 0.30, 0.92))
+					_apply_gravity_pull(side, 142.0)
+					_emit_sfx("heavy_hit", float(u["x"]), -2.5)
+					for ei in range(MAX_UNITS):
+						var eu: Dictionary = _units[ei]
+						if not bool(eu["active"]) or bool(eu["dead"]) or int(eu["team"]) == my_team:
+							continue
+						var edv := Vector2(float(eu["x"]) - float(u["x"]), float(eu["y"]) - float(u["y"]))
+						if edv.length() <= 104.0:
+							var gdmg_s: float = roundf(float(u["dmg"]) * 1.40)
+							_apply_damage(ei, side, gdmg_s, "MAGNET! -%d" % int(gdmg_s), Color(0.98, 0.78, 0.34), -edv.normalized() * 0.65, 0.06, true)
+				elif str(u["fighter_id"]) == "mecha_golem":
 					# HYPER BEAM! Real line/beam laser damage + scorch decal + knockback!
 					_spawn_vfx("golem_laser", float(u["x"]) + face_s * 56.0, _unit_hit_y(u), 1.25, Color(0.56, 0.88, 1.0), face_s < 0.0)
 					_spawn_decal(float(u["x"]) + face_s * 76.0, float(u["y"]) + 2.0, 42.0, 7.0, Color(0.18, 0.14, 0.12, 0.58))
@@ -3299,6 +3510,30 @@ func _pick_target(side: int) -> int:
 		if float(_units[vi]["stealth_t"]) <= 0.0:
 			any_visible_enemy = true
 			break
+	# v16.3.0 Clever Arena AI: target vulnerable quirk windows, focus-fire low HP, peel for threatened allies!
+	var my_arch: String = str(_units[side]["arch_id"])
+	var is_peeler: bool = (my_arch == "warden" or my_arch == "tank_mage" or my_arch == "cleric_knight")
+	var my_hp_r: float = float(_units[side]["hp"]) / maxf(1.0, float(_units[side]["max_hp"]))
+	var peel_target: int = -1
+	if is_peeler and my_team < 2 and my_hp_r > 0.35:
+		for ali in range(MAX_UNITS):
+			if ali == side or not bool(_units[ali]["active"]) or bool(_units[ali]["dead"]):
+				continue
+			if int(_units[ali]["team"]) != my_team or bool(_units[ali]["is_summon"]):
+				continue
+			var al_arch: String = str(_units[ali]["arch_id"])
+			var al_vulnerable: bool = (al_arch == "support_mage" or al_arch == "arcanist" or float(_units[ali].get("bloom_sleep_t", 0.0)) > 0.0)
+			if not al_vulnerable:
+				continue
+			for ei in range(MAX_UNITS):
+				var eu: Dictionary = _units[ei]
+				if not bool(eu["active"]) or bool(eu["dead"]) or int(eu["team"]) == my_team:
+					continue
+				if Vector2(float(eu["x"]) - float(_units[ali]["x"]), float(eu["y"]) - float(_units[ali]["y"])).length() <= 68.0:
+					peel_target = ei
+					break
+			if peel_target >= 0:
+				break
 	var best_idx: int = -1
 	var best_score: float = 9999999.0
 	for ci in range(MAX_UNITS):
@@ -3309,16 +3544,24 @@ func _pick_target(side: int) -> int:
 			continue
 		if any_visible_enemy and float(_units[ci]["stealth_t"]) > 0.0:
 			continue
-		var d2: float = Vector2(float(_units[ci]["x"]) - my_x, (float(_units[ci]["y"]) - my_y) * 1.5).length_squared()
+		var cu: Dictionary = _units[ci]
+		var d2: float = Vector2(float(cu["x"]) - my_x, (float(cu["y"]) - my_y) * 1.5).length_squared()
 		var sc: float = d2
 		# Doctrine focus_low_hp weight: hunt wounded enemies!
-		var c_hp_r: float = clampf(float(_units[ci]["hp"]) / maxf(1.0, float(_units[ci]["max_hp"])), 0.0, 1.0)
+		var c_hp_r: float = clampf(float(cu["hp"]) / maxf(1.0, float(cu["max_hp"])), 0.0, 1.0)
 		sc *= lerpf(1.0, 0.52 + c_hp_r * 0.48, focus_low)
+		if c_hp_r < 0.32:
+			sc *= 0.58 # Smart team focus-fire finisher!
+		# Punish enemies trapped in vulnerable inconvenient-power windows!
+		if float(cu.get("bloom_sleep_t", 0.0)) > 0.0 or float(cu.get("overheat_t", 0.0)) > 0.0 or float(cu.get("dizzy_t", 0.0)) > 0.0 or float(cu.get("vertigo_t", 0.0)) > 0.0 or float(cu.get("brittle_t", 0.0)) > 0.0:
+			sc *= 0.46
+		if ci == peel_target:
+			sc *= 0.44 # Peel divers off allied support/sleeping dryad!
 		# Disciplined / swarmer fighters prioritize exposed backline supports & casters!
-		var c_arch: String = str(_units[ci]["arch_id"])
+		var c_arch: String = str(cu["arch_id"])
 		if (arch_id == "tiny_swarman" or arch_id == "shadow_lurker" or arch_id == "marksman") and (c_arch == "support_mage" or c_arch == "arcanist"):
 			sc *= 0.45
-		elif bool(_units[ci]["is_summon"]) and float(_units[side]["chaos"]) < 0.35:
+		elif bool(cu["is_summon"]) and float(_units[side]["chaos"]) < 0.35:
 			sc *= 1.55
 		if sc < best_score:
 			best_score = sc
@@ -3446,6 +3689,129 @@ func _spawn_snare(team_id: int, wx: float, wy: float) -> void:
 				sn_sp.visible = true
 			_spawn_popup(cl.x, cl.y - 36.0, "SNARE!", Color(0.82, 0.90, 1.0))
 			return
+
+
+func _spawn_hazard(kind: String, team_id: int, owner_side: int, wx: float, wy: float, radius: float, life: float, dmg: float) -> void:
+	for hd: Dictionary in _hazards:
+		if not bool(hd["active"]):
+			var cl: Vector2 = _clamp_to_oval(wx, wy)
+			hd["active"] = true
+			hd["kind"] = kind
+			hd["team"] = team_id
+			hd["owner_side"] = owner_side
+			hd["x"] = cl.x
+			hd["y"] = cl.y
+			hd["radius"] = radius
+			hd["life"] = life
+			hd["max_life"] = maxf(0.2, life)
+			hd["tick_cd"] = 0.25
+			hd["dmg"] = dmg
+			if _hazards_node != null:
+				_hazards_node.queue_redraw()
+			return
+
+
+func _step_hazards(dt: float) -> void:
+	var any_active: bool = false
+	for hd: Dictionary in _hazards:
+		if not bool(hd["active"]):
+			continue
+		any_active = true
+		var nl: float = float(hd["life"]) - dt
+		hd["life"] = nl
+		var kind: String = str(hd["kind"])
+		var hx: float = float(hd["x"])
+		var hy: float = float(hd["y"])
+		var rad: float = float(hd["radius"])
+		var h_team: int = int(hd["team"])
+		var owner_s: int = int(hd["owner_side"])
+		if nl <= 0.0:
+			hd["active"] = false
+			if kind == "time_mortar" or kind == "rune_keg":
+				_spawn_vfx("fire_explosion", hx, hy - 10.0, 1.35, Color(1.0, 0.78, 0.34) if kind == "time_mortar" else Color(1.0, 0.56, 0.20))
+				_trigger_shockwave(hx, hy, Color(1.0, 0.78, 0.28, 0.92))
+				_emit_sfx("heavy_hit", hx, -2.5)
+				for ui in range(MAX_UNITS):
+					var eu: Dictionary = _units[ui]
+					if not bool(eu["active"]) or bool(eu["dead"]):
+						continue
+					if int(eu["team"]) == h_team and kind == "time_mortar":
+						continue
+					var dv := Vector2(float(eu["x"]) - hx, (float(eu["y"]) - hy) * 1.9)
+					if dv.length() <= rad:
+						var kdir: Vector2 = dv.normalized() if dv.length_squared() > 0.01 else Vector2(1.0, 0.0)
+						var h_dmg: float = float(hd["dmg"]) * (0.45 if int(eu["team"]) == h_team else 1.0)
+						if kind == "time_mortar":
+							eu["root_t"] = maxf(float(eu["root_t"]), 1.5)
+						_apply_damage(ui, owner_s, h_dmg, ("RIFT! -%d" if kind == "time_mortar" else "BOOM! -%d") % int(roundf(h_dmg)), Color(1.0, 0.76, 0.30), kdir * 1.35, 0.06, true)
+			continue
+		if kind == "rune_keg":
+			# Proximity fuse if enemy runs directly into keg!
+			for ui in range(MAX_UNITS):
+				var eu: Dictionary = _units[ui]
+				if not bool(eu["active"]) or bool(eu["dead"]) or int(eu["team"]) == h_team:
+					continue
+				if Vector2(float(eu["x"]) - hx, (float(eu["y"]) - hy) * 1.9).length() <= 24.0:
+					hd["life"] = 0.01
+					break
+		elif kind == "toxic_cloud":
+			var tcd: float = float(hd["tick_cd"]) - dt
+			if tcd <= 0.0:
+				hd["tick_cd"] = 0.55
+				for ui in range(MAX_UNITS):
+					var eu: Dictionary = _units[ui]
+					if not bool(eu["active"]) or bool(eu["dead"]) or ui == owner_s:
+						continue
+					if Vector2(float(eu["x"]) - hx, (float(eu["y"]) - hy) * 1.9).length() <= rad:
+						if int(eu["team"]) == h_team:
+							# Inconvenient quirk: slows melee allies slightly inside cloud!
+							if not bool(eu["is_ranged"]):
+								eu["root_t"] = maxf(float(eu["root_t"]), 0.45)
+						else:
+							eu["hp"] = maxf(1.0, float(eu["hp"]) - float(hd["dmg"]))
+							eu["root_t"] = maxf(float(eu["root_t"]), 0.55)
+			else:
+				hd["tick_cd"] = tcd
+		elif kind == "frost_slick":
+			for ui in range(MAX_UNITS):
+				var eu: Dictionary = _units[ui]
+				if not bool(eu["active"]) or bool(eu["dead"]):
+					continue
+				if Vector2(float(eu["x"]) - hx, (float(eu["y"]) - hy) * 1.9).length() <= rad:
+					eu["root_t"] = maxf(float(eu["root_t"]), 0.25)
+	if any_active and _hazards_node != null:
+		_hazards_node.queue_redraw()
+
+
+func _compute_hazard_avoidance(side: int) -> Vector2:
+	var u: Dictionary = _units[side]
+	var ux: float = float(u["x"])
+	var uy: float = float(u["y"])
+	var my_team: int = int(u["team"])
+	var avoid := Vector2.ZERO
+	for hd: Dictionary in _hazards:
+		if not bool(hd["active"]):
+			continue
+		var kind: String = str(hd["kind"])
+		var h_team: int = int(hd["team"])
+		if kind == "frost_slick":
+			continue
+		if h_team == my_team and kind != "toxic_cloud":
+			continue
+		if h_team == my_team and kind == "toxic_cloud" and bool(u["is_ranged"]):
+			continue
+		if side == int(hd["owner_side"]) and kind == "toxic_cloud":
+			continue
+		var rad: float = float(hd["radius"]) + 10.0
+		var dv := Vector2(ux - float(hd["x"]), (uy - float(hd["y"])) * 1.8)
+		var d: float = dv.length()
+		if d < rad:
+			var push: Vector2 = dv.normalized() if d > 0.5 else Vector2(0.0, 1.0 if uy < OVAL_CY else -1.0)
+			avoid += push * (1.2 if kind == "time_mortar" else 0.9)
+			# Smart timed dodge when time_mortar is about to detonate!
+			if kind == "time_mortar" and float(hd["life"]) < 0.36 and float(u["dodge_cd"]) <= 0.0 and float(u["iframe_t"]) <= 0.0 and float(u["stamina"]) >= 18.0:
+				_perform_dodge(side, signf(push.x))
+	return avoid.normalized() if avoid.length_squared() > 0.01 else Vector2.ZERO
 
 
 func _step_snares(dt: float) -> void:
@@ -3594,10 +3960,27 @@ func _execute_strike(attacker_side: int, target_side: int, is_special: bool = fa
 		var p_spd: float = 340.0 if arch_id == "marksman" else 285.0
 		var hit_y: float = _unit_hit_y(tgt)
 		var launch_y: float = _unit_hit_y(att)
-		var p_dir: Vector2 = Vector2(dx, hit_y - launch_y).normalized() if (dx != 0.0 or (hit_y - launch_y) != 0.0) else Vector2(facing, 0.0)
-		# Pass base dmg only; _resolve_hit() applies the single 1.75x special multiplier!
-		# v16.0.0 FIX: NO fury double-dip on launch; fury is awarded cleanly on impact/block/hit in _resolve_hit()!
-		_spawn_projectile(float(att["x"]) + facing * 14.0, launch_y, p_dir.x * p_spd, p_dir.y * p_spd, attacker_side, target_side, float(att["dmg"]), proj_clip, is_special)
+		# Predictive projectile leading using target velocity!
+		var lead_t: float = clampf(Vector2(dx, hit_y - launch_y).length() / p_spd, 0.0, 0.38)
+		var pred_dx: float = dx + float(tgt["vx"]) * lead_t * 0.72
+		var pred_dy: float = (hit_y - launch_y) + float(tgt["vy"]) * lead_t * 0.45
+		var p_dir: Vector2 = Vector2(pred_dx, pred_dy).normalized() if (pred_dx != 0.0 or pred_dy != 0.0) else Vector2(facing, 0.0)
+		var att_q: String = str(att.get("quirk_id", ""))
+		var shot_dmg: float = float(att["dmg"])
+		if att_q == "overheat_recoil":
+			var scnt: int = int(att.get("quirk_shots", 0)) + 1
+			att["quirk_shots"] = scnt
+			shot_dmg *= 1.35
+			# Twin bolts!
+			var p2_dir: Vector2 = p_dir.rotated(0.08)
+			_spawn_projectile(float(att["x"]) + facing * 14.0, launch_y - 4.0, p2_dir.x * p_spd, p2_dir.y * p_spd, attacker_side, target_side, shot_dmg * 0.65, proj_clip, false)
+			if scnt % 3 == 0:
+				att["overheat_t"] = 1.60
+				_spawn_vfx("smoke_dash", float(att["x"]), launch_y, 0.9, Color(1.0, 0.54, 0.18))
+				_spawn_popup(float(att["x"]), _unit_popup_y(att), "OVERHEAT!", Color(1.0, 0.56, 0.18))
+		elif att_q == "blood_covenant" and not bool(att.get("blood_paused", false)):
+			shot_dmg *= 1.38
+		_spawn_projectile(float(att["x"]) + facing * 14.0, launch_y, p_dir.x * p_spd, p_dir.y * p_spd, attacker_side, target_side, shot_dmg, proj_clip, is_special)
 		_emit_sfx("spell_cast" if arch_id == "arcanist" else "bow_release", float(att["x"]), -4.0)
 		return
 
@@ -3630,7 +4013,40 @@ func _execute_strike(attacker_side: int, target_side: int, is_special: bool = fa
 
 	var slash_clip: String = str(att["vfx_slash"])
 	_spawn_vfx(slash_clip, float(att["x"]) + facing * 22.0, _unit_hit_y(tgt), 1.45 if is_special else 1.05, Color(1.0, 0.90, 0.56) if is_special else Color.WHITE, facing < 0.0)
-	_resolve_hit(attacker_side, target_side, float(att["dmg"]), is_special, false)
+	var me_q: String = str(att.get("quirk_id", ""))
+	var me_dmg: float = float(att["dmg"])
+	if me_q == "blood_covenant" and not bool(att.get("blood_paused", false)):
+		me_dmg *= 1.38
+	elif me_q == "momentum_curse":
+		me_dmg *= 1.45
+	elif me_q == "unstable_blink" and (is_special or _randf() < 0.34):
+		# Blink behind target for guaranteed crit + phase vertigo drawback!
+		var bp_u: Vector2 = _clamp_to_oval(float(tgt["x"]) + float(tgt["facing"]) * -26.0, float(tgt["y"]))
+		att["x"] = bp_u.x
+		att["y"] = bp_u.y
+		att["vertigo_t"] = 0.75
+		_spawn_vfx("smoke_dash", float(att["x"]), _unit_hit_y(att), 1.0, Color(0.84, 0.56, 1.0))
+		_spawn_popup(float(att["x"]), _unit_popup_y(att), "PHASE VERTIGO!", Color(0.86, 0.56, 1.0))
+		me_dmg *= 1.42
+	elif me_q == "whirlwind_dizzy" and (is_special or _randf() < 0.38):
+		var my_t_w: int = int(att["team"])
+		var hit_any_extra: bool = false
+		for wi in range(MAX_UNITS):
+			if wi == attacker_side or wi == target_side:
+				continue
+			var wu: Dictionary = _units[wi]
+			if not bool(wu["active"]) or bool(wu["dead"]) or int(wu["team"]) == my_t_w:
+				continue
+			if Vector2(float(wu["x"]) - float(att["x"]), float(wu["y"]) - float(att["y"])).length() <= 72.0:
+				_resolve_hit(attacker_side, wi, me_dmg * 0.85, false, false)
+				hit_any_extra = true
+		_spawn_popup(float(att["x"]), _unit_popup_y(att), "CYCLONE -> DIZZY!", Color(0.98, 0.48, 0.28))
+		att["dizzy_t"] = 1.10 if (not hit_any_extra or not bool(tgt["dead"])) else 0.55
+	elif me_q == "frozen_rage":
+		_spawn_hazard("frost_slick", int(att["team"]), attacker_side, float(tgt["x"]), float(tgt["y"]) + 2.0, 36.0, 3.6, 0.0)
+		att["vx"] = facing * 64.0
+		tgt["root_t"] = maxf(float(tgt["root_t"]), 1.2)
+	_resolve_hit(attacker_side, target_side, me_dmg, is_special, false)
 	if float(att["chaos"]) >= 0.50:
 		_try_friendly_friction(attacker_side, float(att["x"]) + facing * 18.0, float(att["y"]), 34.0, 5.0 if is_special else 3.0)
 
@@ -3648,6 +4064,10 @@ func _resolve_hit(attacker_side: int, target_side: int, base_dmg: float, is_spec
 		att["riposte_t"] = 0.0
 	var dodge_ch: float = clampf(0.09 + float(tgt["agi"]) * 0.004 + float(tgt["dodge_bonus"]), 0.07, 0.25)
 	if (not is_special) and (not is_riposte) and (not bool(tgt["is_summon"])) and float(tgt["dodge_cd"]) <= 0.0 and float(tgt["iframe_t"]) <= 0.0 and float(tgt["stamina"]) >= 18.0 and _randf() < dodge_ch:
+		if str(att.get("quirk_id", "")) == "momentum_curse":
+			att["dizzy_t"] = 0.75
+			att["vx"] = float(att["facing"]) * 120.0
+			_spawn_popup(float(att["x"]), _unit_popup_y(att), "OVERSHOOT!", Color(0.56, 0.96, 0.76))
 		_perform_dodge(target_side, -signf(float(att["x"]) - tx) * 0.4)
 		return
 	if float(tgt["iframe_t"]) > 0.0:
@@ -3743,9 +4163,45 @@ func _apply_damage(target_side: int, attacker_side: int, amount: float, label_te
 	if bool(tgt["dead"]):
 		return
 	var eff_amt: float = amount * (0.58 if float(tgt["ward_t"]) > 0.0 else 1.0)
+	# v16.3.0 Inconvenient Power vulnerability & shell modifiers
+	var tgt_q: String = str(tgt.get("quirk_id", ""))
+	if float(tgt.get("overheat_t", 0.0)) > 0.0 or float(tgt.get("vertigo_t", 0.0)) > 0.0 or float(tgt.get("brittle_t", 0.0)) > 0.0:
+		eff_amt *= 1.25
+	if float(tgt.get("bloom_sleep_t", 0.0)) > 0.0 and not is_heavy:
+		eff_amt *= 1.30
+	if tgt_q == "glass_aegis" and bool(tgt.get("shell_up", false)):
+		eff_amt *= 0.65
+		tgt["shell_hp"] = float(tgt["shell_hp"]) - eff_amt
+		if float(tgt["shell_hp"]) <= 0.0:
+			tgt["shell_up"] = false
+			tgt["brittle_t"] = 4.0
+			tgt["shell_reform_t"] = 8.5
+			_spawn_vfx("fire_explosion", float(tgt["x"]), _unit_hit_y(tgt), 1.25, Color(0.84, 0.96, 0.56))
+			_trigger_shockwave(float(tgt["x"]), float(tgt["y"]), Color(0.84, 0.96, 0.56, 0.92))
+			_spawn_popup(float(tgt["x"]), _unit_popup_y(tgt), "SHATTER!", Color(0.96, 0.48, 0.36))
+			# Shrapnel blasts everyone close (including allies!)
+			for si_sh in range(MAX_UNITS):
+				if si_sh == target_side or not bool(_units[si_sh]["active"]) or bool(_units[si_sh]["dead"]):
+					continue
+				if Vector2(float(_units[si_sh]["x"]) - float(tgt["x"]), float(_units[si_sh]["y"]) - float(tgt["y"])).length() <= 64.0:
+					_units[si_sh]["hp"] = maxf(1.0, float(_units[si_sh]["hp"]) - 20.0)
+					_units[si_sh]["flash_t"] = 0.05
+	if tgt_q == "volatile_keg" and is_heavy and float(tgt["hp"]) > eff_amt:
+		# Crit / heavy hit detonates sapper's strapped powder pack!
+		tgt["vx"] = -knock_dir.x * 165.0
+		_spawn_vfx("fire_explosion", float(tgt["x"]), _unit_hit_y(tgt), 1.15, Color(1.0, 0.60, 0.22))
+		_spawn_popup(float(tgt["x"]), _unit_popup_y(tgt), "KEG BLAST!", Color(1.0, 0.56, 0.18))
+		for ki_k in range(MAX_UNITS):
+			if ki_k == target_side or not bool(_units[ki_k]["active"]) or bool(_units[ki_k]["dead"]):
+				continue
+			if Vector2(float(_units[ki_k]["x"]) - float(tgt["x"]), float(_units[ki_k]["y"]) - float(tgt["y"])).length() <= 58.0:
+				_units[ki_k]["hp"] = maxf(1.0, float(_units[ki_k]["hp"]) - 26.0)
 	tgt["hp"] = maxf(0.0, float(tgt["hp"]) - eff_amt)
 	if attacker_side >= 0 and attacker_side < _units.size():
-		_units[attacker_side]["stat_dmg"] = float(_units[attacker_side]["stat_dmg"]) + eff_amt
+		var au_ls: Dictionary = _units[attacker_side]
+		au_ls["stat_dmg"] = float(au_ls["stat_dmg"]) + eff_amt
+		if str(au_ls.get("quirk_id", "")) == "blood_covenant" and not bool(au_ls.get("blood_paused", false)) and not bool(au_ls["dead"]):
+			au_ls["hp"] = minf(float(au_ls["max_hp"]), float(au_ls["hp"]) + eff_amt * 0.45)
 	var knock_resist: float = 1.0 - clampf(float(tgt["poise"]) * 0.72, 0.0, 0.65)
 	tgt["flash_t"] = 0.07
 	tgt["vx"] = knock_dir.x * (160.0 if is_heavy else 108.0) * knock_resist
@@ -3909,6 +4365,8 @@ func _finalize_match() -> void:
 		_shadows_node.queue_redraw()
 	if _team_rings_node != null:
 		_team_rings_node.queue_redraw()
+	if _hazards_node != null:
+		_hazards_node.queue_redraw()
 	if _overhead_markers_node != null:
 		_overhead_markers_node.queue_redraw()
 	var w_side: int = 0 if _winner_side == 0 else 1
@@ -4100,6 +4558,8 @@ func _step_atmosphere(dt: float) -> void:
 		_shadows_node.queue_redraw()
 	if _team_rings_node != null:
 		_team_rings_node.queue_redraw()
+	if _hazards_node != null:
+		_hazards_node.queue_redraw()
 	if _overhead_markers_node != null:
 		_overhead_markers_node.queue_redraw()
 
@@ -4615,6 +5075,10 @@ func _clear_combat_fx() -> void:
 		sn["active"] = false
 		(sn["node"] as Line2D).visible = false
 		(sn["sprite"] as Sprite2D).visible = false
+	for hd_c: Dictionary in _hazards:
+		hd_c["active"] = false
+	if _hazards_node != null:
+		_hazards_node.queue_redraw()
 	if _sd_ring != null:
 		_sd_ring.visible = false
 	for si in range(9, _units.size()):
@@ -4731,6 +5195,8 @@ func cleanup_arena() -> void:
 		_shadows_node.arena = null
 	if _team_rings_node != null:
 		_team_rings_node.arena = null
+	if _hazards_node != null:
+		_hazards_node.arena = null
 	if _overhead_markers_node != null:
 		_overhead_markers_node.arena = null
 	_crowd_built_ok = false

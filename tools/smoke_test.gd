@@ -1,6 +1,6 @@
 extends SceneTree
 
-## Living Realms v16.2.0 — Headless Smoke Test.
+## Living Realms v16.3.0 — Headless Smoke Test.
 ## Validates version constants, export_presets.cfg & project.godot guardrails, curated
 ## assets/fonts & assets/audio manifests, AudioSystem lifecycle/cooldowns/throttling,
 ## rectangular 2:1 WorldGen Compact/Standard/Grand presets, RealmWorldSim step_budgeted()
@@ -1021,7 +1021,7 @@ func _verify_standalone_splash() -> void:
 
 
 func _run_all() -> void:
-	print("=== Living Realms v16.2.0 Headless Smoke Test ===")
+	print("=== Living Realms v16.3.0 Headless Smoke Test ===")
 
 	# 1. Version & save schema constants
 	var app_ver_var: Variant = _read_script_const("res://src/autoload/GameConstants.gd", "GameConstants", "APP_VERSION")
@@ -1030,8 +1030,8 @@ func _run_all() -> void:
 	var app_ver: String = str(app_ver_var) if app_ver_var != null else ""
 	var app_code: int = int(app_code_var) if app_code_var != null else -1
 	var save_schema: int = int(schema_var) if schema_var != null else -1
-	_check(app_ver == "16.2.0", "GameConstants.APP_VERSION == 16.2.0", "got '%s'" % app_ver)
-	_check(app_code == 160200, "GameConstants.APP_VERSION_CODE == 160200", "got %d" % app_code)
+	_check(app_ver == "16.3.0", "GameConstants.APP_VERSION == 16.3.0", "got '%s'" % app_ver)
+	_check(app_code == 160300, "GameConstants.APP_VERSION_CODE == 160300", "got %d" % app_code)
 	_check(save_schema == 7, "SaveManager.SAVE_SCHEMA_VERSION == 7", "got %d" % save_schema)
 
 	# 1b. v15.2.0 Fonts, Audio assets & AudioSystem lifecycle
@@ -1462,7 +1462,7 @@ func _run_all() -> void:
 	var pg_text: String = pg_file.get_as_text() if pg_file != null else ""
 	if pg_file != null:
 		pg_file.close()
-	_check(pg_text.contains('config/version="16.2.0"'), 'project.godot preserves config/version="16.2.0"')
+	_check(pg_text.contains('config/version="16.3.0"'), 'project.godot preserves config/version="16.3.0"')
 	_check(not pg_text.contains("addons/godot_antigravity_mcp"), "project.godot omits untracked addons/godot_antigravity_mcp entries")
 	_check(pg_text.contains("boot_splash/stretch_mode=4"), "project.godot preserves boot_splash/stretch_mode=4")
 	_check(not pg_text.contains("boot_splash/fullsize"), "project.godot omits boot_splash/fullsize")
@@ -1476,8 +1476,8 @@ func _run_all() -> void:
 	var ep_text: String = ep_file.get_as_text() if ep_file != null else ""
 	if ep_file != null:
 		ep_file.close()
-	_check(ep_text.contains('version/name="16.2.0"'), 'export_presets.cfg has version/name="16.2.0"')
-	_check(ep_text.contains("version/code=160200"), "export_presets.cfg has version/code=160200")
+	_check(ep_text.contains('version/name="16.3.0"'), 'export_presets.cfg has version/name="16.3.0"')
+	_check(ep_text.contains("version/code=160300"), "export_presets.cfg has version/code=160300")
 	_check(ep_text.contains('exclude_filter="addons/*'), 'export_presets.cfg exclude_filter includes "addons/*"')
 	_check(ep_text.contains('include_filter="*.json"'), 'export_presets.cfg has include_filter="*.json"')
 
@@ -2217,7 +2217,7 @@ func _verify_v1560(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 func _verify_v1570(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	# 1. Master Proportion Contract: EVERY spawnable fighter renders inside tier band & crystal sits cleanly above head
 	var all_fids: Array[String] = GameProportions.get_all_fighter_ids()
-	_check(all_fids.size() == 32, "v15.7.0 GameProportions tracks all 32 spawnable fighters", "count=%d" % all_fids.size())
+	_check(all_fids.size() == 44, "v16.3.0 GameProportions tracks all 44 spawnable fighters", "count=%d" % all_fids.size())
 	var bad_h: int = 0
 	var bad_cry: int = 0
 	print("V157_FIGHTER_TABLE:")
@@ -2234,7 +2234,7 @@ func _verify_v1570(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 		if gap < 4.0:
 			bad_cry += 1
 		print("  %-18s tier=%-8s raw_h=%4.1f -> ren_h=%4.1f [%4.0f..%4.0f] cry_gap=%4.1fpx" % [fid, str(sp["tier_id"]), float(sp["true_vis_h"]), rh, min_h, max_h, gap])
-	_check(bad_h == 0, "v15.7.0 all 32 fighters render inside canonical tier height bands", "bad=%d" % bad_h)
+	_check(bad_h == 0, "v16.3.0 all 44 fighters render inside canonical tier height bands", "bad=%d" % bad_h)
 	_check(bad_cry == 0, "v15.7.0 all 32 overhead crystals clear head_y cleanly (>=4px gap)", "bad=%d" % bad_cry)
 
 	# 2. Z-layer contract & zero mid-crowd pillars
@@ -3378,8 +3378,8 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 		if not reachable.has(fid32):
 			unreachable.append(fid32)
 	_check(
-		EmpireDoctrine.ALL_32_FIGHTERS.size() == 32 and unreachable.is_empty(),
-		"v16.0.0 EmpireDoctrine reaches all 32 fighters",
+		EmpireDoctrine.ALL_32_FIGHTERS.size() == 44 and unreachable.is_empty(),
+		"v16.3.0 EmpireDoctrine reaches all 44 fighters",
 		"total=%d missing=%s" % [EmpireDoctrine.ALL_32_FIGHTERS.size(), str(unreachable)]
 	)
 
@@ -4074,6 +4074,109 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	var ban_tex: Texture2D = lazy_at.get_banner_tex(1, Color(0.75, 0.25, 0.22))
 	_check(ban_tex != null and ban_tex.get_width() == 24 and ban_tex.get_height() == 28, "v16.2.0 AssetAtlas renders 24x28 pleated gonfalon banner")
 	_check(v16_sim.atlas.get_archetype_icon("shadow_lurker") == ic_dagger, "v16.2.0 shadow_lurker uses dagger icon instead of scissors")
+
+	# --- v16.3.0 Diverse Races, 12 New Fighters, Inconvenient Powers & Clever AI checks ---
+	var new12: Array[String] = [
+		"sun_flagellant", "clockwork_arbalester", "thorn_dryad", "stag_lancer",
+		"mirror_duelist", "lantern_chronomancer", "steam_bastion", "rune_sapper",
+		"spore_alchemist", "carrion_matriarch", "dune_dervish", "frost_tusk_titan",
+	]
+	_check(ColiseumSystem.ALL_FIGHTER_IDS.size() == 44, "v16.3.0 ColiseumSystem.ALL_FIGHTER_IDS has 44 fighters", "got %d" % ColiseumSystem.ALL_FIGHTER_IDS.size())
+	var bad_v163_tex: Array[String] = []
+	var at163: AssetAtlas = v16_sim.atlas
+	var man163: Dictionary = at163.get_arena_manifest()
+	for fid163: String in new12:
+		if not man163.has(fid163):
+			bad_v163_tex.append(fid163 + ":manifest")
+			continue
+		if at163.get_arena_portrait_tex(fid163) == null:
+			bad_v163_tex.append(fid163 + ":port")
+		for cn163: String in ["idle", "run", "attack1", "hit", "death"]:
+			if at163.get_arena_clip_tex(fid163, cn163) == null:
+				bad_v163_tex.append(fid163 + ":" + cn163)
+	_check(bad_v163_tex.is_empty(), "v16.3.0 all 12 new fighters have valid portraits & 5 clips", str(bad_v163_tex))
+
+	var all_q_ids: Array[String] = InconvenientPowers.get_all_ids()
+	var bad_q: Array[String] = []
+	for qid: String in all_q_ids:
+		if InconvenientPowers.format_badge(qid).is_empty() or InconvenientPowers.format_inspector_line(qid).is_empty():
+			bad_q.append(qid)
+	_check(all_q_ids.size() == 12 and bad_q.is_empty(), "v16.3.0 InconvenientPowers defines 12 complete double-edged quirks", str(bad_q))
+
+	# Verify v7 save backfill populates quirk_id cleanly without crashing
+	var leg_agent := {"id": 9901, "kingdom_id": 0, "race": 1, "role": "hero", "is_hero": true, "arena_fighter_id": "thorn_dryad"}
+	v16_sim.call("_ensure_agent_brain_fields", leg_agent)
+	_check(str(leg_agent.get("quirk_id", "")) == "hibernation_bloom", "v16.3.0 v7 save normalization backfills quirk_id", "got='%s'" % str(leg_agent.get("quirk_id", "")))
+
+	# Verify Arena multi-frame 4v4 bout with new fighters, hazards, clever targeting & hazard avoidance!
+	var ar163 := (load("res://src/world/ColiseumArena.tscn") as PackedScene).instantiate() as ColiseumArena
+	root.add_child(ar163)
+	var m163 := {
+		"match_id": 16301,
+		"team_size": 4,
+		"fighter_a": {"id": 101, "name": "Sol", "fighter_id": "sun_flagellant", "max_hp": 420, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
+		"fighter_b": {"id": 201, "name": "Thorn", "fighter_id": "thorn_dryad", "max_hp": 420, "dmg": 18, "kingdom_id": 1, "color": Color.GREEN},
+		"team_a": [
+			{"id": 101, "name": "Sol", "fighter_id": "sun_flagellant", "max_hp": 420, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
+			{"id": 102, "name": "Cog", "fighter_id": "clockwork_arbalester", "max_hp": 360, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
+			{"id": 103, "name": "Bast", "fighter_id": "steam_bastion", "max_hp": 600, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
+			{"id": 104, "name": "Sap", "fighter_id": "rune_sapper", "max_hp": 320, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD},
+		],
+		"team_b": [
+			{"id": 201, "name": "Thorn", "fighter_id": "thorn_dryad", "max_hp": 390, "dmg": 16, "kingdom_id": 1, "color": Color.GREEN},
+			{"id": 202, "name": "Chrono", "fighter_id": "lantern_chronomancer", "max_hp": 360, "dmg": 16, "kingdom_id": 1, "color": Color.GREEN},
+			{"id": 203, "name": "Spore", "fighter_id": "spore_alchemist", "max_hp": 410, "dmg": 16, "kingdom_id": 1, "color": Color.GREEN},
+			{"id": 204, "name": "Titan", "fighter_id": "frost_tusk_titan", "max_hp": 600, "dmg": 18, "kingdom_id": 1, "color": Color.GREEN},
+		],
+	}
+	ar163.setup_match(m163, at163, "relic_trophy")
+	ar163.skip_walkout()
+	# Spawn hostile time_mortar under slot 0 and verify _compute_hazard_avoidance returns a non-zero escape vector!
+	var u0_pos: Vector2 = Vector2(float((ar163.get("_units") as Array)[0]["x"]), float((ar163.get("_units") as Array)[0]["y"]))
+	ar163.call("_spawn_hazard", "time_mortar", 1, 1, u0_pos.x, u0_pos.y, 44.0, 1.35, 30.0)
+	var esc_v: Vector2 = ar163.call("_compute_hazard_avoidance", 0) as Vector2
+	_check(esc_v.length() > 0.5, "v16.3.0 Clever AI actively steers away from hostile time_mortar", "esc=%s" % str(esc_v))
+	# Force slot 1 (thorn_dryad) into bloom_sleep_t and confirm _pick_target(0) prioritizes her over closer non-sleeping enemy!
+	var ar_units: Array = ar163.get("_units") as Array
+	(ar_units[6] as Dictionary)["x"] = u0_pos.x + 58.0
+	(ar_units[6] as Dictionary)["y"] = u0_pos.y
+	(ar_units[1] as Dictionary)["x"] = u0_pos.x + 76.0
+	(ar_units[1] as Dictionary)["y"] = u0_pos.y
+	(ar_units[1] as Dictionary)["bloom_sleep_t"] = 2.0
+	var picked_t: int = int(ar163.call("_pick_target", 0))
+	_check(picked_t == 1, "v16.3.0 Clever AI prioritizes vulnerable sleeping thorn_dryad over closer foe", "picked=%d" % picked_t)
+	# Step 120 live frames confirming hazards fire, zero crashes, and clean reset on park_arena()
+	for _f in range(120):
+		ar163.step_sim(0.05)
+	ar163.park_arena()
+	var dbg_p: Dictionary = ar163.get_debug_info()
+	_check(int(dbg_p.get("active_hazards", -1)) == 0, "v16.3.0 park_arena() clears all active ArenaHazards cleanly", "hz=%s" % str(dbg_p.get("active_hazards")))
+	ar163.cleanup_arena()
+	root.remove_child(ar163)
+	ar163.free()
+
+	# Verify World civilian flee from nearby hostile combatant & step_budgeted stays fast!
+	var civ_test: Dictionary = {}
+	var foe_test: Dictionary = {}
+	for ag_c: Dictionary in v16_sim.agents:
+		if civ_test.is_empty() and str(ag_c.get("role", "")) == "citizen" and int(ag_c.get("kingdom_id", -1)) >= 0:
+			civ_test = ag_c
+		elif foe_test.is_empty() and str(ag_c.get("role", "")) == "soldier" and int(ag_c.get("kingdom_id", -1)) >= 0:
+			if not civ_test.is_empty() and int(ag_c["kingdom_id"]) != int(civ_test["kingdom_id"]):
+				foe_test = ag_c
+	if not civ_test.is_empty() and not foe_test.is_empty():
+		var k_a_id: int = int(civ_test["kingdom_id"])
+		var k_b_id: int = int(foe_test["kingdom_id"])
+		v16_sim.set_relation(k_a_id, k_b_id, RealmWorldSim.Relation.WAR)
+		foe_test["pos"] = (civ_test["pos"] as Vector2) + Vector2(36.0, 0.0)
+		v16_sim.call("_rebuild_spatial_hash", v16_sim.agents.size())
+		v16_sim.call("_tick_agents", 0.05, false)
+		v16_sim.call("_tick_agents", 0.05, false)
+		_check(str(civ_test.get("goal", "")) == "FLEE", "v16.3.0 World civilian flees nearby hostile soldier", "goal=%s" % str(civ_test.get("goal", "")))
+	var t_b0: int = Time.get_ticks_usec()
+	v16_sim.step_budgeted(0.016, 6.5)
+	var ms_b: float = float(Time.get_ticks_usec() - t_b0) / 1000.0
+	_check(ms_b <= 8.0, "v16.3.0 WorldSim.step_budgeted() stays within 8.0ms budget", "ms=%.2f" % ms_b)
 
 	v16_sim.release_world_memory()
 	await process_frame

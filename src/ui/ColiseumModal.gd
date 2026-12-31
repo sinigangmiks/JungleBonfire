@@ -2690,7 +2690,16 @@ func _populate_walkout_card(is_gf: bool, cur_r: int, tot_r: int) -> void:
 	else:
 		_walkout_default_round = rlbl
 		_walkout_default_vs = "%s (%s)  VS  %s (%s)" % [str(fa.get("name", "A")), arch_a, str(fb.get("name", "B")), arch_b]
-	_walkout_default_flavor = ColiseumSystem.build_walkout_flavor(str(_active_match.get("stake_id", _selected_stake)), fa, fb, rlbl)
+	var q_a: String = InconvenientPowers.format_badge(str(fa.get("quirk_id", "")))
+	var q_b: String = InconvenientPowers.format_badge(str(fb.get("quirk_id", "")))
+	var q_tag: String = ""
+	if not q_a.is_empty() and not q_b.is_empty():
+		q_tag = " · [%s vs %s]" % [q_a, q_b]
+	elif not q_a.is_empty():
+		q_tag = " · [%s]" % q_a
+	elif not q_b.is_empty():
+		q_tag = " · [%s]" % q_b
+	_walkout_default_flavor = ColiseumSystem.build_walkout_flavor(str(_active_match.get("stake_id", _selected_stake)), fa, fb, rlbl) + q_tag
 	_walkout_round_lbl.text = _walkout_default_round
 	_walkout_vs_lbl.text = _walkout_default_vs
 	_walkout_flavor_lbl.text = "Tap anywhere to skip · %s" % _walkout_default_flavor
@@ -2996,7 +3005,10 @@ func _populate_fighter_card(
 	var relic_tag: String = " | Relic" if int(ch.get("relic_id", -1)) >= 0 else ""
 	var syn_tag: String = " (Stand-in)" if bool(ch.get("is_synthetic", false)) else ""
 	var hero_tag: String = (" · Hero %d/%d" % [hero_idx + 1, roster_sz]) if roster_sz > 1 else ""
-	meta_l.text = "%s%s%s\nLv.%d %s · %s\nHP %.0f · DMG %.0f · %dW-%dL%s" % [
+	var q_badge: String = InconvenientPowers.format_badge(str(ch.get("quirk_id", "")))
+	var q_short: String = str(ch.get("quirk_short", ""))
+	var q_line: String = ("\nQuirk [%s]: %s" % [q_badge, q_short]) if not q_badge.is_empty() else ""
+	meta_l.text = "%s%s%s\nLv.%d %s · %s\nHP %.0f · DMG %.0f · %dW-%dL%s%s" % [
 		str(ch.get("kingdom_name", "Empire")),
 		syn_tag,
 		hero_tag,
@@ -3008,6 +3020,7 @@ func _populate_fighter_card(
 		int(ch.get("arena_wins", 0)),
 		int(ch.get("arena_losses", 0)),
 		relic_tag,
+		q_line,
 	]
 
 	if squad_l != null:

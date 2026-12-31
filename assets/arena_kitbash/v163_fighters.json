@@ -1,0 +1,1071 @@
+{
+  "pages": [
+    "v163_fighters_0.png"
+  ],
+  "page_sizes": [
+    [
+      2030,
+      1330
+    ]
+  ],
+  "rects": {
+    "frost_tusk_titan_attack1": {
+      "page": 0,
+      "x": 2,
+      "y": 2,
+      "w": 640,
+      "h": 96
+    },
+    "steam_bastion_attack1": {
+      "page": 0,
+      "x": 644,
+      "y": 2,
+      "w": 640,
+      "h": 96
+    },
+    "frost_tusk_titan_attack2": {
+      "page": 0,
+      "x": 1286,
+      "y": 2,
+      "w": 512,
+      "h": 96
+    },
+    "frost_tusk_titan_death": {
+      "page": 0,
+      "x": 2,
+      "y": 100,
+      "w": 512,
+      "h": 96
+    },
+    "frost_tusk_titan_idle": {
+      "page": 0,
+      "x": 516,
+      "y": 100,
+      "w": 512,
+      "h": 96
+    },
+    "frost_tusk_titan_run": {
+      "page": 0,
+      "x": 1030,
+      "y": 100,
+      "w": 512,
+      "h": 96
+    },
+    "steam_bastion_attack2": {
+      "page": 0,
+      "x": 2,
+      "y": 198,
+      "w": 512,
+      "h": 96
+    },
+    "steam_bastion_death": {
+      "page": 0,
+      "x": 516,
+      "y": 198,
+      "w": 512,
+      "h": 96
+    },
+    "steam_bastion_idle": {
+      "page": 0,
+      "x": 1030,
+      "y": 198,
+      "w": 512,
+      "h": 96
+    },
+    "steam_bastion_run": {
+      "page": 0,
+      "x": 2,
+      "y": 296,
+      "w": 512,
+      "h": 96
+    },
+    "frost_tusk_titan_hit": {
+      "page": 0,
+      "x": 516,
+      "y": 296,
+      "w": 256,
+      "h": 96
+    },
+    "steam_bastion_hit": {
+      "page": 0,
+      "x": 774,
+      "y": 296,
+      "w": 256,
+      "h": 96
+    },
+    "carrion_matriarch_attack1": {
+      "page": 0,
+      "x": 1032,
+      "y": 296,
+      "w": 580,
+      "h": 88
+    },
+    "stag_lancer_attack1": {
+      "page": 0,
+      "x": 2,
+      "y": 394,
+      "w": 580,
+      "h": 88
+    },
+    "carrion_matriarch_attack2": {
+      "page": 0,
+      "x": 584,
+      "y": 394,
+      "w": 464,
+      "h": 88
+    },
+    "carrion_matriarch_death": {
+      "page": 0,
+      "x": 1050,
+      "y": 394,
+      "w": 464,
+      "h": 88
+    },
+    "carrion_matriarch_idle": {
+      "page": 0,
+      "x": 1516,
+      "y": 394,
+      "w": 464,
+      "h": 88
+    },
+    "carrion_matriarch_run": {
+      "page": 0,
+      "x": 2,
+      "y": 484,
+      "w": 464,
+      "h": 88
+    },
+    "stag_lancer_attack2": {
+      "page": 0,
+      "x": 468,
+      "y": 484,
+      "w": 464,
+      "h": 88
+    },
+    "stag_lancer_death": {
+      "page": 0,
+      "x": 934,
+      "y": 484,
+      "w": 464,
+      "h": 88
+    },
+    "stag_lancer_idle": {
+      "page": 0,
+      "x": 1400,
+      "y": 484,
+      "w": 464,
+      "h": 88
+    },
+    "stag_lancer_run": {
+      "page": 0,
+      "x": 2,
+      "y": 574,
+      "w": 464,
+      "h": 88
+    },
+    "carrion_matriarch_hit": {
+      "page": 0,
+      "x": 468,
+      "y": 574,
+      "w": 232,
+      "h": 88
+    },
+    "stag_lancer_hit": {
+      "page": 0,
+      "x": 702,
+      "y": 574,
+      "w": 232,
+      "h": 88
+    },
+    "dune_dervish_attack1": {
+      "page": 0,
+      "x": 936,
+      "y": 574,
+      "w": 480,
+      "h": 76
+    },
+    "mirror_duelist_attack1": {
+      "page": 0,
+      "x": 1418,
+      "y": 574,
+      "w": 480,
+      "h": 76
+    },
+    "spore_alchemist_attack1": {
+      "page": 0,
+      "x": 2,
+      "y": 664,
+      "w": 480,
+      "h": 76
+    },
+    "sun_flagellant_attack1": {
+      "page": 0,
+      "x": 484,
+      "y": 664,
+      "w": 480,
+      "h": 76
+    },
+    "thorn_dryad_attack1": {
+      "page": 0,
+      "x": 966,
+      "y": 664,
+      "w": 480,
+      "h": 76
+    },
+    "dune_dervish_attack2": {
+      "page": 0,
+      "x": 1448,
+      "y": 664,
+      "w": 384,
+      "h": 76
+    },
+    "dune_dervish_death": {
+      "page": 0,
+      "x": 2,
+      "y": 742,
+      "w": 384,
+      "h": 76
+    },
+    "dune_dervish_idle": {
+      "page": 0,
+      "x": 388,
+      "y": 742,
+      "w": 384,
+      "h": 76
+    },
+    "dune_dervish_run": {
+      "page": 0,
+      "x": 774,
+      "y": 742,
+      "w": 384,
+      "h": 76
+    },
+    "mirror_duelist_attack2": {
+      "page": 0,
+      "x": 1160,
+      "y": 742,
+      "w": 384,
+      "h": 76
+    },
+    "mirror_duelist_death": {
+      "page": 0,
+      "x": 1546,
+      "y": 742,
+      "w": 384,
+      "h": 76
+    },
+    "mirror_duelist_idle": {
+      "page": 0,
+      "x": 2,
+      "y": 820,
+      "w": 384,
+      "h": 76
+    },
+    "mirror_duelist_run": {
+      "page": 0,
+      "x": 388,
+      "y": 820,
+      "w": 384,
+      "h": 76
+    },
+    "spore_alchemist_attack2": {
+      "page": 0,
+      "x": 774,
+      "y": 820,
+      "w": 384,
+      "h": 76
+    },
+    "spore_alchemist_death": {
+      "page": 0,
+      "x": 1160,
+      "y": 820,
+      "w": 384,
+      "h": 76
+    },
+    "spore_alchemist_idle": {
+      "page": 0,
+      "x": 1546,
+      "y": 820,
+      "w": 384,
+      "h": 76
+    },
+    "spore_alchemist_run": {
+      "page": 0,
+      "x": 2,
+      "y": 898,
+      "w": 384,
+      "h": 76
+    },
+    "sun_flagellant_attack2": {
+      "page": 0,
+      "x": 388,
+      "y": 898,
+      "w": 384,
+      "h": 76
+    },
+    "sun_flagellant_death": {
+      "page": 0,
+      "x": 774,
+      "y": 898,
+      "w": 384,
+      "h": 76
+    },
+    "sun_flagellant_idle": {
+      "page": 0,
+      "x": 1160,
+      "y": 898,
+      "w": 384,
+      "h": 76
+    },
+    "sun_flagellant_run": {
+      "page": 0,
+      "x": 1546,
+      "y": 898,
+      "w": 384,
+      "h": 76
+    },
+    "thorn_dryad_attack2": {
+      "page": 0,
+      "x": 2,
+      "y": 976,
+      "w": 384,
+      "h": 76
+    },
+    "thorn_dryad_death": {
+      "page": 0,
+      "x": 388,
+      "y": 976,
+      "w": 384,
+      "h": 76
+    },
+    "thorn_dryad_idle": {
+      "page": 0,
+      "x": 774,
+      "y": 976,
+      "w": 384,
+      "h": 76
+    },
+    "thorn_dryad_run": {
+      "page": 0,
+      "x": 1160,
+      "y": 976,
+      "w": 384,
+      "h": 76
+    },
+    "dune_dervish_hit": {
+      "page": 0,
+      "x": 1546,
+      "y": 976,
+      "w": 192,
+      "h": 76
+    },
+    "mirror_duelist_hit": {
+      "page": 0,
+      "x": 1740,
+      "y": 976,
+      "w": 192,
+      "h": 76
+    },
+    "spore_alchemist_hit": {
+      "page": 0,
+      "x": 2,
+      "y": 1054,
+      "w": 192,
+      "h": 76
+    },
+    "sun_flagellant_hit": {
+      "page": 0,
+      "x": 196,
+      "y": 1054,
+      "w": 192,
+      "h": 76
+    },
+    "thorn_dryad_hit": {
+      "page": 0,
+      "x": 390,
+      "y": 1054,
+      "w": 192,
+      "h": 76
+    },
+    "clockwork_arbalester_attack1": {
+      "page": 0,
+      "x": 584,
+      "y": 1054,
+      "w": 420,
+      "h": 68
+    },
+    "lantern_chronomancer_attack1": {
+      "page": 0,
+      "x": 1006,
+      "y": 1054,
+      "w": 420,
+      "h": 68
+    },
+    "clockwork_arbalester_attack2": {
+      "page": 0,
+      "x": 1428,
+      "y": 1054,
+      "w": 336,
+      "h": 68
+    },
+    "clockwork_arbalester_death": {
+      "page": 0,
+      "x": 2,
+      "y": 1132,
+      "w": 336,
+      "h": 68
+    },
+    "clockwork_arbalester_idle": {
+      "page": 0,
+      "x": 340,
+      "y": 1132,
+      "w": 336,
+      "h": 68
+    },
+    "clockwork_arbalester_run": {
+      "page": 0,
+      "x": 678,
+      "y": 1132,
+      "w": 336,
+      "h": 68
+    },
+    "lantern_chronomancer_attack2": {
+      "page": 0,
+      "x": 1016,
+      "y": 1132,
+      "w": 336,
+      "h": 68
+    },
+    "lantern_chronomancer_death": {
+      "page": 0,
+      "x": 1354,
+      "y": 1132,
+      "w": 336,
+      "h": 68
+    },
+    "lantern_chronomancer_idle": {
+      "page": 0,
+      "x": 1692,
+      "y": 1132,
+      "w": 336,
+      "h": 68
+    },
+    "lantern_chronomancer_run": {
+      "page": 0,
+      "x": 2,
+      "y": 1202,
+      "w": 336,
+      "h": 68
+    },
+    "clockwork_arbalester_hit": {
+      "page": 0,
+      "x": 340,
+      "y": 1202,
+      "w": 168,
+      "h": 68
+    },
+    "lantern_chronomancer_hit": {
+      "page": 0,
+      "x": 510,
+      "y": 1202,
+      "w": 168,
+      "h": 68
+    },
+    "carrion_matriarch_portrait": {
+      "page": 0,
+      "x": 680,
+      "y": 1202,
+      "w": 64,
+      "h": 64
+    },
+    "clockwork_arbalester_portrait": {
+      "page": 0,
+      "x": 746,
+      "y": 1202,
+      "w": 64,
+      "h": 64
+    },
+    "dune_dervish_portrait": {
+      "page": 0,
+      "x": 812,
+      "y": 1202,
+      "w": 64,
+      "h": 64
+    },
+    "frost_tusk_titan_portrait": {
+      "page": 0,
+      "x": 878,
+      "y": 1202,
+      "w": 64,
+      "h": 64
+    },
+    "lantern_chronomancer_portrait": {
+      "page": 0,
+      "x": 944,
+      "y": 1202,
+      "w": 64,
+      "h": 64
+    },
+    "mirror_duelist_portrait": {
+      "page": 0,
+      "x": 1010,
+      "y": 1202,
+      "w": 64,
+      "h": 64
+    },
+    "rune_sapper_portrait": {
+      "page": 0,
+      "x": 1076,
+      "y": 1202,
+      "w": 64,
+      "h": 64
+    },
+    "spore_alchemist_portrait": {
+      "page": 0,
+      "x": 1142,
+      "y": 1202,
+      "w": 64,
+      "h": 64
+    },
+    "stag_lancer_portrait": {
+      "page": 0,
+      "x": 1208,
+      "y": 1202,
+      "w": 64,
+      "h": 64
+    },
+    "steam_bastion_portrait": {
+      "page": 0,
+      "x": 1274,
+      "y": 1202,
+      "w": 64,
+      "h": 64
+    },
+    "sun_flagellant_portrait": {
+      "page": 0,
+      "x": 1340,
+      "y": 1202,
+      "w": 64,
+      "h": 64
+    },
+    "thorn_dryad_portrait": {
+      "page": 0,
+      "x": 1406,
+      "y": 1202,
+      "w": 64,
+      "h": 64
+    },
+    "rune_sapper_attack1": {
+      "page": 0,
+      "x": 1472,
+      "y": 1202,
+      "w": 320,
+      "h": 56
+    },
+    "rune_sapper_attack2": {
+      "page": 0,
+      "x": 2,
+      "y": 1272,
+      "w": 256,
+      "h": 56
+    },
+    "rune_sapper_death": {
+      "page": 0,
+      "x": 260,
+      "y": 1272,
+      "w": 256,
+      "h": 56
+    },
+    "rune_sapper_idle": {
+      "page": 0,
+      "x": 518,
+      "y": 1272,
+      "w": 256,
+      "h": 56
+    },
+    "rune_sapper_run": {
+      "page": 0,
+      "x": 776,
+      "y": 1272,
+      "w": 256,
+      "h": 56
+    },
+    "rune_sapper_hit": {
+      "page": 0,
+      "x": 1034,
+      "y": 1272,
+      "w": 128,
+      "h": 56
+    }
+  },
+  "fighters": {
+    "sun_flagellant": {
+      "cell_w": 96,
+      "cell_h": 76,
+      "foot_x": 48,
+      "foot_y": 74,
+      "clips": {
+        "idle": {
+          "key": "sun_flagellant_idle",
+          "frames": 4,
+          "fps": 6
+        },
+        "run": {
+          "key": "sun_flagellant_run",
+          "frames": 4,
+          "fps": 9
+        },
+        "attack1": {
+          "key": "sun_flagellant_attack1",
+          "frames": 5,
+          "fps": 12
+        },
+        "attack2": {
+          "key": "sun_flagellant_attack2",
+          "frames": 4,
+          "fps": 11
+        },
+        "hit": {
+          "key": "sun_flagellant_hit",
+          "frames": 2,
+          "fps": 10
+        },
+        "death": {
+          "key": "sun_flagellant_death",
+          "frames": 4,
+          "fps": 8
+        }
+      },
+      "portrait_key": "sun_flagellant_portrait"
+    },
+    "clockwork_arbalester": {
+      "cell_w": 84,
+      "cell_h": 68,
+      "foot_x": 42,
+      "foot_y": 66,
+      "clips": {
+        "idle": {
+          "key": "clockwork_arbalester_idle",
+          "frames": 4,
+          "fps": 6
+        },
+        "run": {
+          "key": "clockwork_arbalester_run",
+          "frames": 4,
+          "fps": 9
+        },
+        "attack1": {
+          "key": "clockwork_arbalester_attack1",
+          "frames": 5,
+          "fps": 12
+        },
+        "attack2": {
+          "key": "clockwork_arbalester_attack2",
+          "frames": 4,
+          "fps": 11
+        },
+        "hit": {
+          "key": "clockwork_arbalester_hit",
+          "frames": 2,
+          "fps": 10
+        },
+        "death": {
+          "key": "clockwork_arbalester_death",
+          "frames": 4,
+          "fps": 8
+        }
+      },
+      "portrait_key": "clockwork_arbalester_portrait"
+    },
+    "thorn_dryad": {
+      "cell_w": 96,
+      "cell_h": 76,
+      "foot_x": 48,
+      "foot_y": 74,
+      "clips": {
+        "idle": {
+          "key": "thorn_dryad_idle",
+          "frames": 4,
+          "fps": 6
+        },
+        "run": {
+          "key": "thorn_dryad_run",
+          "frames": 4,
+          "fps": 9
+        },
+        "attack1": {
+          "key": "thorn_dryad_attack1",
+          "frames": 5,
+          "fps": 12
+        },
+        "attack2": {
+          "key": "thorn_dryad_attack2",
+          "frames": 4,
+          "fps": 11
+        },
+        "hit": {
+          "key": "thorn_dryad_hit",
+          "frames": 2,
+          "fps": 10
+        },
+        "death": {
+          "key": "thorn_dryad_death",
+          "frames": 4,
+          "fps": 8
+        }
+      },
+      "portrait_key": "thorn_dryad_portrait"
+    },
+    "stag_lancer": {
+      "cell_w": 116,
+      "cell_h": 88,
+      "foot_x": 58,
+      "foot_y": 86,
+      "clips": {
+        "idle": {
+          "key": "stag_lancer_idle",
+          "frames": 4,
+          "fps": 6
+        },
+        "run": {
+          "key": "stag_lancer_run",
+          "frames": 4,
+          "fps": 9
+        },
+        "attack1": {
+          "key": "stag_lancer_attack1",
+          "frames": 5,
+          "fps": 12
+        },
+        "attack2": {
+          "key": "stag_lancer_attack2",
+          "frames": 4,
+          "fps": 11
+        },
+        "hit": {
+          "key": "stag_lancer_hit",
+          "frames": 2,
+          "fps": 10
+        },
+        "death": {
+          "key": "stag_lancer_death",
+          "frames": 4,
+          "fps": 8
+        }
+      },
+      "portrait_key": "stag_lancer_portrait"
+    },
+    "mirror_duelist": {
+      "cell_w": 96,
+      "cell_h": 76,
+      "foot_x": 48,
+      "foot_y": 74,
+      "clips": {
+        "idle": {
+          "key": "mirror_duelist_idle",
+          "frames": 4,
+          "fps": 6
+        },
+        "run": {
+          "key": "mirror_duelist_run",
+          "frames": 4,
+          "fps": 9
+        },
+        "attack1": {
+          "key": "mirror_duelist_attack1",
+          "frames": 5,
+          "fps": 12
+        },
+        "attack2": {
+          "key": "mirror_duelist_attack2",
+          "frames": 4,
+          "fps": 11
+        },
+        "hit": {
+          "key": "mirror_duelist_hit",
+          "frames": 2,
+          "fps": 10
+        },
+        "death": {
+          "key": "mirror_duelist_death",
+          "frames": 4,
+          "fps": 8
+        }
+      },
+      "portrait_key": "mirror_duelist_portrait"
+    },
+    "lantern_chronomancer": {
+      "cell_w": 84,
+      "cell_h": 68,
+      "foot_x": 42,
+      "foot_y": 66,
+      "clips": {
+        "idle": {
+          "key": "lantern_chronomancer_idle",
+          "frames": 4,
+          "fps": 6
+        },
+        "run": {
+          "key": "lantern_chronomancer_run",
+          "frames": 4,
+          "fps": 9
+        },
+        "attack1": {
+          "key": "lantern_chronomancer_attack1",
+          "frames": 5,
+          "fps": 12
+        },
+        "attack2": {
+          "key": "lantern_chronomancer_attack2",
+          "frames": 4,
+          "fps": 11
+        },
+        "hit": {
+          "key": "lantern_chronomancer_hit",
+          "frames": 2,
+          "fps": 10
+        },
+        "death": {
+          "key": "lantern_chronomancer_death",
+          "frames": 4,
+          "fps": 8
+        }
+      },
+      "portrait_key": "lantern_chronomancer_portrait"
+    },
+    "steam_bastion": {
+      "cell_w": 128,
+      "cell_h": 96,
+      "foot_x": 64,
+      "foot_y": 94,
+      "clips": {
+        "idle": {
+          "key": "steam_bastion_idle",
+          "frames": 4,
+          "fps": 6
+        },
+        "run": {
+          "key": "steam_bastion_run",
+          "frames": 4,
+          "fps": 9
+        },
+        "attack1": {
+          "key": "steam_bastion_attack1",
+          "frames": 5,
+          "fps": 12
+        },
+        "attack2": {
+          "key": "steam_bastion_attack2",
+          "frames": 4,
+          "fps": 11
+        },
+        "hit": {
+          "key": "steam_bastion_hit",
+          "frames": 2,
+          "fps": 10
+        },
+        "death": {
+          "key": "steam_bastion_death",
+          "frames": 4,
+          "fps": 8
+        }
+      },
+      "portrait_key": "steam_bastion_portrait"
+    },
+    "rune_sapper": {
+      "cell_w": 64,
+      "cell_h": 56,
+      "foot_x": 32,
+      "foot_y": 54,
+      "clips": {
+        "idle": {
+          "key": "rune_sapper_idle",
+          "frames": 4,
+          "fps": 6
+        },
+        "run": {
+          "key": "rune_sapper_run",
+          "frames": 4,
+          "fps": 9
+        },
+        "attack1": {
+          "key": "rune_sapper_attack1",
+          "frames": 5,
+          "fps": 12
+        },
+        "attack2": {
+          "key": "rune_sapper_attack2",
+          "frames": 4,
+          "fps": 11
+        },
+        "hit": {
+          "key": "rune_sapper_hit",
+          "frames": 2,
+          "fps": 10
+        },
+        "death": {
+          "key": "rune_sapper_death",
+          "frames": 4,
+          "fps": 8
+        }
+      },
+      "portrait_key": "rune_sapper_portrait"
+    },
+    "spore_alchemist": {
+      "cell_w": 96,
+      "cell_h": 76,
+      "foot_x": 48,
+      "foot_y": 74,
+      "clips": {
+        "idle": {
+          "key": "spore_alchemist_idle",
+          "frames": 4,
+          "fps": 6
+        },
+        "run": {
+          "key": "spore_alchemist_run",
+          "frames": 4,
+          "fps": 9
+        },
+        "attack1": {
+          "key": "spore_alchemist_attack1",
+          "frames": 5,
+          "fps": 12
+        },
+        "attack2": {
+          "key": "spore_alchemist_attack2",
+          "frames": 4,
+          "fps": 11
+        },
+        "hit": {
+          "key": "spore_alchemist_hit",
+          "frames": 2,
+          "fps": 10
+        },
+        "death": {
+          "key": "spore_alchemist_death",
+          "frames": 4,
+          "fps": 8
+        }
+      },
+      "portrait_key": "spore_alchemist_portrait"
+    },
+    "carrion_matriarch": {
+      "cell_w": 116,
+      "cell_h": 88,
+      "foot_x": 58,
+      "foot_y": 86,
+      "clips": {
+        "idle": {
+          "key": "carrion_matriarch_idle",
+          "frames": 4,
+          "fps": 6
+        },
+        "run": {
+          "key": "carrion_matriarch_run",
+          "frames": 4,
+          "fps": 9
+        },
+        "attack1": {
+          "key": "carrion_matriarch_attack1",
+          "frames": 5,
+          "fps": 12
+        },
+        "attack2": {
+          "key": "carrion_matriarch_attack2",
+          "frames": 4,
+          "fps": 11
+        },
+        "hit": {
+          "key": "carrion_matriarch_hit",
+          "frames": 2,
+          "fps": 10
+        },
+        "death": {
+          "key": "carrion_matriarch_death",
+          "frames": 4,
+          "fps": 8
+        }
+      },
+      "portrait_key": "carrion_matriarch_portrait"
+    },
+    "dune_dervish": {
+      "cell_w": 96,
+      "cell_h": 76,
+      "foot_x": 48,
+      "foot_y": 74,
+      "clips": {
+        "idle": {
+          "key": "dune_dervish_idle",
+          "frames": 4,
+          "fps": 6
+        },
+        "run": {
+          "key": "dune_dervish_run",
+          "frames": 4,
+          "fps": 9
+        },
+        "attack1": {
+          "key": "dune_dervish_attack1",
+          "frames": 5,
+          "fps": 12
+        },
+        "attack2": {
+          "key": "dune_dervish_attack2",
+          "frames": 4,
+          "fps": 11
+        },
+        "hit": {
+          "key": "dune_dervish_hit",
+          "frames": 2,
+          "fps": 10
+        },
+        "death": {
+          "key": "dune_dervish_death",
+          "frames": 4,
+          "fps": 8
+        }
+      },
+      "portrait_key": "dune_dervish_portrait"
+    },
+    "frost_tusk_titan": {
+      "cell_w": 128,
+      "cell_h": 96,
+      "foot_x": 64,
+      "foot_y": 94,
+      "clips": {
+        "idle": {
+          "key": "frost_tusk_titan_idle",
+          "frames": 4,
+          "fps": 6
+        },
+        "run": {
+          "key": "frost_tusk_titan_run",
+          "frames": 4,
+          "fps": 9
+        },
+        "attack1": {
+          "key": "frost_tusk_titan_attack1",
+          "frames": 5,
+          "fps": 12
+        },
+        "attack2": {
+          "key": "frost_tusk_titan_attack2",
+          "frames": 4,
+          "fps": 11
+        },
+        "hit": {
+          "key": "frost_tusk_titan_hit",
+          "frames": 2,
+          "fps": 10
+        },
+        "death": {
+          "key": "frost_tusk_titan_death",
+          "frames": 4,
+          "fps": 8
+        }
+      },
+      "portrait_key": "frost_tusk_titan_portrait"
+    }
+  }
+}

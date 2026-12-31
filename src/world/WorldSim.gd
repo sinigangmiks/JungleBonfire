@@ -1590,8 +1590,10 @@ func _spawn_agent(kingdom_id: int, city_id: int, race: int, role: String, wpos: 
 	var title: String = _sovereign_title_for_race(race) if is_king else ("Hero" if is_hero else ("Captain" if (is_captain or role == "captain") else ("Guard" if role == "soldier" else voc)))
 	var age: int = rng.randi_range(1, 6) if (role == "farm" or role == "wildlife") else (rng.randi_range(115, 420) if sp_id.begins_with("vamp") else rng.randi_range(16, 46))
 
-	# Unified 32-Fighter World Roster assignment for Kings, Heroes, Captains, and Boss Monsters
+	# Unified 44-Fighter World Roster assignment for Kings, Heroes, Captains, Boss Monsters & Soldiers
 	var arena_fid: String = _assign_arena_fighter_id(doc_id, role, is_hero, is_captain, sp_id, aid, race)
+	var q_seed: int = aid if (is_hero or is_king or is_captain or role == "hero") else 0
+	var quirk_id: String = InconvenientPowers.resolve_for_fighter(arena_fid, "", q_seed) if (role != "wildlife" and role != "farm") else ""
 
 	var a: Dictionary = {
 		"id": aid,
@@ -1601,6 +1603,7 @@ func _spawn_agent(kingdom_id: int, city_id: int, race: int, role: String, wpos: 
 		"role": role, # king, hero, captain, soldier, builder, citizen, wildlife, farm
 		"species": sp_id,
 		"arena_fighter_id": arena_fid,
+		"quirk_id": quirk_id,
 		"doctrine_id": doc_id,
 		"cultural_trait": cult_trait,
 		"npc_idx": npc_idx,
@@ -1652,14 +1655,38 @@ func _spawn_agent(kingdom_id: int, city_id: int, race: int, role: String, wpos: 
 
 func _assign_arena_fighter_id(doc_id: String, role: String, is_hero: bool, is_captain: bool, sp_id: String, aid: int, race: int) -> String:
 	var is_boss_sp: bool = (sp_id == "apex_alpha" or sp_id == "armored_ape")
+	var sig_pool: Array[String] = []
+	match posmod(race, 6):
+		Race.HUMANS:
+			sig_pool = ["sun_flagellant", "clockwork_arbalester"]
+		Race.SYLVAN:
+			sig_pool = ["thorn_dryad", "stag_lancer"]
+		Race.ASHVEIL:
+			sig_pool = ["mirror_duelist", "lantern_chronomancer"]
+		Race.IRONKIN:
+			sig_pool = ["steam_bastion", "rune_sapper"]
+		Race.BLIGHT:
+			sig_pool = ["spore_alchemist", "carrion_matriarch"]
+		Race.ORCS:
+			sig_pool = ["dune_dervish", "frost_tusk_titan"]
 	if role == "king":
+		if not sig_pool.is_empty() and posmod(aid, 3) == 0:
+			return sig_pool[0] if (posmod(aid, 2) == 0) else sig_pool[1]
 		return _Doctrine.pick_doctrine_fighter(doc_id, "king", "", aid, race)
 	if is_boss_sp:
+		if not sig_pool.is_empty() and posmod(aid, 2) == 0:
+			return sig_pool[1]
 		return _Doctrine.pick_doctrine_fighter("blight_dominion" if doc_id.is_empty() else doc_id, "boss", "colossus", aid, race)
 	if is_hero or role == "hero":
+		if not sig_pool.is_empty() and posmod(aid * 7, 10) < 4:
+			return sig_pool[posmod(aid, sig_pool.size())]
 		return _Doctrine.pick_doctrine_fighter(doc_id, "hero", "", aid, race)
 	if is_captain or role == "captain":
+		if not sig_pool.is_empty() and posmod(aid * 11, 10) < 4:
+			return sig_pool[posmod(aid, sig_pool.size())]
 		return _Doctrine.pick_doctrine_fighter(doc_id, "captain", "", aid, race)
+	if role == "soldier" and not sig_pool.is_empty() and posmod(aid * 13 + race, 10) < 5:
+		return sig_pool[posmod(aid, sig_pool.size())]
 	return ""
 
 
@@ -1866,6 +1893,9 @@ func _ensure_agent_brain_fields(ad: Dictionary) -> void:
 			ad["cultural_trait"] = {}
 	if not ad.has("arena_fighter_id") or str(ad.get("arena_fighter_id", "")).is_empty():
 		ad["arena_fighter_id"] = _assign_arena_fighter_id(doc_b, role, is_hero, is_cap, sp_id, aid, race)
+	if not ad.has("quirk_id"):
+		var q_seed_b: int = aid if (is_hero or is_cap or role == "king" or role == "hero") else 0
+		ad["quirk_id"] = InconvenientPowers.resolve_for_fighter(str(ad.get("arena_fighter_id", "")), "", q_seed_b) if (role != "wildlife" and role != "farm") else ""
 
 
 func _pick_agent_species(race: int, role: String, is_hero: bool, is_captain: bool) -> String:
@@ -5341,16 +5371,71 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 		else:
 			a["passive_timer"] = p_timer
 
-		# Check tactical morale retreat (non-berserker wounded fighters seek city!)
+		# Check tactical morale retreat + v16.3.0 Clever World NPC self-preservation & healer seeking
 		var hp_frac: float = float(a["hp"]) / maxf(float(a["max_hp"]), 1.0)
 		var morale_v: float = float(a.get("morale", 75.0))
+		var my_quirk_id: String = str(a.get("quirk_id", ""))
+		var is_civilian_role: bool = (role == "citizen" or role == "builder")
+		var local_hostiles: int = 0
+		var local_allies: int = 0
+		var near_healer_pos := Vector2(-1.0, -1.0)
+		var near_hostile_civ: bool = false
+		var need_local_scan: bool = (is_civilian_role and eval_ai and ((not is_fast) or ((i & 1) == (_tick_parity & 1)))) or (is_combat_role and hp_frac < 0.36 and my_kid >= 0)
+		if need_local_scan:
+			var scx_l: int = clampi(int(pos.x / HASH_CELL_PX), 0, HASH_W - 1)
+			var scy_l: int = clampi(int(pos.y / HASH_CELL_PX), 0, HASH_W - 1)
+			var bkt_l: Array = _hash_buckets[scy_l * HASH_W + scx_l]
+			var chk_l: int = 0
+			for lj_v in bkt_l:
+				if chk_l >= 10:
+					break
+				var lj: int = int(lj_v)
+				if lj == i or lj < 0 or lj >= agent_count:
+					continue
+				chk_l += 1
+				var lo_d: Dictionary = agents[lj]
+				if float(lo_d["hp"]) <= 0.0:
+					continue
+				var lo_r: String = str(lo_d["role"])
+				var lo_d2: float = pos.distance_squared_to(lo_d["pos"] as Vector2)
+				if is_civilian_role:
+					if lo_d2 <= 72.0 * 72.0 and (lo_r == "soldier" or lo_r == "hero" or lo_r == "captain" or lo_r == "king") and _are_agents_hostile(my_kid, my_race, my_species, lo_d):
+						near_hostile_civ = true
+						break
+				elif lo_d2 <= 108.0 * 108.0:
+					if int(lo_d["kingdom_id"]) == my_kid:
+						local_allies += 1
+						var lo_tr: Array = lo_d.get("traits", []) as Array
+						if (lo_tr.has("HEALER") or str(lo_d.get("arena_fighter_id", "")) == "thorn_dryad") and near_healer_pos.x < 0.0:
+							near_healer_pos = lo_d["pos"] as Vector2
+					elif _are_agents_hostile(my_kid, my_race, my_species, lo_d):
+						local_hostiles += 1
 		var should_flee: bool = (
-			is_combat_role
-			and not is_berserker
-			and not is_king_r
-			and my_kid >= 0
-			and (hp_frac < 0.24 or (morale_v < 22.0 and hp_frac < 0.55))
+			(is_civilian_role and near_hostile_civ and my_kid >= 0)
+			or (
+				is_combat_role
+				and not is_berserker
+				and not is_king_r
+				and my_kid >= 0
+				and (
+					hp_frac < 0.24
+					or (hp_frac < 0.34 and local_hostiles > local_allies + 1)
+					or (morale_v < 22.0 and hp_frac < 0.55)
+				)
+			)
 		)
+		# v16.3.0 World Inconvenient Powers passive ticks (blood_covenant burn, hibernation_bloom heal, toxic_trail)
+		if my_quirk_id == "blood_covenant" and int(a["combat_target_id"]) >= 0 and hp_frac > 0.20:
+			a["hp"] = maxf(float(a["max_hp"]) * 0.12, float(a["hp"]) - float(a["max_hp"]) * 0.014 * eff_dt)
+		elif my_quirk_id == "hibernation_bloom" and hp_frac < 0.52 and float(a.get("bloom_cd", 0.0)) <= 0.0:
+			a["bloom_cd"] = 12.0
+			a["hp"] = minf(float(a["max_hp"]), float(a["hp"]) + float(a["max_hp"]) * 0.18)
+			a["stagger_t"] = maxf(float(a.get("stagger_t", 0.0)), 1.0)
+			visual_fx_cue.emit("heal", pos + Vector2(0.0, -8.0), Color(0.46, 0.94, 0.52))
+		if float(a.get("bloom_cd", 0.0)) > 0.0:
+			a["bloom_cd"] = maxf(0.0, float(a["bloom_cd"]) - eff_dt)
+		if float(a.get("q_shell_cd", 0.0)) > 0.0:
+			a["q_shell_cd"] = maxf(0.0, float(a["q_shell_cd"]) - eff_dt)
 
 		var combat_target_pos := Vector2(-1, -1)
 		var combat_target_idx: int = -1
@@ -5369,6 +5454,10 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 				var aggro_r2: float = AGGRO_RANGE_SQ * (1.35 if wpn_range > 50.0 else 1.0)
 				if is_king_r:
 					aggro_r2 = 150.0 * 150.0
+				var my_doc_id: String = str(a.get("doctrine_id", ""))
+				var is_assassin_like: bool = (my_doc_id == "shadow_guild" or wpn_id == "dagger" or wpn_range > 55.0)
+				var is_protector_like: bool = (my_doc_id == "iron_bulwark" or role == "captain" or str(a.get("arena_fighter_id", "")) == "steam_bastion")
+				var my_cap_p: Vector2 = capital_pos_map.get(my_kid, pos) as Vector2 if my_kid >= 0 else pos
 				var best_score: float = -1000000.0
 				var cx: int = clampi(int(pos.x / HASH_CELL_PX), 0, HASH_W - 1)
 				var cy: int = clampi(int(pos.y / HASH_CELL_PX), 0, HASH_W - 1)
@@ -5384,16 +5473,27 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 							if float(other["hp"]) <= 0.0 or str(other["role"]) == "farm":
 								continue
 							if _are_agents_hostile(my_kid, my_race, my_species, other):
-								var d2: float = pos.distance_squared_to(other["pos"] as Vector2)
+								var o_pos: Vector2 = other["pos"] as Vector2
+								var d2: float = pos.distance_squared_to(o_pos)
 								if d2 < aggro_r2:
 									var score: float = -d2
 									if int(other["id"]) == nem_id:
 										score += 6400.0 # grudge priority!
 									if bool(other.get("is_hero", false)):
 										score += 1400.0
+									# Role-aware target scoring: assassins/ranged finish wounded & healers; tanks protect capital/sovereign
+									var o_hp_r: float = float(other["hp"]) / maxf(float(other["max_hp"]), 1.0)
+									if is_assassin_like and o_hp_r < 0.45:
+										score += 2400.0
+									if is_assassin_like and ((other.get("traits", []) as Array).has("HEALER") or str(other.get("arena_fighter_id", "")) == "thorn_dryad"):
+										score += 2000.0
+									if is_protector_like and my_kid >= 0 and o_pos.distance_squared_to(my_cap_p) <= 140.0 * 140.0:
+										score += 2600.0
+									if float(other.get("stagger_t", 0.0)) > 0.0:
+										score += 1800.0
 									if score > best_score:
 										best_score = score
-										combat_target_pos = other["pos"] as Vector2
+										combat_target_pos = o_pos
 										combat_target_idx = j
 				a["combat_target_id"] = int(agents[combat_target_idx]["id"]) if combat_target_idx >= 0 else -1
 			else:
@@ -5423,12 +5523,17 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 
 		if should_flee:
 			a["combat_target_id"] = -1
-			var flee_c: Dictionary = get_city(int(a.get("city_id", -1)))
-			if not flee_c.is_empty():
-				var fct: Vector2i = flee_c["tile"] as Vector2i
-				a["target"] = world.tile_to_world(fct.x, fct.y)
+			if near_healer_pos.x >= 0.0 and is_combat_role:
+				a["target"] = near_healer_pos
 				a["goal"] = "FLEE"
-				a["goal_label"] = "Retreating to %s" % str(flee_c["name"])
+				a["goal_label"] = "Seeking Healer"
+			else:
+				var flee_c: Dictionary = get_city(int(a.get("city_id", -1)))
+				if not flee_c.is_empty():
+					var fct: Vector2i = flee_c["tile"] as Vector2i
+					a["target"] = world.tile_to_world(fct.x, fct.y)
+					a["goal"] = "FLEE"
+					a["goal_label"] = "Fleeing to %s" % str(flee_c["name"])
 		elif combat_target_idx >= 0:
 			var foe_ref: Dictionary = agents[combat_target_idx]
 			var foe_nm: String = str(foe_ref.get("name", "Foe"))
@@ -5461,10 +5566,12 @@ func _tick_agents(dt: float, is_fast: bool) -> void:
 				a["facing"] = (combat_target_pos - pos).normalized()
 				if float(a["cooldown"]) <= 0.0:
 					_execute_weapon_attack(a, foe_ref, wpn, wpn_id, i, agent_count)
-				# Ranged skirmish kite when foe closes dangerously near!
+				# Ranged skirmish kite with tangential sidestep when foe closes dangerously near!
 				if wpn_range > 60.0 and dist < 44.0:
 					var kite_dir: Vector2 = (pos - combat_target_pos).normalized()
-					a["target"] = pos + kite_dir * 42.0
+					var side_sign: float = 1.0 if ((int(a["id"]) & 1) == 0) else -1.0
+					var perp_k := Vector2(-kite_dir.y, kite_dir.x) * side_sign * 0.45
+					a["target"] = pos + (kite_dir + perp_k).normalized() * 44.0
 				else:
 					a["target"] = pos
 			else:
@@ -5561,11 +5668,53 @@ func _execute_weapon_attack(a: Dictionary, foe: Dictionary, wpn: Dictionary, wpn
 		0.0,
 		0.52
 	)
-	var dealt: float = float(a["dmg"]) * float(wpn.get("dmg_mult", 1.0)) * tech_mult * clampf(stat_mult, 0.85, 1.85) * crit_mult * era_dmg_mult * (1.20 if bool(a["is_hero"]) else 1.0) * (1.0 - armor_mit)
+	# v16.3.0 World Inconvenient Powers offensive & reactive hooks
+	var q_att: String = str(a.get("quirk_id", ""))
+	var q_foe: String = str(foe.get("quirk_id", ""))
+	var q_dmg_mult: float = 1.0
+	if q_att == "blood_covenant":
+		q_dmg_mult *= 1.30
+	elif q_att == "overheat_recoil":
+		var q_shots: int = int(a.get("q_shots", 0)) + 1
+		a["q_shots"] = q_shots
+		q_dmg_mult *= 1.28
+		if q_shots % 3 == 0:
+			a["stagger_t"] = maxf(float(a.get("stagger_t", 0.0)), 0.75)
+	elif q_att == "whirlwind_dizzy" and rng.randf() < 0.30:
+		q_dmg_mult *= 1.22
+		a["stagger_t"] = maxf(float(a.get("stagger_t", 0.0)), 0.55)
+	elif q_att == "unstable_blink" and rng.randf() < 0.25:
+		is_crit = true
+		crit_mult = 1.65
+		a["stagger_t"] = maxf(float(a.get("stagger_t", 0.0)), 0.35)
+	elif q_att == "momentum_curse":
+		q_dmg_mult *= 1.24
+	if q_foe == "glass_aegis":
+		if float(foe.get("q_shell_cd", 0.0)) <= 0.0:
+			armor_mit = minf(0.58, armor_mit + 0.25)
+			if is_crit:
+				foe["q_shell_cd"] = 6.0
+				a["hp"] = maxf(1.0, float(a["hp"]) - 10.0)
+	var dealt: float = float(a["dmg"]) * float(wpn.get("dmg_mult", 1.0)) * tech_mult * clampf(stat_mult, 0.85, 1.85) * crit_mult * era_dmg_mult * q_dmg_mult * (1.20 if bool(a["is_hero"]) else 1.0) * (1.0 - armor_mit)
 	dealt = maxf(2.0, dealt)
 	var foe_was_alive: bool = float(foe["hp"]) > 0.0
 	foe["hp"] = float(foe["hp"]) - dealt
 	foe["flash"] = 1.0
+	if q_att == "blood_covenant":
+		a["hp"] = minf(float(a["max_hp"]), float(a["hp"]) + dealt * 0.38)
+	elif q_att == "toxic_trail":
+		foe["poison_t"] = maxf(float(foe.get("poison_t", 0.0)), 3.2)
+		foe["slow_t"] = maxf(float(foe.get("slow_t", 0.0)), 1.6)
+	elif q_att == "frozen_rage":
+		foe["slow_t"] = maxf(float(foe.get("slow_t", 0.0)), 2.8)
+		a["slow_t"] = maxf(float(a.get("slow_t", 0.0)), 0.7)
+	elif q_att == "delayed_mortar" and rng.randf() < 0.28:
+		foe["slow_t"] = maxf(float(foe.get("slow_t", 0.0)), 2.0)
+	elif q_att == "gravity_magnet" and rng.randf() < 0.25:
+		foe["stagger_t"] = maxf(float(foe.get("stagger_t", 0.0)), 0.35)
+	if q_foe == "volatile_keg" and is_crit:
+		a["hp"] = maxf(1.0, float(a["hp"]) - 14.0)
+		visual_fx_cue.emit("crit", foe_pos + Vector2(0.0, -6.0), Color(1.0, 0.56, 0.18))
 
 	# Record nemesis if struck hard!
 	if foe_was_alive and float(foe["hp"]) > 0.0 and (is_crit or dealt >= float(foe["max_hp"]) * 0.20):
@@ -5904,6 +6053,21 @@ func _evaluate_agent_goal(a: Dictionary, pos: Vector2, role: String, my_kid: int
 			if not enemy_city.is_empty():
 				var ect: Vector2i = enemy_city["tile"] as Vector2i
 				var is_raid: bool = (doc_id_g == "shadow_guild" or str(a.get("weapon_id", "")) == "dagger" or str(a.get("weapon_id", "")) == "bow" or rng.randf() < 0.40)
+				# Smarter war raids: Raiders target weaker lower-HP frontier towns when scanning nearby kingdom cities!
+				if is_raid:
+					var best_raid_c: Dictionary = enemy_city
+					var best_weak: float = float(enemy_city.get("hp", 100.0))
+					var e_kid_chk: int = int(enemy_city.get("kingdom_id", -1))
+					for ec_cand: Dictionary in cities:
+						if int(ec_cand["kingdom_id"]) != e_kid_chk:
+							continue
+						var e_hp_c: float = float(ec_cand.get("hp", 100.0))
+						var e_pos_c: Vector2 = world.tile_to_world((ec_cand["tile"] as Vector2i).x, (ec_cand["tile"] as Vector2i).y)
+						if e_hp_c < best_weak and pos.distance_squared_to(e_pos_c) <= 560.0 * 560.0:
+							best_weak = e_hp_c
+							best_raid_c = ec_cand
+					enemy_city = best_raid_c
+					ect = enemy_city["tile"] as Vector2i
 				a["goal"] = "RAID" if is_raid else "MARCH_WAR"
 				a["goal_label"] = ("Raiding %s" if is_raid else "Marching: %s") % str(enemy_city["name"])
 				a["target"] = world.tile_to_world(ect.x, ect.y) + Vector2(rng.randf_range(-26.0, 26.0), rng.randf_range(-26.0, 26.0))

@@ -5470,9 +5470,11 @@ func _render_agent_inspector(a: Dictionary) -> void:
 	var amb_s: String = str(a.get("ambition", "Protect Home"))
 	var nem_s: String = str(a.get("nemesis_name", ""))
 	var nem_line: String = ("\nNemesis: %s" % nem_s) if not nem_s.is_empty() else ""
+	var q_line_s: String = InconvenientPowers.format_inspector_line(str(a.get("quirk_id", "")))
+	var quirk_line: String = ("\nQuirk: %s" % q_line_s) if not q_line_s.is_empty() else ""
 	_insp_body.text = "%s · Age %d · %s · Lv.%d (%d kills)" % [origin_s, age, mood, lvl_v, kills_v]
 	if _insp_details_lbl != null:
-		_insp_details_lbl.text = "Ambition: %s%s\nTraits: %s%s" % [amb_s, nem_line, trait_line, deeds_block]
+		_insp_details_lbl.text = "Ambition: %s%s%s\nTraits: %s%s" % [amb_s, nem_line, quirk_line, trait_line, deeds_block]
 	_apply_insp_stats_collapse()
 	if _insp_duel_btn != null:
 		_insp_duel_btn.visible = (kid >= 0 and role != "farm" and role != "wildlife" and float(a.get("hp", 0.0)) > 0.0)

@@ -62,6 +62,10 @@ const STANCE_RING_R: Dictionary = {
 	"wizard": 11.1, "crystal_mauler": 21.0, "cthulu": 24.0, "fire_knight": 16.5,
 	"ground_monk": 11.0, "leaf_ranger": 14.5, "mecha_golem": 24.0, "metal_bladekeeper": 13.7,
 	"spirit_wisp": 9.0, "undead_exec": 14.0, "water_priestess": 14.1, "wind_hashashin": 14.9,
+	# v16.3.0 Diverse Race Fighters (12)
+	"sun_flagellant": 16.0, "clockwork_arbalester": 9.0, "thorn_dryad": 11.8, "stag_lancer": 16.8,
+	"mirror_duelist": 15.1, "lantern_chronomancer": 14.5, "steam_bastion": 23.5, "rune_sapper": 9.0,
+	"spore_alchemist": 15.2, "carrion_matriarch": 18.5, "dune_dervish": 11.8, "frost_tusk_titan": 18.5,
 }
 
 # Median per-clip vertical foot-anchor offsets (px relative to idle frame 0 foot_y) to prevent float/sink drift
@@ -119,6 +123,19 @@ const FIGHTER_TRUE_BOUNDS: Dictionary = {
 	# Colossus / Boss (66..74px target)
 	"mecha_golem":       [41.0, 52.0, 48.0, 46.0, 0.0, false, "colossus"],
 	"cthulu":            [74.0, 72.0, 60.0, 63.0, 0.0, false, "colossus"],
+	# v16.3.0 Diverse Race Fighters (12 — exact measured bounds from tools/pack_v163_fighters.py)
+	"sun_flagellant":       [48.0, 74.0, 40.0, 55.0, 0.0, false, "medium"],
+	"clockwork_arbalester": [43.0, 66.0, 40.0, 46.0, 0.0, true,  "small"],
+	"thorn_dryad":          [49.0, 74.0, 36.0, 55.0, 0.0, true,  "medium"],
+	"stag_lancer":          [57.0, 86.0, 76.0, 70.0, 0.0, false, "large"],
+	"mirror_duelist":       [49.0, 74.0, 51.0, 56.0, 0.0, false, "medium"],
+	"lantern_chronomancer": [37.0, 66.0, 40.0, 46.0, 6.0, true,  "small"],
+	"steam_bastion":        [52.0, 94.0, 94.0, 80.0, 0.0, false, "colossus"],
+	"rune_sapper":          [31.0, 54.0, 30.0, 36.0, 0.0, false, "swarm"],
+	"spore_alchemist":      [48.0, 74.0, 57.0, 56.0, 0.0, true,  "medium"],
+	"carrion_matriarch":    [59.0, 85.0, 66.0, 69.0, 0.0, false, "large"],
+	"dune_dervish":         [48.0, 74.0, 47.8, 56.0, 0.0, false, "medium"],
+	"frost_tusk_titan":     [66.5, 94.0, 80.4, 80.0, 0.0, false, "colossus"],
 }
 
 # ------------------------------------------------------------------------------
@@ -225,6 +242,10 @@ const FIGHTER_FRAME_H: Dictionary = {
 	"fire_knight": 80.0, "ground_monk": 46.0, "water_priestess": 53.0, "wind_hashashin": 60.0,
 	"metal_bladekeeper": 80.0, "crystal_mauler": 80.0, "leaf_ranger": 65.0, "mecha_golem": 54.0,
 	"undead_exec": 80.0, "cthulu": 74.0, "spirit_wisp": 28.0,
+	# v16.3.0 Diverse Race Fighters (12)
+	"sun_flagellant": 76.0, "clockwork_arbalester": 68.0, "thorn_dryad": 76.0, "stag_lancer": 88.0,
+	"mirror_duelist": 76.0, "lantern_chronomancer": 68.0, "steam_bastion": 96.0, "rune_sapper": 56.0,
+	"spore_alchemist": 76.0, "carrion_matriarch": 88.0, "dune_dervish": 76.0, "frost_tusk_titan": 96.0,
 }
 
 const WORLD_ARENA_TIER_H: Dictionary = {

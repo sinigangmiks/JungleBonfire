@@ -6,7 +6,7 @@ extends RefCounted
 
 const EMPIRE_DOCTRINE_PATH: String = "res://src/world/EmpireDoctrine.gd"
 
-## Full 32-fighter Coliseum roster: 21 v15_arena + 11 v154_fighters_0 (synced with AssetAtlas manifests).
+## Full 44-fighter Coliseum roster: 21 v15_arena + 11 v154_fighters_0 + 12 v163_fighters_0.
 const ALL_FIGHTER_IDS: Array[String] = [
 	# v15_arena (21)
 	"hero_knight_1",
@@ -42,6 +42,19 @@ const ALL_FIGHTER_IDS: Array[String] = [
 	"undead_exec",
 	"cthulu",
 	"spirit_wisp",
+	# v163_fighters_0 (12 diverse race fighters)
+	"sun_flagellant",
+	"clockwork_arbalester",
+	"thorn_dryad",
+	"stag_lancer",
+	"mirror_duelist",
+	"lantern_chronomancer",
+	"steam_bastion",
+	"rune_sapper",
+	"spore_alchemist",
+	"carrion_matriarch",
+	"dune_dervish",
+	"frost_tusk_titan",
 ]
 
 const SUMMON_FIGHTER_ID: String = "spirit_wisp"
@@ -127,6 +140,19 @@ const FIGHTER_SIZE_TIER: Dictionary = {
 	# Colossus (66..74px)
 	"mecha_golem": "colossus",
 	"cthulu": "colossus",
+	# v16.3.0 Diverse Race Fighters (12)
+	"rune_sapper": "tiny",
+	"clockwork_arbalester": "small",
+	"lantern_chronomancer": "small",
+	"sun_flagellant": "medium",
+	"thorn_dryad": "medium",
+	"mirror_duelist": "medium",
+	"spore_alchemist": "medium",
+	"dune_dervish": "medium",
+	"stag_lancer": "large",
+	"carrion_matriarch": "large",
+	"steam_bastion": "colossus",
+	"frost_tusk_titan": "colossus",
 }
 
 ## Canonical combat role for ALL 32 fighters (tank / bruiser / assassin / ranged / caster / support / summoner).
@@ -170,6 +196,19 @@ const FIGHTER_ROLES: Dictionary = {
 	# Summoner
 	"undead_exec": "summoner",
 	"cthulu": "summoner",
+	# v16.3.0 Diverse Race Fighters (12)
+	"sun_flagellant": "bruiser",
+	"clockwork_arbalester": "ranged",
+	"thorn_dryad": "support",
+	"stag_lancer": "bruiser",
+	"mirror_duelist": "assassin",
+	"lantern_chronomancer": "caster",
+	"steam_bastion": "tank",
+	"rune_sapper": "assassin",
+	"spore_alchemist": "caster",
+	"carrion_matriarch": "tank",
+	"dune_dervish": "assassin",
+	"frost_tusk_titan": "bruiser",
 }
 
 ## Cached handle to res://src/world/EmpireDoctrine.gd (loaded lazily via ResourceLoader so parsing never depends on it).
@@ -179,19 +218,19 @@ static var _doctrine_script_cache: Script = null
 const MARTIAL_TRADITIONS: Dictionary = {
 	"arcane_conclave": {
 		"id": "arcane_conclave", "label": "Arcane Conclave",
-		"fighters": ["fire_knight", "water_priestess", "wizard", "evil_wizard_2", "crystal_mauler"],
+		"fighters": ["sun_flagellant", "lantern_chronomancer", "spore_alchemist", "fire_knight", "water_priestess", "wizard", "evil_wizard_2", "crystal_mauler"],
 	},
 	"iron_bastion": {
 		"id": "iron_bastion", "label": "Iron Bastion",
-		"fighters": ["mecha_golem", "crystal_mauler", "undead_exec", "hero_knight_1", "ground_monk", "medieval_king_1"],
+		"fighters": ["steam_bastion", "clockwork_arbalester", "rune_sapper", "mecha_golem", "crystal_mauler", "undead_exec", "hero_knight_1", "ground_monk", "medieval_king_1"],
 	},
 	"verdant_nomad": {
 		"id": "verdant_nomad", "label": "Verdant Nomad",
-		"fighters": ["wind_hashashin", "metal_bladekeeper", "leaf_ranger", "huntress_2", "gh_archer_green"],
+		"fighters": ["thorn_dryad", "stag_lancer", "mirror_duelist", "wind_hashashin", "metal_bladekeeper", "leaf_ranger", "huntress_2", "gh_archer_green"],
 	},
 	"ashen_warband": {
 		"id": "ashen_warband", "label": "Ashen Warband",
-		"fighters": ["fire_knight", "demon_axe_red", "cthulu", "imp_red", "martial_hero_3", "fl_warrior_1"],
+		"fighters": ["dune_dervish", "frost_tusk_titan", "carrion_matriarch", "fire_knight", "demon_axe_red", "cthulu", "imp_red", "martial_hero_3", "fl_warrior_1"],
 	},
 }
 
@@ -273,8 +312,12 @@ const SYNTHETIC_RIVALS: Array[Dictionary] = [
 	{"name": "Thrain Iron-Oath", "kingdom": "Basalt Hold", "race": 3, "color": Color(0.38, 0.68, 0.96), "weapon": "halberd", "fighter": "crystal_mauler", "doctrine_id": "iron_bulwark", "tradition_id": "iron_bastion"},
 	{"name": "Gloom-Cap Devourer", "kingdom": "Deep Mycelium", "race": 4, "color": Color(0.48, 0.94, 0.24), "weapon": "claws", "fighter": "undead_exec", "doctrine_id": "blight_dominion", "tradition_id": "ashen_warband"},
 	{"name": "Krag Blood-Axe", "kingdom": "Cinder Horde", "race": 5, "color": Color(0.90, 0.28, 0.22), "weapon": "axe", "fighter": "demon_axe_red", "doctrine_id": "ashen_horde", "tradition_id": "ashen_warband"},
-	{"name": "Alden Crown-Guard", "kingdom": "High Citadel", "race": 0, "color": Color(0.88, 0.56, 0.26), "weapon": "sword", "fighter": "medieval_king_2", "doctrine_id": "iron_bulwark", "tradition_id": "iron_bastion"},
-	{"name": "Vespera Night-Fang", "kingdom": "Dusk Spire", "race": 2, "color": Color(0.92, 0.36, 0.72), "weapon": "dagger", "fighter": "wind_hashashin", "doctrine_id": "shadow_guild", "tradition_id": "verdant_nomad"},
+	{"name": "Alden Crown-Guard", "kingdom": "High Citadel", "race": 0, "color": Color(0.88, 0.56, 0.26), "weapon": "sword", "fighter": "sun_flagellant", "doctrine_id": "pyre_covenant", "tradition_id": "arcane_conclave"},
+	{"name": "Vespera Night-Fang", "kingdom": "Dusk Spire", "race": 2, "color": Color(0.92, 0.36, 0.72), "weapon": "dagger", "fighter": "mirror_duelist", "doctrine_id": "shadow_guild", "tradition_id": "verdant_nomad"},
+	{"name": "Brog Steam-Wall", "kingdom": "Furnace Hold", "race": 3, "color": Color(0.76, 0.60, 0.30), "weapon": "hammer", "fighter": "steam_bastion", "doctrine_id": "iron_bulwark", "tradition_id": "iron_bastion"},
+	{"name": "Oaken Stag-Lord", "kingdom": "Antler March", "race": 1, "color": Color(0.24, 0.78, 0.56), "weapon": "halberd", "fighter": "stag_lancer", "doctrine_id": "tide_wardens", "tradition_id": "verdant_nomad"},
+	{"name": "Bolete Brewmaster", "kingdom": "Spore Hollow", "race": 4, "color": Color(0.62, 0.94, 0.24), "weapon": "staff", "fighter": "spore_alchemist", "doctrine_id": "blight_dominion", "tradition_id": "arcane_conclave"},
+	{"name": "Korg Frost-Tusk", "kingdom": "Glacier Fang", "race": 5, "color": Color(0.48, 0.78, 0.98), "weapon": "hammer", "fighter": "frost_tusk_titan", "doctrine_id": "ashen_horde", "tradition_id": "ashen_warband"},
 ]
 
 
@@ -618,26 +661,50 @@ static func _pick_from_archetype(race: int, role: String, title_lc: String, weap
 	if role == "leader" or title_lc.contains("king") or title_lc.contains("queen") or title_lc.contains("monarch"):
 		match race:
 			0:
-				var h0: int = posmod(aid, 3)
+				var h0: int = posmod(aid, 4)
 				if h0 == 0:
-					return "medieval_king_1"
+					return "sun_flagellant"
 				elif h0 == 1:
+					return "medieval_king_1"
+				elif h0 == 2:
 					return "medieval_king_2"
 				return "fire_knight"
 			3:
-				return "medieval_king_2" if (aid % 2 == 0) else "mecha_golem"
+				var h3: int = posmod(aid, 3)
+				if h3 == 0:
+					return "steam_bastion"
+				elif h3 == 1:
+					return "medieval_king_2"
+				return "mecha_golem"
 			1:
-				var h1: int = posmod(aid, 3)
+				var h1: int = posmod(aid, 4)
 				if h1 == 0:
-					return "leaf_ranger"
+					return "stag_lancer"
 				elif h1 == 1:
-					return "water_priestess"
-				return "huntress_2"
+					return "thorn_dryad"
+				elif h1 == 2:
+					return "leaf_ranger"
+				return "water_priestess"
 			2:
-				return "evil_wizard_2" if (aid % 2 == 0) else "wind_hashashin"
+				var h2: int = posmod(aid, 3)
+				if h2 == 0:
+					return "mirror_duelist"
+				elif h2 == 1:
+					return "evil_wizard_2"
+				return "lantern_chronomancer"
 			4:
-				return "undead_exec" if (aid % 2 == 0) else "cthulu"
+				var h4: int = posmod(aid, 3)
+				if h4 == 0:
+					return "carrion_matriarch"
+				elif h4 == 1:
+					return "undead_exec"
+				return "cthulu"
 			5:
+				var h5: int = posmod(aid, 3)
+				if h5 == 0:
+					return "frost_tusk_titan"
+				elif h5 == 1:
+					return "dune_dervish"
 				return "demon_axe_red"
 	if role == "mage" or weapon == "staff":
 		if race == 1:
@@ -780,6 +847,104 @@ static func pick_archetype(data: Dictionary) -> Dictionary:
 	var race: int = posmod(int(data.get("race", 0)), 6)
 	var aid: int = abs(int(data.get("id", 1)))
 	var traits: Array = data.get("traits", []) as Array
+
+	# v16.3.0 Diverse Race Signature Archetypes (12)
+	if fid == "sun_flagellant":
+		return {
+			"id": "berserker", "label": "ZEALOT FLAGELLANT", "lane": "center", "chaos": 0.58,
+			"tint": Color(1.0, 0.94, 0.84), "aura": Color(1.0, 0.62, 0.22, 0.38),
+			"ranged": false, "pref_range": 62.0, "min_range": 22.0,
+			"dodge_bonus": 0.04, "parry_bonus": 0.04, "crit_bonus": 0.14,
+			"special_name": "BLOOD PACT", "vfx_slash": "fire_slash", "vfx_proj": "energy_bolt",
+		}
+	if fid == "clockwork_arbalester":
+		return {
+			"id": "marksman", "label": "ARBALESTER", "lane": "back", "chaos": 0.24,
+			"tint": Color(1.0, 0.95, 0.86), "aura": Color(0.98, 0.68, 0.24, 0.30),
+			"ranged": true, "pref_range": 152.0, "min_range": 88.0,
+			"dodge_bonus": 0.09, "parry_bonus": 0.02, "crit_bonus": 0.12,
+			"special_name": "TWIN SALVO", "vfx_slash": "katana_draw", "vfx_proj": "arrow_trail",
+		}
+	if fid == "thorn_dryad":
+		return {
+			"id": "support_mage", "label": "THORN DRYAD", "lane": "back", "chaos": 0.12,
+			"tint": Color(0.88, 1.0, 0.86), "aura": Color(0.46, 0.90, 0.42, 0.34),
+			"ranged": true, "pref_range": 138.0, "min_range": 80.0,
+			"dodge_bonus": 0.08, "parry_bonus": 0.04, "crit_bonus": 0.05,
+			"special_name": "BLOOM SLUMBER", "vfx_slash": "katana_draw", "vfx_proj": "energy_bolt",
+		}
+	if fid == "stag_lancer":
+		return {
+			"id": "melee_mage", "label": "STAG LANCER", "lane": "flank", "chaos": 0.32,
+			"tint": Color(0.92, 1.0, 0.90), "aura": Color(0.32, 0.88, 0.60, 0.34),
+			"ranged": false, "pref_range": 84.0, "min_range": 30.0,
+			"dodge_bonus": 0.08, "parry_bonus": 0.10, "crit_bonus": 0.12,
+			"special_name": "ANTLER CHARGE", "vfx_slash": "katana_draw", "vfx_proj": "arrow_trail",
+		}
+	if fid == "mirror_duelist":
+		return {
+			"id": "shadow_lurker", "label": "MIRROR DUELIST", "lane": "flank", "chaos": 0.38,
+			"tint": Color(0.96, 0.90, 1.0), "aura": Color(0.76, 0.48, 0.96, 0.36),
+			"ranged": false, "pref_range": 58.0, "min_range": 20.0,
+			"dodge_bonus": 0.16, "parry_bonus": 0.10, "crit_bonus": 0.18,
+			"special_name": "MIRROR PHASE", "vfx_slash": "katana_draw", "vfx_proj": "magick_arrow",
+		}
+	if fid == "lantern_chronomancer":
+		return {
+			"id": "arcanist", "label": "CHRONOMANCER", "lane": "back", "chaos": 0.18,
+			"tint": Color(0.94, 0.92, 1.0), "aura": Color(0.94, 0.76, 0.34, 0.36),
+			"ranged": true, "pref_range": 148.0, "min_range": 86.0,
+			"dodge_bonus": 0.12, "parry_bonus": 0.02, "crit_bonus": 0.08,
+			"special_name": "CHRONO MORTAR", "vfx_slash": "dark_slash", "vfx_proj": "magic_missile",
+		}
+	if fid == "steam_bastion":
+		return {
+			"id": "tank_mage", "label": "STEAM BASTION", "lane": "center", "chaos": 0.16,
+			"tint": Color(1.0, 0.96, 0.88), "aura": Color(0.96, 0.72, 0.30, 0.34),
+			"ranged": false, "pref_range": 72.0, "min_range": 26.0,
+			"dodge_bonus": 0.01, "parry_bonus": 0.18, "crit_bonus": 0.06,
+			"special_name": "MAGNET PULSE", "vfx_slash": "fire_slash", "vfx_proj": "energy_bolt",
+		}
+	if fid == "rune_sapper":
+		return {
+			"id": "trap_controller", "label": "RUNE SAPPER", "lane": "flank", "chaos": 0.78,
+			"tint": Color(1.0, 0.92, 0.82), "aura": Color(1.0, 0.54, 0.18, 0.34),
+			"ranged": false, "pref_range": 56.0, "min_range": 18.0,
+			"dodge_bonus": 0.14, "parry_bonus": 0.02, "crit_bonus": 0.14,
+			"special_name": "RUNE KEG", "vfx_slash": "fire_slash", "vfx_proj": "energy_bolt",
+		}
+	if fid == "spore_alchemist":
+		return {
+			"id": "arcanist", "label": "SPORE ALCHEMIST", "lane": "back", "chaos": 0.52,
+			"tint": Color(0.92, 1.0, 0.80), "aura": Color(0.64, 0.96, 0.24, 0.36),
+			"ranged": true, "pref_range": 134.0, "min_range": 74.0,
+			"dodge_bonus": 0.06, "parry_bonus": 0.02, "crit_bonus": 0.08,
+			"special_name": "SPORE MIASMA", "vfx_slash": "dark_slash", "vfx_proj": "dark_curse",
+		}
+	if fid == "carrion_matriarch":
+		return {
+			"id": "warden", "label": "BROOD MATRIARCH", "lane": "center", "chaos": 0.42,
+			"tint": Color(0.92, 0.96, 0.84), "aura": Color(0.74, 0.86, 0.42, 0.36),
+			"ranged": false, "pref_range": 68.0, "min_range": 24.0,
+			"dodge_bonus": 0.02, "parry_bonus": 0.14, "crit_bonus": 0.10,
+			"special_name": "CHITIN SHATTER", "vfx_slash": "dark_slash", "vfx_proj": "dark_curse",
+		}
+	if fid == "dune_dervish":
+		return {
+			"id": "berserker", "label": "DUNE DERVISH", "lane": "flank", "chaos": 0.58,
+			"tint": Color(1.0, 0.90, 0.82), "aura": Color(0.98, 0.40, 0.26, 0.36),
+			"ranged": false, "pref_range": 58.0, "min_range": 20.0,
+			"dodge_bonus": 0.14, "parry_bonus": 0.06, "crit_bonus": 0.16,
+			"special_name": "CYCLONE TRANCE", "vfx_slash": "fire_slash", "vfx_proj": "arrow_trail",
+		}
+	if fid == "frost_tusk_titan":
+		return {
+			"id": "berserker", "label": "FROST TITAN", "lane": "center", "chaos": 0.50,
+			"tint": Color(0.88, 0.96, 1.0), "aura": Color(0.52, 0.86, 1.0, 0.38),
+			"ranged": false, "pref_range": 78.0, "min_range": 28.0,
+			"dodge_bonus": 0.01, "parry_bonus": 0.08, "crit_bonus": 0.12,
+			"special_name": "GLACIAL SLAM", "vfx_slash": "dark_slash", "vfx_proj": "energy_bolt",
+		}
 
 	# v15.4.0 Unconventional Combat Doctrines
 	if fid == "fire_knight":
@@ -1050,6 +1215,8 @@ static func _build_fighter_entry(
 
 	var fid: String = pick_fighter_id(agent, {}, doc_id)
 	var sz_prof: Dictionary = get_fighter_size_profile(fid, doc_id)
+	var q_id: String = InconvenientPowers.resolve_for_fighter(fid, str(agent.get("quirk_id", "")), aid)
+	var q_def: Dictionary = InconvenientPowers.get_power(q_id)
 	return {
 		"id": aid,
 		"kingdom_id": kid,
@@ -1068,6 +1235,9 @@ static func _build_fighter_entry(
 		"fighter_id": fid,
 		"fighter_role": get_fighter_role(fid),
 		"size_tier": str(sz_prof["tier"]),
+		"quirk_id": q_id,
+		"quirk_name": str(q_def.get("name", "")),
+		"quirk_short": str(q_def.get("short", "")),
 		"tradition_id": str(doc_info.get("tradition_id", "iron_bastion")),
 		"tradition_label": str(doc_info.get("tradition_label", "Iron Bastion")),
 		"doctrine_id": doc_id,
@@ -1196,6 +1366,8 @@ static func _make_synthetic_champion(
 		fid = "hero_knight_1"
 
 	var sz_prof: Dictionary = get_fighter_size_profile(fid, doc_id)
+	var sq_id: String = InconvenientPowers.resolve_for_fighter(fid, "", abs(kid) + slot_idx + 1)
+	var sq_def: Dictionary = InconvenientPowers.get_power(sq_id)
 	return {
 		"id": -1,
 		"kingdom_id": kid,
@@ -1214,6 +1386,9 @@ static func _make_synthetic_champion(
 		"fighter_id": fid,
 		"fighter_role": get_fighter_role(fid),
 		"size_tier": str(sz_prof["tier"]),
+		"quirk_id": sq_id,
+		"quirk_name": str(sq_def.get("name", "")),
+		"quirk_short": str(sq_def.get("short", "")),
 		"tradition_id": trad_id,
 		"tradition_label": trad_lbl,
 		"doctrine_id": doc_id,

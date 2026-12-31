@@ -47,6 +47,19 @@ const ALL_32_FIGHTERS: Array[String] = [
 	"undead_exec",
 	"cthulu",
 	"spirit_wisp",
+	# v16.3.0 Diverse Race Fighters (12 — total 44)
+	"sun_flagellant",
+	"clockwork_arbalester",
+	"thorn_dryad",
+	"stag_lancer",
+	"mirror_duelist",
+	"lantern_chronomancer",
+	"steam_bastion",
+	"rune_sapper",
+	"spore_alchemist",
+	"carrion_matriarch",
+	"dune_dervish",
+	"frost_tusk_titan",
 ]
 
 const DOCTRINES: Dictionary = {
@@ -65,6 +78,8 @@ const DOCTRINES: Dictionary = {
 			"duelist": 0.24,
 		},
 		"preferred_fighters": [
+			"mirror_duelist",
+			"lantern_chronomancer",
 			"wind_hashashin",
 			"metal_bladekeeper",
 			"huntress_1",
@@ -73,8 +88,8 @@ const DOCTRINES: Dictionary = {
 			"martial_hero_2",
 			"bat",
 		],
-		"king_fighters": ["metal_bladekeeper", "wind_hashashin", "martial_hero_2"],
-		"boss_fighters": ["wind_hashashin", "metal_bladekeeper", "undead_exec"],
+		"king_fighters": ["mirror_duelist", "metal_bladekeeper", "wind_hashashin", "martial_hero_2"],
+		"boss_fighters": ["mirror_duelist", "wind_hashashin", "metal_bladekeeper", "undead_exec"],
 		"world_mods": {
 			"hp_mult": 0.96,
 			"dmg_mult": 1.14,
@@ -127,6 +142,9 @@ const DOCTRINES: Dictionary = {
 			"colossus": 0.18,
 		},
 		"preferred_fighters": [
+			"steam_bastion",
+			"clockwork_arbalester",
+			"rune_sapper",
 			"hero_knight_1",
 			"hero_knight_2",
 			"medieval_king_1",
@@ -136,8 +154,8 @@ const DOCTRINES: Dictionary = {
 			"mecha_golem",
 			"ground_monk",
 		],
-		"king_fighters": ["medieval_king_1", "medieval_king_2", "hero_knight_1"],
-		"boss_fighters": ["mecha_golem", "crystal_mauler", "hero_knight_1"],
+		"king_fighters": ["steam_bastion", "medieval_king_1", "medieval_king_2", "hero_knight_1"],
+		"boss_fighters": ["steam_bastion", "mecha_golem", "crystal_mauler", "hero_knight_1"],
 		"world_mods": {
 			"hp_mult": 1.20,
 			"dmg_mult": 1.02,
@@ -190,6 +208,8 @@ const DOCTRINES: Dictionary = {
 			"champion": 0.22,
 		},
 		"preferred_fighters": [
+			"sun_flagellant",
+			"lantern_chronomancer",
 			"fire_knight",
 			"wizard",
 			"martial_hero_1",
@@ -197,8 +217,8 @@ const DOCTRINES: Dictionary = {
 			"crystal_mauler",
 			"spirit_wisp",
 		],
-		"king_fighters": ["fire_knight", "wizard", "martial_hero_1"],
-		"boss_fighters": ["crystal_mauler", "fire_knight", "mecha_golem"],
+		"king_fighters": ["sun_flagellant", "fire_knight", "wizard", "martial_hero_1"],
+		"boss_fighters": ["sun_flagellant", "crystal_mauler", "fire_knight", "mecha_golem"],
 		"world_mods": {
 			"hp_mult": 1.06,
 			"dmg_mult": 1.16,
@@ -251,6 +271,8 @@ const DOCTRINES: Dictionary = {
 			"warden": 0.26,
 		},
 		"preferred_fighters": [
+			"thorn_dryad",
+			"stag_lancer",
 			"water_priestess",
 			"leaf_ranger",
 			"cthulu",
@@ -258,8 +280,8 @@ const DOCTRINES: Dictionary = {
 			"hero_knight_2",
 			"wizard",
 		],
-		"king_fighters": ["water_priestess", "hero_knight_2", "leaf_ranger"],
-		"boss_fighters": ["cthulu", "crystal_mauler", "water_priestess"],
+		"king_fighters": ["stag_lancer", "water_priestess", "hero_knight_2", "leaf_ranger"],
+		"boss_fighters": ["stag_lancer", "cthulu", "crystal_mauler", "water_priestess"],
 		"world_mods": {
 			"hp_mult": 1.10,
 			"dmg_mult": 1.04,
@@ -312,6 +334,8 @@ const DOCTRINES: Dictionary = {
 			"raider": 0.18,
 		},
 		"preferred_fighters": [
+			"dune_dervish",
+			"frost_tusk_titan",
 			"demon_axe_red",
 			"imp_red",
 			"fl_warrior_1",
@@ -319,8 +343,8 @@ const DOCTRINES: Dictionary = {
 			"martial_hero_3",
 			"medieval_warrior_3",
 		],
-		"king_fighters": ["demon_axe_red", "martial_hero_3", "fire_knight"],
-		"boss_fighters": ["demon_axe_red", "cthulu", "undead_exec"],
+		"king_fighters": ["frost_tusk_titan", "dune_dervish", "demon_axe_red", "martial_hero_3"],
+		"boss_fighters": ["frost_tusk_titan", "demon_axe_red", "cthulu", "undead_exec"],
 		"world_mods": {
 			"hp_mult": 1.14,
 			"dmg_mult": 1.22,
@@ -373,6 +397,8 @@ const DOCTRINES: Dictionary = {
 			"swarm": 0.24,
 		},
 		"preferred_fighters": [
+			"spore_alchemist",
+			"carrion_matriarch",
 			"evil_wizard_1",
 			"evil_wizard_2",
 			"undead_exec",
@@ -382,8 +408,8 @@ const DOCTRINES: Dictionary = {
 			"bat",
 			"spirit_wisp",
 		],
-		"king_fighters": ["evil_wizard_2", "undead_exec", "cthulu"],
-		"boss_fighters": ["undead_exec", "cthulu", "demon_axe_red"],
+		"king_fighters": ["carrion_matriarch", "spore_alchemist", "evil_wizard_2", "undead_exec"],
+		"boss_fighters": ["carrion_matriarch", "undead_exec", "cthulu", "demon_axe_red"],
 		"world_mods": {
 			"hp_mult": 1.08,
 			"dmg_mult": 1.12,

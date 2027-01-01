@@ -25,6 +25,7 @@ Thumbs.db
 
 # Python bytecode cache
 tools/__pycache__/
+tools/asset_catalog/
 __pycache__/
 *.pyc
 .agents/

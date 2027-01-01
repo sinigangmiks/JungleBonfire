@@ -419,6 +419,10 @@ static func get_fighter_render_spec(fid: String) -> Dictionary:
 	var tspec: Dictionary = get_tier_spec(tier_id)
 	var target_h: float = float(tspec["target_h"]) * scale_bias
 	var sc: float = target_h / core_h
+	# Aspect-aware width guard so wide flat creatures (e.g. slime 44x20) stay true to their tier!
+	var max_core_w: float = target_h * (1.45 if tier_id == "swarm" else 1.75)
+	if core_w * sc > max_core_w:
+		sc = max_core_w / core_w
 
 	# Soft directional envelope guard (prevents absurdly oversized sprite edges without shrinking core body below tier min_h!)
 	var env_h_cap: float = max_env_h if max_env_h > 0.0 else 145.0
@@ -429,7 +433,7 @@ static func get_fighter_render_spec(fid: String) -> Dictionary:
 	if raw_w * sc > env_w_cap:
 		sc_cap = minf(sc_cap, env_w_cap / raw_w)
 	if sc_cap < sc:
-		var min_sc: float = float(tspec["min_h"]) / core_h
+		var min_sc: float = minf(float(tspec["min_h"]) / core_h, max_core_w / core_w)
 		sc = maxf(min_sc, sc_cap)
 
 	var rendered_h: float = core_h * sc

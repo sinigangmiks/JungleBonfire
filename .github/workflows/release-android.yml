@@ -75,6 +75,12 @@ jobs:
             VERSION_CODE=1
           fi
 
+          DECLARED_CODE=$(grep -Eo 'APP_VERSION_CODE\s*:\s*int\s*=\s*[0-9]+' src/autoload/GameConstants.gd | grep -Eo '[0-9]+$' || true)
+          if [ -n "$DECLARED_CODE" ] && [ "$DECLARED_CODE" != "$VERSION_CODE" ]; then
+            echo "::error::GameConstants.APP_VERSION_CODE ($DECLARED_CODE) does not match computed VERSION_CODE ($VERSION_CODE)"
+            exit 1
+          fi
+
           APK_NAME="${APK_PREFIX}-v${VERSION}.apk"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
@@ -94,7 +100,7 @@ jobs:
           sed -i -E "s|^config/version=\"[^\"]*\"|config/version=\"${VERSION}\"|" project.godot
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: "temurin"
           java-version: "17"
@@ -173,19 +179,21 @@ jobs:
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
           echo "Decoded keystore to $RUNNER_TEMP/release.keystore"
 
-      - name: Godot 4.8 headless parse gate
+      - name: Godot 4.8 headless verification gate
         shell: bash
         run: |
           set -euo pipefail
           PARSE_LOG="$RUNNER_TEMP/godot_parse_check.log"
           godot --headless --path . --import 2>&1 | tee "$PARSE_LOG"
           godot --headless --path . --quit-after 1 --check-only 2>&1 | tee -a "$PARSE_LOG"
+          godot --headless --path . --script res://tools/smoke_test.gd 2>&1 | tee -a "$PARSE_LOG"
+          python3 -B tools/audit_project.py 2>&1 | tee -a "$PARSE_LOG"
           if grep -Eq "SCRIPT ERROR:|Parse Error:|Failed to load script" "$PARSE_LOG"; then
-            echo "::error::Godot 4.8 headless parse gate failed! See errors above."
+            echo "::error::Godot 4.8 headless verification gate failed! See errors above."
             grep -En "SCRIPT ERROR:|Parse Error:|Failed to load script" "$PARSE_LOG" || true
             exit 1
           fi
-          echo "Godot 4.8 headless parse gate PASSED (0 parse/script errors)."
+          echo "Godot 4.8 headless verification gate PASSED."
 
       - name: Export signed ARM64-v8a APK
         env:
@@ -211,7 +219,6 @@ jobs:
           RAW_APK="${OUT_DIR}/${APK_NAME}"
           mkdir -p "$OUT_DIR"
 
-          godot --headless --path . --import || true
           godot --headless --path . --export-release "${EXPORT_PRESET_NAME}" "${RAW_APK}"
 
           if [ ! -f "$RAW_APK" ]; then
@@ -229,6 +236,7 @@ jobs:
               --key-pass "env:ANDROID_KEY_PASS" \
               --v1-signing-enabled true \
               --v2-signing-enabled true \
+              --v3-signing-enabled true \
               "$RAW_APK"
           fi
 
@@ -252,7 +260,7 @@ jobs:
           SIZE_MB=$(awk "BEGIN {printf \"%.2f\", ${SIZE_BYTES}/1048576}")
 
           {
-            echo "## Jungle Bonfire ${TAG_NAME}"
+            echo "## Living Realms ${TAG_NAME}"
             echo ""
             echo "### Android Release (ARM64-v8a)"
             echo "- **APK:** \`${APK_NAME}\` (${SIZE_MB} MB)"
@@ -281,7 +289,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag_name }}
-          name: "Jungle Bonfire ${{ steps.version.outputs.tag_name }}"
+          name: "Living Realms ${{ steps.version.outputs.tag_name }}"
           body_path: build/android/release-notes.md
           draft: false
           prerelease: false

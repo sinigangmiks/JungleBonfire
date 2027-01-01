@@ -10,7 +10,6 @@ var _baked: bool = false
 var _bld_cache: Dictionary = {}        # filename -> Texture2D
 var _road_atlas_tex: Texture2D = null  # v11 64x160 5-row seamless road ribbon atlas
 var _tree_cache: Dictionary = {}       # int prop_id -> Texture2D
-var _tree_img_cache: Dictionary = {}   # int prop_id -> Image (atlas stamps!)
 var _rock_cache: Array[Texture2D] = []
 var _ocean_cache: Dictionary = {}      # key -> Texture2D
 var _ruin_cache: Dictionary = {}       # key -> Texture2D
@@ -18,13 +17,7 @@ var _extra_prop_cache: Dictionary = {} # key -> Texture2D
 var _glow_cache: Dictionary = {}       # kind -> Texture2D (128x128 smooth radial)
 var _biome_tex_imgs: Dictionary = {}   # key -> 32x32 RGBA8 Image
 var _power_tex_cache: Dictionary = {}  # key -> Texture2D (fx/powers/*.png)
-var _power_icon_cache: Dictionary = {} # power_id -> Texture2D (ui_frames/pwr_*.png)
-var _bridge_cache: Dictionary = {}     # "style_dir" -> Texture2D
-var _tile_imgs: Dictionary = {}       # key -> 8x8 Image
 var _tuft_imgs: Array[Image] = []     # tuft_0..5 micro-detail stamps
-var _npc_texs: Array[AtlasTexture] = [] # 64 unique 32x32 RPG villagers (8x8)
-var _leader_texs: Dictionary = {}     # int race -> Texture2D
-var _ui_icons: Dictionary = {}        # key -> Texture2D
 var _anims: Dictionary = {}           # key -> {rows, fps, size, is_farm, row_count}
 var _fx_strips: Dictionary = {}       # key -> Array[AtlasTexture]
 var _banner_cache: Dictionary = {}    # int key -> ImageTexture
@@ -34,23 +27,11 @@ var _arena_manifest: Dictionary = {}
 var _arena_portrait_cache: Dictionary = {} # fighter_id -> Texture2D
 var _arena_clip_cache: Dictionary = {}     # "fighter_id:clip" -> Texture2D
 var _arena_frame_cache: Dictionary = {}    # "fighter_id:clip:frame" -> AtlasTexture (preserved across Arena exits!)
-var _v160_arena_backdrop_tex: Texture2D = null
-var _v161_arena_bowl_tex: Texture2D = null
-var _v161_arena_parapet_tex: Texture2D = null
-var _v161_arena_floor_tex: Texture2D = null
-var _v161_arena_banners_tex: Texture2D = null
-var _v153_village_tex: Texture2D = null
-var _v153_village_pools: Dictionary = {"residential": [], "workshop": [], "civic": [], "ruin": []}
+var _coliseum_loaded: bool = false
 var _v153_wildlife_tex: Texture2D = null
 var _v153_rocks_tex: Texture2D = null
-var _v1531_stage_tex: Texture2D = null
-var _v1531_stage_entries: Dictionary = {}
-var _v1531_crowd_tex: Texture2D = null
-var _v1531_crowd_meta: Dictionary = {}
 var _v1531_vfx_tex: Texture2D = null
 var _v1531_vfx_meta: Dictionary = {}
-var _v1531_icons_tex: Texture2D = null
-var _v1531_icons_cache: Dictionary = {}
 var _v154_fighter_pages: Array[Texture2D] = []
 var _v154_fighter_meta: Dictionary = {}
 var _reworked_fighter_pages: Array[Texture2D] = []
@@ -60,9 +41,6 @@ var _reworked_vfx_meta: Dictionary = {}
 var _v164_vfx_tex: Texture2D = null
 var _v164_vfx_meta: Dictionary = {}
 var _v164_vfx_clips_cache: Dictionary = {}
-var _v154_banners_tex: Texture2D = null
-var _v154_banners_meta: Dictionary = {}
-var _v154_crest_cache: Dictionary = {}
 var _v157_vfx_tex: Texture2D = null
 var _v157_vfx_meta: Dictionary = {}
 var _v157_vfx_clips_cache: Dictionary = {}
@@ -76,8 +54,6 @@ var _v170_coliseum_props_meta: Dictionary = {}
 var _v170_coliseum_prop_cache: Dictionary = {}
 var _v170_coliseum_crowd_tex: Texture2D = null
 var _v170_coliseum_crowd_meta: Dictionary = {}
-var _v170_icons_tex: Texture2D = null
-var _v170_icons_cache: Dictionary = {}
 var _v170_bld_pages: Array[Texture2D] = []
 var _v170_bld_meta: Dictionary = {}
 var _v170_world_props_tex: Texture2D = null
@@ -88,36 +64,18 @@ const _EMPTY_VFX_FRAMES: Array = []
 
 var crown_tex: ImageTexture = null
 var swords_tex: ImageTexture = null
-var shield_tex: ImageTexture = null
 var caravan_tex: ImageTexture = null
 var white_tex: ImageTexture = null
 
-# Curated prop IDs baked/shared between WorldGen.gd and WorldObserverRenderer.gd
+# Curated non-shadowed prop IDs (40 shadowed tree/volcano IDs are filled directly from v170_world_props!)
 const PROP_FILES := {
-	1: "trees/jungle_tree1.png",
-	2: "trees/jungle_tree2.png",
-	3: "trees/moss_tree1.png",
-	4: "trees/moss_tree2.png",
-	5: "trees/fruit_tree1.png",
-	6: "trees/flower_tree1.png",
-	7: "trees/palm_tree1.png",
-	8: "trees/palm_tree3.png",
-	9: "trees/pine_tree1.png",
-	10: "trees/pine_tree2.png",
-	11: "trees/snow_tree1.png",
-	12: "trees/snow_pine1.png",
-	13: "trees/burned_tree1.png",
-	14: "trees/burned_tree2.png",
 	15: "trees/willow1.png",
 	16: "trees/luminous_tree1.png",
-	17: "trees/mushroom_red1.png",
-	18: "trees/mushroom_beige1.png",
 	19: "trees/alien_tree1.png",
 	20: "trees/curved_tree1.png",
 	21: "trees/swirling_tree1.png",
 	22: "trees/white_tree1.png",
 	23: "trees/light_tree1.png",
-	24: "trees/stump1.png",
 	25: "trees/mega_tree.png",
 	26: "trees/idol_dragon.png",
 	27: "trees/idol_deer.png",
@@ -136,40 +94,17 @@ const PROP_FILES := {
 	40: "blight/blight_rock.png",
 	41: "blight/bones.png",
 	42: "blight/spike_plant.png",
-	43: "trees/palm_tree2.png",
-	44: "trees/palm_tree4.png",
-	45: "trees/jungle_tree3.png",
-	46: "trees/moss_tree3.png",
-	47: "trees/fruit_tree2.png",
-	48: "trees/flower_tree2.png",
 	49: "trees/luminous_tree2.png",
 	50: "trees/willow2.png",
-	51: "trees/ow_tree_oak.png",
 	52: "trees/ow_tree_birch.png",
 	53: "trees/ow_paid_green.png",
 	54: "trees/ow_paid_apple.png",
-	55: "trees/ow_summer_tall.png",
-	56: "trees/ow_summer_broad.png",
-	57: "trees/ow_summer_lush.png",
-	58: "trees/ow_summer_med1.png",
-	59: "trees/ow_summer_med2.png",
-	60: "trees/a2_tree1.png",
-	61: "trees/a2_tree2.png",
 	62: "trees/a2_tree3.png",
 	63: "trees/a2_tree_autumn.png",
 	64: "trees/a2_tree_blight.png",
-	65: "trees/v9_frost_pine1.png",
-	66: "trees/v9_frost_pine2.png",
-	67: "trees/v9_acacia.png",
 	68: "trees/v9_saguaro.png",
-	69: "trees/v9_oasis_palm.png",
-	70: "trees/v9_sakura_tree1.png",
-	71: "trees/v9_sakura_tree2.png",
-	72: "trees/v9_obsidian_spire.png",
 	73: "trees/v9_canyon_spire.png",
 	74: "trees/v9_volcano_vent.png",
-	75: "trees/v10_volcano_1.png",
-	76: "trees/v10_volcano_2.png",
 	# v13.0.0 Biome-matched natural decor props (77..99; 100+ reserved for rocks!)
 	77: "props/v13_flower_red.png",
 	78: "props/v13_flower_yellow.png",
@@ -197,7 +132,6 @@ const PROP_FILES := {
 }
 
 const OCEAN_FILES := {
-	"shipwreck": "ocean/shipwreck.png",
 	"boat": "ocean/boat.png",
 	"dragon_bones": "ocean/dragon_bones.png",
 	"fish_bones": "ocean/fish_bones.png",
@@ -257,10 +191,8 @@ const EXTRA_PROP_FILES := {
 	"dragon_skull_sm": "props/dragon_skull_sm.png",
 	"dragon_skull_axe_big": "props/dragon_skull_axe_big.png",
 	"dragon_skull_axe_med": "props/dragon_skull_axe_med.png",
-	"dragon_skull_axe_sm": "props/dragon_skull_axe_sm.png",
 	"dragon_skull_gold_big": "props/dragon_skull_gold_big.png",
 	"dragon_skull_gold_med": "props/dragon_skull_gold_med.png",
-	"dragon_skull_gold_sm": "props/dragon_skull_gold_sm.png",
 	"barrel_a": "props/barrel_a.png",
 	"barrel_b": "props/barrel_b.png",
 	"statue_knight_a": "props/statue_knight_a.png",
@@ -284,9 +216,6 @@ const EXTRA_PROP_FILES := {
 	"ow_stone_small": "props/ow_stone_small.png",
 	"ow_paid_bush": "props/ow_paid_bush.png",
 	"ow_paid_berry_bush": "props/ow_paid_berry_bush.png",
-	"ow_paid_stump": "props/ow_paid_stump.png",
-	"ow_paid_branch": "props/ow_paid_branch.png",
-	"ow_plant_sprout": "props/ow_plant_sprout.png",
 	"ow_plant_flower_gold": "props/ow_plant_flower_gold.png",
 	"ow_plant_flower_violet": "props/ow_plant_flower_violet.png",
 	"ow_log": "props/ow_log.png",
@@ -302,8 +231,6 @@ const EXTRA_PROP_FILES := {
 	"a2_lantern": "props/a2_lantern.png",
 	"v11_farm_fence": "props/v11_farm_fence.png",
 	"v11_farm_hay": "props/v11_farm_hay.png",
-	"v11_farm_scarecrow": "props/v11_farm_scarecrow.png",
-	"v13_wild_wheat": "props/v13_wild_wheat.png",
 }
 
 const GLOW_FILES := {
@@ -347,9 +274,6 @@ const BIOME_TEX_FILES := {
 	"dirt_loam": "tiles/biomes/dirt_loam.png",
 	"dirt_peat": "tiles/biomes/dirt_peat.png",
 	"stone_granite": "tiles/biomes/stone_granite.png",
-	"stone_slabs": "tiles/biomes/stone_slabs.png",
-	"brick_warm": "tiles/biomes/brick_warm.png",
-	"wood_planks": "tiles/biomes/wood_planks.png",
 	"water_caustic": "tiles/biomes/water_caustic.png",
 	"ground_grass_tex": "tiles/biomes/ground_grass_tex.png",
 	"v9_tundra": "tiles/biomes/v9_tundra.png",
@@ -365,57 +289,6 @@ const BIOME_TEX_FILES := {
 	"v11_farm_greens": "tiles/biomes/v11_farm_greens.png",
 }
 
-const V9_BUILDING_FILES: Array[String] = [
-	# Humans (6)
-	"v9_hum_keep.png", "v9_hum_cathedral.png", "v9_hum_windmill.png",
-	"v9_hum_manor.png", "v9_hum_watchtower.png", "v9_hum_market.png",
-	# Sylvan (6)
-	"v9_syl_great_tree.png", "v9_syl_leaf_hut.png", "v9_syl_canopy_tower.png",
-	"v9_syl_conservatory.png", "v9_syl_root_shrine.png", "v9_syl_grove_hall.png",
-	# Ashveil (6)
-	"v9_ash_blood_spire.png", "v9_ash_mausoleum.png", "v9_ash_belfry.png",
-	"v9_ash_observatory.png", "v9_ash_velvet_manor.png", "v9_ash_lantern_gate.png",
-	# Ironkin (6)
-	"v9_irn_citadel.png", "v9_irn_foundry.png", "v9_irn_stone_hall.png",
-	"v9_irn_clocktower.png", "v9_irn_bastion.png", "v9_irn_smelter.png",
-	# Sporeborn/Blight (6)
-	"v9_blt_spore_hive.png", "v9_blt_bulb_dome.png", "v9_blt_chitin_spire.png",
-	"v9_blt_pustule_nest.png", "v9_blt_acid_pit.png", "v9_blt_mycel_gate.png",
-	# Orcs (6)
-	"v9_orc_warhall.png", "v9_orc_skull_tent.png", "v9_orc_longhouse.png",
-	"v9_orc_bone_forge.png", "v9_orc_palisade_tower.png", "v9_orc_war_pit.png",
-	# Biome overrides (8)
-	"v9_bio_tundra_lodge.png", "v9_bio_tundra_hall.png",
-	"v9_bio_desert_adobe.png", "v9_bio_desert_bazaar.png",
-	"v9_bio_volc_shrine.png", "v9_bio_volc_forge.png",
-	"v9_bio_sakura_pagoda.png", "v9_bio_sakura_teahouse.png",
-]
-
-const BRIDGE_STYLES: Array[String] = ["wood", "stone", "rope", "blight"]
-const BRIDGE_DIRS: Array[String] = ["h", "v"]
-
-const UI_ICON_FILES := {
-	"fire": "ui/ic_fire.png",
-	"flame": "ui/ic_flame_red.png",
-	"ember": "ui/ic_ember.png",
-	"ice": "ui/ic_ice.png",
-	"storm": "ui/ic_storm.png",
-	"skull": "ui/ic_skull.png",
-	"crown": "ui/ic_crown.png",
-	"gold": "ui/ic_gold.png",
-	"scroll": "ui/ic_scroll.png",
-	"magic": "ui/ic_magic.png",
-	"lock": "ui/ic_lock.png",
-	"potion_purple": "ui/ic_potion_purple.png",
-	"potion_red": "ui/ic_potion_red.png",
-	"feather": "ui/ic_feather.png",
-	"shield": "ui/ic_shield.png",
-	"chat": "ui/ic_chat.png",
-	"orb_blue": "ui/ic_orb_blue.png",
-	"orb_green": "ui/ic_orb_green.png",
-	"axe": "ui/ic_axe.png",
-}
-
 # v15.0.0 Perspective-Safe Dual-Scale ASSETS3 Registries
 const V15_MACRO_DIR: String = "res://assets/v15_macro/"
 const V15_ARENA_DIR: String = "res://assets/v15_arena/"
@@ -423,7 +296,6 @@ const V15_ARENA_MANIFEST_PATH: String = "res://assets/v15_arena/manifest.json"
 
 const V15_MACRO_FILES := {
 	"tree_autumn_strip": "tree_autumn_strip.png",
-	"portal_strip": "portal_strip.png",
 	"dog_golden": "dog_golden.png",
 	"dog_akita": "dog_akita.png",
 	"dog_dane": "dog_dane.png",
@@ -452,11 +324,9 @@ func bake_all() -> void:
 	white_tex = ImageTexture.create_from_image(wp)
 
 	_bake_badges()
-	_load_tiles()
 	_road_atlas_tex = _load_tex("tiles/roads/v11_road_atlas.png")
 	_load_biome_textures()
 	_load_tufts()
-	_load_bridges()
 	_load_props()
 	_load_rocks()
 	_load_ocean()
@@ -464,15 +334,13 @@ func bake_all() -> void:
 	_load_extra_props()
 	_load_glows()
 	_load_power_assets()
-	_load_ui_icons()
-	_load_rpg_npcs()
 	_load_animations()
 	_load_fx_strips()
 	_load_v15_macro()
-	_prewarm_v9_buildings()
 	_load_v153_atlases()
-	_load_v1531_atlases()
 	_load_v170_atlases()
+	# Coliseum fighter/VFX atlases (v1531_arena_vfx, v154_fighters, reworked_*, v157, v164, v159)
+	# are strictly lazy-loaded via ensure_coliseum_loaded() (~9 MB saved on world boot).
 
 
 func _load_tex(rel: String) -> Texture2D:
@@ -504,34 +372,6 @@ func _load_img(rel: String) -> Image:
 	return null
 
 
-func _load_tiles() -> void:
-	# 5 feathered narrow race road tiles (v9_road0..4.png with fallback to legacy road%d_fill.png)
-	# 0=Ashveil, 1=Sylvan, 2=Ironkin, 3=Blight/Orcs/Ruins, 4=Humans
-	for i in range(5):
-		var rim: Image = _load_img("tiles/roads/v9_road%d.png" % i)
-		if rim == null:
-			rim = _load_img("tiles/roads/road%d_fill.png" % i)
-		if rim != null:
-			if rim.get_width() != 8 or rim.get_height() != 8:
-				rim.resize(8, 8, Image.INTERPOLATE_NEAREST)
-			_tile_imgs["road%d" % i] = rim
-
-	for pair: Array in [
-		["cobble", "tiles/cobble_fill.png"],
-		["slate", "tiles/slate_fill.png"],
-		["ruin", "tiles/ruin_fill.png"],
-	]:
-		var im: Image = _load_img(str(pair[1]))
-		if im != null:
-			im.resize(8, 8, Image.INTERPOLATE_NEAREST)
-			_tile_imgs[str(pair[0])] = im
-
-
-func _prewarm_v9_buildings() -> void:
-	for fn: String in V9_BUILDING_FILES:
-		get_building_tex(fn)
-
-
 func _load_biome_textures() -> void:
 	_biome_tex_imgs.clear()
 	for key_var in BIOME_TEX_FILES.keys():
@@ -557,17 +397,6 @@ func _load_power_assets() -> void:
 		var t: Texture2D = _load_tex(str(POWER_TEX_FILES[key_var]))
 		if t != null:
 			_power_tex_cache[key] = t
-	_power_icon_cache.clear()
-	for pid: String in POWER_IDS:
-		var it: Texture2D = _load_tex("ui_frames/pwr_%s.png" % pid)
-		if it != null:
-			_power_icon_cache[pid] = it
-	for fb_key_var in POWER_ICON_FALLBACKS.keys():
-		var fb_key: String = str(fb_key_var)
-		if not _power_icon_cache.has(fb_key):
-			var ft: Texture2D = _load_tex(str(POWER_ICON_FALLBACKS[fb_key_var]))
-			if ft != null:
-				_power_icon_cache[fb_key] = ft
 
 
 func _load_tufts() -> void:
@@ -583,16 +412,6 @@ func _load_tufts() -> void:
 			_tuft_imgs.append(im)
 
 
-func _load_bridges() -> void:
-	_bridge_cache.clear()
-	for style: String in BRIDGE_STYLES:
-		for d: String in BRIDGE_DIRS:
-			var key: String = "%s_%s" % [style, d]
-			var t: Texture2D = _load_tex("bridges/%s.png" % key)
-			if t != null:
-				_bridge_cache[key] = t
-
-
 func _load_props() -> void:
 	for pid_var in PROP_FILES.keys():
 		var pid: int = int(pid_var)
@@ -600,21 +419,14 @@ func _load_props() -> void:
 		var tex: Texture2D = _load_tex(rel)
 		if tex != null:
 			_tree_cache[pid] = tex
-			var s_im: Image = _ensure_rgba8(tex.get_image())
-			if s_im != null:
-				var stamp_sz: int = 22 if (pid == 25 or pid == 26) else (16 if pid <= 16 or (pid >= 27 and pid <= 32) or pid >= 43 else 13)
-				var w: int = s_im.get_width()
-				var h: int = s_im.get_height()
-				var maxd: int = maxi(w, h)
-				if maxd > stamp_sz:
-					var nw: int = maxi(4, int(round(float(w) * float(stamp_sz) / float(maxd))))
-					var nh: int = maxi(4, int(round(float(h) * float(stamp_sz) / float(maxd))))
-					s_im.resize(nw, nh, Image.INTERPOLATE_NEAREST)
-				_tree_img_cache[pid] = s_im
 
 
 func _load_rocks() -> void:
-	for idx in range(1, 9):
+	_rock_cache.clear()
+	# Slots 0 & 1 are populated directly by _apply_v170_world_prop_overrides()
+	_rock_cache.append(null)
+	_rock_cache.append(null)
+	for idx in range(2, 9):
 		for tag: String in ["big", "med"]:
 			var t: Texture2D = _load_tex("rocks/rock%d_%s.png" % [idx, tag])
 			if t != null:
@@ -645,14 +457,6 @@ func _load_extra_props() -> void:
 			_extra_prop_cache[key] = t
 
 
-func _load_ui_icons() -> void:
-	for key_var in UI_ICON_FILES.keys():
-		var key: String = str(key_var)
-		var t: Texture2D = _load_tex(str(UI_ICON_FILES[key_var]))
-		if t != null:
-			_ui_icons[key] = t
-
-
 func _load_v15_macro() -> void:
 	_v15_macro_cache.clear()
 	for key_var in V15_MACRO_FILES.keys():
@@ -662,39 +466,12 @@ func _load_v15_macro() -> void:
 			_v15_macro_cache[key] = t
 
 
-func _load_rpg_npcs() -> void:
-	_npc_texs.clear()
-	var tex: Texture2D = _load_tex("npcs/rpg_npcs.png")
-	if tex == null:
-		return
-	# Verified 256x256 -> 8x8 @ 32x32 (64 unique non-empty villagers!)
-	const CW: int = 32
-	const CH: int = 32
-	var tw: int = tex.get_width()
-	var th: int = tex.get_height()
-	for r in range(8):
-		if (r + 1) * CH > th:
-			break
-		for c in range(8):
-			if (c + 1) * CW > tw:
-				break
-			var at := AtlasTexture.new()
-			at.atlas = tex
-			at.region = Rect2(float(c * CW), float(r * CH), float(CW), float(CH))
-			at.filter_clip = true
-			_npc_texs.append(at)
-
-
 func _load_animations() -> void:
 	# dir_mode: 0 = (D,L,R,U) leader/champ/cult; 1 = (U,D,L,R) farm; 2 = (D,U,L,R) orc/vamp/slime
 	# Faction leaders leader_r0..3.png (verified 192x128 -> 6x4 @ 32x32)
 	for r_i in range(4):
 		var key: String = "leader_r%d" % r_i
 		_reg_anim(key, "races/leader_r%d.png" % r_i, 6, 4, 32, 32, 7.0, [6, 6, 6, 6], 0)
-		if _anims.has(key):
-			var rows: Array = (_anims[key] as Dictionary)["rows"]
-			if not rows.is_empty() and not (rows[0] as Array).is_empty():
-				_leader_texs[r_i] = (rows[0] as Array)[0] as Texture2D
 
 	# Armored race champions champ_r0..3 (verified 64x64; Idle row 3 has 4 frames!)
 	for r_i in range(4):
@@ -720,13 +497,10 @@ func _load_animations() -> void:
 		_reg_anim("vamp%d_walk" % v_i, "races/vamp%d_walk.png" % v_i, 6, 4, 64, 64, 8.0, [6, 6, 6, 6], 2)
 		_reg_anim("vamp%d_atk" % v_i, "races/vamp%d_attack.png" % v_i, 12, 4, 64, 64, 14.0, [12, 12, 12, 12], 2)
 
-	# v5.0.0 Slimes 1..3 (64x64, dir_mode=2 -> 0=D, 1=U, 2=L, 3=R; atk cols [10, 11, 9])
-	var slime_atk_cols: Array[int] = [10, 11, 9]
-	for s_i in range(1, 4):
-		var ac: int = slime_atk_cols[s_i - 1]
-		_reg_anim("slime%d_idle" % s_i, "enemies/slime%d_idle.png" % s_i, 6, 4, 64, 64, 6.0, [6, 6, 6, 6], 2)
-		_reg_anim("slime%d_walk" % s_i, "enemies/slime%d_walk.png" % s_i, 8, 4, 64, 64, 8.0, [8, 8, 8, 8], 2)
-		_reg_anim("slime%d_atk" % s_i, "enemies/slime%d_attack.png" % s_i, ac, 4, 64, 64, 13.0, [ac, ac, ac, ac], 2)
+	# v5.0.0 Slime 3 (slime1/slime2 removed — WorldSim only spawns slime3, slime_magma, slime_void)
+	_reg_anim("slime3_idle", "enemies/slime3_idle.png", 6, 4, 64, 64, 6.0, [6, 6, 6, 6], 2)
+	_reg_anim("slime3_walk", "enemies/slime3_walk.png", 8, 4, 64, 64, 8.0, [8, 8, 8, 8], 2)
+	_reg_anim("slime3_atk", "enemies/slime3_attack.png", 9, 4, 64, 64, 13.0, [9, 9, 9, 9], 2)
 
 	# v6.0.0 Hakon Frostwatch hero (56x56, dir_mode=2 -> 0=D, 1=U, 2=L, 3=R; cols 1/4/3)
 	_reg_anim("hakon_idle", "races/hakon_idle.png", 1, 4, 56, 56, 4.0, [1, 1, 1, 1], 2)
@@ -822,7 +596,9 @@ func _load_animations() -> void:
 		var wc_wk: int = int(wspec[2])
 		var wc_mv: int = int(wspec[3])
 		var mv_tag: String = str(wspec[4])
-		_reg_anim("%s_idle" % wid, "animals/v10_%s_idle.png" % wid, wc_id, 4, 32, 32, 6.0, [wc_id, wc_id, wc_id, wc_id], 2)
+		# boar/deer/fox/grouse/hare idle strips come from v153_wildlife_actions.png!
+		if not (wid in ["boar", "deer", "fox", "grouse", "hare"]):
+			_reg_anim("%s_idle" % wid, "animals/v10_%s_idle.png" % wid, wc_id, 4, 32, 32, 6.0, [wc_id, wc_id, wc_id, wc_id], 2)
 		_reg_anim("%s_walk" % wid, "animals/v10_%s_walk.png" % wid, wc_wk, 4, 32, 32, 8.0, [wc_wk, wc_wk, wc_wk, wc_wk], 2)
 		_reg_anim("%s_%s" % [wid, mv_tag], "animals/v10_%s_%s.png" % [wid, mv_tag], wc_mv, 4, 32, 32, 10.0, [wc_mv, wc_mv, wc_mv, wc_mv], 2)
 		if mv_tag == "flight" and _anims.has("%s_flight" % wid):
@@ -869,18 +645,11 @@ func _load_fx_strips() -> void:
 	for spec: Array in [
 		["fire", "fx/brazier_fire_strip.png", 12, 36, 36],
 		["fire_alt", "fx/fire_alt_strip.png", 5, 16, 32],
-		["water_anim", "fx/water_anim_strip.png", 6, 32, 32],
 		["smoke", "fx/smoke_strip.png", 6, 32, 32],
 		["siege_fire", "fx/siege_fire_strip.png", 6, 32, 56],
 		["ghost", "fx/ghost_strip.png", 16, 48, 64],
 		["bird", "fx/bird_strip.png", 7, 24, 24],
 		["cat", "fx/cat_strip.png", 6, 24, 24],
-		["cursed_tree1", "wonders/cursed_tree1_strip.png", 6, 104, 128],
-		["cursed_tree2", "wonders/cursed_tree2_strip.png", 6, 80, 96],
-		["cursed_tree3", "wonders/cursed_tree3_strip.png", 6, 64, 64],
-		["throne_lord1", "wonders/throne_lord1_strip.png", 6, 80, 112],
-		["throne_lord2", "wonders/throne_lord2_strip.png", 6, 96, 112],
-		["throne_lord3", "wonders/throne_lord3_strip.png", 6, 48, 80],
 		["fx_meteor", "fx/powers/fx_meteor_strip.png", 6, 48, 48],
 		["fx_explosion", "fx/powers/fx_explosion_strip.png", 8, 64, 64],
 		["fx_lightning", "fx/powers/fx_lightning_strip.png", 5, 48, 144],
@@ -888,7 +657,6 @@ func _load_fx_strips() -> void:
 		["fx_bloom", "fx/powers/fx_bloom_strip.png", 6, 64, 64],
 		["fx_spore", "fx/powers/fx_spore_strip.png", 6, 64, 64],
 		["fx_portal", "fx/powers/fx_portal_strip.png", 6, 64, 64],
-		["volcano_lava", "fx/v9_lava_strip.png", 4, 32, 32],
 		["v10_caldera_lava", "fx/v10_caldera_lava_strip.png", 4, 32, 32],
 	]:
 		_reg_fx_strip(str(spec[0]), str(spec[1]), int(spec[2]), int(spec[3]), int(spec[4]))
@@ -973,28 +741,8 @@ func _outline_img(im: Image, oc: Color) -> Image:
 
 # --- Public Accessors ---
 
-func get_tile_image(key: String) -> Image:
-	if _tile_imgs.has(key):
-		return _tile_imgs[key] as Image
-	return null
-
-
 func get_road_atlas_tex() -> Texture2D:
 	return _road_atlas_tex
-
-
-func get_road_image(road_kind: int) -> Image:
-	# road_kind 1..5 -> road0..road4 (Ashveil, Sylvan, Ironkin, Blight/Ruins, Humans)
-	var rk: String = "road%d" % clampi(road_kind - 1, 0, 4)
-	if _tile_imgs.has(rk):
-		return _tile_imgs[rk] as Image
-	if road_kind == 4 and _tile_imgs.has("ruin"):
-		return _tile_imgs["ruin"] as Image
-	if road_kind == 3 and _tile_imgs.has("slate"):
-		return _tile_imgs["slate"] as Image
-	if _tile_imgs.has("cobble"):
-		return _tile_imgs["cobble"] as Image
-	return null
 
 
 func get_tuft_count() -> int:
@@ -1012,15 +760,8 @@ func get_bridge_tex(style: String, dir: String) -> Texture2D:
 	var v170_b: Texture2D = get_v170_world_prop_tex("bridge_" + key)
 	if v170_b != null:
 		return v170_b
-	if _bridge_cache.has(key):
-		return _bridge_cache[key] as Texture2D
 	var fb: String = "wood_%s" % ("v" if dir == "v" else "h")
-	var v170_fb: Texture2D = get_v170_world_prop_tex("bridge_" + fb)
-	if v170_fb != null:
-		return v170_fb
-	if _bridge_cache.has(fb):
-		return _bridge_cache[fb] as Texture2D
-	return null
+	return get_v170_world_prop_tex("bridge_" + fb)
 
 
 func get_ruin_tex(key: String) -> Texture2D:
@@ -1054,29 +795,7 @@ func get_power_tex(key: String) -> Texture2D:
 
 
 func get_power_icon(power_id: String) -> Texture2D:
-	var v170_p: Texture2D = get_v170_icon(power_id)
-	if v170_p != null:
-		return v170_p
-	if _power_icon_cache.has(power_id):
-		return _power_icon_cache[power_id] as Texture2D
-	if POWER_ICON_FALLBACKS.has(power_id):
-		var fb_tex: Texture2D = _load_tex(str(POWER_ICON_FALLBACKS[power_id]))
-		if fb_tex != null:
-			_power_icon_cache[power_id] = fb_tex
-			return fb_tex
-	return null
-
-
-func get_rpg_npc_tex(idx: int) -> Texture2D:
-	if _npc_texs.is_empty():
-		return null
-	return _npc_texs[posmod(idx, _npc_texs.size())]
-
-
-func get_leader_tex(race: int) -> Texture2D:
-	if _leader_texs.has(race):
-		return _leader_texs[race] as Texture2D
-	return null
+	return get_v170_icon(power_id)
 
 
 func get_prop_tex(pid: int) -> Texture2D:
@@ -1086,16 +805,7 @@ func get_prop_tex(pid: int) -> Texture2D:
 
 
 func get_volcano_tex(variant: int) -> Texture2D:
-	var v170_v: Texture2D = get_v170_world_prop_tex("volcano_1" if (variant & 1) == 0 else "volcano_2")
-	if v170_v != null:
-		return v170_v
-	return get_prop_tex(75 if (variant & 1) == 0 else 76)
-
-
-func get_prop_stamp(pid: int) -> Image:
-	if _tree_img_cache.has(pid):
-		return _tree_img_cache[pid] as Image
-	return null
+	return get_v170_world_prop_tex("volcano_1" if (variant & 1) == 0 else "volcano_2")
 
 
 func get_rock_tex(idx: int) -> Texture2D:
@@ -1128,12 +838,7 @@ func get_building_tex(filename: String) -> Texture2D:
 
 
 func get_ui_icon(key: String) -> Texture2D:
-	var v170_i: Texture2D = get_v170_icon(key)
-	if v170_i != null:
-		return v170_i
-	if _ui_icons.has(key):
-		return _ui_icons[key] as Texture2D
-	return null
+	return get_v170_icon(key)
 
 
 func get_fx_frame(kind: String, time_s: float, fps: float, offset_idx: int) -> Texture2D:
@@ -1531,64 +1236,8 @@ func get_arena_anim_frame(fighter_id: String, clip_name: String, time_s: float, 
 	return at2
 
 
-func get_v160_arena_backdrop_tex() -> Texture2D:
-	if _v160_arena_backdrop_tex == null:
-		_v160_arena_backdrop_tex = _load_tex("arena_kitbash/v160_arena_backdrop.png")
-	return _v160_arena_backdrop_tex
-
-
-func get_v161_arena_bowl_tex() -> Texture2D:
-	if _v161_arena_bowl_tex == null:
-		_v161_arena_bowl_tex = _load_tex("arena_kitbash/v161_arena_bowl.png")
-	return _v161_arena_bowl_tex
-
-
-func get_v161_arena_parapet_tex() -> Texture2D:
-	if _v161_arena_parapet_tex == null:
-		_v161_arena_parapet_tex = _load_tex("arena_kitbash/v161_arena_parapet.png")
-	return _v161_arena_parapet_tex
-
-
-func get_v161_arena_floor_tex() -> Texture2D:
-	if _v161_arena_floor_tex == null:
-		_v161_arena_floor_tex = _load_tex("arena_kitbash/v161_arena_floor.png")
-	return _v161_arena_floor_tex
-
-
-func get_v161_arena_banners_tex() -> Texture2D:
-	if _v161_arena_banners_tex == null:
-		_v161_arena_banners_tex = _load_tex("arena_kitbash/v161_arena_banners.png")
-	return _v161_arena_banners_tex
-
-
 func _load_v153_atlases() -> void:
-	# 1) Packed v15.3.0 village buildings atlas (33 unique buildings, 2px extrusion)
-	var v_tex: Texture2D = _load_tex("buildings/v153_village_atlas.png")
-	if v_tex != null and FileAccess.file_exists("res://assets/buildings/v153_village_atlas.json"):
-		_v153_village_tex = v_tex
-		var v_data: Dictionary = _read_json_dict("res://assets/buildings/v153_village_atlas.json")
-		var entries: Dictionary = v_data.get("entries", {}) as Dictionary
-		for k_var in entries.keys():
-			var key: String = str(k_var)
-			var ed: Dictionary = entries[k_var] as Dictionary
-			var at := AtlasTexture.new()
-			at.atlas = v_tex
-			at.region = Rect2(float(ed["x"]), float(ed["y"]), float(ed["w"]), float(ed["h"]))
-			at.filter_clip = true
-			_bld_cache[key + ".png"] = at
-			_bld_cache[key] = at
-		var pools_var: Variant = v_data.get("pools", null)
-		if pools_var is Dictionary:
-			var pd: Dictionary = pools_var as Dictionary
-			for cat in ["residential", "workshop", "civic", "ruin"]:
-				var arr: Array[String] = []
-				var raw_a: Variant = pd.get(cat, [])
-				if raw_a is Array:
-					for item in (raw_a as Array):
-						arr.append(str(item) + ".png")
-				_v153_village_pools[cat] = arr
-
-	# 2) Packed v15.3.0 wildlife action strips (Idle/Attack/Death/Hurt, 2px extrusion)
+	# 1) Packed v15.3.0 wildlife action strips (Idle/Attack/Death/Hurt, 2px extrusion)
 	var w_tex: Texture2D = _load_tex("animals/v153_wildlife_actions.png")
 	if w_tex != null and FileAccess.file_exists("res://assets/animals/v153_wildlife_actions.json"):
 		_v153_wildlife_tex = w_tex
@@ -1651,55 +1300,24 @@ func _read_json_dict(path: String) -> Dictionary:
 	return {}
 
 
-func get_v153_building_pool(category: String) -> Array[String]:
-	var out: Array[String] = []
-	if _v153_village_pools.has(category):
-		for item in (_v153_village_pools[category] as Array):
-			out.append(str(item))
-	return out
-
-
-func _load_v1531_atlases() -> void:
-	# 1) Coliseum kitbash stage atlas
-	var st_tex: Texture2D = _load_tex("arena_kitbash/v1531_stage_atlas.png")
-	if st_tex != null and FileAccess.file_exists("res://assets/arena_kitbash/v1531_stage_atlas.json"):
-		_v1531_stage_tex = st_tex
-		var sd: Dictionary = _read_json_dict("res://assets/arena_kitbash/v1531_stage_atlas.json")
-		_v1531_stage_entries = sd.get("entries", {}) as Dictionary
-
-	# 2) MinifolksVillagers2 crowd atlas (neutralized blue tunics + tint mask)
-	var cr_tex: Texture2D = _load_tex("arena_kitbash/v1531_crowd_atlas.png")
-	if cr_tex != null and FileAccess.file_exists("res://assets/arena_kitbash/v1531_crowd_atlas.json"):
-		_v1531_crowd_tex = cr_tex
-		_v1531_crowd_meta = _read_json_dict("res://assets/arena_kitbash/v1531_crowd_atlas.json")
-
-	# 3) Arena VFX atlas (Mini Fires, Pixel VFX Essentials, MagickArrow, subtle blood)
-	var vx_tex: Texture2D = _load_tex("arena_kitbash/v1531_arena_vfx.png")
-	if vx_tex != null and FileAccess.file_exists("res://assets/arena_kitbash/v1531_arena_vfx.json"):
-		_v1531_vfx_tex = vx_tex
-		_v1531_vfx_meta = _read_json_dict("res://assets/arena_kitbash/v1531_arena_vfx.json")
-
-	# 4) Packed 16x16 RPG UI icons atlas
-	var ic_tex: Texture2D = _load_tex("ui/v1531_rpg_icons.png")
-	if ic_tex != null and FileAccess.file_exists("res://assets/ui/v1531_rpg_icons.json"):
-		_v1531_icons_tex = ic_tex
-		var idata: Dictionary = _read_json_dict("res://assets/ui/v1531_rpg_icons.json")
-		var ientries: Dictionary = idata.get("entries", {}) as Dictionary
-		for ik_var in ientries.keys():
-			var ikey: String = str(ik_var)
-			var ied: Dictionary = ientries[ik_var] as Dictionary
-			var iat := AtlasTexture.new()
-			iat.atlas = ic_tex
-			iat.region = Rect2(float(ied["x"]), float(ied["y"]), float(ied["w"]), float(ied["h"]))
-			iat.filter_clip = true
-			_v1531_icons_cache[ikey] = iat
-			if not _ui_icons.has(ikey):
-				_ui_icons[ikey] = iat
-
+func ensure_coliseum_loaded() -> void:
+	if _coliseum_loaded:
+		return
+	_coliseum_loaded = true
+	if _v1531_vfx_tex == null and FileAccess.file_exists("res://assets/arena_kitbash/v1531_arena_vfx.json"):
+		var vx_tex: Texture2D = _load_tex("arena_kitbash/v1531_arena_vfx.png")
+		if vx_tex != null:
+			_v1531_vfx_tex = vx_tex
+			_v1531_vfx_meta = _read_json_dict("res://assets/arena_kitbash/v1531_arena_vfx.json")
 	_load_v154_atlases()
 
 
+func is_coliseum_loaded() -> bool:
+	return _coliseum_loaded
+
+
 func _load_v154_atlases() -> void:
+	_coliseum_loaded = true
 	if _v154_fighter_pages.is_empty() and FileAccess.file_exists("res://assets/arena_kitbash/v154_fighters.json"):
 		var fd: Dictionary = _read_json_dict("res://assets/arena_kitbash/v154_fighters.json")
 		_v154_fighter_meta = fd
@@ -1708,9 +1326,6 @@ func _load_v154_atlases() -> void:
 			var pg_name: String = str(pg_v)
 			var pg_tex: Texture2D = _load_tex("arena_kitbash/" + pg_name)
 			_v154_fighter_pages.append(pg_tex)
-	if _v154_banners_tex == null and FileAccess.file_exists("res://assets/arena_kitbash/v154_banners_props.json"):
-		_v154_banners_tex = _load_tex("arena_kitbash/v154_banners_props.png")
-		_v154_banners_meta = _read_json_dict("res://assets/arena_kitbash/v154_banners_props.json")
 	if _v157_vfx_tex == null and FileAccess.file_exists("res://assets/arena_kitbash/v157_vfx_atlas.json"):
 		_v157_vfx_tex = _load_tex("arena_kitbash/v157_vfx_atlas.png")
 		_v157_vfx_meta = _read_json_dict("res://assets/arena_kitbash/v157_vfx_atlas.json")
@@ -1875,79 +1490,19 @@ func get_v154_fighter_meta() -> Dictionary:
 	return _v154_fighter_meta
 
 
-func get_v154_banners_tex() -> Texture2D:
-	if _v154_banners_tex == null:
-		_load_v154_atlases()
-	return _v154_banners_tex
-
-
-func get_v154_banners_meta() -> Dictionary:
-	if _v154_banners_meta.is_empty():
-		_load_v154_atlases()
-	return _v154_banners_meta
-
-
-func get_v154_banner_rect(key: String) -> Rect2:
-	var rects: Dictionary = get_v154_banners_meta().get("rects", {}) as Dictionary
-	if not rects.has(key):
-		return Rect2()
-	var d: Dictionary = rects[key] as Dictionary
-	return Rect2(float(d["x"]), float(d["y"]), float(d["w"]), float(d["h"]))
-
-
 func get_v154_crest_tex(crest_idx: int) -> Texture2D:
-	var v170_c: Texture2D = get_v170_coliseum_prop_tex("crest_%d" % posmod(crest_idx, 8))
-	if v170_c != null:
-		return v170_c
-	var tex: Texture2D = get_v154_banners_tex()
-	if tex == null:
-		return null
-	var crests: Array = get_v154_banners_meta().get("crests", []) as Array
-	if crests.is_empty():
-		return null
-	var ci: int = posmod(crest_idx, crests.size())
-	if _v154_crest_cache.has(ci):
-		return _v154_crest_cache[ci] as Texture2D
-	var key: String = str(crests[ci])
-	var r: Rect2 = get_v154_banner_rect(key)
-	if r.size.x <= 1.0:
-		return null
-	var at := AtlasTexture.new()
-	at.atlas = tex
-	at.region = r
-	at.filter_clip = true
-	_v154_crest_cache[ci] = at
-	return at
-
-
-func get_v1531_stage_tex() -> Texture2D:
-	return _v1531_stage_tex
-
-
-func get_v1531_stage_rect(key: String) -> Rect2:
-	if not _v1531_stage_entries.has(key):
-		return Rect2()
-	var d: Dictionary = _v1531_stage_entries[key] as Dictionary
-	return Rect2(float(d["x"]), float(d["y"]), float(d["w"]), float(d["h"]))
-
-
-func get_v1531_crowd_tex() -> Texture2D:
-	if _v1531_crowd_tex == null:
-		_load_v1531_atlases()
-	return _v1531_crowd_tex
-
-
-func get_v1531_crowd_meta() -> Dictionary:
-	if _v1531_crowd_meta.is_empty():
-		_load_v1531_atlases()
-	return _v1531_crowd_meta
+	return get_v170_coliseum_prop_tex("crest_%d" % posmod(crest_idx, 8))
 
 
 func get_v1531_vfx_tex() -> Texture2D:
+	if _v1531_vfx_tex == null:
+		ensure_coliseum_loaded()
 	return _v1531_vfx_tex
 
 
 func get_v1531_vfx_meta() -> Dictionary:
+	if _v1531_vfx_meta.is_empty():
+		ensure_coliseum_loaded()
 	return _v1531_vfx_meta
 
 
@@ -1972,12 +1527,6 @@ func get_v157_vfx_clip_tex(clip_key: String) -> Texture2D:
 func get_v157_vfx_clip_info(clip_key: String) -> Dictionary:
 	var clips: Dictionary = get_v157_vfx_meta().get("clips", {}) as Dictionary
 	return clips.get(clip_key, {}) as Dictionary
-
-
-func get_rpg_icon(key: String) -> Texture2D:
-	if _v1531_icons_cache.has(key):
-		return _v1531_icons_cache[key] as Texture2D
-	return null
 
 
 func get_archetype_icon(arch_id: String) -> Texture2D:
@@ -2006,10 +1555,7 @@ func get_archetype_icon(arch_id: String) -> Texture2D:
 			icon_key = "trap"
 		"necro_summoner":
 			icon_key = "skull"
-	var v170_a: Texture2D = get_v170_icon(icon_key)
-	if v170_a != null:
-		return v170_a
-	return get_rpg_icon(icon_key)
+	return get_v170_icon(icon_key)
 
 
 func get_chronicle_rpg_icon(icon_key: String) -> Texture2D:
@@ -2031,40 +1577,8 @@ func get_chronicle_rpg_icon(icon_key: String) -> Texture2D:
 		"axe": "axe",
 	}
 	if v170_map.has(lk):
-		var vt: Texture2D = get_v170_icon(str(v170_map[lk]))
-		if vt != null:
-			return vt
-	match lk:
-		"book", "chronicle", "era", "age":
-			return get_rpg_icon("book")
-		"relic", "treasure", "loot":
-			return get_rpg_icon("key")
-		"sword", "war", "battle":
-			return get_rpg_icon("sword")
-		"bow", "raid":
-			return get_rpg_icon("bow")
-		"shield", "defense", "alliance", "peace":
-			return get_rpg_icon("wooden_shield")
-		"armor", "iron", "forge":
-			return get_rpg_icon("iron_armor")
-		"helm", "king", "leader", "hero":
-			return get_rpg_icon("iron_helmet")
-		"mine", "ore", "quarry":
-			return get_rpg_icon("pickaxe")
-		"build", "city", "wonder":
-			return get_rpg_icon("hammer")
-		"food", "feast", "harvest":
-			return get_rpg_icon("raw_steak")
-		"wood", "lumber", "forest":
-			return get_rpg_icon("log")
-		"magic", "spell", "curse":
-			return get_rpg_icon("staff")
-		"fire", "flame", "eruption", "plague":
-			return get_rpg_icon("torch")
-		"axe":
-			return get_rpg_icon("axe")
-		_:
-			return get_rpg_icon(icon_key)
+		return get_v170_icon(str(v170_map[lk]))
+	return get_v170_icon(lk)
 
 
 # --- v17.0.0 Grand Visual Overhaul Atlas Loaders & Accessors ---
@@ -2096,22 +1610,8 @@ const V9_TO_V170_BUILDING_ALIASES: Dictionary = {
 
 
 func _load_v170_atlases() -> void:
-	# 1. Unified 48 icons
-	if _v170_icons_tex == null and FileAccess.file_exists("res://assets/ui/v170_icons_48.json"):
-		_v170_icons_tex = _load_tex("ui/v170_icons_48.png")
-		if _v170_icons_tex != null:
-			var idata: Dictionary = _read_json_dict("res://assets/ui/v170_icons_48.json")
-			var ients: Dictionary = idata.get("entries", {}) as Dictionary
-			for ik_v in ients.keys():
-				var ik: String = str(ik_v)
-				var ied: Dictionary = ients[ik_v] as Dictionary
-				var iat := AtlasTexture.new()
-				iat.atlas = _v170_icons_tex
-				iat.region = Rect2(float(ied["x"]), float(ied["y"]), float(ied["w"]), float(ied["h"]))
-				iat.filter_clip = true
-				_v170_icons_cache[ik] = iat
-
-	# 2. 12-Civilization buildings atlas (84 structures + v9_* save aliases!)
+	# 1. 12-Civilization buildings atlas (84 structures + v9_* save aliases!)
+	# (v170_icons_48.png is parsed once inside PixelTheme.get_v170_icon())
 	if _v170_bld_pages.is_empty() and FileAccess.file_exists("res://assets/buildings/v170_civ_buildings.json"):
 		_v170_bld_meta = _read_json_dict("res://assets/buildings/v170_civ_buildings.json")
 		for pg_v in (_v170_bld_meta.get("pages", []) as Array):
@@ -2153,7 +1653,7 @@ func _load_v170_atlases() -> void:
 
 
 func _apply_v170_world_prop_overrides() -> void:
-	# Upgrade core biome tree slots in _tree_cache + _tree_img_cache stamps seamlessly!
+	# Populate biome tree & volcano slots in _tree_cache directly from v170_world_props!
 	var tree_groups: Dictionary = {
 		"tree_oak": [1, 2, 3, 4, 5, 6, 45, 46, 47, 48, 51, 55, 56, 57],
 		"tree_pine": [9, 10, 58, 59, 60, 61],
@@ -2164,23 +1664,16 @@ func _apply_v170_world_prop_overrides() -> void:
 		"tree_burned": [13, 14, 24],
 		"tree_shroom": [17, 18],
 		"prop_obsidian_spire": [72],
+		"volcano_1": [75],
+		"volcano_2": [76],
 	}
 	for pkey_v in tree_groups.keys():
 		var pkey: String = str(pkey_v)
 		var tex: Texture2D = _v170_world_prop_cache.get(pkey, null) as Texture2D
 		if tex == null:
 			continue
-		var stamp_im: Image = _ensure_rgba8(tex.get_image())
-		if stamp_im != null:
-			var maxd: int = maxi(stamp_im.get_width(), stamp_im.get_height())
-			if maxd > 16:
-				var nw: int = maxi(4, int(round(float(stamp_im.get_width()) * 16.0 / float(maxd))))
-				var nh: int = maxi(4, int(round(float(stamp_im.get_height()) * 16.0 / float(maxd))))
-				stamp_im.resize(nw, nh, Image.INTERPOLATE_NEAREST)
 		for pid_i in (tree_groups[pkey_v] as Array):
 			_tree_cache[int(pid_i)] = tex
-			if stamp_im != null:
-				_tree_img_cache[int(pid_i)] = stamp_im
 
 	var sc_tex: Texture2D = _v170_world_prop_cache.get("prop_farm_scarecrow", null) as Texture2D
 	if sc_tex != null:
@@ -2194,9 +1687,7 @@ func _apply_v170_world_prop_overrides() -> void:
 
 
 func get_v170_icon(key: String) -> Texture2D:
-	if _v170_icons_tex == null:
-		_load_v170_atlases()
-	return _v170_icons_cache.get(key, null) as Texture2D
+	return PixelTheme.get_v170_icon(key)
 
 
 func get_v170_world_prop_tex(key: String) -> Texture2D:

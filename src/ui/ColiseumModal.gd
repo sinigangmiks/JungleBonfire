@@ -881,7 +881,7 @@ func _finish_curtain_to_arena() -> void:
 	_arena_paused = false
 	if _pause_btn != null:
 		_pause_btn.text = "||"
-		UITheme.style_button(_pause_btn, "secondary", UITheme.MIN_BUTTON_FONT, 46.0)
+		UITheme.style_button(_pause_btn, "secondary", UITheme.MIN_BUTTON_FONT, UITheme.BTN_MIN_H)
 	if _arena_node != null and is_instance_valid(_arena_node):
 		_arena_node.set_live_tick_enabled(true)
 	_apply_safe_margins()
@@ -1348,9 +1348,9 @@ func _build_arena_view() -> void:
 	tow_pips_row.add_child(_tow_pips_b)
 
 	var tow_bar_bg := PanelContainer.new()
-	tow_bar_bg.custom_minimum_size = Vector2(174.0, 10.0)
+	tow_bar_bg.custom_minimum_size = Vector2(174.0, 12.0)
 	tow_bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tow_bar_bg.add_theme_stylebox_override("panel", PixelTheme.make_bar_bg())
+	tow_bar_bg.add_theme_stylebox_override("panel", UITheme.make_tow_bar_casing())
 	_tow_wrap.add_child(tow_bar_bg)
 
 	var tow_hbox := HBoxContainer.new()
@@ -1443,8 +1443,8 @@ func _build_arena_view() -> void:
 	_bless_btn.pressed.connect(_on_intervention_pressed.bind("bless"))
 	dock_row.add_child(_bless_btn)
 
-	_bolt_btn = _make_btn("Storm", 68.0, 38.0, false, 13)
-	_bolt_btn.icon = PixelTheme.get_hud_icon("action")
+	_bolt_btn = _make_btn("Storm", 68.0, UITheme.BTN_MIN_H, false, 13)
+	_bolt_btn.icon = PixelTheme.get_hud_icon("powers")
 	_bolt_btn.add_theme_constant_override("icon_max_width", 16)
 	_bolt_btn.pressed.connect(_on_intervention_pressed.bind("lightning"))
 	dock_row.add_child(_bolt_btn)
@@ -1502,10 +1502,10 @@ func _build_fighter_hud(parent: HBoxContainer, is_left: bool) -> Dictionary:
 	panel.add_child(row)
 
 	var port_wrap := PanelContainer.new()
-	port_wrap.custom_minimum_size = Vector2(44.0, 44.0)
+	port_wrap.custom_minimum_size = Vector2(46.0, 46.0)
 	port_wrap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	port_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	port_wrap.add_theme_stylebox_override("panel", UITheme.make_portrait_frame(is_left, 4.0))
+	port_wrap.add_theme_stylebox_override("panel", UITheme.make_portrait_frame(false, 4.0))
 
 	var port := TextureRect.new()
 	port.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -1857,7 +1857,7 @@ func _build_lobby_view() -> void:
 	# Dedicated crimson warning banner when Blood Feud is selected
 	_blood_feud_warn_panel = PanelContainer.new()
 	_blood_feud_warn_panel.name = "BloodFeudWarningPanel"
-	_blood_feud_warn_panel.add_theme_stylebox_override("panel", PixelTheme.make_glass_panel(6, Color(0.28, 0.06, 0.06, 0.92), Color(0.92, 0.28, 0.24, 0.95), 0, 12.0, 6.0))
+	_blood_feud_warn_panel.add_theme_stylebox_override("panel", UITheme.make_accent_card(PixelTheme.COL_CRIMSON, 12.0, 6.0))
 	_blood_feud_warn_panel.visible = false
 	setup_vb.add_child(_blood_feud_warn_panel)
 
@@ -1962,7 +1962,7 @@ func _build_fighter_card(parent: HBoxContainer, side: int) -> Dictionary:
 
 	var port_frame := PanelContainer.new()
 	port_frame.custom_minimum_size = Vector2(68.0, 68.0)
-	port_frame.add_theme_stylebox_override("panel", UITheme.make_portrait_frame(side == 0, 5.0))
+	port_frame.add_theme_stylebox_override("panel", UITheme.make_portrait_frame(false, 5.0))
 	top_row.add_child(port_frame)
 
 	var port := TextureRect.new()
@@ -2606,11 +2606,8 @@ func _build_curtain_view() -> void:
 		art_rect.texture = load(CURTAIN_SPLASH_PATH) as Texture2D
 	elif ResourceLoader.exists(CURTAIN_FALLBACK_SPLASH_PATH):
 		art_rect.texture = load(CURTAIN_FALLBACK_SPLASH_PATH) as Texture2D
-	elif _atlas != null and _atlas.get_v1531_stage_tex() != null:
-		var st_at := AtlasTexture.new()
-		st_at.atlas = _atlas.get_v1531_stage_tex()
-		st_at.region = _atlas.get_v1531_stage_rect("sky_mountains_bg")
-		art_rect.texture = st_at
+	elif _atlas != null and _atlas.has_method("get_v170_coliseum_stage_tex") and _atlas.get_v170_coliseum_stage_tex() != null:
+		art_rect.texture = _atlas.get_v170_coliseum_stage_tex()
 	_curtain_view.add_child(art_rect)
 
 	var scrim := ColorRect.new()
@@ -2626,7 +2623,7 @@ func _build_curtain_view() -> void:
 
 	var card := PanelContainer.new()
 	card.custom_minimum_size = Vector2(460.0, 0.0)
-	card.add_theme_stylebox_override("panel", PixelTheme.make_9p("frame_panel_9p.png", 20.0, 18.0, 14.0))
+	card.add_theme_stylebox_override("panel", UITheme.make_obsidian_panel(18.0))
 	cc.add_child(card)
 
 	var vb := VBoxContainer.new()
@@ -3002,18 +2999,19 @@ func _refresh_lobby() -> void:
 		_hero_offset_b, roster_b.size(), team_b_prev, syn_b
 	)
 
+	var is_auto_draft: bool = (_draft_mode == "auto")
 	if _hero_row_a != null:
-		_hero_row_a.visible = (roster_a.size() > 1)
+		_hero_row_a.visible = (not is_auto_draft) and (roster_a.size() > 1)
 	if _hero_row_b != null:
-		_hero_row_b.visible = (roster_b.size() > 1)
+		_hero_row_b.visible = (not is_auto_draft) and (roster_b.size() > 1)
 	if _hero_prev_a != null:
-		_hero_prev_a.disabled = (roster_a.size() <= 1)
+		_hero_prev_a.disabled = is_auto_draft or (roster_a.size() <= 1)
 	if _hero_next_a != null:
-		_hero_next_a.disabled = (roster_a.size() <= 1)
+		_hero_next_a.disabled = is_auto_draft or (roster_a.size() <= 1)
 	if _hero_prev_b != null:
-		_hero_prev_b.disabled = (roster_b.size() <= 1)
+		_hero_prev_b.disabled = is_auto_draft or (roster_b.size() <= 1)
 	if _hero_next_b != null:
-		_hero_next_b.disabled = (roster_b.size() <= 1)
+		_hero_next_b.disabled = is_auto_draft or (roster_b.size() <= 1)
 
 	if _selected_mode == "1v1":
 		_lobby_note_lbl.text = ""
@@ -3172,7 +3170,7 @@ func _prepare_arena_hud() -> void:
 	_hud_b_fury_full = false
 	if _pause_btn != null:
 		_pause_btn.text = ">" if _arena_paused else "||"
-		UITheme.style_button(_pause_btn, "primary" if _arena_paused else "secondary", 13, 38.0)
+		UITheme.style_button(_pause_btn, "primary" if _arena_paused else "secondary", UITheme.MIN_BUTTON_FONT, UITheme.BTN_MIN_H)
 	_speed_btn.text = "%.0fx" % _speed_mult
 	_update_target_btn_label()
 	_refresh_hazard_highlights()
@@ -3423,7 +3421,12 @@ func _update_team_strips(list: Array, wrap: VBoxContainer, pool: Array[Dictionar
 		var bar: ProgressBar = slot["bar"] as ProgressBar
 		var dead: bool = bool(td.get("dead", false))
 		var raw_nm: String = str(td.get("name", "Unit")).strip_edges()
-		var short_nm: String = raw_nm.split(" ", false)[0] if not raw_nm.is_empty() else "Unit"
+		var nm_parts: PackedStringArray = raw_nm.split(" ", false)
+		var short_nm: String = "Unit"
+		if nm_parts.size() >= 2 and nm_parts[1] in ["II", "III", "IV", "V", "VI", "VII", "VIII"]:
+			short_nm = "%s %s" % [nm_parts[0], nm_parts[1]]
+		elif not nm_parts.is_empty():
+			short_nm = nm_parts[0]
 		nm.text = ("KO " if dead else "") + short_nm
 		nm.modulate = Color(0.6, 0.55, 0.5, 0.65) if dead else Color.WHITE
 		var mx: float = maxf(1.0, float(td.get("max_hp", 1.0)))
@@ -3636,7 +3639,7 @@ func _on_toggle_pause() -> void:
 	_arena_node.set_live_tick_enabled(not _arena_paused)
 	if _pause_btn != null:
 		_pause_btn.text = ">" if _arena_paused else "||"
-		UITheme.style_button(_pause_btn, "primary" if _arena_paused else "secondary", 13, 40.0)
+		UITheme.style_button(_pause_btn, "primary" if _arena_paused else "secondary", UITheme.MIN_BUTTON_FONT, UITheme.BTN_MIN_H)
 	if _ticker_lbl != null:
 		if _arena_paused:
 			_ticker_lbl.text = "Paused — tap > to resume"
@@ -3728,7 +3731,8 @@ func _on_stage_rect_gui_input(event: InputEvent) -> void:
 		var bless_side: int = _target_side if (_target_side == -2 or _target_side == 0) else 0
 		triggered = _arena_node.trigger_intervention("bless", bless_side, Vector2(-1.0, -1.0))
 	else:
-		var arena_pos: Vector2 = map_stage_touch_to_arena(tap_pos)
+		var vp_pos: Vector2 = map_stage_touch_to_arena(tap_pos)
+		var arena_pos: Vector2 = _arena_node.screen_to_arena_world(vp_pos) if _arena_node.has_method("screen_to_arena_world") else vp_pos
 		triggered = _arena_node.trigger_intervention(_armed_tap_hazard, _target_side, arena_pos)
 	if triggered:
 		_power_cooldowns[_armed_tap_hazard] = INTERVENTION_COOLDOWN
@@ -3875,8 +3879,7 @@ func _populate_fallout_view(summary: Dictionary, payload: Dictionary, result: Di
 	var has_more_cup_bouts: bool = is_cup and not completed
 	if _fallout_banner_rect != null:
 		var vbt: AtlasTexture = UITheme.get_victory_banner_tex()
-		var dbt: AtlasTexture = UITheme.get_defeat_banner_tex()
-		_fallout_banner_rect.texture = vbt if (is_cup or int(payload.get("winner_side", 0)) == 0 or dbt == null) else dbt
+		_fallout_banner_rect.texture = vbt if vbt != null else UITheme.get_defeat_banner_tex()
 	if completed:
 		var champ: Dictionary = _bracket.get("champion", winner) as Dictionary
 		if is_cup:
@@ -3920,7 +3923,7 @@ func _populate_fallout_view(summary: Dictionary, payload: Dictionary, result: Di
 		_rematch_btn.visible = not is_cup
 	if _next_bout_btn != null:
 		_next_bout_btn.visible = has_more_cup_bouts or (not is_cup)
-		UITheme.style_button(_next_bout_btn, "primary" if has_more_cup_bouts else "secondary", UITheme.MIN_BUTTON_FONT, 48.0)
+		UITheme.style_button(_next_bout_btn, "primary" if has_more_cup_bouts else "secondary", UITheme.MIN_BUTTON_FONT, UITheme.BTN_MIN_H)
 	if _pause_countdown_btn != null:
 		_pause_countdown_btn.visible = has_more_cup_bouts
 		_pause_countdown_btn.text = "Pause"
@@ -4078,7 +4081,8 @@ func _on_rematch_pressed() -> void:
 	_play_sfx("tap")
 	_auto_next_active = false
 	_auto_next_paused = false
-	if not _last_launch_bracket_snapshot.is_empty():
+	var stake_id_r: String = str(_last_launch_bracket_snapshot.get("stake_id", _selected_stake))
+	if not _last_launch_bracket_snapshot.is_empty() and stake_id_r != "blood_feud":
 		_launch_prepared_bracket(_last_launch_bracket_snapshot)
 		return
 	var kid_a: int = _kingdom_choices[posmod(_pick_idx_a, maxi(1, _kingdom_choices.size()))]

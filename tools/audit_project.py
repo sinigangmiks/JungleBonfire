@@ -351,54 +351,38 @@ def collect_asset_atlas_refs(errors: List[str], warnings: List[str]) -> Tuple[Se
             for v in vals:
                 record(v, cname)
 
-        # V9_BUILDING_FILES live in assets/buildings/
-        v9_blk = extract_gd_const_block(atxt, "V9_BUILDING_FILES")
-        v9_vals = parse_string_literals(v9_blk)
-        stats["V9_BUILDING_FILES"] = len(v9_vals)
-        for fn in v9_vals:
-            record("buildings/" + fn, "V9_BUILDING_FILES")
-
-        # POWER_IDS -> assets/ui_frames/pwr_<id>.png
-        pids = parse_string_literals(extract_gd_const_block(atxt, "POWER_IDS"))
-        stats["POWER_IDS"] = len(pids)
-        for pid in pids:
-            record(f"ui_frames/pwr_{pid}.png", "POWER_IDS")
-
-        # BRIDGE_STYLES x BRIDGE_DIRS -> assets/bridges/<style>_<dir>.png
-        bstyles = parse_string_literals(extract_gd_const_block(atxt, "BRIDGE_STYLES"))
-        bdirs = parse_string_literals(extract_gd_const_block(atxt, "BRIDGE_DIRS"))
-        stats["BRIDGES"] = len(bstyles) * len(bdirs)
-        for bs in bstyles:
-            for bd in bdirs:
-                record(f"bridges/{bs}_{bd}.png", "BRIDGES")
-
-        # Roads: v9_road0..4.png (+ fallback road%d_fill.png), v11_road_atlas.png if referenced
-        for i in range(5):
-            v9r = f"assets/tiles/roads/v9_road{i}.png"
-            legacy_r = f"assets/tiles/roads/road{i}_fill.png"
-            if (ROOT / v9r).exists():
-                referenced.add(v9r)
-            elif (ROOT / legacy_r).exists():
-                referenced.add(legacy_r)
-            else:
-                errors.append(f"[asset missing:roads] neither res://{v9r} nor res://{legacy_r} exists")
-        for tile_rel in ["tiles/cobble_fill.png", "tiles/slate_fill.png", "tiles/ruin_fill.png"]:
-            record(tile_rel, "tiles")
-
         # Tufts 0..5
         for i in range(6):
             record(f"tiles/details/tuft_{i}.png", "tufts")
 
-        # Rocks rock1..8 _{big,med}.png (keep _sm checked separately in ArtFactory)
-        for idx in range(1, 9):
+        # Rocks rock2..8 _{big,med}.png (slots 0..1 come from v170_world_props)
+        for idx in range(2, 9):
             for tag in ["big", "med"]:
                 record(f"rocks/rock{idx}_{tag}.png", "rocks", required=True)
 
-        # npcs/rpg_npcs.png
-        if '"npcs/rpg_npcs.png"' in atxt:
-            record("npcs/rpg_npcs.png", "rpg_npcs")
+        # v17.0.0 master atlases
+        for v17_rel in [
+            "buildings/v170_civ_buildings.json",
+            "world/v170_world_props.png",
+            "world/v170_world_props.json",
+            "ui/v170_icons_48.png",
+            "ui/v170_icons_48.json",
+            "ui/v164_royal_ui.png",
+            "ui/v164_royal_ui.json",
+            "arena_kitbash/v170_coliseum_stage.png",
+            "arena_kitbash/v170_coliseum_props.png",
+            "arena_kitbash/v170_coliseum_props.json",
+            "arena_kitbash/v170_coliseum_crowd.png",
+            "arena_kitbash/v170_coliseum_crowd.json",
+            "animals/v153_wildlife_actions.png",
+            "animals/v153_wildlife_actions.json",
+            "rocks/v153_rocks_strip.png",
+            "rocks/v153_rocks_strip.json",
+            "data/sprite_true_sizes.json",
+        ]:
+            record(v17_rel, "v170_atlases", required=True)
 
-        # Leaders, champs, cultists, orcs, vamps, slimes
+        # Leaders, champs, cultists, orcs, vamps, slime3
         for r_i in range(4):
             record(f"races/leader_r{r_i}.png", "leaders")
             for act in ["walk", "idle", "atk"]:
@@ -412,9 +396,8 @@ def collect_asset_atlas_refs(errors: List[str], warnings: List[str]) -> Tuple[Se
         for v_i in range(1, 4):
             for act in ["idle", "walk", "attack"]:
                 record(f"races/vamp{v_i}_{act}.png", "vamps")
-        for s_i in range(1, 4):
-            for act in ["idle", "walk", "attack"]:
-                record(f"enemies/slime{s_i}_{act}.png", "slimes")
+        for act in ["idle", "walk", "attack"]:
+            record(f"enemies/slime3_{act}.png", "slimes")
 
         # Hakon & variants
         for hk in ["hakon", "hakon_ember"]:
@@ -480,6 +463,8 @@ def collect_asset_atlas_refs(errors: List[str], warnings: List[str]) -> Tuple[Se
             ("grouse", "flight"), ("sand_grouse", "flight"), ("raven_grouse", "flight"),
         ]:
             for act in ["idle", "walk", mv_tag]:
+                if act == "idle" and wid in {"boar", "deer", "fox", "grouse", "hare"}:
+                    continue
                 record(f"animals/v10_{wid}_{act}.png", "v10_wildlife")
                 wild_count += 1
         stats["v10_wildlife"] = wild_count
@@ -661,10 +646,7 @@ def collect_asset_atlas_refs(errors: List[str], warnings: List[str]) -> Tuple[Se
                     rel = vm.group(1)
                     if "%" not in rel:
                         record(rel, f"{wname}:versioned_png")
-                # pwr_<id>.png templates
-                if '"pwr_"' in code and '".png"' in code:
-                    for pid in parse_string_literals(extract_gd_const_block(read_text(atlas_path), "POWER_IDS")) if atlas_path.exists() else []:
-                        record(f"ui_frames/pwr_{pid}.png", f"{wname}:pwr_icon")
+                # pwr_<id>.png templates (v17.0.0 uses unified v170_icons_48.png via PixelTheme.get_v170_icon)
 
     # 3. Also scan PixelTheme.gd for ui_frames/*.png literal refs
     pt_path = ROOT / "src/ui/PixelTheme.gd"

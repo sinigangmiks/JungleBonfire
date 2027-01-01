@@ -1,19 +1,15 @@
 class_name PixelTheme
 extends RefCounted
 
-## Living Realms v16.1.0 — Unified Theme Facade & Icon/Font Registry.
+## Living Realms v17.1.0 — Unified Theme Facade & Icon/Font Registry.
 ## Delegates the single shared Theme and 9-slice StyleBoxes directly to UITheme.gd
-## (assets/ui/v161_cinematic_ui.png) with the Royal Obsidian & Burnished Gold palette.
-## Keeps all 4 curated static .ttf fonts referenced and crisp icon helpers intact.
+## (assets/ui/v164_royal_ui.png) with the Royal Obsidian & Burnished Gold palette.
+## Keeps active static .ttf fonts referenced and crisp icon helpers intact.
 
 const PATH_FONT_DISPLAY: String = "res://assets/fonts/display_bold.ttf"
-const PATH_FONT_BODY: String = "res://assets/fonts/body_regular.ttf"
-const PATH_FONT_BODY_BOLD: String = "res://assets/fonts/body_bold.ttf"
 const PATH_FONT_COMBAT: String = "res://assets/fonts/pixel_combat.ttf"
 const DIR_V14: String = "res://assets/ui/v14/"
-const DIR_HUD_ICONS: String = "res://assets/ui/hud/"
 const DIR_UI_FRAMES: String = "res://assets/ui_frames/"
-const DIR_UI_LEGACY: String = "res://assets/ui/"
 const V170_ICONS_PNG_PATH: String = "res://assets/ui/v170_icons_48.png"
 const V170_ICONS_JSON_PATH: String = "res://assets/ui/v170_icons_48.json"
 
@@ -47,12 +43,12 @@ const V170_ICON_MAP: Dictionary = {
 	"chronicle": "book",
 	"update": "update",
 	"audio_on": "audio",
-	"audio_off": "audio",
+	"audio_off": "close",
 	"heart": "heart",
 	"hp": "heart",
 	"flame": "erupt",
 	"chaos": "quake",
-	"shake": "quake",
+	"shake": "shake",
 	"skull": "skull",
 	"feast": "festival",
 	"recruit": "spawn_champion",
@@ -215,18 +211,15 @@ const V158_SLICE_MAP: Dictionary = {
 	"event_scroll_9p.png": "inset_card",
 }
 
-static var _lore_font: Font = null
-static var _lore_font_bold: Font = null
 static var _tex_cache: Dictionary = {}
 static var _v14_cache: Dictionary = {}
-static var _icon_cache: Dictionary = {}
 static var _hud_icon_cache: Dictionary = {}
 static var _v170_icons_loaded: bool = false
 static var _v170_icons_tex: Texture2D = null
 static var _v170_icons_cache: Dictionary = {}
 
 
-static func _get_v170_icon(key: String) -> Texture2D:
+static func get_v170_icon(key: String) -> Texture2D:
 	if not _v170_icons_loaded:
 		_v170_icons_loaded = true
 		if ResourceLoader.exists(V170_ICONS_PNG_PATH) and FileAccess.file_exists(V170_ICONS_JSON_PATH):
@@ -269,23 +262,6 @@ static func get_body_font_bold() -> Font:
 	return UITheme.get_ui_font_bold()
 
 
-# Optional serif chronicler font (keeps body_regular.ttf / body_bold.ttf wired for lore/audit).
-static func get_lore_font() -> Font:
-	if _lore_font != null:
-		return _lore_font
-	var f: Font = _load_font(PATH_FONT_BODY)
-	_lore_font = f if f != null else UITheme.get_ui_font()
-	return _lore_font
-
-
-static func get_lore_font_bold() -> Font:
-	if _lore_font_bold != null:
-		return _lore_font_bold
-	var f: Font = _load_font(PATH_FONT_BODY_BOLD)
-	_lore_font_bold = f if f != null else get_lore_font()
-	return _lore_font_bold
-
-
 static func get_combat_font() -> Font:
 	return UITheme.get_combat_font()
 
@@ -320,24 +296,13 @@ static func get_hud_icon(icon_name: String) -> Texture2D:
 
 	var tex: Texture2D = null
 	if V170_ICON_MAP.has(key):
-		tex = _get_v170_icon(str(V170_ICON_MAP[key]))
+		tex = get_v170_icon(str(V170_ICON_MAP[key]))
 	if tex == null:
-		tex = _get_v170_icon(key)
+		tex = get_v170_icon(key)
 	if tex == null and V14_ICON_MAP.has(key):
 		tex = get_v14_tex(str(V14_ICON_MAP[key]))
 	if tex == null:
 		tex = get_v14_tex("ic_" + key + ".png")
-	if tex == null:
-		var path: String = DIR_HUD_ICONS + "hud_" + key + ".png"
-		if ResourceLoader.exists(path):
-			tex = load(path) as Texture2D
-	if tex == null and FALLBACK_ICON_MAP.has(key):
-		var fb_file: String = str(FALLBACK_ICON_MAP[key])
-		var fb_path: String = DIR_UI_FRAMES + fb_file
-		if ResourceLoader.exists(fb_path):
-			tex = load(fb_path) as Texture2D
-		elif ResourceLoader.exists(DIR_UI_LEGACY + fb_file):
-			tex = load(DIR_UI_LEGACY + fb_file) as Texture2D
 	_hud_icon_cache[key] = tex
 	return tex
 
@@ -354,19 +319,7 @@ static func get_ui_frame_tex(filename: String) -> Texture2D:
 
 
 static func get_ui_frame_icon(icon_name: String) -> Texture2D:
-	var hud_tex: Texture2D = get_hud_icon(icon_name)
-	if hud_tex != null:
-		return hud_tex
-	var key: String = icon_name
-	if not key.begins_with("ic_"):
-		key = "ic_" + key
-	if not key.ends_with(".png"):
-		key += ".png"
-	if _icon_cache.has(key):
-		return _icon_cache[key] as Texture2D
-	var tex: Texture2D = get_ui_frame_tex(key)
-	_icon_cache[key] = tex
-	return tex
+	return get_hud_icon(icon_name)
 
 
 static func make_9p(
@@ -501,9 +454,3 @@ static func apply_responsive_label(lbl: Label, max_w: float = -1.0, wrap: bool =
 		lbl.clip_text = true
 		if max_w > 0.0:
 			lbl.custom_maximum_size = Vector2(max_w, -1.0)
-
-
-static func _load_font(path: String) -> Font:
-	if not ResourceLoader.exists(path):
-		return null
-	return load(path) as Font

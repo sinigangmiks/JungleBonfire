@@ -45,7 +45,37 @@
     },
     "valhalla_lightning": {
       "scale_bias": 0.96
+    },
+    "slime": {
+      "scale_bias": 0.72
+    },
+    "chain_fighter": {
+      "cx": 63.0,
+      "stance_w": 18.0
+    },
+    "undead_exec": {
+      "cx": 63.5,
+      "stance_w": 16.0
+    },
+    "graviton_mecha": {
+      "cx": 79.5
     }
   },
-  "world": {}
+  "world": {
+    "trees/v9_volcano_vent.png": {
+      "class": "prop_med"
+    },
+    "v170_bld/v170_sho_fortress": {
+      "class": "bld_keep"
+    },
+    "v170_bld/v170_nec_apothecary": {
+      "class": "bld_workshop"
+    },
+    "v170_bld/v170_hum_windmill": {
+      "class": "bld_tower"
+    },
+    "v170_bld/v170_orc_war_pit": {
+      "class": "bld_hut"
+    }
+  }
 }

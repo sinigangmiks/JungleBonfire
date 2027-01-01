@@ -869,6 +869,7 @@ func generate_terrain_passes() -> void:
 			ruins_placed += 1
 
 	_place_starter_bridges(rng, blight_centers)
+	_place_ruins_and_relics(rng)
 	_place_landmarks(rng)
 	_enforce_prop_clearances()
 
@@ -1174,6 +1175,7 @@ func _generate_terrain_passes_async(progress: Callable) -> void:
 	_place_ruins_and_relics(rng)
 	await _slice_yield()
 	_place_starter_bridges(rng, blight_centers)
+	_place_ruins_and_relics(rng)
 	_place_landmarks(rng)
 	_enforce_prop_clearances()
 	await _slice_yield()
@@ -2218,7 +2220,7 @@ func _place_oases(rng: RandomNumberGenerator) -> void:
 				var d: float = sqrt(float(dx * dx + dy * dy))
 				var jitter: float = _n_detail.get_noise_2d(float(px), float(py)) * 1.4 if _n_detail != null else 0.0
 				var pi: int = py * map_w + px
-				if d <= 2.4 * maxf(0.75, sc) and biomes[pi] != Biome.VOLCANO_LAVA:
+				if d <= 2.4 * maxf(0.75, sc) and biomes[pi] != Biome.VOLCANO_LAVA and biomes[pi] != Biome.RIVER:
 					biomes[pi] = Biome.SHALLOW_WATER
 					elevation[pi] = 0.28
 					prop_grid[pi] = 0
@@ -2404,16 +2406,50 @@ func _measure_crossing(tx: int, ty: int, dx: int, dy: int) -> Dictionary:
 	var span: int = (ex - sx) * dx + (ey - sy) * dy + 1
 	if span < 1 or span > 9:
 		return {}
+	# Ensure bridge crosses perpendicular to channel (not cutting across a corner elbow)
+	var mid_x: int = (sx + ex) >> 1
+	var mid_y: int = (sy + ey) >> 1
+	var px_d: int = -dy
+	var py_d: int = dx
+	if span >= 2 and not (is_water(mid_x + px_d, mid_y + py_d) or is_water(mid_x - px_d, mid_y - py_d)):
+		return {}
 	return {"sx": sx, "sy": sy, "ex": ex, "ey": ey, "span": span, "dir": "h" if dx != 0 else "v"}
 
 
+func _is_clear_of_volcanoes_and_bridges(tx: int, ty: int, min_volc: float, min_br: float) -> bool:
+	var p := Vector2(float(tx), float(ty))
+	var mv2: float = min_volc * min_volc
+	for vc: Vector2i in volcanoes:
+		if p.distance_squared_to(Vector2(vc)) < mv2:
+			return false
+	if min_br > 0.0:
+		var mb2: float = min_br * min_br
+		for br: Dictionary in bridges:
+			var bt: Vector2i = br.get("tile", Vector2i(-999, -999)) as Vector2i
+			if p.distance_squared_to(Vector2(bt)) < mb2:
+				return false
+	return true
+
+
+func _is_open_ocean_tile(x: int, y: int, min_region: int = 180) -> bool:
+	if not is_navigable_ocean(x, y):
+		return false
+	var wr: int = get_water_region(x, y)
+	if wr < 0 or get_water_region_size(wr) < min_region:
+		return false
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			if not is_navigable_ocean(x + dx, y + dy):
+				return false
+	return true
+
+
 func _place_landmarks(rng: RandomNumberGenerator) -> void:
+	rebuild_region_fields(false)
 	var sc: float = _world_scale()
 	var lm_margin: int = maxi(8, int(round(12.0 * sc)))
 	var w_margin: int = maxi(10, int(round(16.0 * sc)))
 	var max_wrecks: int = maxi(5, int(round(10.0 * sc)))
-	var max_mermaid: int = maxi(2, int(round(3.0 * sc)))
-	var max_boats: int = maxi(6, int(round(12.0 * sc)))
 	var max_reefs: int = maxi(24, int(round(54.0 * sc)))
 	var max_deep_reefs: int = maxi(32, int(round(70.0 * sc)))
 	var max_beach: int = maxi(22, int(round(52.0 * sc)))
@@ -2423,8 +2459,6 @@ func _place_landmarks(rng: RandomNumberGenerator) -> void:
 	var reef_keys: Array[String] = ["reef1", "reef2", "reef3", "coral_pink", "coral_violet", "coral_blue", "coral_red"]
 	var beach_keys: Array[String] = ["starfish1", "starfish2", "crab", "anchor", "shell_pearl", "shell_large", "turtle_shell"]
 	var placed_wrecks: int = 0
-	var placed_mermaid: int = 0
-	var placed_boats: int = 0
 	var placed_reefs: int = 0
 	var placed_beach: int = 0
 
@@ -2434,27 +2468,11 @@ func _place_landmarks(rng: RandomNumberGenerator) -> void:
 		var idx: int = y * map_w + x
 		var b: int = biomes[idx]
 		if b == Biome.SHALLOW_WATER:
-			if _too_near_landmark(x, y, maxf(9.0, 16.0 * sc)):
+			if _too_near_landmark(x, y, maxf(9.0, 16.0 * sc)) or not _is_open_ocean_tile(x, y, 180):
 				continue
 			if placed_wrecks < max_wrecks:
 				landmarks.append({"kind": "shipwreck", "name": "Sunken Galleon", "tile": Vector2i(x, y), "owner": -1, "bonus": "Gold"})
 				placed_wrecks += 1
-			elif placed_mermaid < max_mermaid:
-				var m_water_clear: bool = (
-					is_water(x - 1, y) and is_water(x + 1, y)
-					and is_water(x, y - 1) and is_water(x, y + 1)
-				)
-				if m_water_clear:
-					landmarks.append({"kind": "mermaid_house", "name": "Mermaid Shell Shrine", "tile": Vector2i(x, y), "owner": -1, "bonus": "Trade"})
-					placed_mermaid += 1
-			elif placed_boats < max_boats:
-				var water_clear: bool = (
-					is_water(x - 1, y) and is_water(x + 1, y)
-					and is_water(x, y - 1) and is_water(x, y + 1)
-				)
-				if water_clear:
-					landmarks.append({"kind": "boat", "name": "Coastal Skiff", "tile": Vector2i(x, y), "owner": -1, "bonus": ""})
-					placed_boats += 1
 			elif placed_reefs < max_reefs:
 				var rk: String = reef_keys[rng.randi() % reef_keys.size()]
 				landmarks.append({"kind": rk, "name": "Coral Reef", "tile": Vector2i(x, y), "owner": -1, "bonus": ""})
@@ -2497,7 +2515,12 @@ func _place_landmarks(rng: RandomNumberGenerator) -> void:
 			var ty: int = rng.randi_range(w_margin, map_h - w_margin - 1)
 			if not is_land(tx, ty):
 				continue
-			if attempt < 420 and get_biome(tx, ty) != pref_b:
+			var bm_w: int = get_biome(tx, ty)
+			if bm_w == Biome.MOUNTAIN or bm_w == Biome.SNOW_PEAK or bm_w == Biome.VOLCANIC_ASH or bm_w == Biome.VOLCANO_LAVA:
+				continue
+			if not _is_clear_of_volcanoes_and_bridges(tx, ty, 18.0, 6.0):
+				continue
+			if attempt < 420 and bm_w != pref_b:
 				continue
 			if _too_near_landmark(tx, ty, maxf(18.0, 36.0 * sc)):
 				continue
@@ -2515,7 +2538,7 @@ func _place_landmarks(rng: RandomNumberGenerator) -> void:
 			})
 			var rx_w: int = clampi(tx + 6, 8, map_w - 9)
 			var ry_w: int = clampi(ty + 2, 8, map_h - 9)
-			if is_land(rx_w, ry_w):
+			if is_land(rx_w, ry_w) and _is_clear_of_volcanoes_and_bridges(rx_w, ry_w, 16.0, 5.0) and not _too_near_landmark(rx_w, ry_w, 4.0):
 				prop_grid[ry_w * map_w + rx_w] = 0
 				landmarks.append({
 					"kind": _pick_biome_ruin_key(pref_b, rng, true),
@@ -2550,6 +2573,10 @@ func _place_landmarks(rng: RandomNumberGenerator) -> void:
 		var ey: int = rng.randi_range(lm_margin, map_h - lm_margin - 1)
 		var eb: int = get_biome(ex, ey)
 		if extra_ruins < max_extra_ruins and (eb == Biome.SHALLOW_WATER or eb == Biome.SNOW_PEAK or eb == Biome.DESERT or eb == Biome.HIGHLAND or eb == Biome.RAINFOREST or eb == Biome.BADLANDS or eb == Biome.TUNDRA or eb == Biome.BLOSSOM_GROVE):
+			if eb == Biome.SHALLOW_WATER and not _is_open_ocean_tile(ex, ey, 180):
+				continue
+			if not _is_clear_of_volcanoes_and_bridges(ex, ey, 14.0, 5.0):
+				continue
 			if not _too_near_landmark(ex, ey, maxf(13.0, 24.0 * sc)):
 				if is_land(ex, ey):
 					prop_grid[ey * map_w + ex] = 0
@@ -2562,8 +2589,8 @@ func _place_landmarks(rng: RandomNumberGenerator) -> void:
 					"prop_id": -1,
 				})
 				extra_ruins += 1
-		elif extra_props_placed < max_extra_props and (eb == Biome.BLIGHT or eb == Biome.ASH_SWAMP or eb == Biome.HIGHLAND or eb == Biome.VOLCANIC_ASH or eb == Biome.BADLANDS):
-			if is_land(ex, ey) and not _too_near_landmark(ex, ey, maxf(13.0, 24.0 * sc)):
+		elif extra_props_placed < max_extra_props and (eb == Biome.BLIGHT or eb == Biome.ASH_SWAMP or eb == Biome.HIGHLAND or eb == Biome.BADLANDS):
+			if is_land(ex, ey) and _is_clear_of_volcanoes_and_bridges(ex, ey, 14.0, 5.0) and not _too_near_landmark(ex, ey, maxf(13.0, 24.0 * sc)):
 				prop_grid[ey * map_w + ex] = 0
 				landmarks.append({
 					"kind": extra_war_props[rng.randi() % extra_war_props.size()],
@@ -2618,6 +2645,11 @@ func get_biome(x: int, y: int) -> int:
 func is_water(x: int, y: int) -> bool:
 	var b: int = get_biome(x, y)
 	return b == Biome.DEEP_OCEAN or b == Biome.SHALLOW_WATER or b == Biome.RIVER
+
+
+func is_navigable_ocean(x: int, y: int) -> bool:
+	var b: int = get_biome(x, y)
+	return b == Biome.DEEP_OCEAN or b == Biome.SHALLOW_WATER
 
 
 func is_land(x: int, y: int) -> bool:

@@ -714,19 +714,6 @@ func update_world_ambience(zoom_tier: float, water_ratio: float, city_proximity:
 		_amb_target_town_db = SILENT_DB
 
 
-func update_ambience(phase: int, weather: int, dt: float) -> void:
-	if muted or not sfx_enabled:
-		return
-	var is_night: bool = (phase == GameConstants.DayPhase.NIGHT)
-	var rain_on: bool = (weather != GameConstants.Weather.CLEAR)
-	_amb_target_wind_db = -15.0 if weather == GameConstants.Weather.MONSOON else (-19.0 if rain_on else (-26.0 if is_night else -29.0))
-	if _amb_target_ocean_db < -34.0:
-		_amb_target_ocean_db = -30.0 if rain_on else SILENT_DB
-	_amb_target_town_db = -31.0 if is_night else -26.0
-	var step: float = clampf(maxf(0.0, dt) * 2.0, 0.0, 1.0)
-	_step_ambience_players(step, _dip_db if _dip_active else 0.0)
-
-
 func update_weather_mix(weather_state: int, camera_zoom: float, is_night: bool) -> void:
 	if _dip_active and Time.get_ticks_msec() >= _dip_end_msec:
 		_dip_active = false

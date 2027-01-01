@@ -320,14 +320,17 @@ static func make_fury_casing() -> StyleBox:
 
 
 static func make_portrait_frame(is_gold: bool = false, pad: float = 5.0) -> StyleBox:
-	var sk: String = "portrait_frame_gold" if is_gold else "portrait_frame"
+	var sk: String = "portrait_frame"
+	if is_gold and has_slice("portrait_frame_gold"):
+		sk = "portrait_frame_gold"
 	if has_slice(sk):
 		var cache_key: String = "%s|port|%.1f" % [sk, pad]
 		if _style_cache.has(cache_key):
 			return _style_cache[cache_key] as StyleBox
 		var sb_p: StyleBox = make_slice_box(sk, pad, pad).duplicate() as StyleBox
 		if is_gold and sb_p is StyleBoxTexture:
-			(sb_p as StyleBoxTexture).content_margin_top = maxf(pad, 12.0)
+			(sb_p as StyleBoxTexture).content_margin_top = maxf(pad, 6.0)
+			(sb_p as StyleBoxTexture).content_margin_bottom = maxf(pad, 6.0)
 		_style_cache[cache_key] = sb_p
 		return sb_p
 	return make_card_box(pad)

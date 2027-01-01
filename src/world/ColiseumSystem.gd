@@ -1878,6 +1878,7 @@ static func _build_weighted_squad(
 	var crest_idx: int = posmod(abs(kid) + side * 3, 6)
 	var seed_v: int = maxi(1, abs(kid * 97 + base_off * 31 + side * 53 + 17))
 	var used_agent_ids: Dictionary = {}
+	var used_fids: Dictionary = {}
 	var rival_slot: int = int(fallback_rival.get("rival_idx", abs(kid)))
 
 	for si in range(team_sz):
@@ -1909,6 +1910,13 @@ static func _build_weighted_squad(
 		if is_synth_or_dup:
 			if not (si == 0 and has_rival):
 				var w_fid: String = pick_weighted_fighter_for_doctrine(doc_id, trad_id, roll01, si + base_off + side * 5, "", k_race)
+				if used_fids.has(w_fid):
+					for try_i in range(1, 10):
+						var alt_roll: float = fmod(roll01 + float(try_i) * 0.137, 1.0)
+						var cand_fid: String = pick_weighted_fighter_for_doctrine(doc_id, trad_id, alt_roll, si + base_off + side * 5 + try_i * 7, "", k_race)
+						if not used_fids.has(cand_fid):
+							w_fid = cand_fid
+							break
 				base_e["fighter_id"] = w_fid
 			var arch_id: String = str(pick_archetype(base_e)["id"])
 			var cur_nm: String = str(base_e.get("name", ""))
@@ -1935,6 +1943,7 @@ static func _build_weighted_squad(
 			used_names[living_nm] = true
 
 		var final_fid: String = str(base_e.get("fighter_id", "hero_knight_1"))
+		used_fids[final_fid] = true
 		var is_beast_or_sum: bool = _is_beast_or_summon_agent(base_e)
 		var eff_doc_id: String = "" if is_beast_or_sum else doc_id
 		var eff_doc_name: String = "" if is_beast_or_sum else doc_name

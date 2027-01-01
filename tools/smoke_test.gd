@@ -1,6 +1,6 @@
 extends SceneTree
 
-## Living Realms v17.0.0 — Headless Smoke Test.
+## Living Realms v17.1.0 — Headless Smoke Test.
 ## Validates version constants, export_presets.cfg & project.godot guardrails, curated
 ## assets/fonts & assets/audio manifests, AudioSystem lifecycle/cooldowns/throttling,
 ## rectangular 2:1 WorldGen Compact/Standard/Grand presets, RealmWorldSim step_budgeted()
@@ -39,8 +39,6 @@ const V15_1_PRUNED_MACRO_KEYS: Array[String] = [
 
 const V15_2_CURATED_FONTS: Array[String] = [
 	"res://assets/fonts/display_bold.ttf",
-	"res://assets/fonts/body_regular.ttf",
-	"res://assets/fonts/body_bold.ttf",
 	"res://assets/fonts/pixel_combat.ttf",
 ]
 
@@ -1021,7 +1019,7 @@ func _verify_standalone_splash() -> void:
 
 
 func _run_all() -> void:
-	print("=== Living Realms v17.0.0 Headless Smoke Test ===")
+	print("=== Living Realms v17.1.0 Headless Smoke Test ===")
 
 	# 1. Version & save schema constants
 	var app_ver_var: Variant = _read_script_const("res://src/autoload/GameConstants.gd", "GameConstants", "APP_VERSION")
@@ -1030,8 +1028,8 @@ func _run_all() -> void:
 	var app_ver: String = str(app_ver_var) if app_ver_var != null else ""
 	var app_code: int = int(app_code_var) if app_code_var != null else -1
 	var save_schema: int = int(schema_var) if schema_var != null else -1
-	_check(app_ver == "17.0.0", "GameConstants.APP_VERSION == 17.0.0", "got '%s'" % app_ver)
-	_check(app_code == 170000, "GameConstants.APP_VERSION_CODE == 170000", "got %d" % app_code)
+	_check(app_ver == "17.1.0", "GameConstants.APP_VERSION == 17.1.0", "got '%s'" % app_ver)
+	_check(app_code == 170100, "GameConstants.APP_VERSION_CODE == 170100", "got %d" % app_code)
 	_check(save_schema == 7, "SaveManager.SAVE_SCHEMA_VERSION == 7", "got %d" % save_schema)
 
 	# 1b. v15.2.0 Fonts, Audio assets & AudioSystem lifecycle
@@ -1462,7 +1460,7 @@ func _run_all() -> void:
 	var pg_text: String = pg_file.get_as_text() if pg_file != null else ""
 	if pg_file != null:
 		pg_file.close()
-	_check(pg_text.contains('config/version="17.0.0"'), 'project.godot preserves config/version="17.0.0"')
+	_check(pg_text.contains('config/version="17.1.0"'), 'project.godot preserves config/version="17.1.0"')
 	_check(not pg_text.contains("addons/godot_antigravity_mcp"), "project.godot omits untracked addons/godot_antigravity_mcp entries")
 	_check(pg_text.contains("boot_splash/stretch_mode=4"), "project.godot preserves boot_splash/stretch_mode=4")
 	_check(not pg_text.contains("boot_splash/fullsize"), "project.godot omits boot_splash/fullsize")
@@ -1476,8 +1474,8 @@ func _run_all() -> void:
 	var ep_text: String = ep_file.get_as_text() if ep_file != null else ""
 	if ep_file != null:
 		ep_file.close()
-	_check(ep_text.contains('version/name="17.0.0"'), 'export_presets.cfg has version/name="17.0.0"')
-	_check(ep_text.contains("version/code=170000"), "export_presets.cfg has version/code=170000")
+	_check(ep_text.contains('version/name="17.1.0"'), 'export_presets.cfg has version/name="17.1.0"')
+	_check(ep_text.contains("version/code=170100"), "export_presets.cfg has version/code=170100")
 	_check(ep_text.contains('exclude_filter="addons/*'), 'export_presets.cfg exclude_filter includes "addons/*"')
 	_check(ep_text.contains('include_filter="*.json"'), 'export_presets.cfg has include_filter="*.json"')
 
@@ -1772,7 +1770,8 @@ func _verify_v1533_polish(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 		var tier: int = int(sd.get("tier", 0))
 		var ts: Dictionary = ColiseumArena.get_crowd_tier_spec(tier)
 		var dx_n: float = (px - ColiseumArena.OVAL_CX) / 460.0
-		var expect_y: float = float(ts["cy"]) - (dx_n * dx_n) * 12.0
+		var curve_k: float = lerpf(-10.0, 14.0, float(tier) / 5.0)
+		var expect_y: float = float(ts["cy"]) + (dx_n * dx_n) * curve_k
 		if absf(py - expect_y) > 2.5:
 			bad_tier += 1
 		if ColiseumArena.is_point_behind_fg_column(px, py):
@@ -1846,8 +1845,8 @@ func _verify_v1540_expansion(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 		var sz_a: Array = pg_sizes[pi] as Array
 		var pt: Texture2D = atlas.get_v154_fighter_page_tex(pi)
 		_check(pt != null and int(sz_a[0]) <= 2048 and int(sz_a[1]) <= 2048, "v15.4.0 fighter page %d valid <= 2048x2048" % pi, "%dx%d" % [int(sz_a[0]), int(sz_a[1])])
-	var bp_tex: Texture2D = atlas.get_v154_banners_tex()
-	_check(bp_tex != null and bp_tex.get_width() <= 2048 and bp_tex.get_height() <= 2048, "v15.4.0 v154_banners_props atlas valid <= 2048x2048")
+	var bp_tex: Texture2D = atlas.get_v170_coliseum_props_tex()
+	_check(bp_tex != null and bp_tex.get_width() <= 2048 and bp_tex.get_height() <= 2048, "v17.1.0 v170_coliseum_props atlas valid <= 2048x2048")
 	for ci in range(6):
 		_check(atlas.get_v154_crest_tex(ci) != null, "v15.4.0 heraldic crest %d loads non-null" % ci)
 
@@ -2229,7 +2228,9 @@ func _verify_v1570(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 		var cy: float = float(sp["crystal_y_offset"])
 		var head_top: float = rh + float(sp["hover_y"])
 		var gap: float = cy - head_top
-		if rh < min_h - 0.1 or rh > max_h + 0.1:
+		var rw_f: float = float(sp.get("rendered_w", 0.0))
+		var is_wide_swarm: bool = (str(sp["tier_id"]) == "swarm" and rw_f <= 41.0 and rh >= 12.0)
+		if (rh < min_h - 0.1 or rh > max_h + 0.1) and not is_wide_swarm:
 			bad_h += 1
 		if gap < 4.0:
 			bad_cry += 1
@@ -2341,9 +2342,8 @@ func _verify_v1580(sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 		UITheme.get_display_font_bold() != null
 		and UITheme.get_ui_font() != null
 		and UITheme.get_ui_font_bold() != null
-		and UITheme.get_combat_font() != null
-		and PixelTheme.get_lore_font() != null,
-		"v15.8.0 all theme fonts load non-null (Cinzel/UI/Alagard/Lore)"
+		and UITheme.get_combat_font() != null,
+		"v17.1.0 all active theme fonts load non-null (Cinzel/UI/Alagard)"
 	)
 
 	# 2. Fast Boot, Title Screen & DiploDrawer live population
@@ -3589,8 +3589,8 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	)
 
 	# 5. Unified Coliseum Stage, Camera Limits, Intense Combat & Movie Cinema
-	var v160_bg_tex: Texture2D = atlas.get_v160_arena_backdrop_tex()
-	_check(v160_bg_tex != null and v160_bg_tex.get_width() > 0, "v16.0.0 v160_arena_backdrop.png loads via AssetAtlas")
+	var v170_bg_tex: Texture2D = atlas.get_v170_coliseum_stage_tex()
+	_check(v170_bg_tex != null and v170_bg_tex.get_width() > 0, "v17.1.0 v170_coliseum_stage.png loads via AssetAtlas")
 	_check(ColiseumArena.SUDDEN_DEATH_TIME >= 45.0, "v16.0.0 ColiseumArena.SUDDEN_DEATH_TIME >= 45.0", "got %.1f" % ColiseumArena.SUDDEN_DEATH_TIME)
 	_check(int(AudioSystem.SFX_COOLDOWN_MS.get("crowd_cheer", 0)) >= 9000, "v16.0.0 routine crowd_cheer cooldown >= 9000ms")
 
@@ -4019,11 +4019,10 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	_check(ui_t_v161 != null and missing_slices.is_empty(), "v16.1.0 UITheme loads v161_cinematic_ui atlas & all key slices", "missing=%s" % str(missing_slices))
 
 	var atl161 := AssetAtlas.new()
-	var bowl_t: Texture2D = atl161.get_v161_arena_bowl_tex()
-	var par_t: Texture2D = atl161.get_v161_arena_parapet_tex()
-	var fl_t: Texture2D = atl161.get_v161_arena_floor_tex()
-	var ban_t: Texture2D = atl161.get_v161_arena_banners_tex()
-	_check(bowl_t != null and par_t != null and fl_t != null and ban_t != null, "v16.1.0 AssetAtlas loads all 4 pixel-art Coliseum stage layers")
+	var st170: Texture2D = atl161.get_v170_coliseum_stage_tex()
+	var pr170: Texture2D = atl161.get_v170_coliseum_props_tex()
+	var cr170: Texture2D = atl161.get_v170_coliseum_crowd_tex()
+	_check(st170 != null and pr170 != null and cr170 != null, "v17.1.0 AssetAtlas loads v170 Coliseum stage/props/crowd atlases")
 
 	var ar161 := (load("res://src/world/ColiseumArena.tscn") as PackedScene).instantiate() as ColiseumArena
 	root.add_child(ar161)
@@ -4070,8 +4069,8 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	var sr_im: Image = v16_sim.atlas.get_biome_tex_image("v162_snow_rock")
 	_check(sr_im != null and not sr_im.is_empty(), "v16.2.0 AssetAtlas loads seamless v162_snow_rock biome swatch")
 	var lazy_at := AssetAtlas.new()
-	var lazy_crowd: Texture2D = lazy_at.get_v1531_crowd_tex()
-	_check(lazy_crowd != null and not lazy_at.get_v1531_crowd_meta().is_empty(), "v16.2.0 AssetAtlas lazy-loads crowd atlas without bake_all()")
+	var lazy_crowd: Texture2D = lazy_at.get_v170_coliseum_crowd_tex()
+	_check(lazy_crowd != null and not lazy_at.get_v170_coliseum_crowd_meta().is_empty(), "v17.1.0 AssetAtlas lazy-loads v170 crowd atlas without bake_all()")
 	var ban_tex: Texture2D = lazy_at.get_banner_tex(1, Color(0.75, 0.25, 0.22))
 	_check(ban_tex != null and ban_tex.get_width() == 24 and ban_tex.get_height() == 28, "v16.2.0 AssetAtlas renders 24x28 pleated gonfalon banner")
 	_check(v16_sim.atlas.get_archetype_icon("shadow_lurker") == ic_dagger, "v16.2.0 shadow_lurker uses dagger icon instead of scissors")
@@ -4181,11 +4180,11 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 	ar_rw15.setup_match(m_rw15, at163, "relic_trophy")
 	ar_rw15.skip_walkout()
 	# Verify v16.5.0 Coliseum banner bay placement & pier-cap iron brazier bowl fix!
-	var br_stands: Array = ar_rw15.get("_brazier_stands") as Array
+	var br_sprites: Array = ar_rw15.get("_brazier_sprites") as Array
 	var bad_braz: int = 0
-	for br_d_v in (ar_rw15.get("_brazier_sprites") as Array):
+	for br_d_v in br_sprites:
 		var fsp_b: Sprite2D = (br_d_v as Dictionary)["sprite"] as Sprite2D
-		if fsp_b == null or not fsp_b.visible or fsp_b.position.y < 135.0 or fsp_b.position.y > 165.0:
+		if fsp_b == null or not fsp_b.visible or fsp_b.position.y < 145.0 or fsp_b.position.y > 165.0:
 			bad_braz += 1
 	var bad_ban: int = 0
 	for ba_v in (ar_rw15.get("_banner_sprites_a") as Array):
@@ -4196,7 +4195,7 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 		var b_sp_b: Sprite2D = (bb_v as Dictionary)["base"] as Sprite2D
 		if b_sp_b.position.y < 145.0 or b_sp_b.position.y > 170.0:
 			bad_ban += 1
-	_check(br_stands.size() == 6 and bad_braz == 0 and bad_ban == 0, "v17.0.0 6 curvature banners sit on parapet bays & 6 braziers sit on pier caps", "bad_braz=%d bad_ban=%d" % [bad_braz, bad_ban])
+	_check(br_sprites.size() == 6 and bad_braz == 0 and bad_ban == 0, "v17.1.0 6 curvature banners sit on parapet bays & 6 braziers sit on pier caps", "bad_braz=%d bad_ban=%d" % [bad_braz, bad_ban])
 	ar_rw15.call("_spawn_fighter_signature_vfx", 0, 1)
 	ar_rw15.call("_spawn_fighter_signature_vfx", 3, 2)
 	ar_rw15.call("_spawn_projectile", 220.0, 250.0, 180.0, 0.0, 0, 1, 18.0, "rw_phantom_skull_projectile", false)
@@ -4401,7 +4400,9 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 		var frh: float = float(fsp.get("rendered_h", 0.0))
 		var fmin: float = float(fsp.get("min_h", 0.0))
 		var fmax: float = float(fsp.get("max_h", 100.0))
-		if (not is_finite(fsc)) or fsc <= 0.0 or frh < fmin - 0.5 or frh > fmax + 0.5:
+		var frw: float = float(fsp.get("rendered_w", 0.0))
+		var is_wide_sw: bool = (str(fsp.get("tier_id", "")) == "swarm" and frw <= 41.0 and frh >= 12.0)
+		if (not is_finite(fsc)) or fsc <= 0.0 or ((frh < fmin - 0.5 or frh > fmax + 0.5) and not is_wide_sw):
 			ts_bad_f += 1
 		var foh: Dictionary = fsp.get("overhang_px", {}) as Dictionary
 		if float(foh.get("l", -1.0)) < 0.0 or float(foh.get("r", -1.0)) < 0.0 or float(foh.get("t", -1.0)) < 0.0 or float(foh.get("b", -1.0)) < 0.0:
@@ -4584,6 +4585,121 @@ func _verify_v1600(_sim_w: RealmWorldSim, atlas: AssetAtlas) -> void:
 		and GameProportions.ARENA_STAGE_RECT.size == Vector2(1024.0, 576.0),
 		"v17.0.0 oversized 1024x576 Coliseum stage/props/crowd atlases load cleanly"
 	)
+
+	# --- v17.1.0 Audit, Camera, Minimap, World & Lazy-Load Assertions ---
+	var wsm_tscn_f: FileAccess = FileAccess.open("res://src/world/WorldSimMain.tscn", FileAccess.READ)
+	var wsm_tscn_txt: String = wsm_tscn_f.get_as_text() if wsm_tscn_f != null else ""
+	if wsm_tscn_f != null:
+		wsm_tscn_f.close()
+	_check(not wsm_tscn_txt.contains("limit_right = 6144") and wsm_tscn_txt.contains('text = "v17.1.0"'), "v17.1.0 WorldSimMain.tscn Camera2D limits unlocked & version bumped")
+
+	# Lazy Coliseum atlas loading (bake_all() must NOT eagerly load ~9 MB arena sheets)
+	var boot_at := AssetAtlas.new()
+	boot_at.bake_all()
+	_check(not boot_at.is_coliseum_loaded(), "v17.1.0 AssetAtlas.bake_all() skips eager Coliseum atlas load")
+	boot_at.ensure_coliseum_loaded()
+	_check(boot_at.is_coliseum_loaded() and boot_at.get_v1531_vfx_tex() != null, "v17.1.0 AssetAtlas.ensure_coliseum_loaded() binds Coliseum atlases on demand")
+
+	# Grand world eastern edge reachability & screen_to_world round-trip / void rejection
+	var grand_sim := RealmWorldSim.new()
+	grand_sim.atlas = boot_at
+	grand_sim.new_world(99171, "grand")
+	var grand_rend: Node2D = (load("res://src/world/WorldObserverRenderer.gd") as GDScript).new() as Node2D
+	var grand_cam := Camera2D.new()
+	root.add_child(grand_cam)
+	root.add_child(grand_rend)
+	grand_rend.camera = grand_cam
+	grand_rend.attach_sim(grand_sim, false)
+	var grand_east_dp: Vector2 = grand_rend.sim_to_diorama(Vector2(grand_sim.world.world_w_px - 64.0, grand_sim.world.world_h_px * 0.5), false)
+	grand_cam.position = grand_east_dp
+	grand_cam.zoom = Vector2(0.8, 0.8)
+	grand_cam.make_current()
+	grand_cam.reset_smoothing()
+	grand_rend.clamp_camera()
+	_check(grand_cam.position.x > 6144.0, "v17.1.0 Grand world east edge reachable past x=6144", "cam_x=%.1f" % grand_cam.position.x)
+	var rt_sim_in := Vector2(grand_sim.world.world_w_px * 0.45, grand_sim.world.world_h_px * 0.45)
+	grand_cam.position = grand_rend.sim_to_diorama(rt_sim_in, true)
+	grand_cam.force_update_scroll()
+	await process_frame
+	var vp_mid: Vector2 = grand_rend.get_viewport_rect().size * 0.5
+	var rt_sim_out: Vector2 = grand_rend.screen_to_world_unclamped(vp_mid)
+	var void_out: Vector2 = grand_rend.screen_to_world_unclamped(Vector2(-5000.0, -5000.0))
+	_check(rt_sim_in.distance_to(rt_sim_out) < 8.0 and (void_out.x < 0.0 or void_out.y < 0.0), "v17.1.0 screen_to_world_unclamped round-trips & rejects void", "dist=%.1f void=%s" % [rt_sim_in.distance_to(rt_sim_out), str(void_out)])
+	# AutoDirector diorama conversion check
+	var dir171 := AutoDirector.new()
+	dir171.enabled = true
+	dir171.set("_pick_timer", 99.0)
+	dir171.target_pos = Vector2(grand_sim.world.world_w_px * 0.72, grand_sim.world.world_h_px * 0.35)
+	var goal_dio_exp: Vector2 = grand_rend.sim_to_diorama(dir171.target_pos, true)
+	grand_cam.position = goal_dio_exp + Vector2(60.0, 40.0)
+	var pre_d: float = grand_cam.position.distance_to(goal_dio_exp)
+	dir171.update(0.25, grand_sim, grand_cam, grand_rend.get_min_zoom(), grand_rend)
+	_check(grand_cam.position.distance_to(goal_dio_exp) < pre_d, "v17.1.0 AutoDirector converges toward diorama-projected goal")
+	# v170 ship textures loaded on attach_sim (width > 40)
+	var sh_map: Dictionary = grand_rend.get("_ship_hull_tex") as Dictionary
+	var sh_m: Texture2D = sh_map.get("merchant", null) as Texture2D
+	_check(sh_m != null and sh_m.get_width() > 40, "v17.1.0 painted v170 ship textures baked on attach_sim", "w=%d" % (sh_m.get_width() if sh_m != null else 0))
+	# Ocean-only navigation excludes Biome.RIVER
+	var bad_river_nav: int = 0
+	for r_y in range(grand_sim.world.map_h):
+		for r_x in range(grand_sim.world.map_w):
+			if grand_sim.world.get_biome(r_x, r_y) == RealmWorldGen.Biome.RIVER and grand_sim.world.is_navigable_ocean(r_x, r_y):
+				bad_river_nav += 1
+	_check(bad_river_nav == 0, "v17.1.0 is_navigable_ocean excludes all river tiles", "bad=%d" % bad_river_nav)
+	root.remove_child(grand_rend)
+	grand_rend.free()
+	root.remove_child(grand_cam)
+	grand_cam.free()
+	grand_sim.release_world_memory()
+
+	# True-size overrides: v9_volcano_vent is prop_med & slime width capped
+	var vent_spec: Dictionary = GameProportions.get_world_sprite_spec("trees/v9_volcano_vent.png")
+	_check(str(vent_spec.get("class", "")) == "prop_med" and float(vent_spec.get("rendered_h", 999.0)) <= 40.0, "v17.1.0 v9_volcano_vent overridden to prop_med", str(vent_spec))
+	var slime_spec: Dictionary = GameProportions.get_fighter_render_spec("slime")
+	_check(float(slime_spec.get("rendered_w", 999.0)) <= 41.0 and float(slime_spec.get("rendered_w", 0.0)) >= 20.0, "v17.1.0 slime rendered width aspect-capped cleanly", "w=%.1f h=%.1f" % [float(slime_spec.get("rendered_w", 0.0)), float(slime_spec.get("rendered_h", 0.0))])
+
+	# Upright vertical bridge rotation & Blood Feud live-roster rematch check
+	var wor_f: FileAccess = FileAccess.open("res://src/world/WorldObserverRenderer.gd", FileAccess.READ)
+	var wor_txt: String = wor_f.get_as_text() if wor_f != null else ""
+	if wor_f != null:
+		wor_f.close()
+	_check(wor_txt.contains("(-ISO_Y).angle()"), "v17.1.0 vertical bridges rotate upright via (-ISO_Y).angle()")
+	var cm_f: FileAccess = FileAccess.open("res://src/ui/ColiseumModal.gd", FileAccess.READ)
+	var cm_txt: String = cm_f.get_as_text() if cm_f != null else ""
+	if cm_f != null:
+		cm_f.close()
+	_check(cm_txt.contains('stake_id_r != "blood_feud"'), "v17.1.0 Blood Feud rematch rebuilds from live empire roster")
+
+	# Coliseum screen_to_arena_world() under camera pan/zoom
+	var ar171 := (load("res://src/world/ColiseumArena.tscn") as PackedScene).instantiate() as ColiseumArena
+	root.add_child(ar171)
+	ar171.setup_match({"fighter_a": {"name": "A", "fighter_id": "hero_knight_1", "max_hp": 300, "dmg": 18, "kingdom_id": 0, "color": Color.GOLD}, "fighter_b": {"name": "B", "fighter_id": "evil_wizard_2", "max_hp": 300, "dmg": 18, "kingdom_id": 1, "color": Color.SKY_BLUE}}, boot_at, "relic_trophy")
+	var ac171: Camera2D = ar171.get_node_or_null("ArenaCamera") as Camera2D
+	if ac171 != null:
+		ac171.position = Vector2(260.0, 220.0)
+		ac171.zoom = Vector2(1.25, 1.25)
+		ac171.offset = Vector2.ZERO
+	var aw_c: Vector2 = ar171.screen_to_arena_world(ar171.get_viewport_rect().size * 0.5)
+	_check(aw_c.distance_to(Vector2(260.0, 220.0)) < 1.5, "v17.1.0 Coliseum screen_to_arena_world tracks camera pan/zoom", "got=%s" % str(aw_c))
+	ar171.cleanup_arena()
+	root.remove_child(ar171)
+	ar171.free()
+
+	# Synthetic 4v4 squad names & fighter_ids unique across slots
+	var m_syn := ColiseumSystem.build_team_match(null, "4v4", 0, 1, "relic_trophy")
+	var syn_nms: Dictionary = {}
+	var syn_dup: int = 0
+	for s_key: String in ["team_a", "team_b"]:
+		var sq_fids: Dictionary = {}
+		for td_v in (m_syn.get(s_key, []) as Array):
+			var td: Dictionary = td_v as Dictionary
+			var nm_s: String = str(td.get("name", ""))
+			var fid_s: String = str(td.get("fighter_id", ""))
+			if syn_nms.has(nm_s) or sq_fids.has(fid_s):
+				syn_dup += 1
+			syn_nms[nm_s] = true
+			sq_fids[fid_s] = true
+	_check(syn_dup == 0, "v17.1.0 synthetic 4v4 squads have unique names and varied fighter_ids", "dups=%d" % syn_dup)
 
 	v16_sim.release_world_memory()
 	await process_frame

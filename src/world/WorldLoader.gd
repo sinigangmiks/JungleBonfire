@@ -124,7 +124,7 @@ func _release_old_world() -> void:
 		_minimap.invalidate()
 
 
-func _finalize_attach(msg: String, was_load: bool, preserve_camera: bool = false) -> void:
+func _finalize_attach(msg: String, was_load: bool, preserve_camera: bool = false, saved_cam: Dictionary = {}) -> void:
 	_trace("loader:attach_sim")
 	progress.emit(0.90, "Preparing view...")
 	var tree: SceneTree = get_tree()
@@ -134,6 +134,18 @@ func _finalize_attach(msg: String, was_load: bool, preserve_camera: bool = false
 		_sim.is_generating = false
 	if _renderer != null and is_instance_valid(_renderer) and _sim != null:
 		_renderer.attach_sim(_sim, preserve_camera)
+		if preserve_camera and _camera != null and is_instance_valid(_camera) and not saved_cam.is_empty():
+			if saved_cam.has("pos"):
+				var cp_vec: Vector2 = saved_cam["pos"] as Vector2
+				if not bool(saved_cam.get("cam_iso", false)) and _renderer.has_method("sim_to_diorama"):
+					cp_vec = _renderer.call("sim_to_diorama", cp_vec, false) as Vector2
+				_camera.position = cp_vec
+			if saved_cam.has("zoom"):
+				var cz_apply: float = float(saved_cam["zoom"])
+				if is_finite(cz_apply) and cz_apply > 0.05:
+					_camera.zoom = Vector2(cz_apply, cz_apply)
+			if _renderer.has_method("clamp_camera"):
+				_renderer.call("clamp_camera")
 		if _renderer.has_method("preupload_center_chunks"):
 			var passes: int = 0
 			while passes < 12:
@@ -248,22 +260,21 @@ func _exec_load_slot(slot_id: String, fallback_to_new: bool) -> void:
 	var res: Dictionary = await SaveManager.load_realm_slot_async(slot_id, _sim, on_prog)
 	if bool(res.get("ok", false)):
 		var has_saved_cam: bool = false
+		var saved_cam: Dictionary = {}
 		var data_var: Variant = res.get("data", {})
 		if data_var is Dictionary:
 			var ldata: Dictionary = data_var as Dictionary
-			if ldata.has("cam_pos") and _camera != null and is_instance_valid(_camera):
+			if ldata.has("cam_pos"):
 				var cp_var: Variant = ldata["cam_pos"]
 				if cp_var is Vector2 and is_finite((cp_var as Vector2).x) and is_finite((cp_var as Vector2).y):
-					var cp_vec: Vector2 = cp_var as Vector2
-					if not bool(ldata.get("cam_iso", false)) and _renderer != null and _renderer.has_method("sim_to_diorama"):
-						cp_vec = _renderer.call("sim_to_diorama", cp_vec, false) as Vector2
-					_camera.position = cp_vec
+					saved_cam["pos"] = cp_var as Vector2
+					saved_cam["cam_iso"] = bool(ldata.get("cam_iso", false))
 					has_saved_cam = true
 				var cz: float = float(ldata.get("cam_zoom", 0.72))
 				if is_finite(cz) and cz > 0.05:
-					_camera.zoom = Vector2(cz, cz)
+					saved_cam["zoom"] = cz
 		_sim.is_generating = false
-		await _finalize_attach(str(res.get("msg", "Realm restored!")), true, has_saved_cam)
+		await _finalize_attach(str(res.get("msg", "Realm restored!")), true, has_saved_cam, saved_cam)
 		return
 
 	var err_msg: String = str(res.get("msg", "Save unreadable"))

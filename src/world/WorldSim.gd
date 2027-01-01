@@ -128,15 +128,6 @@ const CENTER_BUILDING_BY_RACE := {
 	Race.ORCS: "v170_orc_warhall.png",
 }
 
-const LEGACY_BUILDING_FALLBACK_BY_RACE := {
-	Race.HUMANS: "mayors_residence.png",
-	Race.SYLVAN: "adventurers_guild.png",
-	Race.ASHVEIL: "observatory.png",
-	Race.IRONKIN: "clock_tower_building.png",
-	Race.BLIGHT: "temple_building.png",
-	Race.ORCS: "guard_house.png",
-}
-
 const BIOME_BUILDING_OVERRIDES := {
 	RealmWorldGen.Biome.TUNDRA: ["v170_bio_tundra_lodge.png", "v170_bio_tundra_hall.png", "v170_bio_tundra_tower.png"],
 	RealmWorldGen.Biome.SNOW_PEAK: ["v170_bio_tundra_lodge.png", "v170_bio_tundra_hall.png", "v170_bio_tundra_tower.png"],
@@ -915,16 +906,44 @@ func _init_birds() -> void:
 		})
 
 
+func _is_tile_clear_of_features(tx: int, ty: int, min_volc: float, min_wonder: float, min_bridge: float) -> bool:
+	if world == null:
+		return true
+	if min_volc > 0.0 and not _is_safe_from_volcanoes(tx, ty, min_volc):
+		return false
+	var p := Vector2(float(tx), float(ty))
+	if min_wonder > 0.0:
+		var mw2: float = min_wonder * min_wonder
+		for lm: Dictionary in world.landmarks:
+			var is_big_lm: bool = bool(lm.get("is_wonder", false)) or not str(lm.get("anim_key", "")).is_empty()
+			if not is_big_lm:
+				continue
+			var lt: Vector2i = lm.get("tile", Vector2i(-999, -999)) as Vector2i
+			if p.distance_squared_to(Vector2(lt)) < mw2:
+				return false
+	if min_bridge > 0.0:
+		var mb2: float = min_bridge * min_bridge
+		for br: Dictionary in world.bridges:
+			var bt: Vector2i = br.get("tile", Vector2i(-999, -999)) as Vector2i
+			if p.distance_squared_to(Vector2(bt)) < mb2:
+				return false
+	return true
+
+
 func _spawn_farm_cluster(kid: int, cid: int, center: Vector2i) -> void:
 	# Proportionate 10x8 tilled farm plot (768x768 @ 8px) offset cleanly from city center + 2-3 farm animals!
 	var fx: int = center.x + (12 if rng.randf() < 0.5 else -12)
 	var fy: int = center.y + 10
+	if not _is_tile_clear_of_features(fx, fy, 11.0, 9.0, 4.0):
+		fx = center.x + (center.x - fx)
+		if not _is_tile_clear_of_features(fx, fy, 11.0, 9.0, 4.0):
+			fy = center.y - 10
 	var tile_cnt: int = 0
 	for dy in range(-4, 4):
 		for dx in range(-4, 6):
 			var tx: int = fx + dx
 			var ty: int = fy + dy
-			if _is_passable_land(tx, ty):
+			if _is_passable_land(tx, ty) and _is_tile_clear_of_buildings(tx, ty, 3.0) and _is_tile_clear_of_features(tx, ty, 8.0, 6.0, 2.0):
 				world.set_tile_road(tx, ty, 6)
 				tile_cnt += 1
 	if tile_cnt > 0:
@@ -959,7 +978,7 @@ func _find_kingdom_spawn(race: int) -> Vector2i:
 		var y: int = rng.randi_range(margin, world.map_h - margin - 1)
 		if not world.is_land(x, y):
 			continue
-		if not _is_safe_from_volcanoes(x, y, 12.0):
+		if not _is_tile_clear_of_features(x, y, 14.0, 12.0, 4.0):
 			continue
 		var b: int = world.get_biome(x, y)
 		if attempt < 420:
@@ -1240,7 +1259,11 @@ func _place_city_building(c: Dictionary, tile: Vector2i, is_center: bool, distri
 	var pool: Array = BUILDING_POOL_BY_ARCH.get(resolved_arch, BUILDING_POOL_BY_RACE.get(race, BUILDING_POOL_BY_RACE[Race.HUMANS]))
 	var sprite_name: String = str(pool[posmod(tile.x * 37 + tile.y * 19 + int(c["id"]) * 11, pool.size())])
 	var used_biome_override: bool = false
-	if is_center:
+	var tex_ref: Texture2D = null
+	if district_cat == "dock":
+		sprite_name = "coastal_dock"
+		tex_ref = atlas.get_ocean_tex("coastal_dock")
+	elif is_center:
 		sprite_name = str(CENTER_BUILDING_BY_ARCH.get(resolved_arch, CENTER_BUILDING_BY_RACE.get(race, "v170_hum_keep.png")))
 	else:
 		var bm: int = world.get_biome(tile.x, tile.y)
@@ -1251,7 +1274,8 @@ func _place_city_building(c: Dictionary, tile: Vector2i, is_center: bool, distri
 				used_biome_override = true
 		elif district_cat == "residential" and rng.randf() < 0.08:
 			sprite_name = "v170_rural_barn_well.png"
-	var tex_ref: Texture2D = atlas.get_building_tex(sprite_name)
+	if tex_ref == null:
+		tex_ref = atlas.get_building_tex(sprite_name)
 	if tex_ref == null and used_biome_override:
 		var race_pick: String = str(pool[rng.randi() % pool.size()])
 		var race_tex: Texture2D = atlas.get_building_tex(race_pick)
@@ -1259,7 +1283,7 @@ func _place_city_building(c: Dictionary, tile: Vector2i, is_center: bool, distri
 			sprite_name = race_pick
 			tex_ref = race_tex
 	if tex_ref == null:
-		var fallback_name: String = str(LEGACY_BUILDING_FALLBACK_BY_RACE.get(race, "mayors_residence.png"))
+		var fallback_name: String = str(CENTER_BUILDING_BY_RACE.get(race, "v170_hum_keep.png"))
 		var fb_tex: Texture2D = atlas.get_building_tex(fallback_name)
 		if fb_tex != null:
 			sprite_name = fallback_name
@@ -1340,12 +1364,30 @@ func _pick_district_building_site(c: Dictionary, race: int) -> Dictionary:
 			continue
 		if not _is_tile_clear_of_buildings(tx, ty, min_sp):
 			continue
+		if not _is_tile_clear_of_features(tx, ty, 12.0, 9.0, 3.0):
+			continue
 		var idx: int = ty * world.map_w + tx
 		if world.road_grid[idx] > 0:
 			continue
-		# Ring 3 coastal check: prefer shore-adjacent spot for Port cities
-		if d_cat == "workshop" and str(c.get("spec", "")) == "Port" and world.get_shore_mask(tx, ty) > 0:
-			return {"tile": Vector2i(tx, ty), "cat": "workshop"}
+		# Ring 3 coastal check: place a dedicated coastal_dock (max 1 per city!) facing an ocean region
+		if d_cat == "workshop" and world.get_shore_mask(tx, ty) > 0:
+			var has_dock: bool = false
+			for bd: Dictionary in buildings:
+				if int(bd["city_id"]) == cid and str(bd.get("district", "")) == "dock":
+					has_dock = true
+					break
+			if not has_dock:
+				var ocean_adj: bool = false
+				for off_d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+					var wx_d: int = tx + off_d.x
+					var wy_d: int = ty + off_d.y
+					if world.is_navigable_ocean(wx_d, wy_d):
+						var wr_d: int = world.get_water_region(wx_d, wy_d)
+						if wr_d >= 0 and world.get_water_region_size(wr_d) >= MIN_OCEAN_REGION_SIZE:
+							ocean_adj = true
+							break
+				if ocean_adj:
+					return {"tile": Vector2i(tx, ty), "cat": "dock"}
 		return {"tile": Vector2i(tx, ty), "cat": d_cat}
 	var _unused_race: int = race
 	return {}
@@ -2826,7 +2868,7 @@ func _find_new_city_site(origin: Vector2i, pending: Array[Dictionary]) -> Vector
 		var y: int = clampi(int(round(float(origin.y) + sin(ang) * d)), margin, world.map_h - margin - 1)
 		if not world.is_land(x, y):
 			continue
-		if not _is_safe_from_volcanoes(x, y, 12.0):
+		if not _is_tile_clear_of_features(x, y, 14.0, 12.0, 4.0):
 			continue
 		var clear: bool = true
 		for ec: Dictionary in cities:
@@ -3086,15 +3128,20 @@ func _pave_road_line(a: Vector2i, b: Vector2i, road_kind: int = 5, bridge_style:
 	if smooth_pts.size() < 2 or smooth_pts[0].distance_squared_to(smooth_pts[smooth_pts.size() - 1]) < 16.0:
 		return false
 
-	# Commit road_grid underneath for walkability & river bridges
+	# Commit road_grid underneath for walkability & river bridges (skip painting ribbon over unbridged rivers!)
+	var unbridged_river: bool = false
 	for pt_t2: Vector2i in path_tiles:
 		if not world.in_bounds(pt_t2.x, pt_t2.y):
 			continue
 		if world.is_water(pt_t2.x, pt_t2.y):
 			if world.get_biome(pt_t2.x, pt_t2.y) == RealmWorldGen.Biome.RIVER:
-				world.try_build_bridge(pt_t2.x, pt_t2.y, bridge_style)
+				if world.bridge_walk[pt_t2.y * sz + pt_t2.x] == 0:
+					if not world.try_build_bridge(pt_t2.x, pt_t2.y, bridge_style):
+						unbridged_river = true
 		elif _is_passable_land(pt_t2.x, pt_t2.y) and world.road_grid[pt_t2.y * sz + pt_t2.x] == 0:
 			world.set_tile_road(pt_t2.x, pt_t2.y, road_kind)
+	if unbridged_river:
+		return false
 
 	road_paths.append({
 		"points": smooth_pts,
@@ -3455,14 +3502,20 @@ func _try_spawn_caravan() -> void:
 		if world.is_water(st_t.x, st_t.y):
 			water_hits += 1
 	var mid_t: Vector2i = world.world_to_tile((pa + pb) * 0.5)
-	var is_boat: bool = (water_hits >= 4) or (water_hits >= 3 and world.is_water(mid_t.x, mid_t.y))
+	var is_boat: bool = (water_hits >= 4) or (water_hits >= 3 and world.is_navigable_ocean(mid_t.x, mid_t.y))
 	var spawn_pos: Vector2 = pa
+	var dest_pos: Vector2 = pb
 	if is_boat:
-		var found_w: Vector2 = _find_nearest_water_pos(pa, 12)
-		if found_w.x < 0.0:
+		var cw_a: Dictionary = _find_coastal_city_water(ca, -1)
+		if cw_a.is_empty():
 			is_boat = false
 		else:
-			spawn_pos = found_w
+			var cw_b: Dictionary = _find_coastal_city_water(cb, int(cw_a["water_region"]))
+			if cw_b.is_empty():
+				is_boat = false
+			else:
+				spawn_pos = cw_a["pos"] as Vector2
+				dest_pos = cw_b["pos"] as Vector2
 	var k: Dictionary = get_kingdom(ka)
 	var cid_cv: int = _next_caravan_id
 	_next_caravan_id += 1
@@ -3471,13 +3524,13 @@ func _try_spawn_caravan() -> void:
 		"age": 0.0,
 		"pos": spawn_pos,
 		"prev_pos": spawn_pos,
-		"dest": pb,
+		"dest": dest_pos,
 		"dest_kid": kb,
 		"kid": ka,
 		"kind": "boat" if is_boat else "cart",
 		"color": k["color"] as Color if not k.is_empty() else Color.GOLD,
 		"speed": 46.0 if is_boat else 32.0,
-		"facing": (pb - spawn_pos).normalized(),
+		"facing": (dest_pos - spawn_pos).normalized(),
 	})
 
 
@@ -3590,7 +3643,7 @@ func _find_coastal_city_water(city: Dictionary, required_region: int = -1) -> Di
 					continue
 				var tx: int = ct.x + dx
 				var ty: int = ct.y + dy
-				if not world.in_bounds(tx, ty) or not world.is_water(tx, ty):
+				if not world.in_bounds(tx, ty) or not world.is_navigable_ocean(tx, ty):
 					continue
 				var wr: int = world.get_water_region(tx, ty)
 				if wr < 0:
@@ -3795,13 +3848,13 @@ func _step_ship_move_water_only(pos: Vector2, desired_dir: Vector2, spd: float, 
 			clampf(pos.y + cand_d.y * step_d, 8.0, float(world.world_h_px) - 8.0)
 		)
 		var ct: Vector2i = world.world_to_tile(cand_p)
-		if not world.is_water(ct.x, ct.y):
+		if not world.is_navigable_ocean(ct.x, ct.y):
 			continue
 		var mid_t: Vector2i = world.world_to_tile((pos + cand_p) * 0.5)
-		if not world.is_water(mid_t.x, mid_t.y):
+		if not world.is_navigable_ocean(mid_t.x, mid_t.y):
 			continue
 		if ct.x != cur_t.x and ct.y != cur_t.y:
-			if not (world.is_water(cur_t.x, ct.y) and world.is_water(ct.x, cur_t.y)):
+			if not (world.is_navigable_ocean(cur_t.x, ct.y) and world.is_navigable_ocean(ct.x, cur_t.y)):
 				continue
 		return {"pos": cand_p, "dir": cand_d, "moved": true}
 	return {"pos": pos, "dir": dir, "moved": false}
@@ -4111,8 +4164,14 @@ func _tick_caravans(dt: float) -> void:
 			var dir: Vector2 = diff.normalized()
 			var cur_ct: Vector2i = world.world_to_tile(pos)
 			var is_boat: bool = (str(cv.get("kind", "cart")) == "boat")
-			var on_road_cv: bool = (not is_boat) and _is_tile_road_or_bridge(cur_ct.x, cur_ct.y)
-			var spd: float = float(cv.get("speed", 46.0 if is_boat else 32.0)) * (1.35 if on_road_cv else 1.0)
+			if is_boat:
+				var spd_b: float = float(cv.get("speed", 46.0))
+				var mv_b: Dictionary = _step_ship_move_water_only(pos, dir, spd_b, dt)
+				cv["pos"] = mv_b["pos"] as Vector2
+				cv["facing"] = mv_b["dir"] as Vector2
+				continue
+			var on_road_cv: bool = _is_tile_road_or_bridge(cur_ct.x, cur_ct.y)
+			var spd: float = float(cv.get("speed", 32.0)) * (1.35 if on_road_cv else 1.0)
 			var steer_dir: Vector2 = dir
 			if (not is_boat) and diff.length() > 48.0:
 				steer_dir = _bias_caravan_toward_road(pos, dir)
@@ -4184,7 +4243,7 @@ func _tick_ghosts(dt: float) -> void:
 	for i in range(ghosts.size() - 1, -1, -1):
 		var g: Dictionary = ghosts[i]
 		g["age"] = float(g["age"]) + dt
-		g["pos"] = (g["pos"] as Vector2) + Vector2(0.0, -16.0 * dt)
+		g["alt"] = float(g.get("alt", 0.0)) + 16.0 * dt
 		if float(g["age"]) >= float(g["ttl"]):
 			ghosts.remove_at(i)
 
@@ -4369,7 +4428,7 @@ func _rebuild_tree_accents() -> void:
 		# Prefer grove anchors that already have natural tree props nearby
 		if world.prop_grid[idx] == 0 and arng.randf() < 0.65:
 			continue
-		if world.road_grid[idx] > 0 or not _is_tile_clear_of_buildings(tx, ty, 6.0):
+		if world.road_grid[idx] > 0 or not _is_tile_clear_of_buildings(tx, ty, 6.0) or not _is_tile_clear_of_features(tx, ty, 13.0, 9.0, 4.0):
 			continue
 		var is_autumn: bool = (bm == RealmWorldGen.Biome.SAVANNA or bm == RealmWorldGen.Biome.HIGHLAND or (bm == RealmWorldGen.Biome.GRASSLAND and (att % 3 == 0)))
 		var cluster_cnt: int = arng.randi_range(2, 4)
@@ -4381,8 +4440,9 @@ func _rebuild_tree_accents() -> void:
 			if not world.in_bounds(cx_t, cy_t) or not world.is_land(cx_t, cy_t):
 				continue
 			var cidx: int = cy_t * mw + cx_t
-			if world.road_grid[cidx] > 0 or not _is_tile_clear_of_buildings(cx_t, cy_t, 6.0):
+			if world.road_grid[cidx] > 0 or not _is_tile_clear_of_buildings(cx_t, cy_t, 6.0) or not _is_tile_clear_of_features(cx_t, cy_t, 13.0, 9.0, 4.0):
 				continue
+			world.prop_grid[cidx] = 0
 			var tkey: String = V15_MACRO_AUTUMN_TREE_KEY if is_autumn else V15_MACRO_TREE_KEYS[(att + ci) % V15_MACRO_TREE_KEYS.size()]
 			tree_accents.append({
 				"pos": world.tile_to_world(cx_t, cy_t),
@@ -4949,7 +5009,7 @@ func _find_clear_city_tile_near(origin: Vector2i, max_r: int, min_city_dist: flo
 				var ty: int = origin.y + dy
 				if not world.in_bounds(tx, ty) or not world.is_land(tx, ty):
 					continue
-				if not _is_safe_from_volcanoes(tx, ty, 12.0):
+				if not _is_tile_clear_of_features(tx, ty, 14.0, 11.0, 4.0):
 					continue
 				var clear: bool = true
 				for ec: Dictionary in cities:
@@ -8200,11 +8260,8 @@ func load_save_async(d: Dictionary, progress: Callable = Callable()) -> bool:
 			if b_tex == null:
 				var b_kid: int = int(bd.get("kingdom_id", -1))
 				var b_race: int = int(kingdom_race_map.get(b_kid, Race.HUMANS))
-				var fb_sp: String = str(CENTER_BUILDING_BY_RACE.get(b_race, "v9_hum_keep.png"))
+				var fb_sp: String = str(CENTER_BUILDING_BY_RACE.get(b_race, "v170_hum_keep.png"))
 				b_tex = atlas.get_building_tex(fb_sp)
-				if b_tex == null:
-					fb_sp = str(LEGACY_BUILDING_FALLBACK_BY_RACE.get(b_race, "mayors_residence.png"))
-					b_tex = atlas.get_building_tex(fb_sp)
 				if b_tex != null:
 					bd["sprite"] = fb_sp
 			bd["tex_ref"] = b_tex
@@ -8715,11 +8772,8 @@ func load_save_data(d: Dictionary) -> bool:
 			if b_tex == null:
 				var b_kid: int = int(bd.get("kingdom_id", -1))
 				var b_race: int = int(kingdom_race_map.get(b_kid, Race.HUMANS))
-				var fb_sp: String = str(CENTER_BUILDING_BY_RACE.get(b_race, "v9_hum_keep.png"))
+				var fb_sp: String = str(CENTER_BUILDING_BY_RACE.get(b_race, "v170_hum_keep.png"))
 				b_tex = atlas.get_building_tex(fb_sp)
-				if b_tex == null:
-					fb_sp = str(LEGACY_BUILDING_FALLBACK_BY_RACE.get(b_race, "mayors_residence.png"))
-					b_tex = atlas.get_building_tex(fb_sp)
 				if b_tex != null:
 					bd["sprite"] = fb_sp
 			bd["tex_ref"] = b_tex

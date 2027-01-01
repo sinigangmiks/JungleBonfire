@@ -10,7 +10,9 @@ Runs sequentially from the jungle-bonfire project root:
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -18,7 +20,20 @@ from pathlib import Path
 from typing import List, Tuple
 
 ROOT = Path(__file__).resolve().parent.parent
-GODOT_BIN = Path(r"C:\Users\Neian\Downloads\Godot_v4.8-stable_win64.exe\Godot_v4.8-stable_win64_console.exe")
+_LOCAL_GODOT_FALLBACK = Path(r"C:\Users\Neian\Downloads\Godot_v4.8-stable_win64.exe\Godot_v4.8-stable_win64_console.exe")
+
+
+def _resolve_godot_bin() -> Path:
+    env_bin = os.environ.get("GODOT_BIN", "").strip()
+    if env_bin:
+        return Path(env_bin)
+    which_bin = shutil.which("godot") or shutil.which("godot4")
+    if which_bin:
+        return Path(which_bin)
+    return _LOCAL_GODOT_FALLBACK
+
+
+GODOT_BIN = _resolve_godot_bin()
 ERR_PATTERN = re.compile(r"SCRIPT ERROR:|Parse Error:|Failed to load script|custom_samplers|SHADER ERROR|Shader compilation failed")
 WARN_PATTERN = re.compile(r"WARNING:|leaked|ObjectDB instances|resources still in use")
 

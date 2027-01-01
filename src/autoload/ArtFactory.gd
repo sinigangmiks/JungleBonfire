@@ -7,19 +7,8 @@ extends Node
 ## Never call Image.new() or ImageTexture.create_from_image() inside _process() or _draw().
 
 const SHEET_CELL_SIZE: int = 32
-const PATH_SHEET_NPCS: String = "res://assets/sheets/rpg_npcs.png"
-const PATH_SHEET_ANIMALS: String = "res://assets/sheets/animals.png"
-const PATH_SHEET_MUTANTS: String = "res://assets/sheets/mutants.png"
-const PATH_SHEET_FOREST_DECO: String = "res://assets/sheets/forest_deco.png"
-const PATH_SHEET_CAVE_DECO: String = "res://assets/sheets/cave_deco.png"
-const DIR_BUILDINGS: String = "res://assets/buildings/"
 const DIR_TREES: String = "res://assets/trees/"
 const DIR_ROCKS: String = "res://assets/rocks/"
-const DIR_ANIMALS: String = "res://assets/animals/"
-const PATH_RUIN_STONE: String = "res://assets/tiles/ruin_stone_sheet.png"
-const PATH_SLATE_STONE: String = "res://assets/tiles/slate_road_sheet.png"
-const PATH_BRIDGE_H: String = "res://assets/bridges/bridge_h.png"
-const PATH_BRIDGE_V: String = "res://assets/bridges/bridge_v.png"
 
 const OUTLINE_DARK := Color(0.06, 0.05, 0.08, 1.0)
 const OUTLINE_MUTATED := Color(0.07, 0.14, 0.06, 1.0)
@@ -217,19 +206,16 @@ func _lazy_load_enemy(species_id: String) -> void:
 	_lazy_enemy_attempted[species_id] = true
 	match species_id:
 		"boar":
-			_register_enemy_anim("boar", DIR_ANIMALS + "boar_run.png", 5, 9.0, 2, 3)
 			if not enemy_textures.has("boar"):
 				enemy_textures["boar"] = _to_tex(_bake_boar(false))
 		"jaguar":
-			_register_enemy_anim("jaguar", DIR_ANIMALS + "fox_run.png", 6, 11.0, 3, 2)
 			if not enemy_textures.has("jaguar"):
 				enemy_textures["jaguar"] = _to_tex(_bake_jaguar())
 		"swarm":
-			_register_enemy_anim("swarm", DIR_ANIMALS + "grouse_flight.png", 6, 12.0, 2, 3)
 			if not enemy_textures.has("swarm"):
 				enemy_textures["swarm"] = _to_tex(_bake_swarm())
 		"deer":
-			_register_enemy_anim("deer", DIR_ANIMALS + "deer_run.png", 6, 8.0, 2, 3)
+			pass
 		"viper":
 			enemy_textures["viper"] = _to_tex(_bake_viper())
 		"spore_boar":
@@ -320,8 +306,8 @@ func _load_deco_props() -> void:
 	deco_clearing.clear()
 	deco_ruin.clear()
 
-	var forest_img: Image = _load_image_rgba8(PATH_SHEET_FOREST_DECO)
-	var cave_img: Image = _load_image_rgba8(PATH_SHEET_CAVE_DECO)
+	var forest_img: Image = null
+	var cave_img: Image = null
 
 	var overgrowth_cells: Array[Vector2i] = [
 		Vector2i(4, 0), Vector2i(7, 0), Vector2i(3, 3), Vector2i(3, 4),
@@ -359,32 +345,32 @@ func _load_trees_and_rocks() -> void:
 	canopy_tree_textures.clear()
 	ruin_rock_textures.clear()
 
-	var iron_files: Array[String] = ["moss_tree1.png", "jungle_tree1.png", "fruit_tree1.png"]
+	var iron_files: Array[String] = ["willow1.png", "luminous_tree1.png", "white_tree1.png"]
 	for fn: String in iron_files:
 		var t: Texture2D = _load_texture(DIR_TREES + fn)
 		if t != null:
 			ironwood_tree_textures.append(t)
 
-	var palm_files: Array[String] = ["palm_tree1.png", "palm_tree3.png", "palm_tree2.png"]
+	var palm_files: Array[String] = ["curved_tree1.png", "swirling_tree1.png", "light_tree1.png"]
 	for fn: String in palm_files:
 		var t: Texture2D = _load_texture(DIR_TREES + fn)
 		if t != null:
 			palm_tree_textures.append(t)
 
-	var canopy_files: Array[String] = ["moss_tree2.png", "moss_tree3.png", "jungle_tree2.png"]
+	var canopy_files: Array[String] = ["alien_tree1.png", "mega_tree.png", "willow2.png"]
 	for fn: String in canopy_files:
 		var t: Texture2D = _load_texture(DIR_TREES + fn)
 		if t != null:
 			canopy_tree_textures.append(t)
 
-	var rock_files: Array[String] = ["rock1_big.png", "rock1_med.png", "rock2_big.png", "rock2_med.png", "rock1_sm.png", "rock2_sm.png"]
+	var rock_files: Array[String] = ["rock2_big.png", "rock2_med.png"]
 	for fn: String in rock_files:
 		var t: Texture2D = _load_texture(DIR_ROCKS + fn)
 		if t != null:
 			ruin_rock_textures.append(t)
 
-	bridge_h_image = _load_image_rgba8(PATH_BRIDGE_H)
-	bridge_v_image = _load_image_rgba8(PATH_BRIDGE_V)
+	bridge_h_image = null
+	bridge_v_image = null
 
 
 func get_bridge_image(horizontal: bool) -> Image:
@@ -684,7 +670,7 @@ func _bake_single_tile(tt: int, v: int, ts: int) -> Image:
 				_px(img, ts - 5, py + 3, Color(0.22, 0.20, 0.20))
 
 		GameConstants.TileType.RUIN:
-			var ruin_src_path: String = PATH_RUIN_STONE if v == 0 else PATH_SLATE_STONE
+			var ruin_src_path: String = ""
 			var ruin_sheet_img: Image = _load_image_rgba8(ruin_src_path)
 			if ruin_sheet_img != null and ruin_sheet_img.get_width() >= 136 and ruin_sheet_img.get_height() >= 56:
 				var crop_x: int = 24 if v == 0 else 104
@@ -727,61 +713,18 @@ func _bake_buildings() -> void:
 	building_textures[GameConstants.BuildingType.WALL] = _to_tex(_bake_wall())
 	building_textures[GameConstants.BuildingType.SPIKE_TRAP] = _to_tex(_bake_spike_trap())
 
-	# Load 80x80 handcrafted Pixel-Deck building PNGs with procedural fallbacks.
+	# Legacy standalone PNG building path disabled (world uses v170_civ_buildings atlas).
 	_large_building_types.clear()
 	building_variants.clear()
 	building_level_textures.clear()
-
-	_register_building_assets(GameConstants.BuildingType.TIMBER_CAMP, ["timber_camp.png", "hunters_cabin.png"], _bake_timber_camp())
-	_register_building_assets(GameConstants.BuildingType.WATCHTOWER, ["watchtower.png", "watchtower_ruin.png"], _bake_watchtower())
-	_register_building_assets(GameConstants.BuildingType.QUARANTINE_BED, ["quarantine_bed.png", "herbalist_hut.png"], _bake_quarantine())
-	_register_building_assets(GameConstants.BuildingType.HUT, ["hut.png", "hut_farm.png"], _bake_hut())
-	_register_building_assets(GameConstants.BuildingType.WORKSHOP, ["workshop.png", "workshop_forge.png"], _bake_workshop())
-	_register_building_assets(GameConstants.BuildingType.KITCHEN, ["kitchen.png", "kitchen_tavern.png"], _bake_kitchen())
-	_register_building_assets(GameConstants.BuildingType.STILL, ["still.png", "wizard_hut.png"], _bake_still())
-	_register_building_assets(GameConstants.BuildingType.DOCK, ["dock.png"], _bake_dock())
-
-	# Visual building level evolution (Lv.2 / Lv.3 upgraded Pixel-Deck tiers)
-	_register_building_level_texture(GameConstants.BuildingType.HUT, 2, "hut_farm.png")
-	_register_building_level_texture(GameConstants.BuildingType.HUT, 3, "town_hall.png")
-	_register_building_level_texture(GameConstants.BuildingType.TIMBER_CAMP, 2, "hunters_cabin.png")
-	_register_building_level_texture(GameConstants.BuildingType.TIMBER_CAMP, 3, "storage_house.png")
-	_register_building_level_texture(GameConstants.BuildingType.WORKSHOP, 2, "workshop_forge.png")
-	_register_building_level_texture(GameConstants.BuildingType.WORKSHOP, 3, "town_hall.png")
-	_register_building_level_texture(GameConstants.BuildingType.KITCHEN, 2, "kitchen_tavern.png")
-	_register_building_level_texture(GameConstants.BuildingType.KITCHEN, 3, "town_hall.png")
-	_register_building_level_texture(GameConstants.BuildingType.WATCHTOWER, 2, "watchtower.png")
-	_register_building_level_texture(GameConstants.BuildingType.WATCHTOWER, 3, "town_hall.png")
-	_register_building_level_texture(GameConstants.BuildingType.QUARANTINE_BED, 2, "herbalist_hut.png")
-	_register_building_level_texture(GameConstants.BuildingType.QUARANTINE_BED, 3, "town_hall.png")
-	_register_building_level_texture(GameConstants.BuildingType.STILL, 2, "wizard_hut.png")
-	_register_building_level_texture(GameConstants.BuildingType.STILL, 3, "storage_house.png")
-	_register_building_level_texture(GameConstants.BuildingType.DOCK, 2, "storage_house.png")
-	_register_building_level_texture(GameConstants.BuildingType.DOCK, 3, "town_hall.png")
-
-
-func _register_building_level_texture(btype: int, level: int, filename: String) -> void:
-	var tex: Texture2D = _load_texture(DIR_BUILDINGS + filename)
-	if tex == null:
-		return
-	var lvl_map: Dictionary = building_level_textures.get(btype, {})
-	lvl_map[level] = tex
-	building_level_textures[btype] = lvl_map
-
-
-func _register_building_assets(btype: int, filenames: Array[String], fallback_img: Image) -> void:
-	var loaded: Array[Texture2D] = []
-	for fname: String in filenames:
-		var tex: Texture2D = _load_texture(DIR_BUILDINGS + fname)
-		if tex != null:
-			loaded.append(tex)
-	if not loaded.is_empty():
-		building_textures[btype] = loaded[0]
-		building_variants[btype] = loaded
-		_large_building_types[btype] = true
-	else:
-		building_textures[btype] = _to_tex(fallback_img)
-		_large_building_types[btype] = false
+	building_textures[GameConstants.BuildingType.TIMBER_CAMP] = _to_tex(_bake_timber_camp())
+	building_textures[GameConstants.BuildingType.WATCHTOWER] = _to_tex(_bake_watchtower())
+	building_textures[GameConstants.BuildingType.QUARANTINE_BED] = _to_tex(_bake_quarantine())
+	building_textures[GameConstants.BuildingType.HUT] = _to_tex(_bake_hut())
+	building_textures[GameConstants.BuildingType.WORKSHOP] = _to_tex(_bake_workshop())
+	building_textures[GameConstants.BuildingType.KITCHEN] = _to_tex(_bake_kitchen())
+	building_textures[GameConstants.BuildingType.STILL] = _to_tex(_bake_still())
+	building_textures[GameConstants.BuildingType.DOCK] = _to_tex(_bake_dock())
 
 
 func _bake_campfire(lit: bool, alt: bool = false) -> Image:
@@ -975,7 +918,7 @@ func _bake_spike_trap() -> Image:
 
 func _bake_villagers() -> void:
 	villager_variants.clear()
-	var npc_sheet: Texture2D = _load_texture(PATH_SHEET_NPCS)
+	var npc_sheet: Texture2D = null
 
 	_register_villager_role(GameConstants.Role.GATHER, npc_sheet,
 		[Vector2i(0, 0), Vector2i(0, 1), Vector2i(7, 6), Vector2i(4, 4)],
@@ -1090,26 +1033,21 @@ func _register_enemy_anim(species_id: String, path: String, cols: int, fps: floa
 
 func _bake_enemies() -> void:
 	_enemy_anims.clear()
-	var animals_sheet: Texture2D = _load_texture(PATH_SHEET_ANIMALS)
-	var mutants_sheet: Texture2D = _load_texture(PATH_SHEET_MUTANTS)
+	var animals_sheet: Texture2D = null
+	var mutants_sheet: Texture2D = null
 
-	# Normal fauna: CraftPix 4-dir animated pixel sprites (verified exact facing rows!)
-	enemy_textures["boar"] = _make_atlas_cell(animals_sheet, Vector2i(1, 3)) if animals_sheet != null else _to_tex(_bake_boar(false))
-	enemy_textures["jaguar"] = _make_atlas_cell(animals_sheet, Vector2i(4, 6)) if animals_sheet != null else _to_tex(_bake_jaguar())
+	# Procedural fallbacks only (active world renders via AssetAtlas v10/v153 sheets)
+	enemy_textures["boar"] = _to_tex(_bake_boar(false))
+	enemy_textures["jaguar"] = _to_tex(_bake_jaguar())
 	enemy_textures["viper"] = _to_tex(_bake_viper())
-	enemy_textures["swarm"] = _make_atlas_cell(animals_sheet, Vector2i(7, 6)) if animals_sheet != null else _to_tex(_bake_swarm())
+	enemy_textures["swarm"] = _to_tex(_bake_swarm())
 
-	_register_enemy_anim("boar", DIR_ANIMALS + "boar_run.png", 5, 9.0, 2, 3)         # row 2=LEFT, row 3=RIGHT
-	_register_enemy_anim("jaguar", DIR_ANIMALS + "fox_run.png", 6, 11.0, 3, 2)        # row 2=RIGHT, row 3=LEFT
-	_register_enemy_anim("swarm", DIR_ANIMALS + "grouse_flight.png", 6, 12.0, 2, 3)   # row 2=LEFT, row 3=RIGHT
-	_register_enemy_anim("deer", DIR_ANIMALS + "deer_run.png", 6, 8.0, 2, 3)          # row 2=LEFT, row 3=RIGHT
-
-	# Mutated fauna & Apex Alpha boss (mutants.png 32x32 AtlasTextures)
-	enemy_textures["spore_boar"] = _make_atlas_cell(mutants_sheet, Vector2i(6, 7)) if mutants_sheet != null else _to_tex(_bake_boar(true))
-	enemy_textures["stalker_jaguar"] = _make_atlas_cell(mutants_sheet, Vector2i(1, 4)) if mutants_sheet != null else _to_tex(_bake_stalker_jaguar())
-	enemy_textures["acid_spitter"] = _make_atlas_cell(mutants_sheet, Vector2i(3, 5)) if mutants_sheet != null else _to_tex(_bake_acid_spitter())
-	enemy_textures["armored_ape"] = _make_atlas_cell(mutants_sheet, Vector2i(3, 7)) if mutants_sheet != null else _to_tex(_bake_armored_ape())
-	enemy_textures["apex_alpha"] = _make_atlas_cell(mutants_sheet, Vector2i(7, 7)) if mutants_sheet != null else _to_tex(_bake_apex_alpha())
+	# Mutated fauna & Apex Alpha boss procedural fallbacks
+	enemy_textures["spore_boar"] = _to_tex(_bake_boar(true))
+	enemy_textures["stalker_jaguar"] = _to_tex(_bake_stalker_jaguar())
+	enemy_textures["acid_spitter"] = _to_tex(_bake_acid_spitter())
+	enemy_textures["armored_ape"] = _to_tex(_bake_armored_ape())
+	enemy_textures["apex_alpha"] = _to_tex(_bake_apex_alpha())
 
 
 func _bake_boar(mutated: bool) -> Image:

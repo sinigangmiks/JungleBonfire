@@ -704,6 +704,8 @@ func _ready() -> void:
 		_bounce_btn(_dir_btn)
 		_play_sfx("click", -11.0)
 		var m: int = director.cycle_mode()
+		if m >= 0 and _renderer != null and _renderer.has_method("cancel_camera_follow"):
+			_renderer.cancel_camera_follow()
 		_update_director_btn_ui(m)
 		var toast_msg: String = "Director: OFF"
 		if m == AutoDirector.Mode.DRIFT:
@@ -1943,23 +1945,6 @@ func _apply_v13_styling() -> void:
 	_armed_lbl.add_theme_color_override("font_color", UITheme.COL_GOLD_TEXT)
 	_armed_lbl.add_theme_font_override("font", body_semi)
 	_fps_chip.add_theme_stylebox_override("panel", UITheme.make_compact_panel(8.0, 3.0))
-
-	# Ornate gilded brass minimap bezel overlay (zero input blocking!)
-	if _minimap != null and _minimap.get_node_or_null("MinimapGildedBezel") == null:
-		var bezel_tex: Texture2D = PixelTheme.get_v14_tex("bezel_minimap.png")
-		if bezel_tex != null:
-			var mframe := TextureRect.new()
-			mframe.name = "MinimapGildedBezel"
-			mframe.texture = bezel_tex
-			mframe.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-			mframe.offset_left = -5.0
-			mframe.offset_top = -5.0
-			mframe.offset_right = 5.0
-			mframe.offset_bottom = 5.0
-			mframe.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			mframe.stretch_mode = TextureRect.STRETCH_SCALE
-			mframe.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			_minimap.add_child(mframe)
 
 	var empty_sb := StyleBoxEmpty.new()
 	_era_toggle_btn.add_theme_stylebox_override("normal", empty_sb)
@@ -3345,7 +3330,7 @@ func _jump_to_hotspot() -> void:
 	var hs: Dictionary = sim.get_best_hotspot()
 	if hs.is_empty():
 		return
-	var wp: Vector2 = hs.get("pos", WORLD_CENTER) as Vector2
+	var wp: Vector2 = hs.get("pos", _world_center()) as Vector2
 	var zm: float = maxf(float(hs.get("zoom", 1.35)), _renderer.get_min_zoom())
 	var cid: int = int(hs.get("city_id", -1))
 	var aid: int = int(hs.get("agent_id", -1))
@@ -3391,7 +3376,7 @@ func _on_creed_changed(kingdom_id: int, creed_id: String) -> void:
 func _on_relic_event(kind: String, relic: Dictionary) -> void:
 	_diplo_dirty = true
 	if director.enabled and kind == "dropped":
-		var rp: Vector2 = relic.get("pos", WORLD_CENTER) as Vector2
+		var rp: Vector2 = relic.get("pos", _world_center()) as Vector2
 		director.notify_event(rp, str(relic.get("name", "Relic")), 1.66, 138.0, "relic_drop")
 
 
@@ -3431,6 +3416,8 @@ func _setup_coliseum_modal() -> void:
 func _open_coliseum() -> void:
 	if _coliseum_transitioning:
 		return
+	if sim != null and sim.atlas != null and sim.atlas.has_method("ensure_coliseum_loaded"):
+		sim.atlas.ensure_coliseum_loaded()
 	if _coliseum_modal == null:
 		_setup_coliseum_modal()
 	if _coliseum_modal == null or _coliseum_modal.is_open():
@@ -3451,6 +3438,8 @@ func _open_coliseum() -> void:
 func _open_coliseum_for(kid: int, agent_id: int = -1) -> void:
 	if _coliseum_transitioning:
 		return
+	if sim != null and sim.atlas != null and sim.atlas.has_method("ensure_coliseum_loaded"):
+		sim.atlas.ensure_coliseum_loaded()
 	if _coliseum_modal == null:
 		_setup_coliseum_modal()
 	if _coliseum_modal == null or _coliseum_modal.is_open():
@@ -3526,6 +3515,8 @@ func _on_coliseum_closed(_last_results: Array) -> void:
 		_renderer.resume_from_coliseum()
 		if _renderer.has_method("set_title_mode"):
 			_renderer.set_title_mode(_title_overlay.visible)
+	if director.enabled:
+		director.yield_to_user(6.0)
 	_set_hud_chrome_visible(not _title_overlay.visible)
 	if _fps_chip != null:
 		_fps_chip.visible = _show_perf_overlay
@@ -3655,7 +3646,7 @@ func _screen_to_world(sp: Vector2) -> Vector2:
 		return _renderer.call("screen_to_world", sp) as Vector2
 	if _camera == null:
 		return sp
-	return _camera.position + (sp - get_viewport().get_visible_rect().size * 0.5) / maxf(_camera.zoom.x, 0.001)
+	return _camera.get_screen_center_position() + (sp - get_viewport().get_visible_rect().size * 0.5) / maxf(_camera.zoom.x, 0.001)
 
 
 func is_hud_blocking_world(screen_pos: Vector2) -> bool:
@@ -3703,7 +3694,10 @@ func _update_hover_cue(delta: float) -> void:
 	if _is_screen_pos_over_hud(_hover_screen_pos) or sim.world == null:
 		_hover_chip.visible = false
 		return
-	var wp: Vector2 = _screen_to_world(_hover_screen_pos)
+	var wp: Vector2 = _renderer.screen_to_world_unclamped(_hover_screen_pos) if (_renderer != null and _renderer.has_method("screen_to_world_unclamped")) else _screen_to_world(_hover_screen_pos)
+	if sim.world != null and (wp.x < 0.0 or wp.y < 0.0 or wp.x > float(sim.world.world_w_px) or wp.y > float(sim.world.world_h_px)):
+		_hover_chip.visible = false
+		return
 	var cue: Dictionary = sim.get_hover_cue(wp)
 	if cue.is_empty():
 		_hover_chip.visible = false
@@ -4361,7 +4355,7 @@ func _on_inspector_quick_slot(slot: int) -> void:
 		return
 	var k_pids: Array[String] = ["golden_age", "spawn_champion", "spark_war", "meteor_shower"]
 	var pid: String = k_pids[clampi(slot, 0, 3)]
-	var target_p: Vector2 = sim.capital_pos_map.get(_inspected_kingdom_id, WORLD_CENTER) as Vector2
+	var target_p: Vector2 = sim.capital_pos_map.get(_inspected_kingdom_id, _world_center()) as Vector2
 	var res: Dictionary = sim.cast_power(pid, target_p)
 	if bool(res.get("ok", false)):
 		_diplo_dirty = true
@@ -4395,7 +4389,7 @@ func _open_updates() -> void:
 func _process(delta: float) -> void:
 	if _is_busy() or _coliseum_open:
 		return
-	if _armed_pill.visible:
+	if _armed_pill != null and _armed_pill.visible:
 		_armed_pill.modulate.a = 0.92 + 0.08 * sin(_diplo_elapsed * 1.8)
 	if _charging_power_slot >= 0 and _charging_power_slot < _power_btn_pool.size():
 		_power_hold_sec = minf(_power_hold_sec + delta, POWER_HOLD_MAX_SEC)
@@ -4466,7 +4460,7 @@ func _process(delta: float) -> void:
 	elif not _has_loaded_world:
 		return
 	elif director.enabled:
-		director.update(delta, sim, _camera, _renderer.get_min_zoom())
+		director.update(delta, sim, _camera, _renderer.get_min_zoom(), _renderer)
 		_renderer.clamp_camera()
 
 	var clamped: float = minf(delta, MAX_FRAME_DELTA)
@@ -4499,7 +4493,7 @@ func _process(delta: float) -> void:
 			_minimap_last_cam = cur_cam
 			_minimap_last_zoom = cur_z
 			_minimap_pan_dirty = true
-	if _minimap_pan_dirty and _minimap_calm_t >= MINIMAP_PAN_INTERVAL:
+	if (_minimap_pan_dirty and _minimap_calm_t >= MINIMAP_PAN_INTERVAL) or _minimap_calm_t >= MINIMAP_CALM_INTERVAL:
 		_minimap.refresh(_minimap_calm_t)
 		_minimap_calm_t = 0.0
 		_minimap_pan_dirty = false
@@ -4725,7 +4719,7 @@ func _build_chronicle_pool() -> void:
 		btn.pressed.connect(func() -> void:
 			if slot_idx >= _chronicle_pool.size():
 				return
-			var wp_raw: Variant = _chronicle_pool[slot_idx].get("pos", WORLD_CENTER)
+			var wp_raw: Variant = _chronicle_pool[slot_idx].get("pos", _world_center())
 			var wp_c: Vector2 = _sanitize_chronicle_pos(wp_raw)
 			if director.enabled:
 				director.yield_to_user(8.0)
@@ -4783,7 +4777,7 @@ func _ensure_chronicle_search_slot(idx: int) -> Dictionary:
 		_wire_scroll_safe_btn(btn, _chronicle_scroll, func() -> void:
 			if slot_i < 0 or slot_i >= _chronicle_search_pool.size():
 				return
-			var wp_raw: Variant = _chronicle_search_pool[slot_i].get("pos", WORLD_CENTER)
+			var wp_raw: Variant = _chronicle_search_pool[slot_i].get("pos", _world_center())
 			var wp_s: Vector2 = _sanitize_chronicle_pos(wp_raw)
 			if director.enabled:
 				director.yield_to_user(8.0)
@@ -4873,7 +4867,7 @@ func _refresh_chronicle_search() -> void:
 		var btn: Button = slot["btn"] as Button
 		btn.text = str(entry.get("text", ""))
 		btn.add_theme_color_override("font_hover_color", accent.lightened(0.25))
-		slot["pos"] = _sanitize_chronicle_pos(entry.get("pos", WORLD_CENTER))
+		slot["pos"] = _sanitize_chronicle_pos(entry.get("pos", _world_center()))
 		(slot["card"] as Control).visible = true
 	for i in range(shown_count, _chronicle_search_pool.size()):
 		(_chronicle_search_pool[i]["card"] as Control).visible = false
@@ -4883,7 +4877,7 @@ func _on_chronicle_added(entry: Dictionary) -> void:
 	_diplo_dirty = true
 	var acc_raw: Variant = entry.get("color", PixelTheme.COL_GOLD)
 	var accent: Color = (acc_raw as Color) if (acc_raw is Color) else PixelTheme.COL_GOLD
-	var wp: Vector2 = _sanitize_chronicle_pos(entry.get("pos", WORLD_CENTER))
+	var wp: Vector2 = _sanitize_chronicle_pos(entry.get("pos", _world_center()))
 	var icon_key: String = str(entry.get("icon", "chronicle"))
 	var msg: String = str(entry.get("text", ""))
 	var msg_lc: String = msg.to_lower()
@@ -4953,7 +4947,7 @@ func _on_chronicle_added(entry: Dictionary) -> void:
 		var btn: Button = slot["btn"] as Button
 		btn.text = str(ed.get("text", ""))
 		btn.add_theme_color_override("font_hover_color", e_acc.lightened(0.25))
-		slot["pos"] = _sanitize_chronicle_pos(ed.get("pos", WORLD_CENTER))
+		slot["pos"] = _sanitize_chronicle_pos(ed.get("pos", _world_center()))
 		card.visible = true
 		var tgt_a: float = fade_levels[mini(ci, fade_levels.size() - 1)]
 		if _chronicle_card_tweens.has(ci):
@@ -4977,7 +4971,21 @@ func _on_world_tapped(wp: Vector2, tile: Vector2i) -> void:
 		return
 
 	var tap_r: float = clampf(24.0 / maxf(_camera.zoom.x, 0.85), 14.0, 28.0)
-	var hit_agent: Dictionary = sim.find_agent_near(wp, tap_r)
+	var hit_agent: Dictionary = {}
+	if _renderer != null and _renderer.has_method("sim_to_diorama"):
+		var tap_dp: Vector2 = _renderer.sim_to_diorama(wp, true)
+		var best_ad2: float = tap_r * tap_r
+		for ag_c: Dictionary in sim.agents:
+			if float(ag_c.get("hp", 0.0)) <= 0.0:
+				continue
+			var ap_raw: Vector2 = ag_c.get("_vis_pos", ag_c.get("pos", Vector2.ZERO)) as Vector2
+			var ap_dp: Vector2 = _renderer.sim_to_diorama(ap_raw, true) + Vector2(0.0, -10.0)
+			var d2_a: float = tap_dp.distance_squared_to(ap_dp)
+			if d2_a < best_ad2:
+				best_ad2 = d2_a
+				hit_agent = ag_c
+	else:
+		hit_agent = sim.find_agent_near(wp, tap_r)
 	if not hit_agent.is_empty() and (_camera.zoom.x >= 0.78 or bool(hit_agent.get("is_hero", false)) or int(hit_agent.get("kills", 0)) >= 3):
 		_inspected_agent_id = int(hit_agent["id"])
 		_inspected_city_id = -1
@@ -5001,11 +5009,23 @@ func _on_world_tapped(wp: Vector2, tile: Vector2i) -> void:
 	var kid: int = sim.world.owner_grid[tile_idx] if tile_idx >= 0 and tile_idx < sim.world.owner_grid.size() else -1
 	var near_city: Dictionary = {}
 	var best_d: float = 10.0
-	for c: Dictionary in sim.cities:
-		var d: float = Vector2(c["tile"]).distance_to(Vector2(tile))
-		if d < best_d:
-			best_d = d
-			near_city = c
+	if _renderer != null and _renderer.has_method("sim_to_diorama"):
+		var tap_cdp: Vector2 = _renderer.sim_to_diorama(wp, true)
+		var best_cd: float = 54.0
+		for c: Dictionary in sim.cities:
+			var ct_c: Vector2i = c["tile"]
+			var cwp_c: Vector2 = sim.world.tile_to_world(ct_c.x, ct_c.y)
+			var cdp: Vector2 = _renderer.sim_to_diorama(cwp_c, true) + Vector2(0.0, -24.0 if bool(c.get("is_capital", false)) else -14.0)
+			var cd: float = tap_cdp.distance_to(cdp)
+			if cd < best_cd:
+				best_cd = cd
+				near_city = c
+	else:
+		for c: Dictionary in sim.cities:
+			var d: float = Vector2(c["tile"]).distance_to(Vector2(tile))
+			if d < best_d:
+				best_d = d
+				near_city = c
 	if kid < 0 and near_city.is_empty():
 		_inspected_city_id = -1
 		_renderer.set_selected_city(-1)

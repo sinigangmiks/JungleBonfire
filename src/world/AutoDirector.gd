@@ -16,7 +16,7 @@ const VEL_LEAD_SEC: float = 0.65
 
 var enabled: bool = false
 var mode: int = Mode.DIRECTOR
-var target_pos: Vector2 = Vector2(3072.0, 3072.0)
+var target_pos: Vector2 = Vector2(1536.0, 768.0)
 var target_zoom: float = 1.25
 var current_label: String = ""
 
@@ -200,7 +200,7 @@ func notify_event(pos: Vector2, label: String, zoom_val: float = 1.48, priority:
 		_pick_timer = 0.0
 
 
-func update(dt: float, sim: RealmWorldSim, camera: Camera2D, min_zoom: float = 0.25) -> void:
+func update(dt: float, sim: RealmWorldSim, camera: Camera2D, min_zoom: float = 0.25, renderer: Node2D = null) -> void:
 	if not enabled or not is_instance_valid(sim) or not is_instance_valid(camera) or sim.world == null:
 		return
 	if not is_finite(dt) or dt <= 0.0:
@@ -273,10 +273,12 @@ func update(dt: float, sim: RealmWorldSim, camera: Camera2D, min_zoom: float = 0
 	var eff_min: float = clampf(maxf(safe_min_z, 0.72), 0.25, 2.0)
 	var drift_amp: float = 34.0 if mode == Mode.DRIFT else 18.0
 	var drift := Vector2(cos(_orbit_t) * drift_amp, sin(_orbit_t * 0.73) * (drift_amp * 0.72))
-	var goal_p := Vector2(
+	var goal_sim := Vector2(
 		clampf(target_pos.x + drift.x, 80.0, w_max - 80.0),
 		clampf(target_pos.y + drift.y, 80.0, h_max - 80.0)
 	)
+	var has_iso: bool = is_instance_valid(renderer) and renderer.has_method("sim_to_diorama")
+	var goal_p: Vector2 = (renderer.call("sim_to_diorama", goal_sim, true) as Vector2) if has_iso else goal_sim
 	var breathe_z: float = sin(_orbit_t * 0.65) * (0.055 if mode == Mode.DRIFT else 0.04)
 	var goal_z: float = clampf(target_zoom + breathe_z, eff_min, 2.15)
 
@@ -288,6 +290,8 @@ func update(dt: float, sim: RealmWorldSim, camera: Camera2D, min_zoom: float = 0
 	camera.position = camera.position.lerp(goal_p, 1.0 - exp(-p_speed * safe_dt))
 	var nz: float = clampf(lerpf(cur_z, goal_z, 1.0 - exp(-(1.0 if mode == Mode.DRIFT else 1.6) * safe_dt)), eff_min, 2.2)
 	camera.zoom = Vector2(nz, nz)
+	if is_instance_valid(renderer) and renderer.has_method("clamp_camera"):
+		renderer.call("clamp_camera")
 
 
 func _was_recent(p: Vector2, rad: float = 220.0) -> bool:

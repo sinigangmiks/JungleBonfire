@@ -359,10 +359,10 @@ func _draw() -> void:
 			draw_circle(vp_m, 4.6 if _pulse_on else 3.6, Color(1.0, 0.34, 0.12, 0.36))
 			draw_circle(vp_m, 2.2 if _pulse_on else 1.8, Color(1.0, 0.50, 0.14, 1.0))
 
-		# Camera viewport footprint (tilted diamond quad in isometric mode!)
+		# Camera viewport footprint (tilted diamond quad in isometric mode, truly clipped to mr!)
 		if is_instance_valid(camera) and is_finite(camera.zoom.x) and is_finite(camera.zoom.y):
 			var vp_sz: Vector2 = get_viewport_rect().size
-			var vs := Vector2(vp_sz.x / maxf(camera.zoom.x, 0.1), vp_sz.y / maxf(camera.zoom.y, 0.1))
+			var vs := Vector2(vp_sz.x / maxf(camera.zoom.x, 0.05), vp_sz.y / maxf(camera.zoom.y, 0.05))
 			var cam_c: Vector2 = camera.get_screen_center_position()
 			if is_finite(cam_c.x) and is_finite(cam_c.y):
 				if is_instance_valid(renderer) and renderer.has_method("diorama_to_sim"):
@@ -377,12 +377,18 @@ func _draw() -> void:
 					qpts.resize(5)
 					for qi in range(4):
 						var sp_q: Vector2 = renderer.call("diorama_to_sim", corners_d[qi]) as Vector2
-						qpts[qi] = Vector2(
-							clampf(mr.position.x + sp_q.x * inv_w, mr.position.x, mr.end.x),
-							clampf(mr.position.y + sp_q.y * inv_h, mr.position.y, mr.end.y)
-						)
+						qpts[qi] = Vector2(mr.position.x + sp_q.x * inv_w, mr.position.y + sp_q.y * inv_h)
 					qpts[4] = qpts[0]
-					draw_polyline(qpts, Color(1.0, 0.96, 0.84, 0.94), 1.6, true)
+					var mr_poly := PackedVector2Array([
+						mr.position,
+						Vector2(mr.end.x, mr.position.y),
+						mr.end,
+						Vector2(mr.position.x, mr.end.y),
+					])
+					var clipped_segs: Array[PackedVector2Array] = Geometry2D.intersect_polyline_with_polygon(qpts, mr_poly)
+					for seg: PackedVector2Array in clipped_segs:
+						if seg.size() >= 2:
+							draw_polyline(seg, Color(1.0, 0.96, 0.84, 0.94), 1.6, true)
 				else:
 					var tl: Vector2 = cam_c - vs * 0.5
 					var r := Rect2(mr.position.x + tl.x * inv_w, mr.position.y + tl.y * inv_h, vs.x * inv_w, vs.y * inv_h)
@@ -390,13 +396,21 @@ func _draw() -> void:
 					if r.size.x > 1.0 and r.size.y > 1.0:
 						draw_rect(r, Color(1.0, 0.96, 0.84, 0.94), false, 1.6)
 
-	# Clean rounded-glass rim & subtle inner gold rule (no stretched square bezel!)
+	# Clean single rounded-glass rim & subtle inner gold rule
 	draw_rect(mr, PixelTheme.COL_BORDER_GLASS, false, 1.5)
 	draw_rect(mr.grow(-1.5), Color(0.84, 0.68, 0.34, 0.32), false, 1.0)
+	# Subtle North arrow indicator (top-left inside map rect) matching isometric NW-up orientation
+	var n_font: Font = UITheme.get_ui_font_bold() if UITheme != null else ThemeDB.fallback_font
+	if n_font != null:
+		var np := Vector2(mr.position.x + 5.0, mr.position.y + 12.0)
+		draw_string(n_font, np + Vector2(1.0, 1.0), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.05, 0.04, 0.03, 0.88))
+		draw_string(n_font, np, "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.88, 0.74, 0.44, 0.92))
 
 
 func _gui_input(event: InputEvent) -> void:
 	if _input_blocked or not is_visible_in_tree() or not is_instance_valid(sim) or sim.is_generating or sim.world == null:
+		return
+	if event.device == InputEvent.DEVICE_ID_EMULATION:
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton

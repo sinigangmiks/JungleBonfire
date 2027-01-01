@@ -463,8 +463,6 @@ var _banner_polys_a: Array[Polygon2D] = []
 var _banner_polys_b: Array[Polygon2D] = []
 var _banner_sprites_a: Array[Dictionary] = []
 var _banner_sprites_b: Array[Dictionary] = []
-var _brazier_stands: Array[Sprite2D] = []
-var _lantern_halos: Array[Dictionary] = []
 var _fallback_stage_nodes: Array[CanvasItem] = []
 var _fallback_pit_nodes: Array[CanvasItem] = []
 var _glow_tex: ImageTexture = null
@@ -481,7 +479,6 @@ var _stage_atlas_bound: bool = false
 var _crowd_redraw_acc: float = 0.0
 var _fast_forward: bool = false
 var _wide_aspect_zoom_bias: float = 0.0
-var _sun_halo: Polygon2D = null
 var _sd_ring: Line2D = null
 var _sd_ring_unit := PackedVector2Array()
 var _sd_ring_pts := PackedVector2Array()
@@ -501,8 +498,6 @@ var _v157_vfx_clips: Dictionary = {}
 var _v164_vfx_tex: Texture2D = null
 var _v164_vfx_clips: Dictionary = {}
 var _rw_vfx_clips: Dictionary = {}
-var _banners_tex: Texture2D = null
-var _banners_meta: Dictionary = {}
 var _banner_crests_a: Array[Sprite2D] = []
 var _banner_crests_b: Array[Sprite2D] = []
 var _v170_props_tex: Texture2D = null
@@ -996,16 +991,16 @@ func _build_amphitheater_backdrop() -> void:
 	_backdrop_layer.add_child(v170_stage)
 	_stage_sprites["v170_stage"] = v170_stage
 
-	# Left/right iron portcullis grilles inside the two side tunnel archways
+	# Left/right iron portcullis grilles fitted per measured opening in v170_coliseum_stage.png
 	_v170_portcullis.clear()
 	for pt_def in [
-		[Vector2(-90.0, 245.0), "left"],
-		[Vector2(728.0, 245.0), "right"],
+		[Vector2(-93.5, 267.0), Vector2(0.96, 0.88)],
+		[Vector2(731.0, 244.0), Vector2(0.64, 0.65)],
 	]:
 		var pc_sp := Sprite2D.new()
 		pc_sp.position = pt_def[0] as Vector2
 		pc_sp.offset = Vector2(0.0, -49.0)
-		pc_sp.scale = Vector2(0.95, 0.90)
+		pc_sp.scale = pt_def[1] as Vector2
 		pc_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		pc_sp.z_index = GameProportions.Z_PARAPET + 1
 		pc_sp.z_as_relative = false
@@ -1013,13 +1008,13 @@ func _build_amphitheater_backdrop() -> void:
 		_backdrop_layer.add_child(pc_sp)
 		_v170_portcullis.append(pc_sp)
 
-	# 2 animated wall torches flanking the inner tunnel pilasters
+	# 2 animated wall torches mounted squarely on inner gatehouse pilasters
 	_v170_wall_torches.clear()
-	for wt_pos: Vector2 in [Vector2(-24.0, 186.0), Vector2(664.0, 186.0)]:
+	for wt_pos: Vector2 in [Vector2(-45.0, 206.0), Vector2(684.0, 206.0)]:
 		var wt_sp := Sprite2D.new()
 		wt_sp.position = wt_pos
 		wt_sp.offset = Vector2(0.0, -34.0)
-		wt_sp.scale = Vector2(0.72, 0.72)
+		wt_sp.scale = Vector2(0.65, 0.65)
 		wt_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		wt_sp.z_index = GameProportions.Z_PARAPET + 2
 		wt_sp.z_as_relative = false
@@ -1027,13 +1022,13 @@ func _build_amphitheater_backdrop() -> void:
 		_backdrop_layer.add_child(wt_sp)
 		_v170_wall_torches.append(wt_sp)
 
-	# Side weapon rack & barrels strictly OUTSIDE the combat oval
+	# Side weapon rack & barrels tucked onto the flanking sand aprons outside combat oval
 	_v170_side_props.clear()
-	for sp_def in [[Vector2(-108.0, 326.0), false], [Vector2(748.0, 326.0), true]]:
+	for sp_def in [[Vector2(-92.0, 304.0), false], [Vector2(732.0, 304.0), true]]:
 		var rack_sp := Sprite2D.new()
 		rack_sp.position = sp_def[0] as Vector2
 		rack_sp.offset = Vector2(0.0, -38.0)
-		rack_sp.scale = Vector2(0.72, 0.72)
+		rack_sp.scale = Vector2(0.58, 0.58)
 		rack_sp.flip_h = bool(sp_def[1])
 		rack_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		rack_sp.z_index = GameProportions.Z_PARAPET + 2
@@ -1043,7 +1038,10 @@ func _build_amphitheater_backdrop() -> void:
 		_v170_side_props.append(rack_sp)
 
 	_fallback_stage_nodes.clear()
-	# Seamless warm sunset dusk sky gradient matching top row of v160_arena_backdrop.png up to y=-80
+	var add_mat := CanvasItemMaterial.new()
+	add_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+
+	# Fallback untextured sky/bowl (strictly hidden whenever v170 master stage is active)
 	var sky := Polygon2D.new()
 	sky.polygon = PackedVector2Array([Vector2(-120, -80), Vector2(760, -80), Vector2(760, 120), Vector2(-120, 120)])
 	sky.vertex_colors = PackedColorArray([
@@ -1053,74 +1051,13 @@ func _build_amphitheater_backdrop() -> void:
 	_backdrop_layer.add_child(sky)
 	_fallback_stage_nodes.append(sky)
 
-	# Lower colonnade dark shadow continuation so side curves below backdrop blend seamlessly into outer_bowl
 	var colonnade_fill := Polygon2D.new()
 	colonnade_fill.polygon = PackedVector2Array([Vector2(-120, 108), Vector2(760, 108), Vector2(760, 260), Vector2(-120, 260)])
 	colonnade_fill.color = Color(0.18, 0.12, 0.085)
 	_backdrop_layer.add_child(colonnade_fill)
 	_fallback_stage_nodes.append(colonnade_fill)
 
-	# Unified v16.0.0 Coliseum Backdrop (760x300): warm sunset clouds + misty mountains + upper open
-	# sandstone arches + lower curved lantern-lit colonnade positioned cleanly above the curved bowl!
-	var bg_sp := Sprite2D.new()
-	bg_sp.name = "V160ArenaBackdrop"
-	bg_sp.position = Vector2(OVAL_CX, 54.0)
-	bg_sp.scale = Vector2(1.0, 0.68)
-	bg_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	bg_sp.z_index = GameProportions.Z_SKY
-	bg_sp.z_as_relative = false
-	bg_sp.visible = false
-	_backdrop_layer.add_child(bg_sp)
-	_stage_sprites["v160_backdrop"] = bg_sp
-
-	# Pixel-art v16.1.0 Coliseum stage layers (replace flat untextured Polygon2D bowl/tiers/parapet!)
-	var bowl_sp := Sprite2D.new()
-	bowl_sp.name = "V161ArenaBowl"
-	bowl_sp.centered = false
-	bowl_sp.position = Vector2(-60.0, 88.0)
-	bowl_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	bowl_sp.z_index = GameProportions.Z_WALL
-	bowl_sp.z_as_relative = false
-	bowl_sp.visible = false
-	_backdrop_layer.add_child(bowl_sp)
-	_stage_sprites["v161_bowl"] = bowl_sp
-
-	var par_sp := Sprite2D.new()
-	par_sp.name = "V161ArenaParapet"
-	par_sp.centered = false
-	par_sp.position = Vector2(-60.0, 132.0)
-	par_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	par_sp.z_index = GameProportions.Z_PARAPET
-	par_sp.z_as_relative = false
-	par_sp.visible = false
-	_backdrop_layer.add_child(par_sp)
-	_stage_sprites["v161_parapet"] = par_sp
-
-	# Zero-overdraw warm additive colonnade lantern glow pools (6 glowing arches across upper wall!)
-	_lantern_halos.clear()
-	var add_mat := CanvasItemMaterial.new()
-	add_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
-	var l_xs: Array[float] = [66.0, 162.0, 260.0, 380.0, 478.0, 574.0]
-	for li in range(l_xs.size()):
-		var lsp := Sprite2D.new()
-		lsp.texture = _glow_tex
-		lsp.material = add_mat
-		lsp.position = Vector2(l_xs[li], 96.0 if (li == 1 or li == 4) else 98.0)
-		lsp.scale = Vector2(0.85, 0.52)
-		lsp.modulate = Color(1.0, 0.68, 0.24, 0.26)
-		lsp.z_index = GameProportions.Z_WALL + 2
-		lsp.z_as_relative = false
-		_backdrop_layer.add_child(lsp)
-		_lantern_halos.append({"sprite": lsp, "phase": float(li) * 1.15, "base_a": 0.26})
-
-	# Subtle stake-tinted sun glow behind upper amphitheater rim
-	_sun_halo = Polygon2D.new()
-	_sun_halo.polygon = _make_ellipse_pts(130.0, 48.0, 28)
-	_sun_halo.position = Vector2(OVAL_CX, 44.0)
-	_sun_halo.color = Color(1.0, 0.64, 0.24, 0.14)
-	_backdrop_layer.add_child(_sun_halo)
-
-	# Fallback untextured bowl (strictly hidden whenever v161_arena_bowl.png is bound!)
+	# Fallback untextured bowl (strictly hidden whenever v170 master stage is active)
 	var outer_bowl := Polygon2D.new()
 	outer_bowl.polygon = _make_ellipse_pts(OVAL_RX + 104.0, OVAL_RY + 84.0, 48, PI, TAU)
 	outer_bowl.position = Vector2(OVAL_CX, OVAL_CY - 22.0)
@@ -1199,12 +1136,12 @@ func _build_amphitheater_backdrop() -> void:
 	_banner_crests_a.clear()
 	_banner_crests_b.clear()
 	var bay_defs: Array = [
-		{"pos": Vector2(12.0, 166.0),  "swag": "swag_r1", "sc": 0.64, "team": 0},
-		{"pos": Vector2(116.0, 160.0), "swag": "swag_r1", "sc": 0.54, "team": 0},
-		{"pos": Vector2(213.0, 156.0), "swag": "swag_c",  "sc": 0.62, "team": 0},
-		{"pos": Vector2(429.0, 156.0), "swag": "swag_c",  "sc": 0.62, "team": 1},
-		{"pos": Vector2(526.0, 160.0), "swag": "swag_l1", "sc": 0.54, "team": 1},
-		{"pos": Vector2(628.0, 166.0), "swag": "swag_l1", "sc": 0.64, "team": 1},
+		{"pos": Vector2(6.0, 165.0),   "swag": "swag_l1", "sc": 0.60, "team": 0},
+		{"pos": Vector2(108.0, 158.0), "swag": "swag_l1", "sc": 0.58, "team": 0},
+		{"pos": Vector2(214.0, 152.0), "swag": "swag_c",  "sc": 0.60, "team": 0},
+		{"pos": Vector2(424.0, 152.0), "swag": "swag_c",  "sc": 0.60, "team": 1},
+		{"pos": Vector2(529.0, 158.0), "swag": "swag_r1", "sc": 0.58, "team": 1},
+		{"pos": Vector2(632.0, 165.0), "swag": "swag_r1", "sc": 0.60, "team": 1},
 	]
 	for bx_i in range(bay_defs.size()):
 		var bdef: Dictionary = bay_defs[bx_i] as Dictionary
@@ -1254,8 +1191,8 @@ func _build_amphitheater_backdrop() -> void:
 		# Only 2 sculpted bronze Empire Crest Medallions mounted cleanly on Pier 2 (Team A) & Pier 5 (Team B)
 		if bx_i == 1 or bx_i == 4:
 			var crest_sp := Sprite2D.new()
-			crest_sp.position = Vector2(162.0 if bx_i == 1 else 480.0, 180.0)
-			crest_sp.scale = Vector2(0.36, 0.36)
+			crest_sp.position = Vector2(160.0 if bx_i == 1 else 476.0, 178.0)
+			crest_sp.scale = Vector2(0.375, 0.375)
 			crest_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 			crest_sp.z_index = GameProportions.Z_PARAPET + 2
 			crest_sp.z_as_relative = false
@@ -1276,22 +1213,17 @@ func _build_amphitheater_backdrop() -> void:
 
 	# 6 clawed wrought-iron fire braziers seated squarely on all 6 flat stone pier caps of 1A + additive glow halos!
 	_brazier_sprites.clear()
-	_brazier_stands.clear()
 	var brazier_coords: Array[Vector2] = [
-		Vector2(69.0, 155.0),
-		Vector2(161.0, 144.0),
-		Vector2(264.0, 138.0),
-		Vector2(378.0, 138.0),
-		Vector2(480.0, 144.0),
-		Vector2(572.0, 155.0),
+		Vector2(56.0, 160.0),
+		Vector2(160.0, 152.0),
+		Vector2(266.0, 150.0),
+		Vector2(371.0, 150.0),
+		Vector2(476.0, 152.0),
+		Vector2(581.0, 160.0),
 	]
 	for bi in range(brazier_coords.size()):
 		var br_x: float = brazier_coords[bi].x
 		var br_y: float = brazier_coords[bi].y
-		var stand_sp := Sprite2D.new()
-		stand_sp.visible = false
-		_backdrop_layer.add_child(stand_sp)
-		_brazier_stands.append(stand_sp)
 
 		var halo_sp := Sprite2D.new()
 		halo_sp.texture = _glow_tex
@@ -1304,7 +1236,7 @@ func _build_amphitheater_backdrop() -> void:
 		_backdrop_layer.add_child(halo_sp)
 
 		var fsp := Sprite2D.new()
-		fsp.position = Vector2(br_x, br_y + 2.0)
+		fsp.position = Vector2(br_x, br_y + 1.0)
 		fsp.offset = Vector2(0.0, -34.0)
 		fsp.scale = Vector2(0.56, 0.56)
 		fsp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -1320,15 +1252,6 @@ func _build_oval_pit_floor() -> void:
 	if _pit_layer == null:
 		return
 	_fallback_pit_nodes.clear()
-	# Primary pixel-art v16.1.0 textured raked sand oval + carved stone curb + royal sun medallion!
-	var fl_sp := Sprite2D.new()
-	fl_sp.name = "V161ArenaFloor"
-	fl_sp.centered = false
-	fl_sp.position = Vector2(-60.0, 196.0)
-	fl_sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	fl_sp.visible = false
-	_pit_layer.add_child(fl_sp)
-	_stage_sprites["v161_floor"] = fl_sp
 
 	# Sunlit golden dust motes floating gently across arena light shafts
 	_dust_motes = ArenaDustMotesNode.new()
@@ -1391,9 +1314,6 @@ func _populate_crowd_specs() -> void:
 	var tex: Texture2D = _atlas.get_v170_coliseum_crowd_tex()
 	var meta: Dictionary = _atlas.get_v170_coliseum_crowd_meta()
 	var is_v170: bool = (tex != null)
-	if not is_v170:
-		tex = _atlas.get_v1531_crowd_tex()
-		meta = _atlas.get_v1531_crowd_meta()
 	_crowd_canvas.crowd_tex = tex
 	var roles: Array = meta.get("roles", []) as Array
 	var entries: Dictionary = meta.get("entries", {}) as Dictionary
@@ -1413,12 +1333,16 @@ func _populate_crowd_specs() -> void:
 			for s in range(sample_steps):
 				var u_f: float = (float(s) + 0.5) / float(sample_steps)
 				var tx: float = lerpf(OVAL_CX - rx_s, OVAL_CX + rx_s, u_f)
-				# Skip all 5 radial stone staircases cleanly
+				# Skip all 5 radial stone staircases cleanly (accounting for diagonal fan per tier!)
+				var inner_l: float = 58.0 + float(tier) * 10.0
+				var inner_r: float = 582.0 - float(tier) * 10.0
+				var outer_l: float = -126.0 + float(tier) * 14.0
+				var outer_r: float = 766.0 - float(tier) * 14.0
 				if absf(tx - 320.0) < 20.0:
 					continue
-				if absf(tx - 78.0) < 16.0 or absf(tx - 562.0) < 16.0:
+				if absf(tx - inner_l) < 18.0 or absf(tx - inner_r) < 18.0:
 					continue
-				if absf(tx - (-112.0)) < 16.0 or absf(tx - 751.0) < 16.0:
+				if absf(tx - outer_l) < 18.0 or absf(tx - outer_r) < 18.0:
 					continue
 				# Keep outer bottom rows strictly behind the side tunnel roofs
 				if tier >= 3 and (tx < 22.0 or tx > 618.0):
@@ -1430,9 +1354,10 @@ func _populate_crowd_specs() -> void:
 				var pick_f: float = (float(r_i) + 0.5) / float(row_cap)
 				var vi: int = clampi(int(floor(pick_f * float(valid_xs.size()))), 0, valid_xs.size() - 1)
 				var bx: float = roundf(valid_xs[vi])
-				# Gentle perspective cup curve matching 1A's 6 stone benches (center slightly lower than outer edges)
+				# Interpolate curve from upper concave (-10px) to lower parapet-matched convex (+14px)
 				var dx_n: float = (bx - OVAL_CX) / 460.0
-				var by: float = roundf(row_mid_y - (dx_n * dx_n) * 12.0)
+				var curve_k: float = lerpf(-10.0, 14.0, float(tier) / 5.0)
+				var by: float = roundf(row_mid_y + (dx_n * dx_n) * curve_k)
 				var ang: float = lerpf(-PI * 0.90, -PI * 0.10, (bx - (OVAL_CX - rx_s)) / maxf(1.0, rx_s * 2.0))
 				var role_d: Dictionary = roles[seat_idx % roles.size()] as Dictionary
 				var b_ent: Dictionary = entries.get(str(role_d["base"]), {}) as Dictionary
@@ -1473,35 +1398,6 @@ func _apply_stage_atlas() -> void:
 		var mst: Sprite2D = _stage_sprites["v170_stage"] as Sprite2D
 		mst.texture = v170_st
 		mst.visible = (v170_st != null)
-
-	# Hide legacy backdrop/bowl/parapet/floor/lanterns whenever v170 oversized master stage is active!
-	for lk: String in ["v160_backdrop", "v161_bowl", "v161_parapet", "v161_floor"]:
-		if _stage_sprites.has(lk):
-			(_stage_sprites[lk] as Sprite2D).visible = false
-	for lh: Dictionary in _lantern_halos:
-		(lh["sprite"] as Sprite2D).visible = (not _v170_stage_active)
-	if _sun_halo != null:
-		_sun_halo.visible = (not _v170_stage_active)
-
-	var v161_ban: Texture2D = null
-	if not _v170_stage_active:
-		var v160_bg: Texture2D = _atlas.get_v160_arena_backdrop_tex() if _atlas.has_method("get_v160_arena_backdrop_tex") else null
-		if _stage_sprites.has("v160_backdrop") and v160_bg != null:
-			(_stage_sprites["v160_backdrop"] as Sprite2D).texture = v160_bg
-			(_stage_sprites["v160_backdrop"] as Sprite2D).visible = true
-		var v161_bowl: Texture2D = _atlas.get_v161_arena_bowl_tex() if _atlas.has_method("get_v161_arena_bowl_tex") else null
-		var v161_par: Texture2D = _atlas.get_v161_arena_parapet_tex() if _atlas.has_method("get_v161_arena_parapet_tex") else null
-		var v161_fl: Texture2D = _atlas.get_v161_arena_floor_tex() if _atlas.has_method("get_v161_arena_floor_tex") else null
-		v161_ban = _atlas.get_v161_arena_banners_tex() if _atlas.has_method("get_v161_arena_banners_tex") else null
-		if _stage_sprites.has("v161_bowl"):
-			(_stage_sprites["v161_bowl"] as Sprite2D).texture = v161_bowl
-			(_stage_sprites["v161_bowl"] as Sprite2D).visible = (v161_bowl != null)
-		if _stage_sprites.has("v161_parapet"):
-			(_stage_sprites["v161_parapet"] as Sprite2D).texture = v161_par
-			(_stage_sprites["v161_parapet"] as Sprite2D).visible = (v161_par != null)
-		if _stage_sprites.has("v161_floor"):
-			(_stage_sprites["v161_floor"] as Sprite2D).texture = v161_fl
-			(_stage_sprites["v161_floor"] as Sprite2D).visible = (v161_fl != null)
 	for fn: CanvasItem in _fallback_stage_nodes:
 		fn.visible = not _v170_stage_active
 	for fp: CanvasItem in _fallback_pit_nodes:
@@ -1537,9 +1433,11 @@ func _apply_stage_atlas() -> void:
 				var sp_ma: Sprite2D = ba["mask"] as Sprite2D
 				sp_ba.texture = _v170_props_tex
 				sp_ba.region_rect = Rect2(float(rd_ba["x"]), float(rd_ba["y"]), float(rd_ba["w"]), float(rd_ba["h"]))
+				sp_ba.offset = Vector2(0.0, float(rd_ba["h"]) * 0.5)
 				sp_ba.visible = true
 				sp_ma.texture = _v170_props_tex
 				sp_ma.region_rect = Rect2(float(rd_ma["x"]), float(rd_ma["y"]), float(rd_ma["w"]), float(rd_ma["h"]))
+				sp_ma.offset = Vector2(0.0, float(rd_ma["h"]) * 0.5)
 				sp_ma.visible = true
 		for bb: Dictionary in _banner_sprites_b:
 			var sw_b: String = str(bb.get("swag", "swag_c"))
@@ -1552,9 +1450,11 @@ func _apply_stage_atlas() -> void:
 				var sp_mb: Sprite2D = bb["mask"] as Sprite2D
 				sp_bb.texture = _v170_props_tex
 				sp_bb.region_rect = Rect2(float(rd_bb["x"]), float(rd_bb["y"]), float(rd_bb["w"]), float(rd_bb["h"]))
+				sp_bb.offset = Vector2(0.0, float(rd_bb["h"]) * 0.5)
 				sp_bb.visible = true
 				sp_mb.texture = _v170_props_tex
 				sp_mb.region_rect = Rect2(float(rd_mb["x"]), float(rd_mb["y"]), float(rd_mb["w"]), float(rd_mb["h"]))
+				sp_mb.offset = Vector2(0.0, float(rd_mb["h"]) * 0.5)
 				sp_mb.visible = true
 		for bp_old: Polygon2D in _banner_polys_a:
 			bp_old.visible = false
@@ -1573,26 +1473,12 @@ func _apply_stage_atlas() -> void:
 			var pd0: Dictionary = prects["demon_portal_0"] as Dictionary
 			_portal_sprite.texture = _v170_props_tex
 			_portal_sprite.region_rect = Rect2(float(pd0["x"]), float(pd0["y"]), float(pd0["w"]), float(pd0["h"]))
-			_portal_sprite.position = Vector2(320.0, 178.0)
-			_portal_sprite.scale = Vector2(0.88, 0.88)
+			_portal_sprite.position = Vector2(320.0, 188.0)
+			_portal_sprite.scale = Vector2(0.78, 0.78)
 			_portal_sprite.visible = false
 		if _portal_glow != null:
+			_portal_glow.position = Vector2(320.0, 188.0)
 			_portal_glow.visible = false
-	elif v161_ban != null:
-		for ba: Dictionary in _banner_sprites_a:
-			(ba["base"] as Sprite2D).texture = v161_ban
-			(ba["base"] as Sprite2D).visible = true
-			(ba["mask"] as Sprite2D).texture = v161_ban
-			(ba["mask"] as Sprite2D).visible = true
-		for bb: Dictionary in _banner_sprites_b:
-			(bb["base"] as Sprite2D).texture = v161_ban
-			(bb["base"] as Sprite2D).visible = true
-			(bb["mask"] as Sprite2D).texture = v161_ban
-			(bb["mask"] as Sprite2D).visible = true
-		for st_sp: Sprite2D in _brazier_stands:
-			st_sp.texture = v161_ban
-			st_sp.visible = true
-
 	_vfx_tex = _atlas.get_v1531_vfx_tex()
 	var vm: Dictionary = _atlas.get_v1531_vfx_meta()
 	_vfx_clips = vm.get("clips", {}) as Dictionary
@@ -1604,17 +1490,12 @@ func _apply_stage_atlas() -> void:
 				fsp.texture = _vfx_tex
 				fsp.visible = true
 		if _portal_sprite != null:
-			var ptex: Texture2D = _atlas.get_v15_macro_tex("portal_strip")
-			if ptex != null:
-				_portal_sprite.texture = ptex
 			_portal_sprite.visible = false
 	for ed: Dictionary in _efk_pool:
 		ed["active"] = false
 		ed["frames"] = []
 		(ed["sprite"] as Sprite2D).texture = null
 		(ed["sprite"] as Sprite2D).visible = false
-	_banners_tex = _atlas.get_v154_banners_tex()
-	_banners_meta = _atlas.get_v154_banners_meta()
 	_stage_atlas_bound = (_v170_stage_active or _vfx_tex != null)
 
 
@@ -2067,18 +1948,6 @@ func setup_match(match_data: Dictionary, atlas: AssetAtlas, stake_id: String) ->
 	if not _crowd_built_ok:
 		_populate_crowd_specs()
 	_crowd_redraw_acc = 0.0
-	if _sun_halo != null:
-		match _stake_id:
-			"blood_feud":
-				_sun_halo.color = Color(0.95, 0.24, 0.16, 0.20)
-			"divine_blessing":
-				_sun_halo.color = Color(1.0, 0.88, 0.42, 0.20)
-			"forced_truce":
-				_sun_halo.color = Color(0.94, 0.72, 0.58, 0.16)
-			"border_cession":
-				_sun_halo.color = Color(0.98, 0.52, 0.22, 0.18)
-			_:
-				_sun_halo.color = Color(1.0, 0.64, 0.24, 0.14)
 	if _sd_ring != null:
 		_sd_ring.visible = false
 	_reset_pools()
@@ -4966,13 +4835,6 @@ func _step_atmosphere(dt: float) -> void:
 			if wt_sp.visible:
 				wt_sp.texture = _atlas.get_v170_coliseum_prop_tex("wall_torch_%d" % ((wt_fi + wti) & 1))
 
-	# Upper colonnade lantern glow flicker
-	for lh: Dictionary in _lantern_halos:
-		var lsp: Sprite2D = lh["sprite"] as Sprite2D
-		var lph: float = float(lh["phase"])
-		var base_a: float = float(lh["base_a"])
-		lsp.modulate = Color(1.0, 0.68, 0.24, base_a + sin(_elapsed * 7.5 + lph) * 0.04)
-
 	# Subtle wind-breath sway on the 6 curvature-matched 4-pennant banner swags
 	if _v170_stage_active and _v170_props_tex != null:
 		for ba_l: Dictionary in _banner_sprites_a:
@@ -5332,8 +5194,9 @@ func _step_projectiles(dt: float) -> void:
 func _spawn_popup(x: float, y: float, text: String, col: Color) -> void:
 	if _fast_forward or _popups.is_empty():
 		return
-	var px: float = clampf(x - 75.0, 4.0, STAGE_W - 154.0)
-	var py: float = maxf(18.0, y)
+	var sr_p: Rect2 = GameProportions.ARENA_STAGE_RECT
+	var px: float = clampf(x - 75.0, sr_p.position.x + 4.0, sr_p.end.x - 154.0)
+	var py: float = maxf(sr_p.position.y + 18.0, y)
 	# Stagger simultaneous nearby popups so CRIT!/DODGE!/damage numbers never overlap unreadably
 	var nudge_dir: float = 1.0
 	for _pass in range(4):
@@ -5342,8 +5205,8 @@ func _spawn_popup(x: float, y: float, text: String, col: Color) -> void:
 			if not bool(other["active"]):
 				continue
 			if absf(px - float(other["x"])) < 54.0 and absf(py - float(other["y"])) < 18.0:
-				py = maxf(18.0, py - 16.0)
-				px = clampf(px + nudge_dir * 14.0, 4.0, STAGE_W - 154.0)
+				py = maxf(sr_p.position.y + 18.0, py - 16.0)
+				px = clampf(px + nudge_dir * 14.0, sr_p.position.x + 4.0, sr_p.end.x - 154.0)
 				nudge_dir = -nudge_dir
 				hit_overlap = true
 				break
@@ -5525,6 +5388,16 @@ func _step_fx(dt: float) -> void:
 		_flash_rect.color = fc
 
 
+func screen_to_arena_world(vp_pos: Vector2) -> Vector2:
+	if _camera == null:
+		return vp_pos
+	var vp_sz: Vector2 = get_viewport_rect().size
+	if vp_sz.x <= 0.0 or vp_sz.y <= 0.0:
+		vp_sz = Vector2(640.0, 360.0)
+	var cz: float = maxf(0.1, _camera.zoom.x)
+	return _camera.position + _camera.offset + (vp_pos - vp_sz * 0.5) / cz
+
+
 func _update_camera(dt: float) -> void:
 	if _camera == null:
 		return
@@ -5628,6 +5501,13 @@ func _update_camera(dt: float) -> void:
 		var eff_s: float = _shake_mag * _shake_mult
 		_camera.offset = Vector2(_rand_range(-eff_s, eff_s), _rand_range(-eff_s, eff_s))
 		_shake_mag = move_toward(_shake_mag, 0.0, dt * 28.0)
+	if _vignette_node != null:
+		_vignette_node.position = _camera.position + _camera.offset - Vector2(OVAL_CX, 180.0)
+		var vz_inv: float = 1.0 / maxf(0.4, _camera.zoom.x)
+		_vignette_node.scale = Vector2(vz_inv, vz_inv)
+	if _special_callout_lbl != null and _special_callout_lbl.visible:
+		var c_inv: float = 1.0 / maxf(0.4, _camera.zoom.x)
+		_special_callout_lbl.position = (_camera.position + _camera.offset) + Vector2(-220.0 * c_inv, -88.0 * c_inv)
 	else:
 		if _shake_mult <= 0.001:
 			_shake_mag = 0.0
@@ -5764,16 +5644,12 @@ func cleanup_arena() -> void:
 		var hsp: Sprite2D = bd.get("halo_sp", null) as Sprite2D
 		if hsp != null:
 			hsp.texture = null
-	for lh: Dictionary in _lantern_halos:
-		(lh["sprite"] as Sprite2D).texture = null
 	for ba_c: Dictionary in _banner_sprites_a:
 		(ba_c["base"] as Sprite2D).texture = null
 		(ba_c["mask"] as Sprite2D).texture = null
 	for bb_c: Dictionary in _banner_sprites_b:
 		(bb_c["base"] as Sprite2D).texture = null
 		(bb_c["mask"] as Sprite2D).texture = null
-	for st_c: Sprite2D in _brazier_stands:
-		st_c.texture = null
 	_glow_tex = null
 	for ca_sp: Sprite2D in _banner_crests_a:
 		ca_sp.texture = null
@@ -5787,7 +5663,6 @@ func cleanup_arena() -> void:
 		rs_sp.texture = null
 	_v170_props_tex = null
 	_v170_stage_active = false
-	_banners_tex = null
 	for ed: Dictionary in _efk_pool:
 		ed["active"] = false
 		ed["frames"] = []
